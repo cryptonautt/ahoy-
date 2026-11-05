@@ -1,8 +1,9 @@
 // Event feed: store.toasts (trade results, errors) + notable GameEvents, fading out on their own.
-import { CARGO_KINDS, SKILL_IDS, playerLevel, skillLevel, type CargoKind, type GameEvent, type PlayerProfile, type SkillId } from '@ahoy/shared';
+import { CARGO_KINDS, SKILL_IDS, playerLevel, skillLevel, type CargoKind, type GameEvent, type PlayerProfile, type SkillId, type Station } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { fmtInt, h, html } from './dom';
 import { CARGO_LABEL, ICONS, SABOTAGE_LABEL, SKILL_INFO } from './content';
+import { awayCrewIds, classifyStationFull, npcCapMessage, stationFullMessage, stationOccupancy, type StationSlot } from './stations';
 
 type Kind = 'info' | 'error' | 'good' | 'warn' | 'level';
 const LIFE_MS = 5000;
@@ -12,6 +13,8 @@ export class Feed {
   readonly el: HTMLDivElement;
   private seen = new WeakSet<object>();
   private lastOutOfAmmo = 0;
+  /** Last station_full line per station (performance.now) — repeated taps on a full station say it once. */
+  private lastStationFull = new Map<string, number>();
   private fishPending: Partial<Record<CargoKind, number>> = {};
   private fishTimer: number | null = null;
   private stolenPending: Partial<Record<CargoKind, number>> = {};
@@ -125,6 +128,11 @@ export class Feed {
       case 'returned_aboard':
         if (e.playerId === me) this.push('Back aboard — your loot is in the hold.', 'good');
         return;
+      case 'station_full': {
+        if (e.playerId !== me || e.shipId !== mine) return;
+        this.stationFull(e.station);
+        return;
+      }
       case 'out_of_ammo': {
         if (e.shipId !== mine) return;
         const now = performance.now();
@@ -162,6 +170,25 @@ export class Feed {
       default:
         return;
     }
+  }
+
+  /** v4: set_station refused (every spot taken) or, for the captain, assign_npc capped at the free spots. */
+  private stationFull(station: Station): void {
+    const you = this.store.snapshot?.you;
+    if (!you) return;
+    const ship = you.ship;
+    const mine = ship.crew.find((c) => c.playerId === this.store.playerId);
+    const isCaptain = mine ? mine.isCaptain : ship.crew.length <= 1;
+    const req = classifyStationFull(station, isCaptain);
+    const now = performance.now();
+    const key = `${req.kind}:${station}`;
+    if (now - (this.lastStationFull.get(key) ?? -Infinity) < 1500) return;
+    this.lastStationFull.set(key, now);
+    const pub = this.store.snapshot?.ships.find((x) => x.id === you.shipId) ?? this.store.prevSnapshot?.ships.find((x) => x.id === you.shipId);
+    const away = awayCrewIds(ship.crew, pub?.crew, this.store.snapshot?.swimmers);
+    const slot: StationSlot | null = pub ? stationOccupancy(pub.shipClass, ship.crew, ship.npcAssignments, away)[station] : null;
+    if (req.kind === 'assign_npc') this.push(`${npcCapMessage(slot, station, req.fromNpcs)}.`, 'warn');
+    else this.push(`${stationFullMessage(slot, station)}.`, 'warn');
   }
 
   private batch(bucket: Partial<Record<CargoKind, number>>, kind: CargoKind, amount: number, which: 'stolen' | 'raid'): void {

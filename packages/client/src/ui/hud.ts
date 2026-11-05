@@ -11,6 +11,7 @@ import { CARGO_LABEL, EXTRACT_MAX_KNOTS, ICONS, NPC_STATION_LABEL, SABOTAGE_LABE
 import type { Modal } from './modal';
 import type { PortraitOwner } from './portrait';
 import { RosterList, npcEntries, type RosterEntry } from './roster';
+import { awayCrewIds, fullTitle, holesSummary, isFullFor, noteStationRequest, occupancyLabel, sailCondition, stationOccupancy } from './stations';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -48,6 +49,7 @@ export class Hud {
   private hullBar = new Bar('bar-hull');
   private waterBar = new Bar('bar-water');
   private holesEl = h('span', 'kv-value');
+  private sailsEl = h('span', 'kv-value', { title: 'Torn sails slow the ship. Repair crew mend them once the holes are patched.' });
   private speedEl = h('span', 'kv-value');
   private sailPips: HTMLElement[] = [];
   private ammoEl = h('span', 'kv-value');
@@ -118,6 +120,7 @@ export class Hud {
         row('Holes', this.holesEl, 'holes-row'),
         row('Speed', this.speedEl),
         row('Sail', sailWrap),
+        row('Sails', this.sailsEl, 'sails-row'),
         this.ammoRow),
       h('div', 'reload-row', { title: 'Cannon reload — Q port · Space bow · E starboard' },
         this.reloadBars.port.el, this.reloadBars.bow.el, this.reloadBars.starboard.el),
@@ -219,6 +222,8 @@ export class Hud {
   setStation(st: Station): void {
     if (!this.you || this.you.swimmer) return;
     if (this.you.station === st) return;
+    // A full station (every spot taken by crewmates) still sends: the server refuses it with `station_full`.
+    noteStationRequest('set_station', st);
     this.net.send({ t: 'set_station', station: st });
   }
 
@@ -290,7 +295,7 @@ export class Hud {
 
     if (me) this.updateShipPublic(me, ship, cls);
     this.updateCrew(ship, me, npcTotal, npcAt);
-    this.updateCargoAndStations(you, me, ship, cls, npcAt);
+    this.updateCargoAndStations(you, me, ship, npcAt);
   }
 
   private updateShipPublic(me: ShipPublic, ship: You['ship'], cls: ClassStats | undefined): void {
@@ -305,9 +310,11 @@ export class Hud {
     this.waterBar.set(me.waterLevel, `${Math.round(me.waterLevel * 100)}%${rising ? ' ▲' : ''}`);
     this.waterBar.state('rising', rising);
     this.waterBar.state('danger', me.waterLevel > 0.6);
-    const sev = ship.holes.reduce((a, hl) => a + hl.severity, 0);
-    setText(this.holesEl, ship.holes.length === 0 ? 'None' : `${ship.holes.length} · ${sev > 1 ? 'gushing' : sev > 0.4 ? 'leaking' : 'seeping'}`);
+    setText(this.holesEl, holesSummary(ship.holes));
     toggleClass(this.holesEl, 'bad', ship.holes.length > 0);
+    const sails = sailCondition(me.sailDamage);
+    setText(this.sailsEl, sails.text);
+    toggleClass(this.sailsEl, 'bad', sails.bad);
     setText(this.speedEl, `${(Math.abs(me.speed) * MS_TO_KNOTS).toFixed(1)} kn`);
     this.sailPips.forEach((p, i) => toggleClass(p, 'on', i < me.sail));
     setText(this.ammoEl, ship.ammo <= 0 ? 'EMPTY' : `${ship.ammo} / ${ship.maxAmmo}`);
@@ -394,7 +401,7 @@ export class Hud {
     }
   }
 
-  private updateCargoAndStations(you: You, me: ShipPublic | null, ship: You['ship'], cls: ClassStats | undefined, npcAt: Record<NpcStation, number>): void {
+  private updateCargoAndStations(you: You, me: ShipPublic | null, ship: You['ship'], npcAt: Record<NpcStation, number>): void {
 
     // Cargo & risk
     this.cargoBar.set(ship.cargoCapacity > 0 ? ship.cargoUsed / ship.cargoCapacity : 0, `${ship.cargoUsed} / ${ship.cargoCapacity}`);
@@ -413,23 +420,25 @@ export class Hud {
     setText(this.sinkShareEl, n > 1 ? `your share ≈ ${fmtInt(split.crewKeepsGold / n)} · lose ${fmtInt(split.lostValue)}` : `lose ${fmtInt(split.lostValue)}`);
     setText(this.chestEl, split.chestValue > 0 ? `chest of ${fmtInt(split.chestValue)} left for others` : '');
 
-    // Stations
-    const counts: Record<Station, number> = { helm: 0, cannons: 0, repair: 0, bail: 0, fishing: 0 };
-    for (const c of ship.crew) counts[c.station] = (counts[c.station] ?? 0) + 1;
+    // Stations (v4): every button shows used/spots — humans first, NPC sailors capped at the spots left over.
+    // "Full" = crewmates alone fill every spot (NPCs make room for a human); pressing it still asks the server.
+    // Crewmates overboard / swimming / boarding hold no spot.
+    const away = awayCrewIds(ship.crew, me?.crew, this.store.snapshot?.swimmers);
+    const occ = this.lastClass ? stationOccupancy(this.lastClass, ship.crew, npcAt, away) : null;
     for (const st of STATIONS) {
       const { btn, count } = this.stationBtns[st];
+      const info = STATION_INFO[st];
       toggleClass(btn, 'active', you.station === st);
-      const npc = st === 'helm' ? 0 : npcAt[st];
-      const cap = st === 'fishing' ? `${counts.fishing + npc}/${cls?.fishersAllowed ?? 1}`
-        : npc > 0 ? (counts[st] > 0 ? `${counts[st]}+${npc}` : `+${npc}`) : counts[st] > 0 ? String(counts[st]) : '';
-      setText(count, cap);
-      toggleClass(count, 'with-npc', npc > 0);
-      if (st === 'fishing') {
-        const full = counts.fishing + npc >= (cls?.fishersAllowed ?? 1) && you.station !== 'fishing';
-        toggleClass(btn, 'full', full);
-      }
-      if (st === 'repair') toggleClass(btn, 'urgent', (ship.holes.length > 0 || (me?.sabotage?.length ?? 0) > 0) && counts.repair + npc === 0);
-      if (st === 'bail') toggleClass(btn, 'urgent', (me?.waterLevel ?? 0) > 0.15 && counts.bail + npc === 0);
+      const slot = occ?.[st];
+      setText(count, slot ? occupancyLabel(slot) : '');
+      toggleClass(count, 'with-npc', (slot?.npcs ?? 0) > 0);
+      const full = !!slot && isFullFor(slot, you.station);
+      toggleClass(btn, 'full', full);
+      const spotsNote = slot ? ` (${slot.used}/${slot.spots} spots taken)` : '';
+      setTitle(btn, `${info.label} (${info.key}) — ${full && slot ? fullTitle(slot) : `${info.hint}${spotsNote}`}`);
+      const working = slot?.used ?? 0;
+      if (st === 'repair') toggleClass(btn, 'urgent', (ship.holes.length > 0 || (me?.sabotage?.length ?? 0) > 0) && working === 0);
+      if (st === 'bail') toggleClass(btn, 'urgent', (me?.waterLevel ?? 0) > 0.15 && working === 0);
     }
     let hint = STATION_INFO[you.station]?.hint ?? '';
     if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = 'Too fast to fish — lower the sail (S)';
