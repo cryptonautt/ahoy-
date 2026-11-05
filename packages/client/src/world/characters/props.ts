@@ -5,8 +5,8 @@ import type { Quality } from '../../state/store';
 import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'line';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'line'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -21,10 +21,14 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
   if (g) return g;
   const m = new MeshBuilder();
   const wood = col(PALETTE.woodLight), woodDark = col(PALETTE.woodDark), metal = col('#4a4d54'), steel = col('#c9cdd4');
+  // Brass fittings, as on the reference sheets' blades, tankards and tools.
+  const brass = col('#c39a3e'), leather = col('#4a2f1e'), rope = col('#c2a26a');
   switch (id) {
     case 'hammer':
       m.paint(wood).between(0, 0, -0.05, 0, 0, 0.33, 0.035, 0.035);
+      if (!lo) m.paint(leather).between(0, 0, -0.05, 0, 0, 0.08, 0.042, 0.042);
       m.paint(metal).box(0.075, 0.17, 0.075, 0, 0.03, 0.34);
+      if (!lo) m.paint(brass).box(0.082, 0.025, 0.082, 0, -0.035, 0.34);
       break;
     case 'bucket':
       m.paint(wood).cyl(0.165, 0.13, 0.25, lo ? 6 : 8, 0, -0.21, 0, { flatFront: false });
@@ -55,11 +59,30 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       if (!lo) m.paint(col(PALETTE.gold)).box(0.012, 0.03, 0.22, 0, 0.0, 0);
       break;
     case 'cutlass':
-      m.paint(col('#3a2618')).between(0, 0, -0.07, 0, 0, 0.06, 0.035, 0.035);
-      m.paint(col(PALETTE.gold)).box(0.12, 0.03, 0.03, 0, 0, 0.07);
-      if (!lo) m.paint(col(PALETTE.gold)).between(0, 0.05, -0.06, 0, 0.05, 0.07, 0.015, 0.015);
+      m.paint(leather).between(0, 0, -0.07, 0, 0, 0.06, 0.035, 0.035);
+      m.paint(brass).box(0.12, 0.03, 0.03, 0, 0, 0.07);
+      if (!lo) m.paint(brass).between(0, 0.05, -0.06, 0, 0.05, 0.07, 0.015, 0.015);
       m.paint(steel).between(0, 0, 0.08, 0, 0.012, 0.48, 0.012, 0.055);
       m.paint(steel).between(0, 0.012, 0.48, 0, 0.06, 0.78, 0.01, 0.045);
+      break;
+    case 'dagger':
+      m.paint(leather).between(0, 0, -0.06, 0, 0, 0.05, 0.03, 0.03);
+      m.paint(brass).box(0.09, 0.025, 0.025, 0, 0, 0.06);
+      m.paint(steel).between(0, 0, 0.07, 0, 0, 0.24, 0.01, 0.045);
+      m.paint(steel).between(0, 0, 0.24, 0, 0, 0.34, 0.008, 0.02);
+      break;
+    case 'harpoon':
+      m.paint(col('#6b4a2a')).between(0, 0, -0.95, 0, 0, 1.25, 0.04, 0.04);
+      if (!lo) m.paint(rope).between(0, 0, 0.95, 0, 0, 1.15, 0.055, 0.055);
+      m.paint(steel).between(0, 0, 1.25, 0, 0, 1.55, 0.015, 0.05);
+      m.paint(steel).between(0, 0.0, 1.3, 0, 0.09, 1.2, 0.012, 0.02);
+      m.paint(steel).between(0, 0.0, 1.3, 0, -0.09, 1.2, 0.012, 0.02);
+      break;
+    case 'tankard':
+      m.paint(col('#8a6a3a')).cyl(0.075, 0.08, 0.17, lo ? 6 : 8, 0, 0.02, 0.09, { flatFront: false });
+      if (!lo) for (const y of [-0.04, 0.08]) m.paint(brass).cyl(0.083, 0.083, 0.02, 8, 0, y, 0.09, { open: true, flatFront: false });
+      m.paint(col('#f2ead8')).cyl(0.07, 0.07, 0.02, lo ? 6 : 8, 0, 0.11, 0.09, { flatFront: false });
+      m.paint(brass).box(0.025, 0.11, 0.03, 0, 0.02, 0.005);
       break;
     case 'line':
       m.paint(col('#efe9d8')).box(0.012, 1, 0.012, 0, -0.5, 0);

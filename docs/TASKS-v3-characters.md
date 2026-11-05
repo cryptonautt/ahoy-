@@ -54,3 +54,22 @@ Lead review: silhouettes are close for most NPCs, but the Player Captain is far 
 | **R2** In-game placement: CDP screenshots of the lobby harbor (pier NPCs, captain on moored ship) and a ship at sea with deck crew; fix feet/height/clipping | **Agent G** | `world/crew.ts`, `world/harbors.ts`, new `scripts/ingame-cast-shots.ts` |
 | **R3** Asset pipeline: shrink the ~42 MB GLBs, keep them out of the default bundle/Docker image where sensible, viewer polish | **Agent E** | `scripts/export-reference-cast.ts`, `characters/viewer.ts`, `Dockerfile`, `.gitignore`, `packages/client/vite.config.ts` |
 | Integration, full test/smoke/e2e, report | **Lead** | everything else |
+
+**Cross-session split (agreed 12:42 with game-aa, which leads K1–K4 in this tree):** game-34 (v3.1) owns reference-body.ts,
+reference-cast.ts, rig.ts, body.ts, viewer.ts, export/verify-reference-cast scripts, public/models/reference-cast/**,
+docs/character-references/, Dockerfile, .gitignore, client/vite.config.ts. game-aa owns figure.ts, poses.ts, materials.ts,
+props.ts, builder.ts, layout.ts, characters/index.ts, swimmers.ts, crew.ts, harbors.ts, ships.ts, entities.ts, camera.ts,
+world/index.ts until its agents report done. R2 (Agent G) only proposes changes to crew.ts and harbors.ts and routes them via game-aa.
+game-8a (v4 ships) works in a separate worktree, C:\Users\victo\Desktop\GAME-v4.
+
+**v3.1 status (14:25):** R1–R3 done, plus round 2:
+- **M:** own captain = player-captain, enemy captains/NPC sailors use their ship's faction model, smuggler-runner variant, walk pose, crew one quality step down, idle-time warm-up.
+- **P:** repair pose feet, pier piles, beam-based mooring.
+- **Lead:** cast link lobby-only, shader-error checks off unless `?debugShaders`, per-class mooring in harbors.ts.
+
+Verified: typecheck, 155 tests, smoke, scenarios, verify-reference-cast PASS, GLBs re-exported (7.6 MB); e2e passed 4 of 5 runs, and the one failure was a CDP startup timeout.
+
+Known gaps:
+- Long-coat skirts dip under the deck in the repair pose (figure.ts skirt follow).
+- The smuggler-runner hasn't been looked at in game.
+- Faces and fabric are stylised approximations of the sheets.

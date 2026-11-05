@@ -29,6 +29,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
   const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2 && quality.quality !== 'low', powerPreference: 'high-performance' });
   renderer.setPixelRatio(pixelRatio());
+  // Shader-status queries (getShaderInfoLog/getProgramInfoLog) are synchronous GPU round trips that stall the main
+  // thread on every program link; only pay for them when debugging shaders (?debugShaders).
+  renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has('debugShaders');
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;

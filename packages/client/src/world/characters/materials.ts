@@ -51,9 +51,9 @@ export function characterMaterial(): CharMaterial {
 export function ownCharacterMaterial(): CharMaterial {
   if (!ownMat) {
     ownMat = new CharMaterial();
-    ownMat.rim.set(PALETTE.ownHighlight).multiplyScalar(1.15);
-    ownMat.emissive.set(PALETTE.ownHighlight).multiplyScalar(0.06);
-    ownMat.selfLit.value = 0.22;
+    ownMat.rim.set(PALETTE.ownHighlight).multiplyScalar(0.45);
+    ownMat.emissive.set(PALETTE.ownHighlight).multiplyScalar(0.035);
+    ownMat.selfLit.value = 0.2;
   }
   return ownMat;
 }

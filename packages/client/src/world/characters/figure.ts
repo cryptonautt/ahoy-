@@ -87,7 +87,8 @@ export class CharacterFigure implements Character {
   private readonly hipsT = new THREE.Vector3();
   private readonly fromHips = new THREE.Vector3();
   private readonly quality: CharacterOptions['quality'];
-  private readonly props = new Map<PropId, THREE.Mesh>();
+  /** Prop meshes keyed by `${hand}:${id}` ('R:cutlass', 'L:cutlass', 'line'). */
+  private readonly props = new Map<string, THREE.Mesh>();
   private readonly phase: number;
   private readonly rate: number;
   private pose: Pose = 'idle';
@@ -123,7 +124,7 @@ export class CharacterFigure implements Character {
     const seed = (hashSeed(`${opts.look}:${opts.role}:${opts.owner}`) ^ Math.imul(++instanceCounter, 0x9e3779b1)) >>> 0;
     this.phase = (seed % 10007) / 10007 * 97;
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref };
     this.update(0, 0);
   }
 
@@ -216,12 +217,11 @@ export class CharacterFigure implements Character {
     return out;
   }
 
-  private prop(id: PropId): THREE.Mesh {
-    let m = this.props.get(id);
+  private prop(key: string, id: PropId): THREE.Mesh {
+    let m = this.props.get(key);
     if (!m) {
       m = new THREE.Mesh(propGeometry(id, this.quality), this.currentMaterial());
-      m.frustumCulled = false;
-      this.props.set(id, m);
+      this.props.set(key, m);
       this.root.add(m);
     }
     return m;
@@ -230,10 +230,11 @@ export class CharacterFigure implements Character {
   private placeProps(): void {
     const P = this.P;
     const show = this.blend > 0.55;
-    for (const [id, m] of this.props) m.visible = show && (id === P.propR || id === P.propL || (id === 'line' && P.line > 0));
+    const keyR = P.propR ? `R:${P.propR}` : '', keyL = P.propL ? `L:${P.propL}` : '';
+    for (const [key, m] of this.props) m.visible = show && (key === keyR || key === keyL || (key === 'line' && P.line > 0 && P.propR === 'rod'));
     if (!show) return;
     if (P.propR) {
-      const m = this.prop(P.propR);
+      const m = this.prop(keyR, P.propR);
       const gripR = this.grip(B.hdR, _v);
       if (P.propR === 'ball') {
         const gripL = this.grip(B.hdL, _v2);
@@ -245,7 +246,7 @@ export class CharacterFigure implements Character {
         orient(m.quaternion, P.propDir, P.propUp);
       }
       if (P.propR === 'rod' && P.line > 0) {
-        const line = this.prop('line');
+        const line = this.prop('line', 'line');
         line.visible = true;
         _v2.copy(m.position).addScaledVector(P.propDir, ROD_TIP);
         line.position.copy(_v2);
@@ -256,7 +257,7 @@ export class CharacterFigure implements Character {
       }
     }
     if (P.propL) {
-      const m = this.prop(P.propL);
+      const m = this.prop(keyL, P.propL);
       m.position.copy(this.grip(B.hdL, _v));
       orient(m.quaternion, P.propLDir, P.propLUp);
     }

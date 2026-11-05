@@ -238,7 +238,7 @@ export class CameraRig {
     this.mode = 'lobby';
     this.shipDistTarget = -1;
     this.swimDistTarget = SWIM_DIST;
-    const d = 12.5 + length * 0.3;
+    const d = 9 + length * 0.17;
     const yaw = centerYaw + Math.sin(t * 0.05) * 0.26;
     const pitch = 0.16 + Math.sin(t * 0.07) * 0.03;
     if (this.snap) {

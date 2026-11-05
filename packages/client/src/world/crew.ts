@@ -14,7 +14,9 @@ import * as THREE from 'three';
 import { SHIP_CLASSES, hashSeed, npcLook, type CharacterRole, type FactionId, type ShipPublic } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character, type Pose } from './characters';
-import { useReferenceCast } from './characters/reference-cast';
+import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
+import { bodyCached, warmReferenceBodies } from './characters/body';
+import { WALK_SPEED } from './characters/layout';
 import type { AnchorStation, DeckLayout, DeckSpot } from './deck';
 import type { ShipVisual } from './ships';
 
@@ -118,6 +120,10 @@ export function merchantCrewSpecs(merchantId: string): CrewSpec[] {
 interface PathPt { x: number; z: number; y: number; stair: boolean }
 
 const CLEAR = 0.4;
+/** Station anchors closer than this (m) to an occupied anchor are avoided when a less crowded free one exists. */
+const CROWD_DIST = 1.3;
+/** Cost per meter of crowding, vs. 0.01 per list index (fresh) or 1 per meter walked (station change). */
+const CROWD_WEIGHT = 10;
 
 function segDist(px: number, pz: number, qx: number, qz: number, ox: number, oz: number): { d: number; cx: number; cz: number } {
   const dx = qx - px, dz = qz - pz;
@@ -184,10 +190,22 @@ export function planDeckPath(layout: DeckLayout, ax: number, az: number, bx: num
 
 // ───────── Figures ─────────
 
-const WALK_SPEED = 2.1;   // m/s
+// Walkers move at the kit's WALK_SPEED (matches the 'walk' pose's foot cadence, so feet don't skate).
 const FIG_FADE_SEC = 0.35;
 /** Hidden (budget/distance) figures release their character after this long. */
 const DISPOSE_HIDDEN_SEC = 8;
+
+/** Deck crew render one quality step below the global setting (reference bodies are 4–5k / 11–15k / 18–26k tris). */
+const CREW_QUALITY: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
+/** Figures whose body geometry isn't cached yet: at most this many are built per frame (all ships); the rest wait. */
+const MAX_BODY_BUILDS_PER_FRAME = 1;
+let buildFrameT = NaN;
+let buildsThisFrame = 0;
+/** Crew qualities whose reference geometries were queued for idle-time warm-up. */
+const warmed = new Set<Quality>();
+
+/** The local player's own figure, or the lobby showcase captain (full quality, 'player-captain' model). */
+function isOwnFigure(s: CrewSpec): boolean { return !!s.own || s.station === 'showcase'; }
 
 const STATION_POSE: Record<CrewSlotKind, Pose> = {
   helm: 'helm', cannons: 'cannons', repair: 'repair', bail: 'bail', fishing: 'fishing', idle: 'idle', showcase: 'idle',
@@ -211,7 +229,6 @@ class Figure {
   pose: Pose | null = null;
   lastFade = -1;
   lastOwn: boolean | null = null;
-  walkPhase = 0;
 
   constructor(public spec: CrewSpec, instant: boolean) { this.alpha = instant ? 1 : 0; }
 
@@ -283,15 +300,31 @@ export class DeckCrew {
       if (f.slot && !stationChanged) take(f.slot);
       else moving.push(f);
     }
+    // Anchors of different stations may sit only SPACING (0.85 m) apart (e.g. a repair spot right behind a gun spot);
+    // posed bodies (crouching gunner, kneeling repairer) then overlap. Prefer free anchors clear of occupied ones.
+    const crowd = (p: DeckSpot): number => {
+      let pen = 0;
+      for (const [k, idxs] of taken) {
+        const l = this.list(k);
+        for (const i of idxs) {
+          const q = l[i];
+          if (q === p) continue;
+          const d = Math.hypot(p.x - q.x, p.z - q.z);
+          if (d < CROWD_DIST) pen += CROWD_DIST - d;
+        }
+      }
+      return pen;
+    };
     const free = (kind: CrewSlotKind, near: { x: number; z: number } | null): Slot | null => {
       const list = this.list(kind);
       const used = taken.get(kind);
-      let best = -1, bestD = Infinity;
+      let best = -1, bestScore = Infinity;
       for (let i = 0; i < list.length; i++) {
         if (used?.has(i)) continue;
-        if (!near) { best = i; break; }
-        const d = Math.hypot(list[i].x - near.x, list[i].z - near.z);
-        if (d < bestD) { bestD = d; best = i; }
+        // List order is the preferred order (first gun pair, forward fishing spots…): a small per-index cost keeps it.
+        const base = near ? Math.hypot(list[i].x - near.x, list[i].z - near.z) : i * 0.01;
+        const score = base + crowd(list[i]) * CROWD_WEIGHT;
+        if (score < bestScore) { bestScore = score; best = i; }
       }
       return best >= 0 ? { kind, idx: best, overflow: false } : null;
     };
@@ -337,6 +370,9 @@ export class DeckCrew {
 
   update(fr: CrewFrame): void {
     const shown = Math.min(fr.shown, this.capacity);
+    const crewQ = CREW_QUALITY[fr.quality] ?? fr.quality;
+    if (!warmed.has(crewQ) && useReferenceCast()) { warmed.add(crewQ); warmReferenceBodies(crewQ); }
+    if (fr.t !== buildFrameT) { buildFrameT = fr.t; buildsThisFrame = 0; }
     let rank = 0;
     for (const f of this.order) {
       if (f.leaving) {
@@ -353,8 +389,9 @@ export class DeckCrew {
         continue;
       }
       f.hiddenFor = 0;
+      // Body not built yet and this frame's build budget is spent: appear a frame later.
+      if (!this.ensureChar(f, isOwnFigure(f.spec) ? fr.quality : crewQ)) { f.holder.visible = false; continue; }
       f.holder.visible = true;
-      this.ensureChar(f, fr.quality);
       this.step(f, fr);
       const c = f.char!;
       const a = fr.fade * f.alpha;
@@ -365,22 +402,26 @@ export class DeckCrew {
     }
   }
 
-  private ensureChar(f: Figure, quality: Quality): void {
-    const key = `${f.spec.look}|${f.spec.role}|${f.spec.owner}|${quality}`;
-    if (f.char && f.charKey === key) return;
+  /** Create the figure's character if needed. False = deferred (uncached geometry, per-frame build budget spent). */
+  private ensureChar(f: Figure, quality: Quality): boolean {
+    const own = isOwnFigure(f.spec);
+    const key = `${f.spec.look}|${f.spec.role}|${f.spec.owner}|${quality}|${own ? 1 : 0}`;
+    if (f.char && f.charKey === key) return true;
+    const referenceId: ReferenceId | 'custom' = useReferenceCast() ? referenceFor(f.spec.role, f.spec.owner, f.spec.look, own) : 'custom';
+    const ref = referenceId === 'custom' ? undefined : referenceId;
+    if (!bodyCached(f.spec.look, f.spec.role, f.spec.owner, quality, ref)) {
+      if (buildsThisFrame >= MAX_BODY_BUILDS_PER_FRAME) return !!f.char; // keep the old body (if any) one more frame
+      buildsThisFrame++;
+    }
     f.releaseChar();
-    const referenceId = useReferenceCast() && f.spec.role === 'npc_sailor'
-      ? f.spec.station === 'fishing' ? 'fisher-deckhand' : f.spec.station === 'repair' ? 'shipwright-repair-master' : undefined
-      : undefined;
-    f.char = createCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId });
+    f.char = createCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId, own });
     f.charKey = key;
     f.holder.add(f.char.root);
-    f.walkPhase = (hashSeed(f.spec.id) % 1000) / 159;
+    return true;
   }
 
   private step(f: Figure, fr: CrewFrame): void {
     const c = f.char!;
-    let bob = 0, sway = 0;
     if (f.walking) {
       let budget = WALK_SPEED * fr.dt;
       let dirX = 0, dirZ = 0;
@@ -403,18 +444,15 @@ export class DeckCrew {
         }
       }
       if (dirX || dirZ) f.yaw += wrapAngle(Math.atan2(dirX, dirZ) - f.yaw) * (1 - Math.exp(-fr.dt * 12));
-      f.walkPhase += fr.dt * Math.PI * 2 * 1.7;
-      bob = Math.abs(Math.sin(f.walkPhase)) * 0.06;
-      sway = Math.sin(f.walkPhase) * 0.05;
-      if (f.pose !== 'idle') { c.setPose('idle'); f.pose = 'idle'; }
+      if (f.pose !== 'walk') { c.setPose('walk'); f.pose = 'walk'; }
     } else if (f.slot) {
       const sp = this.spot(f.slot);
       f.yaw += wrapAngle(sp.yaw - f.yaw) * (1 - Math.exp(-fr.dt * 6));
       const pose: Pose = f.slot.overflow ? 'idle' : f.spec.pose ?? STATION_POSE[f.slot.kind];
       if (f.pose !== pose) { c.setPose(pose); f.pose = pose; }
     }
-    f.holder.position.set(f.x, f.y + bob, f.z);
-    f.holder.rotation.set(0, f.yaw, sway, 'YXZ');
+    f.holder.position.set(f.x, f.y, f.z);
+    f.holder.rotation.set(0, f.yaw, 0, 'YXZ');
   }
 
   private remove(f: Figure): void {
