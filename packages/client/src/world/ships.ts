@@ -3,7 +3,7 @@
 // Models are built facing +Z so `root.rotation.y = heading` points them forward (see types.ts convention).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FACTIONS, SHIP_CLASSES, type FactionId, type ShipClassId } from '@ahoy/shared';
+import { FACTIONS, SHIP_CLASSES, hullFreeboard, type FactionId, type ShipClassId } from '@ahoy/shared';
 import { PALETTE } from './palette';
 import { additiveSprite, glowTexture } from './textures';
 import { waveHeight } from './waves';
@@ -88,16 +88,34 @@ export function halfWidth(t: number): number {
   return Math.pow(Math.max(0, 1 - u * u), 0.62);
 }
 
+/**
+ * Hull cross-section constants used by buildHull — exported so hull-damage.ts (hole decals) conforms to exactly the
+ * same faceted surface. Per station (t = i/stations): [w, gunwale] → [w, gunwale − band] → [w·waterlineTaper,
+ * waterlineY] → [w·bilgeTaper, −draft·bilgeDepth] → [0, keel].
+ */
+export const HULL_SHAPE = {
+  stations: 12,
+  /** The deck mesh sits this far below the gunwale curve. */
+  gunwaleAboveDeck: 0.18,
+  waterlineY: 0.05,
+  waterlineTaper: 0.95,
+  bilgeTaper: 0.64,
+  bilgeDepth: 0.7,
+  /** Paint-band height below the gunwale. */
+  band: (freeboard: number): number => Math.min(0.55, freeboard * 0.32),
+} as const;
+
 /** Walkable main-deck height (body-local y) at body-local z — the deck mesh sits 0.18 below the gunwale curve. */
 function deckSurface(length: number, fb: number, localZ: number): number {
   const t = Math.max(0, Math.min(1, localZ / length + 0.5));
-  return fb + 0.35 * fb * Math.pow(1 - t, 3) + 0.5 * fb * Math.pow(t, 3) - 0.18;
+  return fb + 0.35 * fb * Math.pow(1 - t, 3) + 0.5 * fb * Math.pow(t, 3) - HULL_SHAPE.gunwaleAboveDeck;
 }
 
 function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t: number) => number): THREE.BufferGeometry {
   const L = cfg.length, B = cfg.beam;
-  const NS = 12;
-  const band = Math.min(0.55, freeboard * 0.32);
+  const H = HULL_SHAPE;
+  const NS = H.stations;
+  const band = H.band(freeboard);
   type P = [number, number, number];
   const rings: P[][] = [];
   for (let s = 0; s <= NS; s++) {
@@ -106,7 +124,7 @@ function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t:
     const w = (B / 2) * halfWidth(t);
     const dy = deckY(t);
     const ky = -draft * (t < 0.82 ? 0.85 + 0.15 * Math.min(1, t / 0.2) : 1 - ((t - 0.82) / 0.18) * 0.55);
-    rings.push([[w, dy, z], [w, dy - band, z], [w * 0.95, 0.05, z], [w * 0.64, -draft * 0.7, z], [0, ky, z]]);
+    rings.push([[w, dy, z], [w, dy - band, z], [w * H.waterlineTaper, H.waterlineY, z], [w * H.bilgeTaper, -draft * H.bilgeDepth, z], [0, ky, z]]);
   }
   const groups: number[][] = [[], [], []];
   const tri = (g: number, a: P, b: P, c: P) => { groups[g].push(...a, ...b, ...c); };
@@ -120,7 +138,7 @@ function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t:
     }
     // Deck, slightly below the gunwale to suggest a bulwark.
     const a = rings[s][0], c = rings[s + 1][0];
-    const dA: P = [a[0], a[1] - 0.18, a[2]], dC: P = [c[0], c[1] - 0.18, c[2]];
+    const dA: P = [a[0], a[1] - H.gunwaleAboveDeck, a[2]], dC: P = [c[0], c[1] - H.gunwaleAboveDeck, c[2]];
     tri(2, dA, mx(dA), mx(dC)); tri(2, dA, mx(dC), dC);
   }
   // Transom (flat stern) — fan around its centroid.
@@ -235,7 +253,7 @@ function fittingsGeometry(r: number, height: number, layout: DeckLayout, castle:
 
 function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   const L = cfg.length, B = cfg.beam;
-  const freeboard = 0.75 + L * 0.045;
+  const freeboard = hullFreeboard(L); // v4: shared with the server's hole placement (same 0.75 + L·0.045)
   const draft = 0.45 + B * 0.12;
   const deckY = (t: number) => freeboard + 0.35 * freeboard * Math.pow(1 - t, 3) + 0.5 * freeboard * Math.pow(t, 3);
   const hull = buildHull(cfg, freeboard, draft, deckY);
@@ -427,6 +445,54 @@ export function goldMaterial(): THREE.MeshLambertMaterial {
 let ringGeo: THREE.RingGeometry | null = null;
 let ringMat: THREE.MeshBasicMaterial | null = null;
 
+// ───────── Torn sails (v4, ShipPublic.sailDamage) ─────────
+// One tiny shared "tear order" field per variant (DataTexture, node-safe): each texel holds the tatter level at which it
+// is cut away. A per-ship sail material uses it as alphaMap with alphaTest = sailDamage·TATTER_MAX, so the free bottom
+// and side edges fray first, then holes open and grow. One discard per sail fragment — cheap on every quality level.
+
+/** alphaTest at sailDamage = 1 (≈ how much of the field is cut away when fully shredded). */
+const TATTER_MAX = 0.5;
+const TATTER_SIZE = 64;
+const tatterTex: (THREE.DataTexture | null)[] = [null, null];
+
+function tatterTexture(variant: number): THREE.DataTexture {
+  const hit = tatterTex[variant];
+  if (hit) return hit;
+  let seed = 0x9e3779b9 ^ (variant * 0x85ebca6b);
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const blobs = Array.from({ length: 11 }, () => ({ u: 0.15 + rnd() * 0.7, v: 0.12 + rnd() * 0.7, r: 0.06 + rnd() * 0.1, a: 0.06 + rnd() * 0.42 }));
+  const S = TATTER_SIZE;
+  const data = new Uint8Array(S * S * 4);
+  // Edge raggedness: a few sine octaves along each free edge.
+  const ph = [rnd() * 6.28, rnd() * 6.28, rnd() * 6.28];
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const u = (i + 0.5) / S, v = (j + 0.5) / S; // v = 0 is the bottom (free) edge; the yard (v = 1) never frays
+      const jag = 0.5 + 0.25 * Math.sin(u * 23 + ph[0]) + 0.15 * Math.sin(u * 57 + ph[1]) + 0.1 * Math.sin(v * 41 + ph[2]);
+      let f = 0.02 + Math.min(v * 1.5, Math.min(u, 1 - u) * 2.2) * (0.8 + 0.4 * jag);
+      for (const b of blobs) {
+        const d = Math.hypot((u - b.u) * 1.2, v - b.v) / b.r;
+        f = Math.min(f, b.a + d * 0.32 * (0.85 + 0.3 * jag));
+      }
+      f = Math.max(0, Math.min(1, f + (rnd() - 0.5) * 0.03));
+      const k = (j * S + i) * 4;
+      data[k] = data[k + 1] = data[k + 2] = data[k + 3] = Math.round(f * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  tatterTex[variant] = tex;
+  return tex;
+}
+
 // ───────── Ship visual ─────────
 
 /** Sail level → (height scale, billow scale). 0 = furled against the yard. */
@@ -457,6 +523,10 @@ export class ShipVisual {
   private fader: MaterialFader;
   private helmMark: { root: THREE.Group; glow: THREE.Sprite; wheel: THREE.Mesh } | null = null;
   private sails: THREE.Mesh[] = [];
+  private sailMat: THREE.Material;
+  /** Per-ship torn-sail materials (two tear patterns, alternating by sail), only while sailDamage > 0. */
+  private tatterMats: THREE.MeshLambertMaterial[] | null = null;
+  private tatter = 0;
   private jib: THREE.Mesh | null = null;
   private flag: THREE.Mesh;
   private ring: THREE.Mesh | null = null;
@@ -478,6 +548,7 @@ export class ShipVisual {
     this.layout = g.layout;
     this.helm = g.helm;
     this.fader = new MaterialFader(this.body);
+    this.sailMat = m.sail;
 
     this.body.add(new THREE.Mesh(g.hull, m.hull));
     this.body.add(new THREE.Mesh(g.spars, m.spar));
@@ -605,6 +676,36 @@ export class ShipVisual {
     }
   }
 
+  /**
+   * Torn sails (v4): 0..1 (hull-damage.ts sailTatter(ship)). Frays the free edges, then cuts growing holes. The jib is
+   * left whole. Material swaps wait while the ship is mid-fade (the MaterialFader owns the materials then).
+   */
+  setSailTatter(amount: number): void {
+    const t = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0;
+    if (Math.abs(t - this.tatter) < 0.002 && (t > 0) === (this.tatterMats !== null)) return;
+    if (this.fader.alpha < 1) return;
+    this.tatter = t;
+    if (t <= 0.002) {
+      if (this.tatterMats) {
+        for (const s of this.sails) s.material = this.sailMat;
+        for (const m of this.tatterMats) m.dispose();
+        this.tatterMats = null;
+      }
+      return;
+    }
+    if (!this.tatterMats) {
+      const base = this.sailMat as THREE.MeshLambertMaterial;
+      this.tatterMats = [0, 1].map((v) => {
+        const m = base.clone();
+        m.alphaMap = tatterTexture(v);
+        m.alphaTest = 0.01;
+        return m;
+      });
+      this.sails.forEach((s, i) => { s.material = this.tatterMats![i % 2]; });
+    }
+    for (const m of this.tatterMats) m.alphaTest = Math.max(0.01, t * TATTER_MAX);
+  }
+
   setSail(level: number, immediate = false): void {
     this.sailTarget = level;
     if (immediate) this.sailLevel = level;
@@ -663,6 +764,7 @@ export class ShipVisual {
     // Geometry & materials are shared via caches; only per-instance merchant coin geometry is owned.
     this.setHelmDamaged(false, 0);
     this.fader.dispose();
+    if (this.tatterMats) { for (const m of this.tatterMats) m.dispose(); this.tatterMats = null; }
     this.root.removeFromParent();
   }
 }

@@ -14,6 +14,7 @@ import type { Quality, Snapshot, Store } from '../state/store';
 import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudgetEntry } from './crew';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
 import { FadeState } from './fade';
+import { HullDamage, listRoll, sailTatter } from './hull-damage';
 import type { Labels } from './labels';
 import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
@@ -36,7 +37,7 @@ function interp<T extends { x: number; z: number; heading: number }>(prev: T | u
   return { x: lerp(prev.x, cur.x, a), z: lerp(prev.z, cur.z, a), heading: lerpAngle(prev.heading, cur.heading, a) };
 }
 
-interface ShipEntity { vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState; crew: DeckCrew; crewFor: ShipPublic | null }
+interface ShipEntity { vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState; crew: DeckCrew; crewFor: ShipPublic | null; dmg: HullDamage }
 interface MerchantEntity { vis: ShipVisual; pose: Pose; fade: FadeState; crew: DeckCrew }
 
 /** Figures on a merchant ship (client-generated). */
@@ -196,7 +197,7 @@ export class EntityManager implements EffectsLookup {
         this.scene.add(vis.root);
         const instant = this.fresh || s.id === this.ownShipId;
         const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3);
-        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null };
+        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis) };
         this.ships.set(s.id, e);
       }
       e.fade.dir = 1;
@@ -233,10 +234,13 @@ export class EntityManager implements EffectsLookup {
     const own = s.id === this.ownShipId;
     vis.setSail(s.sinking ? 0 : own && this.sailOverride !== null ? this.sailOverride : s.sail);
     vis.setHighlight(own);
-    vis.animate(t, dt, s.waterLevel, sinkP, heel);
+    // v4: list toward the flooded side, inside animate()'s roll so body and deck crew stay in sync (outside the turn clamp).
+    vis.animate(t, dt, s.waterLevel, sinkP, heel + listRoll(s));
     vis.setFade(eased);
+    vis.setSailTatter(sailTatter(s));
 
     const leaving = e.fade.dir < 0;
+    e.dmg.update(t, dt, s, fx, { fade: eased, fx: !leaving && Math.hypot(pose.x - this.focus.x, pose.z - this.focus.z) < SABOTAGE_FX_DIST });
     if (!s.sinking && !leaving) fx.wake(pose.x, pose.z, pose.heading, pose.speed, vis.length, vis.beam, dt);
     else if (s.sinking && sinkP < 0.95 && Math.random() < dt * 30 * fx.emitScale) fx.bubbles(pose.x, pose.z, vis.length * 0.3);
 
@@ -346,6 +350,7 @@ export class EntityManager implements EffectsLookup {
     const e = this.ships.get(id);
     if (!e) return;
     e.crew.dispose();
+    e.dmg.dispose();
     e.vis.dispose();
     this.ships.delete(id);
     this.labels.remove(`s:${id}`);
