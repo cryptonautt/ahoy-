@@ -2,7 +2,7 @@
 // ServerShip is plain JSON-serializable data (voyage persistence relies on it — TASKS seam 5).
 import {
   SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
-  factionMods, headingRate, wrapAngle, defaultLook, npcLook, type CrewPublic,
+  factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
   type ShipClassId, type ShipPrivate, type ShipPublic, type Station,
 } from '@ahoy/shared';
@@ -69,11 +69,20 @@ export function emptyNpcAssignments(): Record<NpcStation, number> {
   return { cannons: 0, repair: 0, bail: 0, fishing: 0 };
 }
 
-/** Default launch spread: cycle repair → bail → cannons so a solo captain of a big ship keeps her afloat. */
-export function defaultNpcAssignments(n: number): Record<NpcStation, number> {
+/** Default launch spread: cycle repair → bail → cannons so a solo captain of a big ship keeps her afloat.
+ *  v4: never exceeds a station's spots (STATION_SPOTS; the captain starts at the helm) — the rest stay idle. */
+export function defaultNpcAssignments(n: number, shipClass?: ShipClassId): Record<NpcStation, number> {
   const a = emptyNpcAssignments();
   const order = GAMEPLAY.npcDefaultOrder;
-  for (let i = 0; i < n; i++) a[order[i % order.length]]++;
+  const room = (st: NpcStation) => (shipClass ? stationSpots(shipClass, st) : Infinity) - a[st];
+  for (let i = 0, k = 0; i < n; i++) {
+    let placed = false;
+    for (let tries = 0; tries < order.length && !placed; tries++, k++) {
+      const st = order[k % order.length];
+      if (room(st) > 0) { a[st]++; placed = true; }
+    }
+    if (!placed) break; // every default station is full: the remaining sailors are idle
+  }
   return a;
 }
 
@@ -108,7 +117,7 @@ export function createShip(opts: {
     launchedAt: opts.now,
     npc: opts.npc ?? null,
     npcCrew,
-    npcAssignments: defaultNpcAssignments(npcCrew),
+    npcAssignments: defaultNpcAssignments(npcCrew, opts.shipClass),
     sabotage: [],
   };
 }
@@ -117,7 +126,7 @@ export function createShip(opts: {
 export function normalizeShip(ship: ServerShip): ServerShip {
   const s = ship as ServerShip & Partial<Pick<ServerShip, 'npcCrew' | 'npcAssignments' | 'sabotage' | 'lastAttackerPlayerId'>>;
   if (!Number.isFinite(s.npcCrew)) s.npcCrew = 0;
-  if (!s.npcAssignments || typeof s.npcAssignments !== 'object') s.npcAssignments = defaultNpcAssignments(s.npcCrew ?? 0);
+  if (!s.npcAssignments || typeof s.npcAssignments !== 'object') s.npcAssignments = defaultNpcAssignments(s.npcCrew ?? 0, s.shipClass);
   for (const st of NPC_STATIONS) if (!Number.isFinite(s.npcAssignments[st])) s.npcAssignments[st] = 0;
   if (!Array.isArray(s.sabotage)) s.sabotage = [];
   if (s.lastAttackerPlayerId === undefined) s.lastAttackerPlayerId = null;
@@ -134,10 +143,42 @@ export function crewAt(ship: ServerShip, station: Station, overboard?: { has(pla
   return n;
 }
 
+// ───────── v4: station spots (spec §5.1, STATION_SPOTS) ─────────
+// One body per spot. Humans aboard (not overboard) hold spots first; NPC sailors fill what is left (the rest idle).
+// Overboard humans hold no spot — when they come back to a full station the World moves them (World.enforceStationSpots).
+
+/** Stations a human is placed at by default (join, displaced from a full station), in preference order. Never the helm. */
+export const DEFAULT_HUMAN_STATIONS: readonly Station[] = ['cannons', 'repair', 'bail', 'fishing'];
+
+/** Free spots for humans at a station: spots − humans on deck there (excluding `exceptId`). NPCs do not block humans. */
+export function humanRoom(ship: ServerShip, station: Station, overboard: { has(playerId: string): boolean }, exceptId?: string): number {
+  let n = 0;
+  for (const c of ship.crew) if (c.station === station && c.playerId !== exceptId && !overboard.has(c.playerId)) n++;
+  return stationSpots(ship.shipClass, station) - n;
+}
+
+/** First default station with a free human spot (ignoring `exceptId` itself). Falls back to 'cannons' if every
+ *  station is full — unreachable with the current tables (non-helm spots ≥ crewCapacity for every class). */
+export function freeStation(ship: ServerShip, overboard: { has(playerId: string): boolean }, exceptId?: string): Station {
+  for (const st of DEFAULT_HUMAN_STATIONS) if (humanRoom(ship, st, overboard, exceptId) > 0) return st;
+  return 'cannons';
+}
+
+/** Cap every NPC assignment at spots − humans on deck there; the excess sailors become idle. Returns true if changed. */
+export function capNpcAssignments(ship: ServerShip, overboard: { has(playerId: string): boolean }): boolean {
+  let changed = false;
+  for (const st of NPC_STATIONS) {
+    const max = Math.max(0, humanRoom(ship, st, overboard));
+    if (ship.npcAssignments[st] > max) { ship.npcAssignments[st] = max; changed = true; }
+  }
+  return changed;
+}
+
 export function shipMaxSpeed(ship: ServerShip): number {
   const base = effectiveMaxSpeed({
     shipClass: ship.shipClass, faction: ship.faction, sail: ship.sail, waterLevel: ship.waterLevel,
     hullFrac: ship.maxHull > 0 ? ship.hull / ship.maxHull : 0, hunger: ship.isNpc ? 0 : ship.hunger,
+    sailDamage: ship.sailDamage,
   });
   return base * effectiveModifiersFromSabotage(ship.sabotage, ship.id).speed;
 }

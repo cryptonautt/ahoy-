@@ -4,9 +4,9 @@
 // through an attachable GameplayBridge (world/progress.ts, installed by voyage.ts bindGameplay).
 import {
   BOARDING, CANNON, ENEMY_HARBOR_DPS, EXTRACTION, FACTION_IDS, FISHING, FLOOD, HARBOR_POSITIONS, HARBOR_RADIUS, MERCHANT,
-  NPC_CREW, NPC_SHIPS, PROGRESSION, SHIP_CLASSES, SINK, WRECKS,
+  NPC_CREW, NPC_SHIPS, PROGRESSION, SAIL_DAMAGE, SHIP_CLASSES, SINK, STATIONS, WRECKS,
   addCargo, cargoUsed, dist2, effectiveModifiersFromSabotage, factionMods, hungerPenalty, sinkSplit, skillBonus,
-  stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard,
+  stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
   type WreckPublic, type YouState,
@@ -21,7 +21,9 @@ import {
 } from './entities.js';
 import { newWaypoint, stepNpc } from './npc.js';
 import { ProgressLedger, type GameplayBridge } from './progress.js';
-import { collisionRadius, createShip, stepMotion, toPrivate, toPublic, type ServerShip } from './ship.js';
+import {
+  capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
+} from './ship.js';
 import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
 import { GAMEPLAY } from './tuning.js';
 
@@ -72,6 +74,9 @@ export class World {
   private npcRespawnTimers: number[] = [];
   private crewIndex = new Map<string, string>();
   private crewIndexTick = -1;
+  /** v4: humans on deck (aboard, not overboard) at the previous / current station-spot check — arrivals are displaced first. */
+  private onDeckPrev = new Set<string>();
+  private onDeckNow = new Set<string>();
 
   constructor(public rng: Rng, private hooks: WorldHooks, now: number) {
     this.lastNow = now;
@@ -305,6 +310,8 @@ export class World {
     stepSwimmers(this, dt);
 
     // 6. Per-ship survival systems.
+    this.onDeckPrev = this.onDeckNow;
+    this.onDeckNow = new Set();
     for (const s of ships) {
       if (s.sinking) {
         s.sinkTimer -= dt;
@@ -349,15 +356,10 @@ export class World {
     const eff = NPC_CREW.efficiency;
     w.repair += s.npcAssignments.repair * eff;
     w.bail += s.npcAssignments.bail * eff;
-    // Fishing spots (fishersAllowed) are shared by humans and NPCs; humans get them first.
-    const allowed = SHIP_CLASSES[s.shipClass].fishersAllowed;
-    const npcFishers = Math.max(0, Math.min(s.npcAssignments.fishing, allowed - humanFishers));
+    // Fishing spots (STATION_SPOTS.fishing = fishersAllowed) are shared by humans and NPCs; humans get them first.
+    // v4: enforceStationSpots runs before this, so humans never exceed the spots (the old over-cap scaling is gone).
+    const npcFishers = Math.max(0, Math.min(s.npcAssignments.fishing, stationSpots(s.shipClass, 'fishing') - humanFishers));
     w.fishing += npcFishers * eff;
-    if (humanFishers > allowed) {
-      const scale = allowed / humanFishers;
-      w.fishing *= scale;
-      w.fishShares = w.fishShares.map(([p, b]) => [p, b * scale]);
-    }
     return w;
   }
 
@@ -373,13 +375,21 @@ export class World {
     ship.lastAttackerId = p.ownerId;
     ship.lastAttackerPlayerId = p.firedBy;
     ship.lastAttackedAt = now;
+    let holeId: number | undefined;
     if (this.rng() < CANNON.holeChance) {
       const cls = SHIP_CLASSES[ship.shipClass];
       const place = holeFromImpact(x, z, Math.max(0, p.y), { x: ship.x, z: ship.z, heading: ship.heading, length: cls.length }, hullFreeboard(cls.length), this.rng());
-      ship.holes.push({ id: ship.nextHoleId++, severity: rand(this.rng, CANNON.holeSeverityMin, CANNON.holeSeverityMax), ...place });
+      holeId = ship.nextHoleId++;
+      ship.holes.push({ id: holeId, severity: rand(this.rng, CANNON.holeSeverityMin, CANNON.holeSeverityMax), ...place });
+    }
+    // v4 (spec §6.1): a hit may also tear the sails (rolled after the hole so hole placement keeps its rng order).
+    let sailTorn = false;
+    if (this.rng() < SAIL_DAMAGE.tearChance) {
+      ship.sailDamage = Math.min(1, ship.sailDamage + SAIL_DAMAGE.perTear);
+      sailTorn = true;
     }
     if (p.firedBy && (ship.isNpc || ship.faction !== p.ownerFaction)) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
-    this.emit({ e: 'hit', shipId: ship.id, x, z, damage: dmg });
+    this.emit({ e: 'hit', shipId: ship.id, x, z, damage: dmg, ...(holeId !== undefined ? { holeId } : {}), ...(sailTorn ? { sailTorn: true } : {}) });
   }
 
   private applySwimmerHit(playerId: string, p: Projectile, x: number, z: number): void {
@@ -391,9 +401,38 @@ export class World {
     this.emit({ e: 'swimmer_hit', playerId, x, z, damage: dmg });
   }
 
+  /**
+   * v4 (spec §5.1): one body per station spot. Safety net run every tick before the workforce: humans over a station's
+   * spots (e.g. back aboard from the sea, transferred to an allied ship, restored from an older save) are moved to the
+   * first default station with room — newest arrivals on deck first, then the latest-joined non-captain; then NPC
+   * assignments are capped at spots − humans (excess sailors idle). set_station / assign_npc / join enforce it up front.
+   */
+  enforceStationSpots(s: ServerShip): void {
+    const ob = this.swimmers;
+    for (const st of STATIONS) {
+      let over = crewAt(s, st, ob) - stationSpots(s.shipClass, st);
+      if (over <= 0) continue;
+      const here = s.crew.map((c, i) => ({ c, i })).filter(({ c }) => c.station === st && !ob.has(c.playerId));
+      const rank = ({ c, i }: { c: ServerShip['crew'][number]; i: number }) =>
+        (this.onDeckPrev.has(c.playerId) ? 0 : 2) + (c.isCaptain ? 0 : 1) + i / (s.crew.length + 1);
+      here.sort((a, b) => rank(b) - rank(a));
+      for (const { c } of here) {
+        if (over <= 0) break;
+        const next = freeStation(s, ob, c.playerId);
+        if (next === st) break; // nowhere better (unreachable with the current STATION_SPOTS tables)
+        if (st === 'helm') s.steer = 0;
+        c.station = next;
+        over--;
+      }
+    }
+    capNpcAssignments(s, ob);
+    for (const c of s.crew) if (!ob.has(c.playerId)) this.onDeckNow.add(c.playerId);
+  }
+
   private stepShipSystems(s: ServerShip, dt: number, now: number): void {
     const cls = SHIP_CLASSES[s.shipClass];
     const mods = factionMods(s.faction);
+    if (!s.isNpc) this.enforceStationSpots(s);
     const work = this.workforce(s);
 
     // Hunger (players only). NPC sailors eat too (GDD §12).
@@ -421,6 +460,9 @@ export class World {
       s.breached = true;
       s.holes.push({ id: s.nextHoleId++, severity: FLOOD.breachSeverity, side: this.rng() < 0.5 ? 'port' : 'starboard', along: 0, height: 0 });
     }
+
+    // v4: sail mending waits for BOTH of these, as they stood at the start of this tick (no labour is spent twice).
+    const sabotagedAtStart = s.sabotage.length > 0, holedAtStart = s.holes.length > 0;
 
     // Sabotage (GDD §6.2): the repair station clears sabotage (oldest effect first) BEFORE patching holes.
     let holeRepairers = work.repair;
@@ -453,6 +495,14 @@ export class World {
       this.shareXp(work.bailShares, work.bail, 'repair', bailed * PROGRESSION.xp.repairPerWater);
     }
     if (fl.sunk) { this.sinkShip(s, now); return; }
+
+    // v4 sail mending (spec §6.1): sabotage → holes → sails. Same workforce and faction repair mod as hole patching;
+    // XP reuses repairPerSeverity (1.0 sailDamage counts as 1.0 hole severity).
+    if (s.sailDamage > 0 && !sabotagedAtStart && !holedAtStart && work.repair > 0) {
+      const mended = Math.min(s.sailDamage, work.repair * SAIL_DAMAGE.repairRate * mods.repair * dt);
+      s.sailDamage = s.sailDamage - mended > 1e-9 ? s.sailDamage - mended : 0;
+      if (!s.isNpc) this.shareXp(work.repairShares, work.repair, 'repair', mended * PROGRESSION.xp.repairPerSeverity);
+    }
 
     if (s.isNpc) return;
 

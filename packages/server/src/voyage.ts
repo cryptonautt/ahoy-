@@ -2,13 +2,13 @@
 // abandoning, sink payouts, and v2 progression (XP / reputation) via the World's GameplayBridge.
 import {
   EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPUTATION, SHIP_CLASSES, WAR,
-  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook,
+  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
   type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import type { GameplayBridge } from './world/progress.js';
-import { npcAssigned, type ServerShip } from './world/ship.js';
+import { capNpcAssignments, freeStation, humanRoom, npcAssigned, type ServerShip } from './world/ship.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
 import { GAMEPLAY } from './world/tuning.js';
 
@@ -68,7 +68,10 @@ export function gameplayBridge(game: Game): GameplayBridge {
       const ship = game.world.ships.get(toShipId);
       player.shipId = toShipId;
       player.ackSeq = 0;
-      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: 'cannons' });
+      // v4: the transferred crew member lands on a station with a free spot (swimmers.ts pushes them at 'cannons').
+      const member = ship?.crew.find(c => c.playerId === id);
+      if (ship && member) { member.station = freeStation(ship, game.world.swimmers, id); capNpcAssignments(ship, game.world.swimmers); }
+      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: member?.station ?? 'cannons' });
       if (ship) for (const c of ship.crew) if (c.playerId !== id) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text: `${player.profile.name} climbed aboard from the sea` });
     },
   };
@@ -136,28 +139,28 @@ function humansAt(game: Game, ship: ServerShip, station: Station, exceptId?: str
   return n;
 }
 
+/** v4 (spec §5.1): a station whose spots are all held by humans refuses set_station — the player keeps their old
+ *  station and gets a `station_full` event (toasted by the client).
+ *  The captain is the exception at the helm: they take the wheel back and the helmsman moves to a free station.
+ *  NPC sailors never block a human: NPCs over the remaining spots become idle (capNpcAssignments). */
 function setStation(game: Game, player: Player, ship: ServerShip, station: Station): void {
   const me = ship.crew.find(c => c.playerId === player.id)!;
   if (me.station === station) return;
-  if (station === 'fishing') {
-    const allowed = SHIP_CLASSES[ship.shipClass].fishersAllowed;
-    const humans = humansAt(game, ship, 'fishing', player.id);
-    if (humans >= allowed) { game.error(player, 'All fishing spots are taken'); return; }
-    // A human takes the spot of an NPC fisher if needed; the NPC moves to the repair station.
-    if (humans + ship.npcAssignments.fishing >= allowed && ship.npcAssignments.fishing > 0) {
-      ship.npcAssignments.fishing--;
-      ship.npcAssignments.repair++;
+  const ob = game.world.swimmers;
+  let displaced: typeof me | undefined;
+  if (humanRoom(ship, station, ob, player.id) <= 0) {
+    const helmsman = station === 'helm' && me.isCaptain ? ship.crew.find(c => c.station === 'helm' && c.playerId !== player.id && !ob.has(c.playerId)) : undefined;
+    if (!helmsman) {
+      // The client toasts station_full (ui/feed.ts) — no duplicate `error`.
+      game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });
+      return;
     }
-  }
-  if (station === 'helm') {
-    const other = ship.crew.find(c => c.station === 'helm' && c.playerId !== player.id && !game.world.isOverboard(c.playerId));
-    if (other) {
-      if (!me.isCaptain) { game.error(player, `${other.name} has the helm`); return; }
-      other.station = 'cannons'; // captain takes the wheel back
-    }
+    displaced = helmsman; // captain takes the wheel back
   }
   if (me.station === 'helm') ship.steer = 0; // leaving the helm: rudder centers, sail stays
   me.station = station;
+  if (displaced) displaced.station = freeStation(ship, ob, displaced.playerId);
+  capNpcAssignments(ship, ob);
 }
 
 // ───────── NPC crew (GDD §12) ─────────
@@ -170,13 +173,17 @@ function assignNpc(game: Game, player: Player, ship: ServerShip, station: NpcSta
   const others = npcAssigned(ship) - ship.npcAssignments[station];
   let max = ship.npcCrew - others;
   let why = `only ${max} NPC sailor${max === 1 ? ' is' : 's are'} free`;
-  if (station === 'fishing') {
-    const spots = Math.max(0, SHIP_CLASSES[ship.shipClass].fishersAllowed - humansAt(game, ship, 'fishing'));
-    if (spots < max) { max = spots; why = `only ${spots} fishing spot${spots === 1 ? ' is' : 's are'} free`; }
-  }
+  // v4 (spec §5.1): NPCs fill only the spots humans leave free; capping by spots emits station_full to the captain.
+  const spots = Math.max(0, stationSpots(ship.shipClass, station) - humansAt(game, ship, station));
+  let spotCapped = false;
+  if (spots < max) { max = spots; spotCapped = true; why = `only ${spots} ${station} spot${spots === 1 ? ' is' : 's are'} free`; }
   const n = Math.min(want, Math.max(0, max));
   ship.npcAssignments[station] = n;
-  if (n < want) game.error(player, `Assigned ${n} to ${station}: ${why}`);
+  if (n < want) {
+    // Spot caps are toasted from station_full (ui/feed.ts); only the free-sailor limit needs the text error.
+    if (spotCapped) game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });
+    else game.error(player, `Assigned ${n} to ${station}: ${why}`);
+  }
 }
 
 // ───────── Trading (GDD §8.3) ─────────

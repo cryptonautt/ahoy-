@@ -67,7 +67,7 @@ assert.match(c.last('error').message, /helm or the cannons/); ok('cannot fire fr
 c.send({ t: 'set_station', station: 'cannons' });
 
 // ── Sink B with holes
-B.holes.push({ id: 99, severity: 5 });
+B.holes.push({ id: 99, severity: 5, side: 'port', along: 0, height: 0.3 });
 B.lastAttackerId = aShipId; B.lastAttackedAt = fakeNow;
 const bGold0 = b.last('profile')?.profile.gold ?? 100;
 steps(15);
@@ -121,7 +121,8 @@ assert.equal(snap.you.nearMerchantId, m.id); ok('nearMerchantId in snapshot');
 A.speed = 0; A.sail = 0; A.food = 20;
 a.send({ t: 'set_station', station: 'fishing' });
 c.send({ t: 'set_station', station: 'fishing' });
-assert.match(c.last('error').message, /fishing/); ok('fishersAllowed enforced');
+steps(0.2);
+assert(c.events().some(e => e.e === 'station_full' && e.station === 'fishing')); ok('fishersAllowed enforced (station_full)');
 const cargo0 = { ...A.cargo };
 steps(40);
 assert(a.events().some(e => e.e === 'fish_caught' && e.shipId === aShipId)); ok(`fishing: cargo ${JSON.stringify(cargo0)} -> ${JSON.stringify(A.cargo)}`);
@@ -237,7 +238,7 @@ assert(minD > HARBOR_RADIUS, 'NPC entered harbor: ' + minD); assert.equal(n1.hul
 // NPC sinking: chest, bounty, respawn
 resetHull(E); E.x = 400; E.z = 300; E.speed = 0; E.sail = 0;
 const n2 = npcs[1]; n2.x = 300; n2.z = 300; n2.speed = 0; resetHull(n2);
-n2.lastAttackerId = E.id; n2.lastAttackedAt = fakeNow; n2.holes.push({ id: 77, severity: 30 });
+n2.lastAttackerId = E.id; n2.lastAttackedAt = fakeNow; n2.holes.push({ id: 77, severity: 30, side: 'starboard', along: 0.1, height: 0.4 });
 const ep0 = E.purse;
 steps(4);
 assert(n2.sinking, 'NPC should sink');
@@ -311,3 +312,33 @@ assert(defender.events().some(e => e.e === 'sabotage_cleared')); ok('v2 defender
 raider.send({ t: 'return_to_ship' }); steps(5);
 assert(!W.swimmers.has(rid)); assert(R.cargo.trade_goods >= 2); ok('v2 return deposits stolen cargo');
 console.log('ALL V2 SCENARIOS PASSED');
+
+// v4 (Ship spec §6.1): a cannon hit opens a PUBLIC, positioned hole; sails can tear. Fresh, stationary ships:
+// the gunner sits 30 m off the target's port side (target heading 0 → port is +x), so every hole must be on 'port'.
+for (const ship of [...W.ships.values()]) W.removeShip(ship);
+const gunner = client('V4Gunner'), target = client('V4Target');
+gunner.send({ t: 'choose_faction', faction: 'ember_fleet' });
+target.send({ t: 'choose_faction', faction: 'saltborn' });
+gunner.send({ t: 'launch', shipClass: 'light_skiff' });
+target.send({ t: 'launch', shipClass: 'light_skiff' });
+const G = W.ships.get(gunner.last('voyage_start').shipId)!, T = W.ships.get(target.last('voyage_start').shipId)!;
+G.x = 30; G.z = 0; G.heading = 0; G.sail = 0; G.speed = 0;
+T.x = 0; T.z = 0; T.heading = 0; T.sail = 0; T.speed = 0;
+let holeHit: any = null, tornHit: any = null;
+for (let i = 0; i < 30 && !(holeHit && tornHit); i++) {
+  T.hull = T.maxHull; T.waterLevel = 0;
+  gunner.send({ t: 'fire', side: 'starboard', aimPitch: 0.02 }); steps(4.5);
+  const hits = gunner.events().filter(ev => ev.e === 'hit' && ev.shipId === T.id);
+  holeHit ??= hits.find(ev => ev.holeId !== undefined) ?? null;
+  tornHit ??= hits.find(ev => ev.sailTorn === true) ?? null;
+}
+assert(holeHit, 'a hit should open a hole within 30 volleys');
+const tPub = gunner.last('snapshot').ships.find((s: any) => s.id === T.id);
+const pubHole = tPub.holes.find((h: any) => h.id === holeHit.holeId);
+assert(pubHole, 'hole from the hit event is listed in the public ShipPublic.holes');
+assert.equal(pubHole.side, 'port');
+assert(pubHole.along >= -0.5 && pubHole.along <= 0.5 && pubHole.height >= 0 && pubHole.height <= 1, JSON.stringify(pubHole));
+ok(`v4 hit opens public hole ${JSON.stringify(pubHole)}`);
+assert(tornHit, 'a hit should tear the sails within 30 volleys');
+assert(T.sailDamage > 0 && tPub.sailDamage > 0); ok(`v4 sail torn: sailDamage ${tPub.sailDamage}`);
+console.log('ALL V4 SCENARIOS PASSED');
