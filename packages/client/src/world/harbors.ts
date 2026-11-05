@@ -1,12 +1,11 @@
 // Faction harbors (from store.harbors, falling back to balance defaults) and the lobby's moored ship.
 import * as THREE from 'three';
 import {
-  FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, SHIP_CLASS_ORDER, defaultLook, npcLook,
+  FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, SHIP_CLASSES, SHIP_CLASS_ORDER, defaultLook, npcLook,
   type FactionId, type HarborPublic, type ShipClassId,
 } from '@ahoy/shared';
 import type { Store } from '../state/store';
-import type { Pose } from './characters';
-import { createCharacter, type Character } from './characters';
+import { createCharacter, type Character, type Pose } from './characters';
 import { referenceFor, referenceSpec, useReferenceCast, type ReferenceId } from './characters/reference-cast';
 import { DeckCrew, type CrewSpec } from './crew';
 import { HarborVisual } from './props';
@@ -37,13 +36,21 @@ export class HarborLayer {
       this.scene.add(v.root);
       this.visuals.set(h.faction, v);
       if (useReferenceCast()) {
-        const ids: ReferenceId[] = ['harbor-quartermaster', 'shipwright-repair-master', 'fisher-deckhand', 'tavern-guide', referenceFor('crew', h.faction, 0)];
-        ids.forEach((id, i) => {
+        // Harbor folk on the pier (site space: pier along -Z at x = 0, deck top y = 1.85, T-head at z ≈ -56 spanning
+        // x ±7; the lobby ship moors to the T-head's +X side and the lobby camera looks in from about (20, -62)).
+        const cast: { id: ReferenceId; x: number; z: number; yaw: number; pose: Pose }[] = [
+          { id: 'harbor-quartermaster', x: 5.2, z: -55.3, yaw: 2.0, pose: 'idle' },        // T-head by the moored ship
+          { id: 'shipwright-repair-master', x: 1.6, z: -45, yaw: Math.PI / 2, pose: 'repair' }, // pier edge (kneeling body stays on the 2.5 m half-width planks), facing the hull
+          { id: 'fisher-deckhand', x: -4.6, z: -57.3, yaw: Math.PI, pose: 'fishing' },    // T-head seaward edge, rod out
+          { id: 'tavern-guide', x: -1.0, z: -38, yaw: 2.4, pose: 'wave' },                // greeting arrivals mid-pier
+          { id: referenceFor('crew', h.faction, 0), x: -1.2, z: -27, yaw: 2.4, pose: 'idle' }, // a faction hand by the crates
+        ];
+        cast.forEach(({ id, x, z, yaw, pose }) => {
           const spec = referenceSpec(id);
           const character = createCharacter({ look: 0, role: spec.role, owner: spec.owner, quality: 'medium', referenceId: id });
-          character.root.position.set(i % 2 ? -1.3 : 1.3, 1.85, -52 + i * 5);
-          character.root.rotation.y = i % 2 ? Math.PI / 2 : -Math.PI / 2;
-          character.setPose(id === 'tavern-guide' ? 'wave' : 'idle');
+          character.root.position.set(x, 1.85, z);
+          character.root.rotation.y = yaw;
+          character.setPose(pose);
           v.characterSite.add(character.root);
           this.cast.push({ character, harbor: v });
         });
@@ -98,7 +105,7 @@ export class LobbyShip {
       this.crew = new DeckCrew(this.vis, 3);
     }
     const vis = this.vis!;
-    const moor = faction ? harbors.get(faction)?.mooring : undefined;
+    const moor = faction ? harbors.get(faction)?.mooringFor(SHIP_CLASSES[cls].beam) : undefined;
     const x = moor?.x ?? 0, z = moor?.z ?? 0, heading = moor?.heading ?? 0.4;
     vis.root.visible = true;
     vis.root.position.set(x, 0, z);

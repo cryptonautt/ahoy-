@@ -19,7 +19,8 @@ export const CHARACTER_HEIGHT = HUMAN_HEIGHT * READABILITY_SCALE;
 export type Pose =
   | 'idle' | 'helm' | 'cannons' | 'repair' | 'bail' | 'fishing'   // on deck
   | 'tread' | 'swim' | 'climb' | 'board' | 'work'                  // overboard / boarding
-  | 'trade' | 'wave';                                               // merchants, lobby
+  | 'trade' | 'wave'                                                // merchants, lobby
+  | 'walk';                                                         // deck crew moving between stations (walk-in-place; caller moves root)
 
 export interface CharacterOptions {
   /** Named art-reference model, or custom to retain the original wardrobe kit. */
@@ -30,6 +31,12 @@ export interface CharacterOptions {
   /** Allegiance for outfit colors (outfitPalette). */
   owner: FactionId | 'npc' | 'merchant';
   quality: Quality;
+  /**
+   * The local player's own figure (or the lobby showcase captain). Only affects which reference model is picked when
+   * no referenceId is given: an own captain wears 'player-captain', every other captain its faction's model. The gold
+   * highlight is separate (setOwn).
+   */
+  own?: boolean;
 }
 
 export interface Character {
@@ -54,5 +61,5 @@ export interface Character {
  * face ~0.3 m ahead (+Z). Station extras (helm wheel grip, etc.) are exported from './layout'.
  */
 export function createCharacter(opts: CharacterOptions): Character {
-  return new CharacterFigure({ ...opts, referenceId: opts.referenceId ?? (useReferenceCast() ? referenceFor(opts.role, opts.owner, opts.look) : 'custom') }, CHARACTER_HEIGHT);
+  return new CharacterFigure({ ...opts, referenceId: opts.referenceId ?? (useReferenceCast() ? referenceFor(opts.role, opts.owner, opts.look, opts.own) : 'custom') }, CHARACTER_HEIGHT);
 }

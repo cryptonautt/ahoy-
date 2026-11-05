@@ -1,7 +1,7 @@
 // Static-ish world props: treasure chests, wrecks, extraction light pillars and faction harbors.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FACTIONS, type FactionId } from '@ahoy/shared';
+import { FACTIONS, SHIP_CLASSES, type FactionId } from '@ahoy/shared';
 import { PALETTE } from './palette';
 import { goldMaterial } from './ships';
 import { additiveSprite, glowTexture, starTexture } from './textures';
@@ -253,11 +253,18 @@ void main() {
 }
 `;
 
+/** Half-width of the pier's T-head (local x); the moored ship lies along +x of it. */
+const T_HEAD_HALF = 7;
+/** Water gap between a moored hull's side (beam / 2) and the T-head end (gun muzzles stand ~0.5 m proud). */
+const MOOR_CLEARANCE = 1.5;
+const MAX_BEAM = Math.max(...Object.values(SHIP_CLASSES).map((c) => c.beam));
+
 export class HarborVisual {
   readonly root = new THREE.Group();
   readonly characterSite = new THREE.Group();
   /** Where a moored ship sits (world space) and its heading. */
   readonly mooring: { x: number; z: number; heading: number };
+  private readonly moorSite: { x: number; z: number; outward: number; localZ: number };
   private beam: THREE.Group;
   private lamp: THREE.Sprite;
   private ringMat: THREE.MeshBasicMaterial;
@@ -297,10 +304,11 @@ export class HarborVisual {
     const piles: THREE.BufferGeometry[] = [];
     for (let i = 0; i <= 6; i++) {
       const pz = -12 - (i / 6) * (pierLen - 4);
-      for (const px of [-2.2, 2.2]) piles.push(placed(new THREE.CylinderGeometry(0.3, 0.35, 5, 6), px, -0.6, pz));
+      // Tops at y 1.8, tucked 5 cm under the deck top (1.85) so they don't show through the planks.
+      for (const px of [-2.2, 2.2]) piles.push(placed(new THREE.CylinderGeometry(0.3, 0.35, 5, 6), px, -0.7, pz));
     }
     // A T-head at the end of the pier, and a couple of crates.
-    deck.push(placed(new THREE.BoxGeometry(14, 0.5, 4), 0, 1.6, -pierLen - 10));
+    deck.push(placed(new THREE.BoxGeometry(T_HEAD_HALF * 2, 0.5, 4), 0, 1.6, -pierLen - 10));
     deck.push(placed(new THREE.BoxGeometry(1.4, 1.4, 1.4), 1.2, 2.55, -20, 0, 0.4, 0));
     deck.push(placed(new THREE.BoxGeometry(1.1, 1.1, 1.1), -1.4, 2.4, -31, 0, 0.9, 0));
     site.add(new THREE.Mesh(merged(deck), lambert(PALETTE.woodLight)));
@@ -365,10 +373,17 @@ export class HarborVisual {
     this.root.add(new THREE.Mesh(merged(buoys), white));
     this.root.add(new THREE.Mesh(merged(tops), stripe));
 
-    // Mooring spot: beside the pier's T-head, parallel to the pier.
-    const local = new THREE.Vector3(12, 0, -pierLen - 4);
-    local.applyAxisAngle(new THREE.Vector3(0, 1, 0), outward);
-    this.mooring = { x: x + ox * islandDist + local.x, z: z + oz * islandDist + local.z, heading: outward + Math.PI };
+    // Mooring spot: beside the pier's T-head, parallel to the pier. Default clears the widest class (Sovereign → x 13.5).
+    this.moorSite = { x: x + ox * islandDist, z: z + oz * islandDist, outward, localZ: -pierLen - 4 };
+    this.mooring = this.mooringFor(MAX_BEAM);
+  }
+
+  /** Mooring for a hull of the given beam: its side sits MOOR_CLEARANCE outboard of the T-head end (local x = T_HEAD_HALF). */
+  mooringFor(beam: number): { x: number; z: number; heading: number } {
+    const s = this.moorSite;
+    const local = new THREE.Vector3(T_HEAD_HALF + beam / 2 + MOOR_CLEARANCE, 0, s.localZ);
+    local.applyAxisAngle(new THREE.Vector3(0, 1, 0), s.outward);
+    return { x: s.x + local.x, z: s.z + local.z, heading: s.outward + Math.PI };
   }
 
   animate(t: number): void {

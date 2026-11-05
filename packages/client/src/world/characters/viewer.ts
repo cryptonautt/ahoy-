@@ -23,14 +23,15 @@ export function createCastViewer() {
     @media(max-width:760px){.cast-shell{height:auto;grid-template-columns:1fr}.cast-stage{height:62dvh}.cast-panel{border-left:0;border-top:1px solid #b9975b55}.cast-brand b{font-size:30px}.cast-brand{left:16px;top:15px}}
   `;
   document.head.append(style);
+  if(!document.querySelector('link[rel~="icon"]')){const icon=document.createElement('link');icon.rel='icon';icon.href='data:,';document.head.append(icon);}
   const shell=document.createElement('main');shell.className='cast-shell';
   const stage=document.createElement('section');stage.className='cast-stage';stage.setAttribute('aria-label','Interactive 3D character preview');
   const panel=document.createElement('aside');panel.className='cast-panel';
-  panel.innerHTML=`<span class="cast-kicker">AHOY / Character dock</span><h1>Meet the crew</h1><span class="cast-badge">STYLIZED FIRST PASS</span><p>Ten rigged characters based on your turnaround sheets. Review their shapes, equipment and animation here.</p><label for="cast-select">CHARACTER</label><select id="cast-select"><option value="all">All 10 characters</option>${REFERENCE_CAST.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select><h1 id="cast-name"></h1><p id="cast-location"></p><label>VIEW</label><div class="cast-actions"><button data-view="hero">Hero</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="back">Back</button></div><label for="cast-pose">ANIMATION</label><select id="cast-pose">${['idle','wave','helm','cannons','repair','bail','fishing','trade','swim','climb','board'].map(p=>`<option>${p}</option>`).join('')}</select><div class="cast-actions"><button id="cast-pause">Pause</button><button id="cast-shot">Save image</button></div><hr class="cast-rule"><span class="cast-kicker">Your reference sheet</span><a id="cast-reference-link" target="_blank" rel="noopener" style="display:block;padding:0;border:0;background:none"><img id="cast-reference" alt="Original character turnaround sheet"></a><p class="cast-caption">The 3D model is an approximation. Face likeness, embroidery, cloth and hair still need an artist's refinement.</p><div class="cast-actions"><a id="cast-download">Download GLB</a><a href="/">Enter game</a></div>`;
+  panel.innerHTML=`<span class="cast-kicker">AHOY / Character dock</span><h1>Meet the crew</h1><span class="cast-badge">STYLIZED FIRST PASS</span><p>Ten rigged characters based on your turnaround sheets. Review their shapes, equipment and animation here.</p><label for="cast-select">CHARACTER</label><select id="cast-select"><option value="all">All 10 characters</option>${REFERENCE_CAST.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select><h1 id="cast-name"></h1><p id="cast-location"></p><label>VIEW</label><div class="cast-actions"><button data-view="hero">Hero</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="back">Back</button></div><label for="cast-pose">ANIMATION</label><select id="cast-pose">${['idle','walk','wave','helm','cannons','repair','bail','fishing','trade','swim','climb','board'].map(p=>`<option>${p}</option>`).join('')}</select><div class="cast-actions"><button id="cast-pause">Pause</button><button id="cast-shot">Save image</button></div><hr class="cast-rule"><span class="cast-kicker">Your reference sheet</span><a id="cast-reference-link" target="_blank" rel="noopener" style="display:block;padding:0;border:0;background:none"><img id="cast-reference" alt="Original character turnaround sheet"></a><p class="cast-caption">The 3D model is an approximation. Face likeness, embroidery, cloth and hair still need an artist's refinement.</p><div class="cast-actions"><a id="cast-download" hidden>Download GLB</a><a href="/">Enter game</a></div><p class="cast-caption" id="cast-download-note" hidden>GLB downloads are not bundled with this build. Run <code>npx tsx scripts/export-reference-cast.ts</code> to generate them.</p>`;
   stage.innerHTML='<div class="cast-brand"><b>AHOY</b><p>THE CHARACTER DOCK</p></div><div class="cast-help">Drag to orbit · Scroll to zoom · Right-drag to pan</div>';
   shell.append(stage,panel);document.body.append(shell);
   const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
-  renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;stage.prepend(renderer.domElement);
+  renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;stage.prepend(renderer.domElement);
   const scene=new T.Scene();scene.background=new T.Color('#9abfc6');scene.fog=new T.Fog('#9abfc6',28,80);
   const camera=new T.PerspectiveCamera(38,1,.03,150);
   const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.minDistance=1.4;controls.maxDistance=50;controls.maxPolarAngle=Math.PI*.49;
@@ -49,6 +50,12 @@ export function createCastViewer() {
     c.root.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true;}});scene.add(c.root);return c;
   });
   const select=panel.querySelector<HTMLSelectElement>('#cast-select')!;
+  // The GLBs are optional artist downloads (Docker images leave them out). The server answers
+  // unknown paths with index.html, so only trust a manifest that parses and lists the file.
+  const glbs=new Set<string>();let glbsChecked=false;
+  fetch('/models/reference-cast/manifest.json').then(r=>r.ok?r.json():[]).catch(()=>[])
+    .then((m:unknown)=>{if(Array.isArray(m))for(const e of m)if(e&&typeof e.id==='string'&&e.file===`${e.id}.glb`)glbs.add(e.id);})
+    .finally(()=>{glbsChecked=true;updateDownload();});
   let selected='all',playing=true,time=0;
   function view(which:string) {
     const all=selected==='all',dist=all?Math.max(23,8.2/(Math.tan(T.MathUtils.degToRad(19))*camera.aspect)):4.5,target=new T.Vector3(0,all?1:1.05,0);
@@ -56,14 +63,20 @@ export function createCastViewer() {
     const angle=which==='side'?Math.PI/2:which==='back'?Math.PI:which==='hero'?.38:0;
     camera.position.set(Math.sin(angle)*dist,all?5:1.7,Math.cos(angle)*dist);controls.update();
   }
+  function updateDownload() {
+    const download=panel.querySelector<HTMLAnchorElement>('#cast-download')!,note=panel.querySelector<HTMLElement>('#cast-download-note')!;
+    const id=selected==='all'?undefined:selected,ready=!!id&&glbs.has(id);
+    download.hidden=!ready;note.hidden=!id||ready||!glbsChecked;
+    if(ready){download.href=`/models/reference-cast/${id}.glb`;download.download=`${id}.glb`;}
+  }
   function choose() {
     selected=select.value;const spec=REFERENCE_CAST.find(c=>c.id===selected);
     figures.forEach((f,i)=>{f.root.visible=!spec||REFERENCE_CAST[i].id===selected;f.root.position.set(spec?0:(i-4.5)*1.48,0,0);});
     panel.querySelector('#cast-name')!.textContent=spec?.name??'The complete cast';
     panel.querySelector('#cast-location')!.textContent=spec?.location??'1 player captain · 4 faction characters · 5 NPCs';
-    const ref=panel.querySelector<HTMLImageElement>('#cast-reference')!,link=panel.querySelector<HTMLAnchorElement>('#cast-reference-link')!,download=panel.querySelector<HTMLAnchorElement>('#cast-download')!;
-    ref.hidden=!spec;link.hidden=!spec;download.hidden=!spec;
-    if(spec){ref.src=`/character-references/${spec.id}.png`;ref.alt=`${spec.name}: original hero, front, side and back reference`;link.href=ref.src;download.href=`/models/reference-cast/${spec.id}.glb`;download.download=`${spec.id}.glb`;}
+    const ref=panel.querySelector<HTMLImageElement>('#cast-reference')!,link=panel.querySelector<HTMLAnchorElement>('#cast-reference-link')!;
+    ref.hidden=!spec;link.hidden=!spec;updateDownload();
+    if(spec){ref.src=`/character-references/${spec.id}.png`;ref.alt=`${spec.name}: original hero, front, side and back reference`;link.href=ref.src;}
     view(spec?'hero':'front');
   }
   select.onchange=choose;
@@ -72,5 +85,5 @@ export function createCastViewer() {
   panel.querySelector<HTMLButtonElement>('#cast-pause')!.onclick=e=>{playing=!playing;(e.target as HTMLButtonElement).textContent=playing?'Pause':'Play';};
   panel.querySelector<HTMLButtonElement>('#cast-shot')!.onclick=()=>{renderer.render(scene,camera);const a=document.createElement('a');a.download=`ahoy-${selected}.png`;a.href=renderer.domElement.toDataURL('image/png');a.click();};
   const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};new ResizeObserver(resize).observe(stage);resize();choose();
-  const clock=new T.Clock();renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);if(playing)time+=dt;for(const f of figures)if(f.root.visible)f.update(playing?dt:0,time);controls.update();renderer.render(scene,camera);});
+  const clock=new T.Timer();renderer.setAnimationLoop(stamp=>{clock.update(stamp);const dt=Math.min(clock.getDelta(),.05);if(playing)time+=dt;for(const f of figures)if(f.root.visible)f.update(playing?dt:0,time);controls.update();renderer.render(scene,camera);});
 }

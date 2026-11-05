@@ -10,6 +10,13 @@ COPY packages/shared packages/shared
 COPY packages/server packages/server
 COPY packages/client packages/client
 RUN npm run build
+# The server only serves packages/client/dist, so the public/ sources (already copied into dist
+# by Vite) are dead weight in the image. The reference-cast GLBs are artist downloads, not game
+# assets: the viewer at /?cast=1 hides its Download GLB button when they are absent.
+# Build with --build-arg INCLUDE_REFERENCE_CAST=1 to keep them in the image.
+ARG INCLUDE_REFERENCE_CAST=0
+RUN rm -rf packages/client/public \
+ && if [ "$INCLUDE_REFERENCE_CAST" != "1" ]; then rm -rf packages/client/dist/models/reference-cast; fi
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=8787 AHOY_DATA_DIR=/app/.data

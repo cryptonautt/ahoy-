@@ -29,12 +29,19 @@ class Sculpt {
     if (!g.index) { this.parts.push(g); } else { const ni=g.toNonIndexed();g.dispose();this.parts.push(ni); }
     return this;
   }
-  ell(x:number,y:number,z:number,sx:number,sy:number,sz:number) { return this.add(new T.SphereGeometry(1,this.seg,Math.max(6,this.seg/2)),x,y,z,sx,sy,sz); }
+  /** Low LOD: fewer segments everywhere and tubes/rings collapse to a handful of facets. */
+  get low() { return this.seg<=8; }
+  ell(x:number,y:number,z:number,sx:number,sy:number,sz:number) { return this.add(new T.SphereGeometry(1,this.low?7:this.seg,this.low?5:Math.max(6,this.seg/2)),x,y,z,sx,sy,sz); }
   box(x:number,y:number,z:number,w:number,h:number,d:number,rx=0,ry=0,rz=0) { return this.add(new T.BoxGeometry(w,h,d),x,y,z,1,1,1,rx,ry,rz); }
-  cyl(x:number,y:number,z:number,top:number,bot:number,h:number,sx=1,sz=1,rx=0,ry=0,rz=0) { return this.add(new T.CylinderGeometry(top,bot,h,this.seg),x,y,z,sx,1,sz,rx,ry,rz); }
-  ring(x:number,y:number,z:number,r:number,tube:number,sx=1,sy=1,rx=0,ry=0) { return this.add(new T.TorusGeometry(r,tube,6,this.seg),x,y,z,sx,sy,1,rx,ry); }
-  line(points:number[][],r:number) { const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p as [number,number,number])));return this.add(new T.TubeGeometry(curve,Math.max(4,points.length*3),r,5,false),0,0,0); }
+  cyl(x:number,y:number,z:number,top:number,bot:number,h:number,sx=1,sz=1,rx=0,ry=0,rz=0) { return this.add(new T.CylinderGeometry(top,bot,h,this.low?7:this.seg,1,this.low&&Math.max(top,bot)<.05),x,y,z,sx,1,sz,rx,ry,rz); }
+  ring(x:number,y:number,z:number,r:number,tube:number,sx=1,sy=1,rx=0,ry=0) { return this.add(new T.TorusGeometry(r,tube,this.low?3:6,this.low?7:this.seg),x,y,z,sx,sy,1,rx,ry); }
+  line(points:number[][],r:number) { const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p as [number,number,number])));return this.add(new T.TubeGeometry(curve,this.low?Math.max(2,points.length):Math.max(4,points.length*(this.seg>12?3:2)),r,this.low?3:5,false),0,0,0); }
   panel(points:number[][]) { const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(points.flat(),3));const idx:number[]=[];for(let i=1;i<points.length-1;i++)idx.push(0,i,i+1);g.setIndex(idx);g.computeVertexNormals();return this.add(g,0,0,0); }
+  /** Partial ellipsoid shell (SphereGeometry phi/theta ranges); phi=PI/2 faces +Z. */
+  shell(x:number,y:number,z:number,sx:number,sy:number,sz:number,phi0:number,phiLen:number,th0:number,thLen:number) { return this.add(new T.SphereGeometry(1,this.low?9:this.seg+4,this.low?5:Math.max(6,this.seg/2),phi0,phiLen,th0,thLen),x,y,z,sx,sy,sz); }
+  /** Flat 4-point compass star (XY plane, facing +Z before rotation). */
+  star(x:number,y:number,z:number,r:number,ry=0,rx=0) { const pts:number[][]=[[0,0,0]];for(let i=0;i<=8;i++){const a=i*Math.PI/4,rr=i%2?r*.3:r;pts.push([Math.sin(a)*rr,Math.cos(a)*rr,0]);}
+    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts.flat(),3));const idx:number[]=[];for(let i=1;i<pts.length-1;i++)idx.push(0,i,i+1);g.setIndex(idx);g.computeVertexNormals();return this.add(g,x,y,z,1,1,1,rx,ry,0); }
   finish() { const g=mergeGeometries(this.parts)!;this.parts.forEach(p=>p.dispose());g.computeBoundingSphere();return g; }
 }
 
@@ -48,26 +55,34 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
   const long=is('captain','gunner','merchant','quartermaster');
   const ragged=is('raider','survivor','saboteur');
   const sleeveless=is('raider','saboteur');
-  const rolled=is('shipwright','fisher','guide','quartermaster','survivor');
-  const pants=is('survivor')?'#48463d':'#393536';
+  const rolled=is('shipwright','fisher','guide','quartermaster');
+  const pants=is('survivor')?'#48463d':is('merchant')?'#4c3627':is('saboteur')?'#2c2b2e':is('guide')?'#30323d':is('fisher')?'#5a4636':is('raider')?'#4a4847':'#393536';
   // Rounded limbs, shaped boots, straps, soles, separate fingers.
   for(const side of [-1,1]) {
     const x=side*d.hw, th=side>0?B.thL:B.thR, sh=side>0?B.shL:B.shR, ft=side>0?B.ftL:B.ftR;
     s.paint(pants,th).ell(x,.76,0,d.leg*1.25,.27,d.leg*1.3);
     s.paint(pants,sh).ell(x,.47,0,d.leg*1.12,.16,d.leg*1.15);
+    if(is('guide')&&detail) {
+      // Pin-striped trousers: thin spindles hugging thigh and knee.
+      for(let j=0;j<8;j++){const t=j*Math.PI/4+.2;
+        s.paint('#8d8b86',th).add(new T.SphereGeometry(1,4,4),x+Math.sin(t)*d.leg*1.22,.76,Math.cos(t)*d.leg*1.27,.006,.24,.006);
+        s.paint('#8d8b86',sh).add(new T.SphereGeometry(1,4,4),x+Math.sin(t)*d.leg*1.09,.50,Math.cos(t)*d.leg*1.12,.006,.11,.006);}
+    }
     if(is('fisher','survivor')) {
-      s.paint(c.skin,sh).cyl(x,.25,0,.060,.048,.3);
+      if(is('fisher'))s.paint('#5b3d2a',sh).cyl(x,.25,0,d.leg*.98,d.leg*.85,.3);
+      else s.paint(c.skin,sh).cyl(x,.25,0,.060,.048,.3);
       s.paint(linen,sh).cyl(x,.40,0,.095,.093,.06);
     } else {
       s.paint(boot,sh).cyl(x,.28,0,d.leg*.97,d.leg*.82,.35);
-      s.paint(leather,sh).cyl(x,.44,0,d.leg*1.17,d.leg*1.13,.10);
-      s.paint(gold,sh).ring(x,.485,0,d.leg*1.16,.007,1,1,Math.PI/2);
+      if(is('captain','quartermaster'))s.paint('#6a4a33',sh).cyl(x,.455,0,d.leg*1.42,d.leg*1.12,.13);
+      else s.paint(leather,sh).cyl(x,.44,0,d.leg*1.17,d.leg*1.13,.10);
+      if(!is('captain','quartermaster'))s.paint(gold,sh).ring(x,.485,0,d.leg*1.16,.007,1,1,Math.PI/2);
       for(let j=0;j<3;j++) {
         s.paint(leather,sh).cyl(x,.19+j*.074,0,d.leg*.98,d.leg*.98,.027);
         s.paint(gold,sh).box(x+.04,.19+j*.074,.083,.028,.023,.012);
       }
     }
-    s.paint(is('survivor')?c.skin:boot,ft).ell(x,.095,.055,d.leg*1.06,.085,.17);
+    s.paint(is('survivor')?c.skin:is('fisher')?'#5b3d2a':boot,ft).ell(x,.095,.055,d.leg*1.06,.085,.17);
     s.paint('#211c19',ft).ell(x,.035,.055,d.leg*1.1,.025,.177);
     if(is('survivor')) for(let j=0;j<3;j++)s.paint(leather,ft).box(x,.14,.02+j*.05,.16,.019,.025);
     if(detail) for(let j=0;j<4;j++)s.paint(rope,ft).line([[x-.05,.16-j*.007,.03+j*.022],[x+.05,.16-j*.007,.05+j*.022]],.005);
@@ -77,36 +92,89 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
   s.paint(c.coat,B.spine).cyl(0,1.15,0,d.tw*.94,d.ww,.33,1,d.td/d.tw);
   s.paint(c.coat,B.chest).ell(0,1.40,0,d.tw,.19,d.td);
   s.paint(c.coat,B.spine).ell(0,1.28,0,d.tw*.92,.07,d.td*.98);
-  if(is('raider'))s.paint(c.skin,B.chest).ell(0,1.38,.055,d.tw*.75,.18,d.td*.8);
+  if(is('raider')) {
+    // Open vest over a bare chest and belly.
+    s.paint(c.skin,B.chest).ell(0,1.38,.055,d.tw*.75,.18,d.td*.8);
+    s.paint(c.skin,B.spine).ell(0,1.16,.035,d.ww*.62,.15,d.wd*.8);
+  }
   else {
-    s.paint(linen,B.chest).panel([[-.075,1.59,d.td*.65],[.075,1.59,d.td*.65],[.075,1.28,d.td+.009],[-.075,1.28,d.td+.009]]);
+    s.paint(is('saboteur')?'#2c2b2e':linen,B.chest).panel([[-.075,1.59,d.td*.65],[.075,1.59,d.td*.65],[.075,1.28,d.td+.009],[-.075,1.28,d.td+.009]]);
     for(const side of [-1,1])s.paint(is('merchant')?gold:c.coat,B.chest).panel([[side*.09,1.58,d.td*.64],[side*.18,1.49,d.td],[side*.07,1.30,d.td+.02],[side*.06,1.48,d.td+.04]]);
   }
-  // Long split coat skirts, each following its corresponding thigh.
+  // Long split coat skirts, each following its corresponding thigh. Hem height / flare per sheet.
   if(long || ragged) {
-    const bottom=long?.49:is('survivor')?.40:.65;
+    const bottom=is('captain')?.30:is('gunner','merchant')?.30:is('quartermaster')?.33:is('saboteur')?.30:is('survivor')?.40:.65;
+    const flare=is('captain')?.21:is('gunner')?.17:long?.15:is('saboteur')?.14:.13;
+    const open=is('captain','merchant')?.36:is('saboteur')?.5:.26;
+    const tatter=ragged?(is('saboteur')?.12:.09):0;
     for(const side of [-1,1]) {
       s.bone=side>0?B.skL:B.skR;
-      const n=quality==='low'?4:7;
+      const n=quality==='low'?5:quality==='medium'?8:10;
       for(let j=0;j<n;j++) {
-        const a0=side*(.26+j*(Math.PI-.26)/n),a1=side*(.26+(j+1)*(Math.PI-.26)/n);
-        const rtop=d.ww+0.025, rbot=d.ww+.13;
-        const y0=bottom+(ragged?(j%2)*.09:0),y1=bottom+(ragged?((j+1)%2)*.09:0);
+        const a0=side*(open+j*(Math.PI-open)/n),a1=side*(open+(j+1)*(Math.PI-open)/n);
+        const rtop=d.ww+0.025, rbot=d.ww+flare;
+        // Front edge hangs a little shorter; ragged hems alternate.
+        const y0=bottom+(ragged?(j%2)*tatter:0)+(j===0&&long?.03:0),y1=bottom+(ragged?((j+1)%2)*tatter:0);
         const p0=[Math.sin(a0)*rtop,1.02,Math.cos(a0)*(d.wd+.025)];
         const p1=[Math.sin(a1)*rtop,1.02,Math.cos(a1)*(d.wd+.025)];
-        const p2=[Math.sin(a1)*rbot,y1,Math.cos(a1)*(d.wd+.10)];
-        const p3=[Math.sin(a0)*rbot,y0,Math.cos(a0)*(d.wd+.10)];
+        const p2=[Math.sin(a1)*rbot,y1,Math.cos(a1)*(d.wd+flare*.8)];
+        const p3=[Math.sin(a0)*rbot,y0,Math.cos(a0)*(d.wd+flare*.8)];
         s.paint(j%3===0?new T.Color(c.coat).multiplyScalar(.88).getStyle():c.coat).panel([p0,p1,p2,p3]);
-        if(long) s.paint(gold).line([p3,p2],.009);
-        if(detail && (j===0 || j===n-1))s.paint(gold).line([p0,p3],.006);
+        if(long) s.paint(is('quartermaster','gunner')?darkGold:gold).line([p3,p2],.009);
+        if(long && j===0) s.paint(gold).line([p0,p3],.008);
+        else if(detail && j===n-1 && long) s.paint(gold).line([p0,p3],.006);
+      }
+      if(is('captain','merchant')) {
+        // Compass stars on the lower front corners.
+        const a=side*(open+.22), y=bottom+.12, t=(1.02-y)/(1.02-bottom), r=d.ww+.025+(flare-.025)*t+.012, rz=d.wd+.025+(flare*.8-.025)*t+.012;
+        s.paint(gold).star(Math.sin(a)*r,y,Math.cos(a)*rz,.055,a,-.2);
       }
     }
+    if(is('captain')) {
+      // Big compass star on the back of the coat skirt.
+      const y=bottom+.20, t=(1.02-y)/(1.02-bottom), rz=d.wd+.025+(flare*.8-.025)*t+.014;
+      s.paint(gold,B.skR).star(0,y,-rz,.085,Math.PI,.2);
+    }
+  }
+  if(is('quartermaster')) {
+    // Layered brown under-skirt showing in the open front of the dress coat.
+    for(const side of [-1,1]) for(let j=0;j<3;j++) {
+      const a0=side*j*.26,a1=side*(j+1)*.26,rt=d.ww+.015,rb=d.ww+.11,y=.42+(j%2)*.03;
+      s.paint(j%2?'#6e4c35':'#5e3f2c',side>0?B.skL:B.skR).panel([[Math.sin(a0)*rt,1.0,Math.cos(a0)*(d.wd+.015)],[Math.sin(a1)*rt,1.0,Math.cos(a1)*(d.wd+.015)],[Math.sin(a1)*rb,y,Math.cos(a1)*(d.wd+.09)],[Math.sin(a0)*rb,y,Math.cos(a0)*(d.wd+.09)]]);
+    }
+  }
+  if(is('survivor')) {
+    // Ragged green-brown layers: a shorter over-tunic and a hooded-poncho mantle, all with torn hems.
+    const cols=['#5a5a41','#6b5a40','#4d4f3a','#5f4c36'];
+    for(const side of [-1,1]) { const n=detail?7:4;
+      for(let j=0;j<n;j++){const a0=side*(.1+j*(Math.PI-.1)/n),a1=side*(.1+(j+1)*(Math.PI-.1)/n),rt=d.ww+.04,rb=d.ww+.12,y=.66+((j+1)%2)*.07;
+        s.paint(cols[j%4],side>0?B.skL:B.skR).panel([[Math.sin(a0)*rt,1.06,Math.cos(a0)*(d.wd+.04)],[Math.sin(a1)*rt,1.06,Math.cos(a1)*(d.wd+.04)],[Math.sin((a0+a1)/2)*rb,y-.05,Math.cos((a0+a1)/2)*(d.wd+.11)],[Math.sin(a0)*rb,y,Math.cos(a0)*(d.wd+.11)]]);}}
+    const nm=detail?12:7;
+    for(let j=0;j<nm;j++){const a0=j*Math.PI*2/nm,a1=(j+1)*Math.PI*2/nm,r0=.10,r1=d.sh+.07,y1=1.20+(j%3)*.06;
+      s.paint(cols[(j+1)%4],B.chest).panel([[Math.sin(a0)*r0,1.66,Math.cos(a0)*r0*.9],[Math.sin(a1)*r0,1.66,Math.cos(a1)*r0*.9],[Math.sin(a1)*r1,y1+.05,Math.cos(a1)*(d.td+.09)],[Math.sin((a0+a1)/2)*r1,y1-.04,Math.cos((a0+a1)/2)*(d.td+.1)],[Math.sin(a0)*r1,y1,Math.cos(a0)*(d.td+.09)]]);}
+  }
+  if(is('raider')) {
+    // Torn red rag strips hanging from the sash.
+    const strips=detail?7:4;
+    for(let j=0;j<strips;j++){const a=-1.9+j*3.8/(strips-1),x=Math.sin(a)*(d.ww+.04),z=Math.cos(a)*(d.wd+.05),len=.22+(j%3)*.09,bone=x>0?B.skL:B.skR;
+      s.paint(j%2?c.accent:'#7a2a29',bone).panel([[x-.025*Math.cos(a),1.0,z+.025*Math.sin(a)],[x+.025*Math.cos(a),1.0,z-.025*Math.sin(a)],[x*1.15+.01,1.0-len,z*1.15],[x*1.15-.02,1.0-len+.04,z*1.15]]);}
+  }
+  if(is('fisher')) {
+    // Net bag of fish at the hip.
+    s.paint(rope,B.hips).ell(-d.ww-.09,.80,.10,.11,.13,.07);
+    for(let j=0;j<3;j++)s.paint('#9fb0b4',B.hips).ell(-d.ww-.13+j*.04,.93,.12,.018,.07,.012);
+    if(detail)for(let j=0;j<4;j++)s.paint('#7d6340',B.hips).ring(-d.ww-.09,.73+j*.05,.10,.105-Math.abs(j-1.5)*.012,.004,1,.65,Math.PI/2);
   }
   // Belt, buckle, layered sash, diagonal baldric.
   s.paint(c.accent,B.hips).cyl(0,1.01,0,d.ww+.025,d.ww+.03,.10,1,(d.wd+.025)/(d.ww+.025));
   s.paint(leather,B.hips).cyl(0,.965,0,d.ww+.04,d.ww+.04,.055,1,(d.wd+.035)/(d.ww+.04));
   s.paint(gold,B.hips).ring(0,.965,d.wd+.047,.042,.009,1.35,.7);
-  s.paint(c.accent,B.skR).panel([[-.08,1.0,d.wd+.05],[-.18,1.0,d.wd+.055],[-.23,.52,d.wd+.115],[-.10,.57,d.wd+.13]]);
+  const sashEnd=is('captain')?.44:.52;
+  if(!is('merchant','quartermaster','saboteur'))s.paint(c.accent,B.skR).panel([[-.08,1.0,d.wd+.05],[-.18,1.0,d.wd+.055],[-.23,sashEnd,d.wd+.115],[-.10,sashEnd+.05,d.wd+.13]]);
+  if(is('captain')) {
+    s.paint(c.accent,B.hips).ell(-.12,1.0,d.wd+.06,.06,.045,.03);
+    if(detail)for(let j=0;j<7;j++){const t=j/6,x=-.23+t*.13,y=sashEnd+t*.05,z=d.wd+.115+t*.015;s.paint('#7d2a2c',B.skR).line([[x,y,z],[x-.004,y-.05,z+.004]],.004);}
+  }
   s.paint(leather,B.chest).line([[-d.tw*.8,1.54,d.td*.7],[0,1.37,d.td+.03],[d.tw*.7,1.23,d.td+.02]],.026);
   s.paint(gold,B.chest).ring(0,1.37,d.td+.055,.03,.006,1,1.25);
   for(const side of [-1,1]) {
@@ -118,33 +186,79 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
     s.paint(rolled||sleeveless?c.skin:c.coat,fa).ell(x,elbow,0,d.arm,.065,d.arm);
     s.paint(rolled||sleeveless?c.skin:c.coat,fa).ell(x,1.075,0,d.arm,.16,d.arm*.95);
     if(rolled)s.paint(linen,fa).cyl(x,elbow-.025,0,d.arm*1.28,d.arm*1.28,.065);
-    s.paint(leather,fa).cyl(x,wrist+.07,0,d.arm*.95,d.arm,.10);
-    s.paint(gold,fa).ring(x,wrist+.11,0,d.arm*.97,.006,1,1,Math.PI/2);
-    s.paint(sleeveless?leather:c.skin,hand).ell(x,wrist-.05,.01,.055,.075,.037);
-    for(let f=0;f<4;f++)s.paint(c.skin,hand).ell(x+(f-1.5)*.024,wrist-.115,.015,.012,.047,.018);
+    if(is('captain','merchant','quartermaster')) {
+      // Turned-back cuffs.
+      s.paint(is('captain')?linen:is('merchant')?gold:c.coat,fa).cyl(x,wrist+.075,0,d.arm*1.5,d.arm*1.22,.10);
+      s.paint(gold,fa).ring(x,wrist+.125,0,d.arm*1.5,.006,1,1,Math.PI/2);
+    } else if(is('gunner')) {
+      // Brass bracers.
+      s.paint('#a37c3c',fa).cyl(x,wrist+.09,0,d.arm*1.18,d.arm*1.05,.16);
+      for(const dy of [.03,.15])s.paint(darkGold,fa).ring(x,wrist+dy,0,d.arm*1.13,.008,1,1,Math.PI/2);
+    } else if(is('saboteur')) {
+      // Cloth arm wraps up the forearm.
+      for(let j=0;j<5;j++)s.paint(j%2?'#8b8574':'#6f6a5d',fa).cyl(x,wrist+.03+j*.045,0,d.arm*(1.02+j*.02),d.arm*(1.0+j*.02),.042,1,1,.12*(j%2?1:-1));
+    } else {
+      s.paint(leather,fa).cyl(x,wrist+.07,0,d.arm*.95,d.arm,.10);
+      s.paint(gold,fa).ring(x,wrist+.11,0,d.arm*.97,.006,1,1,Math.PI/2);
+    }
+    s.paint(sleeveless?leather:is('captain','gunner','saboteur')?'#4e3424':c.skin,hand).ell(x,wrist-.05,.01,.055,.075,.037);
+    if(detail)for(let f=0;f<4;f++)s.paint(c.skin,hand).ell(x+(f-1.5)*.024,wrist-.115,.015,.012,.047,.018);
+    else s.paint(c.skin,hand).ell(x,wrist-.11,.015,.05,.05,.02);
     s.paint(c.skin,hand).ell(x-side*.058,wrist-.06,.035,.021,.038,.02);
     if(long && detail)for(let j=0;j<4;j++)s.paint(gold,B.chest).ell(side*.115,1.28+j*.065,d.td+.028,.009,.009,.005);
   }
-  // Smaller, shaped head with whites, irises, lids, nose and lips.
-  s.paint(c.skin,B.chest).cyl(0,1.63,0,.062,.075,.14);
+  // Smaller, shaped head with whites, irises, lids, nose and lips. Female heads: narrower jaw, small cheeks, lash line.
+  const F=c.female;
+  s.paint(c.skin,B.chest).cyl(0,1.63,0,F?.052:.062,F?.064:.075,.14);
   const H=B.head;
-  s.paint(c.skin,H).ell(0,1.83,0,.139,.203,.123);
-  s.paint(c.skin,H).ell(0,1.72,.035,c.female?.105:.122,.09,.09);
+  s.paint(c.skin,H).ell(0,1.83,0,F?.127:.139,F?.198:.203,F?.118:.123);
+  if(F) s.paint(c.skin,H).ell(0,1.74,.03,.08,.08,.075);
+  else s.paint(c.skin,H).ell(0,1.72,.035,.122,.09,.09);
   for(const side of [-1,1]) {
-    s.paint(c.skin,H).ell(side*.14,1.82,0,.029,.048,.025);
-    s.paint('#eee4d4',H).ell(side*.055,1.855,.112,.029,.012,.010);
-    s.paint(is('captain','fisher')?'#705139':'#374346',H).ell(side*.055,1.854,.126,.013,.014,.004);
-    s.paint('#15191a',H).ell(side*.055,1.854,.130,.006,.009,.003);
-    s.paint('#fff5df',H).ell(side*.05,1.86,.132,.003,.003,.002);
-    s.paint(c.hair,H).line([[side*.025,1.888,.115],[side*.055,1.898,.121],[side*.088,1.888,.107]],.007);
-    s.paint(c.skin,H).ell(side*.07,1.795,.101,.047,.03,.021);
-    if(!is('gunner','shipwright'))s.paint(gold,H).ring(side*.151,1.785,.009,.022,.004,1,1.2);
+    s.paint(c.skin,H).ell(side*(F?.127:.14),1.82,0,.026,.044,.023);
+    s.paint('#eee4d4',H).ell(side*.052,1.855,F?.108:.112,F?.027:.029,F?.013:.012,.010);
+    s.paint(is('captain','fisher')?'#705139':'#374346',H).ell(side*.052,1.854,F?.122:.126,.013,.014,.004);
+    s.paint('#15191a',H).ell(side*.052,1.854,F?.126:.130,.006,.009,.003);
+    if(detail)s.paint('#fff5df',H).ell(side*.047,1.86,F?.128:.132,.003,.003,.002);
+    if(F) {
+      // Lash line and a thin, arched brow.
+      s.paint('#1d1412',H).line([[side*.026,1.862,.118],[side*.052,1.871,.124],[side*.08,1.864,.112],[side*.088,1.868,.106]],.0042);
+      s.paint(c.hair,H).line([[side*.026,1.894,.117],[side*.055,1.907,.119],[side*.088,1.897,.104]],.0045);
+    } else {
+      s.paint(c.hair,H).line([[side*.025,1.888,.115],[side*.055,1.898,.121],[side*.088,1.888,.107]],.007);
+      s.paint(c.skin,H).ell(side*.07,1.795,.101,.047,.03,.021);
+    }
+    if(!is('gunner','shipwright'))s.paint(gold,H).ring(side*(F?.138:.151),1.775,.009,.022,.004,1,1.2);
   }
-  s.paint(c.skin,H).ell(0,1.812,.127,.019,.045,.025);
-  s.paint(c.skin,H).ell(0,1.785,.142,.027,.017,.025);
-  s.paint(c.female?'#974e47':'#805141',H).line([[-.034,1.748,.113],[0,1.751,.126],[.034,1.748,.113]],.006);
+  s.paint(c.skin,H).ell(0,1.812,F?.121:.127,F?.014:.019,F?.04:.045,F?.022:.025);
+  s.paint(c.skin,H).ell(0,1.787,F?.134:.142,F?.019:.027,F?.012:.017,F?.02:.025);
+  if(F) {
+    s.paint('#a4524a',H).line([[-.027,1.752,.116],[0,1.756,.124],[.027,1.752,.116]],.0055);
+    s.paint('#94463f',H).ell(0,1.741,.113,.019,.0075,.008);
+  } else s.paint('#805141',H).line([[-.034,1.748,.113],[0,1.751,.126],[.034,1.748,.113]],.006);
   // Hair built from curved locks, keeping all faces unobscured.
-  if(!is('gunner')) {
+  if(is('captain')) {
+    // Long wavy hair to the shoulder blades, centre part, low braid tied with a red ribbon.
+    s.paint(c.hair,H).ell(0,1.99,-.035,.136,.075,.115);
+    // Solid back mass so the locks read as one head of hair.
+    s.paint(new T.Color(c.hair).multiplyScalar(.85).getStyle(),H).ell(0,1.72,-.115,.158,.21,.095);
+    const n=detail?18:9;
+    for(let j=0;j<n;j++) {
+      const a=1.05+j*(Math.PI*2-2.1)/(n-1),sx=Math.sin(a),cz=Math.cos(a);
+      const back=Math.max(0,-cz), end=1.47-back*.13+(j%3)*.03, w=(j%2?1:-1)*.018;
+      const x=sx*.14,z=cz*.125;
+      s.paint(j%4===1?new T.Color(c.hair).multiplyScalar(1.25).getStyle():c.hair,H).line([
+        [x*.6,2.01,z*.6],[x*1.08,1.94,z*1.1],[x*1.18+w*sx,1.84,z*1.18],[x*1.3-w*sx,1.73,z*1.22-.02*back],
+        [x*1.42+w*sx,1.62,z*1.3-.05*back],[x*1.45-w*sx,end,z*1.34-.08*back]],detail?.028:.034);
+    }
+    // Centre-parted fringe sweeping to the sides.
+    for(const side of [-1,1])for(let j=0;j<(detail?3:2);j++)s.paint(c.hair,H).line([[side*.012,2.015,.07],[side*(.06+j*.02),1.99,.112],[side*(.115+j*.012),1.92,.10],[side*(.135+j*.008),1.84,.06]],.016);
+    const nb=detail?9:5;
+    for(let j=0;j<nb;j++){const t=j/(nb-1);s.paint(c.hair,H).ell(Math.sin(j*2.1)*.012,1.70-t*.46,-.225-Math.sin(t*1.4)*.035,.036-t*.012,.044,.032);}
+    s.paint(c.accent,H).ring(0,1.50,-.245,.032,.009,1,1,Math.PI/2+.2);
+    for(const side of [-1,1])s.paint(c.accent,H).ell(side*.036,1.51,-.265,.034,.018,.012);
+    for(const side of [-1,1])s.paint(c.accent,H).line([[side*.008,1.50,-.268],[side*.03,1.38,-.275]],.007);
+  } else if(!is('gunner')) {
     s.paint(c.hair,H).ell(0,1.977,-.012,.143,.072,.128);
     const n=detail?14:8;
     for(let j=0;j<n;j++) {
@@ -152,7 +266,7 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
       const end=is('survivor','raider','saboteur')?1.54:1.76;
       s.paint(c.hair,H).line([[x*.65,2.005,z*.65],[x*1.1,1.92,z*1.12],[x*1.05,1.83,z*1.2],[x*1.14,end+(j%3)*.035,z*1.15-.035]],.016);
     }
-    if(is('captain','fisher')) {
+    if(is('fisher')) {
       for(let j=0;j<8;j++)s.paint(c.hair,H).ell(Math.sin(j*2)*.025,1.85-j*.052,-.15-j*.012,.043-j*.002,.038,.036);
       s.paint(c.accent,H).ring(0,1.72,-.19,.045,.008,1,1,Math.PI/2);
     }
@@ -179,11 +293,16 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
     if(detail)for(let j=0;j<28;j++) {const a=j*Math.PI/14;s.paint(rope,H).line([[Math.sin(a)*.17,2.03,Math.cos(a)*.15-.01],[Math.sin(a)*.30,2.029,Math.cos(a)*.26-.01]],.004);}
   }
   if(is('saboteur')) {
-    // Open face hood; no cap across the eyes.
-    for(let j=0;j<10;j++) {const a0=.62+j*(Math.PI*2-1.24)/10,a1=.62+(j+1)*(Math.PI*2-1.24)/10;
-      s.paint(c.coat,H).panel([[Math.sin(a0)*.19,1.68,Math.cos(a0)*.16-.02],[Math.sin(a1)*.19,1.68,Math.cos(a1)*.16-.02],[Math.sin(a1)*.19,1.99,Math.cos(a1)*.17-.02],[0,2.09,-.04],[Math.sin(a0)*.19,1.99,Math.cos(a0)*.17-.02]]);
-    }
-    s.paint(gold,H).line([[-.11,1.68,.11],[-.12,1.99,.13],[0,2.09,-.04],[.12,1.99,.13],[.11,1.68,.11]],.006);
+    // Deep open-faced hood with a back peak, plus a short tattered mantle over the shoulders.
+    s.paint(c.coat,H).shell(0,1.875,-.02,.178,.235,.168,Math.PI/2+.78,Math.PI*2-1.56,0,Math.PI*.72);
+    s.paint(new T.Color(c.coat).multiplyScalar(.7).getStyle(),H).shell(0,1.875,-.02,.17,.227,.16,Math.PI/2+.78,Math.PI*2-1.56,0,Math.PI*.72);
+    s.paint(c.coat,H).panel([[-.07,2.07,-.10],[.07,2.07,-.10],[0,2.0,-.25]]);
+    const nm=detail?12:7;
+    for(let j=0;j<nm;j++){const a0=.55+j*(Math.PI*2-1.1)/nm,a1=.55+(j+1)*(Math.PI*2-1.1)/nm,r0=.10,r1=d.sh+.035,y1=1.44+(j%2)*.04;
+      s.paint(j%2?c.coat:new T.Color(c.coat).multiplyScalar(.85).getStyle(),B.chest).panel([[Math.sin(a0)*r0,1.66,Math.cos(a0)*r0*.9],[Math.sin(a1)*r0,1.66,Math.cos(a1)*r0*.9],[Math.sin(a1)*r1,y1+.04,Math.cos(a1)*(d.td+.07)],[Math.sin(a0)*r1,y1,Math.cos(a0)*(d.td+.07)]]);}
+    // Cloak back from the shoulders to the waist; the skirts carry it on to the calf.
+    s.paint(c.coat,B.chest).panel([[-d.sh-.02,1.52,-d.td-.03],[d.sh+.02,1.52,-d.td-.03],[d.ww+.06,1.02,-d.wd-.06],[-d.ww-.06,1.02,-d.wd-.06]]);
+    if(detail)s.paint('#b7c4d6',B.skR).line([[-.02,.78,-d.wd-.15],[.03,.70,-d.wd-.16],[-.01,.66,-d.wd-.165],[.04,.56,-d.wd-.18]],.007);
   }
   if(is('quartermaster')) {
     for(let j=0;j<14;j++) {const a=j*2.4;s.paint(c.hair,H).ell(Math.cos(a)*.12,1.98+Math.sin(j)*.065,-.10+Math.sin(a)*.09,.065,.063,.06);}
@@ -204,8 +323,31 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
     s.paint(gold,B.hips).ring(x,.955,.128,.018,.005,1,1.2);
   }
   // Reference-specific equipment and silhouettes.
+  if(is('merchant')) {
+    // Gold waistcoat under the open coat, with buttons, and an anchor medallion on a chain.
+    s.paint('#c69a3e',B.chest).panel([[-.12,1.52,d.td+.012],[.12,1.52,d.td+.012],[.115,1.30,d.td+.018],[-.115,1.30,d.td+.018]]);
+    s.paint('#c69a3e',B.spine).panel([[-.12,1.31,d.td+.016],[.12,1.31,d.td+.016],[.13,1.02,d.wd+.04],[0,.97,d.wd+.045],[-.13,1.02,d.wd+.04]]);
+    if(detail)for(let j=0;j<4;j++)s.paint(darkGold,B.spine).ell(0,1.27-j*.07,d.td+.025,.01,.01,.006);
+    s.paint(gold,B.chest).line([[-.10,1.53,d.td+.01],[-.05,1.38,d.td+.04],[0,1.30,d.td+.05],[.05,1.38,d.td+.04],[.10,1.53,d.td+.01]],.006);
+    s.paint(gold,B.chest).ell(0,1.27,d.td+.055,.048,.048,.01);
+    s.paint(darkGold,B.chest).ring(0,1.27,d.td+.066,.04,.005);
+    s.paint(darkGold,B.chest).line([[0,1.30,d.td+.068],[0,1.24,d.td+.068]],.005);
+  }
+  if(is('gunner','shipwright','guide')) {
+    // Neckerchief knotted at the throat with a hanging point.
+    const nc=is('guide')?'#d6a83c':'#a3302c';
+    s.paint(nc,B.chest).ring(0,1.585,.0,.085,.022,1,.9,Math.PI/2);
+    s.paint(nc,B.chest).ell(0,1.555,d.td*.75,.035,.03,.03);
+    s.paint(nc,B.chest).panel([[-.05,1.55,d.td*.8],[.05,1.55,d.td*.8],[.01,1.42,d.td+.02]]);
+  }
+  if(is('gunner')) {
+    // Bushy grey beard and moustache.
+    s.paint(c.hair,B.head).ell(0,1.70,.07,.105,.12,.075);
+    for(const side of [-1,1])s.paint(c.hair,B.head).ell(side*.04,1.77,.13,.045,.016,.02);
+  }
   if(is('gunner','merchant'))for(const side of [-1,1]) {
-    s.paint(is('gunner')?darkGold:gold,B.chest).ell(side*d.sh,1.54,0,.145,.075,.15);
+    s.paint(is('gunner')?'#9b7638':gold,B.chest).ell(side*d.sh,1.54,0,.145,.075,.15);
+    if(is('gunner'))s.paint('#7b5a2a',B.chest).ell(side*(d.sh+.04),1.49,0,.13,.05,.14);
     s.paint(gold,B.chest).ring(side*d.sh,1.55,0,.13,.009,1,1,Math.PI/2);
     if(is('merchant'))for(let j=0;j<7;j++)s.paint(gold,B.uaL+(side<0?3:0)).line([[side*(d.sh+.09),1.53,-.09+j*.03],[side*(d.sh+.11),1.43,-.09+j*.03]],.007);
   }
@@ -255,8 +397,6 @@ export function buildReferenceBody(id: ReferenceId, quality: Quality): T.BufferG
     for(let j=0;j<4;j++){const a=j*Math.PI/2;s.paint(gold,B.hips).line([[d.ww+.12+Math.sin(a)*.055,.71,.04+Math.cos(a)*.055],[d.ww+.12+Math.sin(a)*.055,.85,.04+Math.cos(a)*.055]],.005);}
   }
   if(is('guide')) {
-    s.paint(c.accent,B.chest).line([[-.08,1.58,.08],[0,1.52,.16],[.08,1.58,.08]],.025);
-    s.paint(c.accent,B.chest).panel([[0,1.53,.17],[.07,1.43,.18],[.045,1.54,.17]]);
     s.paint(darkGold,B.hips).cyl(-d.ww-.08,.85,.08,.038,.05,.15);
     s.paint(gold,B.hips).ring(-d.ww-.08,.86,.08,.048,.005,1,1,Math.PI/2);
   }
