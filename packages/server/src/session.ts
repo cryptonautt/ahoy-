@@ -1,0 +1,168 @@
+// Defensive parsing & validation of incoming client messages. Never throws.
+import {
+  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, isValidLook,
+  type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
+} from '@ahoy/shared';
+import { SERVER } from './config.js';
+import { clamp } from './util.js';
+
+export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error: string };
+
+const MERCHANT_ITEMS: MerchantItem[] = ['ammo', 'food', 'materials', 'repair_kit'];
+const FIRE_SIDES = ['port', 'starboard', 'bow'] as const;
+const CHAT_CHANNELS = ['crew', 'faction', 'all'] as const;
+
+function isObj(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null && !Array.isArray(v); }
+function num(v: unknown): number | null { return typeof v === 'number' && Number.isFinite(v) ? v : null; }
+function str(v: unknown, maxLen: number): string | null { return typeof v === 'string' && v.length <= maxLen ? v : null; }
+function oneOf<T extends string>(v: unknown, list: readonly T[]): T | null { return typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : null; }
+function qty(v: unknown): number | null {
+  const n = num(v);
+  if (n === null) return null;
+  const q = Math.floor(n);
+  if (q < 1) return null;
+  return Math.min(q, SERVER.maxTradeQty);
+}
+
+/** Parse a raw text frame into a validated ClientMessage. */
+export function parseRaw(raw: string): ParseResult {
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return { ok: false, error: 'Malformed JSON' }; }
+  return validate(data);
+}
+
+/** Validate an already-decoded value. Numbers are clamped; anything malformed is rejected. */
+export function validate(data: unknown): ParseResult {
+  if (!isObj(data)) return { ok: false, error: 'Message must be an object' };
+  const bad = (what: string): ParseResult => ({ ok: false, error: `Invalid ${String(data.t)}: ${what}` });
+  switch (data.t) {
+    case 'hello': {
+      const v = num(data.v);
+      if (v === null) return bad('v');
+      const name = typeof data.name === 'string' ? data.name.slice(0, 200) : '';
+      let token: string | undefined;
+      if (data.token !== undefined && data.token !== null) {
+        const t = str(data.token, 128);
+        if (t === null) return bad('token');
+        token = t;
+      }
+      return { ok: true, msg: { t: 'hello', v, name, token } };
+    }
+    case 'choose_faction': {
+      const faction = oneOf<FactionId>(data.faction, FACTION_IDS);
+      return faction ? { ok: true, msg: { t: 'choose_faction', faction } } : bad('faction');
+    }
+    case 'buy_ammo_pack': {
+      const count = qty(data.count);
+      return count ? { ok: true, msg: { t: 'buy_ammo_pack', count } } : bad('count');
+    }
+    case 'craft_ship':
+    case 'launch': {
+      const shipClass = oneOf<ShipClassId>(data.shipClass, SHIP_CLASS_ORDER);
+      if (!shipClass) return bad('shipClass');
+      if (data.t === 'craft_ship') return { ok: true, msg: { t: 'craft_ship', shipClass } };
+      const npcCrew = data.npcCrew === undefined ? 0 : num(data.npcCrew);
+      if (npcCrew === null || !Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= SHIP_CLASSES[shipClass].crewCapacity) return bad('npcCrew');
+      return { ok: true, msg: { t: 'launch', shipClass, npcCrew } };
+    }
+    case 'register':
+    case 'login': {
+      const username = str(data.username, ACCOUNTS.usernameMax), password = str(data.password, ACCOUNTS.passwordMax);
+      if (!username || username.length < ACCOUNTS.usernameMin || !/^[A-Za-z0-9_]+$/.test(username)) return bad('username');
+      if (!password || password.length < ACCOUNTS.passwordMin) return bad('password');
+      return { ok: true, msg: { t: data.t, username, password } };
+    }
+    case 'set_appearance': return isValidLook(data.look) ? { ok: true, msg: { t: 'set_appearance', look: data.look } } : bad('look');
+    case 'tutorial_done':
+    case 'jump_overboard':
+    case 'climb':
+    case 'return_to_ship': return { ok: true, msg: { t: data.t } };
+    case 'assign_npc': {
+      const station = oneOf(data.station, NPC_STATIONS), count = num(data.count);
+      if (!station || count === null || !Number.isSafeInteger(count) || count < 0 || count > SHIP_CLASSES.sovereign.crewCapacity - 1) return bad('NPC assignment');
+      return { ok: true, msg: { t: 'assign_npc', station, count } };
+    }
+    case 'swim': {
+      const dx = num(data.dx), dz = num(data.dz);
+      if (dx === null || dz === null) return bad('direction');
+      const scale = Math.max(1, Math.abs(dx), Math.abs(dz));
+      return { ok: true, msg: { t: 'swim', dx: dx / scale, dz: dz / scale } };
+    }
+    case 'board_action': {
+      const a = data.action;
+      if (a === null) return { ok: true, msg: { t: 'board_action', action: null } };
+      if (!isObj(a)) return bad('action');
+      if (a.kind === 'inspect') return { ok: true, msg: { t: 'board_action', action: { kind: 'inspect' } } };
+      if (a.kind === 'steal') {
+        const cargo = oneOf(a.cargo, CARGO_KINDS);
+        if (cargo) return { ok: true, msg: { t: 'board_action', action: { kind: 'steal', cargo } } };
+      }
+      if (a.kind === 'damage') {
+        const component = oneOf(a.component, ['mast', 'cannons', 'helm'] as const);
+        if (component) return { ok: true, msg: { t: 'board_action', action: { kind: 'damage', component } } };
+      }
+      if (a.kind === 'plant') {
+        if (a.effect === 'slow' || a.effect === 'flood') return { ok: true, msg: { t: 'board_action', action: { kind: 'plant', effect: a.effect } } };
+        const side = oneOf(a.side, FIRE_SIDES);
+        if (a.effect === 'disable_battery' && side) return { ok: true, msg: { t: 'board_action', action: { kind: 'plant', effect: 'disable_battery', side } } };
+      }
+      return bad('action');
+    }
+    case 'join_crew': {
+      const shipId = str(data.shipId, 64);
+      return shipId ? { ok: true, msg: { t: 'join_crew', shipId } } : bad('shipId');
+    }
+    case 'input': {
+      const seq = num(data.seq), steer = num(data.steer), sail = num(data.sail);
+      if (seq === null) return bad('seq');
+      if (steer === null) return bad('steer');
+      if (sail === null) return bad('sail');
+      return { ok: true, msg: { t: 'input', seq: Math.floor(seq), steer: clamp(steer, -1, 1), sail: clamp(Math.round(sail), 0, 3) as SailLevel } };
+    }
+    case 'fire': {
+      const side = oneOf(data.side, FIRE_SIDES);
+      if (!side) return bad('side');
+      let aimPitch: number | undefined;
+      if (data.aimPitch !== undefined && data.aimPitch !== null) {
+        const p = num(data.aimPitch);
+        if (p === null) return bad('aimPitch');
+        aimPitch = clamp(p, 0, CANNON.maxPitch);
+      }
+      return { ok: true, msg: { t: 'fire', side, aimPitch } };
+    }
+    case 'set_station': {
+      const station = oneOf<Station>(data.station, STATIONS);
+      return station ? { ok: true, msg: { t: 'set_station', station } } : bad('station');
+    }
+    case 'trade': {
+      const merchantId = str(data.merchantId, 64);
+      if (!merchantId) return bad('merchantId');
+      const q = qty(data.qty);
+      if (!q) return bad('qty');
+      if (data.op === 'buy') {
+        const item = oneOf<MerchantItem>(data.item, MERCHANT_ITEMS);
+        return item ? { ok: true, msg: { t: 'trade', merchantId, op: 'buy', item, qty: q } } : bad('item');
+      }
+      if (data.op === 'sell') {
+        const item = oneOf<CargoKind>(data.item, CARGO_KINDS);
+        return item ? { ok: true, msg: { t: 'trade', merchantId, op: 'sell', item, qty: q } } : bad('item');
+      }
+      return bad('op');
+    }
+    case 'extract': return { ok: true, msg: { t: 'extract' } };
+    case 'abandon': return { ok: true, msg: { t: 'abandon' } };
+    case 'chat': {
+      const channel = oneOf(data.channel, CHAT_CHANNELS);
+      if (!channel) return bad('channel');
+      if (typeof data.text !== 'string') return bad('text');
+      // Truncate generously-long input rather than reject; final length enforced after sanitizing.
+      return { ok: true, msg: { t: 'chat', channel, text: data.text.slice(0, MAX_CHAT_LEN * 4) } };
+    }
+    case 'ping': {
+      const now = num(data.now);
+      return now === null ? bad('now') : { ok: true, msg: { t: 'ping', now } };
+    }
+    default:
+      return { ok: false, error: 'Unknown message type' };
+  }
+}

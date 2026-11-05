@@ -1,0 +1,225 @@
+// AHOY shared domain types. CONTRACT FILE — do not edit without the lead's approval.
+//
+// Coordinate convention (used by server sim AND client renderer):
+//   - World plane is X/Z, +Y is up. Units are meters. Sea level is y = 0.
+//   - `heading` is radians. Forward vector = (sin(heading), 0, cos(heading)).
+//     In Three.js, `object.rotation.y = heading` makes a model built facing +Z point forward.
+//   - Starboard (right) = (-cos(heading), 0, sin(heading)); port (left) = (cos(heading), 0, -sin(heading)).
+//     Helpers: forwardVec / starboardVec / portVec in rules/index.ts. Steer +1 turns to starboard (heading decreases).
+//   - Time is seconds (number). Server timestamps are ms since epoch.
+
+export type FactionId = 'tide_reavers' | 'ember_fleet' | 'saltborn' | 'stormcallers';
+export const FACTION_IDS: FactionId[] = ['tide_reavers', 'ember_fleet', 'saltborn', 'stormcallers'];
+
+export type ShipClassId = 'light_skiff' | 'coastal_cutter' | 'storm_brig' | 'iron_frigate' | 'sovereign';
+/** Progression order (GDD §4.2). Crafting must follow this order. */
+export const SHIP_CLASS_ORDER: ShipClassId[] = ['light_skiff', 'coastal_cutter', 'storm_brig', 'iron_frigate', 'sovereign'];
+
+/** Crew stations (GDD §2.3, §5, §6). A player occupies exactly one station while aboard. */
+export type Station = 'helm' | 'cannons' | 'repair' | 'bail' | 'fishing';
+export const STATIONS: Station[] = ['helm', 'cannons', 'repair', 'bail', 'fishing'];
+
+/** Which battery is being fired. Port = left, starboard = right, bow = forward chaser gun. */
+export type FireSide = 'port' | 'starboard' | 'bow';
+
+/** Sail setting. 0 = anchored/furled, 3 = full sail. */
+export type SailLevel = 0 | 1 | 2 | 3;
+
+/** Cargo item kinds carried in a ship's hold. */
+export type CargoKind = 'fish' | 'materials' | 'trade_goods' | 'treasure';
+export const CARGO_KINDS: CargoKind[] = ['fish', 'materials', 'trade_goods', 'treasure'];
+export type Cargo = Record<CargoKind, number>;
+
+/** Things a merchant sells (GDD §8.3). */
+export type MerchantItem = 'ammo' | 'food' | 'materials' | 'repair_kit';
+
+export interface Vec2 { x: number; z: number }
+
+export interface Hole {
+  id: number;
+  /** 0..1 — how fast water comes in through this hole. Patching reduces to 0 then removes it. */
+  severity: number;
+}
+
+export interface CrewMember {
+  playerId: string;
+  name: string;
+  station: Station;
+  isCaptain: boolean;
+}
+
+/** Public ship info — visible to everyone (sent for every ship in the snapshot). */
+/** Player skills (GDD §10.3). Values in PlayerProfile.skills are accumulated XP; use rules/progression.ts for levels. */
+export type SkillId = 'sailing' | 'gunnery' | 'boarding' | 'fishing' | 'repair';
+export const SKILL_IDS: SkillId[] = ['sailing', 'gunnery', 'boarding', 'fishing', 'repair'];
+
+/** Stations NPC crew can be assigned to (GDD §12). NPCs never take the helm. */
+export type NpcStation = Exclude<Station, 'helm'>;
+export const NPC_STATIONS: NpcStation[] = ['cannons', 'repair', 'bail', 'fishing'];
+
+/** Temporary sabotage visible on a ship (GDD §6.2). Mirrors rules/boarding.ts SabotageEffect. */
+export interface SabotagePublic { id: string; kind: 'mast' | 'cannons' | 'helm' | 'slow' | 'disable_battery' | 'flood'; side?: FireSide; remainingSec: number }
+
+/** A player in the water or aboard an enemy ship (GDD §6.2). */
+export interface SwimmerPublic {
+  playerId: string;
+  name: string;
+  faction: FactionId;
+  x: number; z: number;
+  phase: 'swimming' | 'climbing' | 'boarding';
+  hp: number; maxHp: number;
+  /** Ship being climbed/boarded, if any. */
+  targetShipId: string | null;
+  homeShipId: string;
+  /** Seconds left to finish climbing (only meaningful while phase === 'climbing'; 0 otherwise). */
+  climbRemainingSec: number;
+  /** Packed Appearance of the swimmer. */
+  look: number;
+}
+
+// ───────── v3: Characters (GDD §2.3 captain & crew, §12 NPC crew, §8.1 merchants, §17.1 cosmetics) ─────────
+/**
+ * Character appearance. On the wire it is PACKED into one integer (`look`) — see characters.ts encodeAppearance/decodeAppearance.
+ * Every field is a small index into the option lists in characters.ts (APPEARANCE_OPTIONS).
+ */
+export interface Appearance {
+  skin: number;       // index into SKIN_TONES
+  hair: number;       // index into HAIR_COLORS
+  hat: number;        // index into HAT_STYLES ('tricorn' | 'bicorne' | 'bandana' | 'cap' | 'none')
+  beard: number;      // index into BEARD_STYLES
+  coat: number;       // index into COAT_STYLES ('longcoat' | 'vest' | 'shirt')
+  accent: number;     // index into ACCENT_COLORS (sash/trim; faction color is applied separately)
+  eyepatch: number;   // 0 | 1
+  build: number;      // index into BUILDS ('lean' | 'average' | 'broad')
+}
+/** Who a figure is, for outfit/role styling. */
+export type CharacterRole = 'captain' | 'crew' | 'npc_sailor' | 'merchant' | 'smuggler';
+
+/** A figure standing on a ship's deck (public, sent for every ship in interest range). Overboard players are NOT listed. */
+export interface CrewPublic {
+  /** Player id for humans; for NPC sailors a stable id like `${shipId}:npc:3` (names are derived client-side via npcName(id)). */
+  id: string;
+  /** Human display name; omitted for NPCs (use npcName(id)). */
+  name?: string;
+  /** 'idle' = an NPC sailor with no assignment (stands about on deck). */
+  station: Station | 'idle';
+  isCaptain: boolean;
+  isNpc: boolean;
+  /** Packed Appearance (encodeAppearance). */
+  look: number;
+}
+
+export interface ShipPublic {
+  id: string;
+  name: string;              // e.g. "Captain Rook's Light Skiff"
+  faction: FactionId | 'npc';
+  shipClass: ShipClassId;
+  x: number; z: number; heading: number;
+  speed: number;             // m/s, signed forward speed
+  hullHealth: number;
+  maxHullHealth: number;
+  /** 0..1 how flooded. 1 = sunk. Renderer sinks the hull visually by this. */
+  waterLevel: number;
+  sail: SailLevel;
+  sinking: boolean;          // true once sunk; ship is removed a few seconds later
+  crewCount: number;
+  isNpc: boolean;
+  /** Active temporary sabotage effects on this ship (visible to all). */
+  sabotage: SabotagePublic[];
+  /** Figures on deck: human crew aboard (not overboard) at their stations, plus every NPC sailor (assigned station or 'idle').
+   *  Crews of NPC smugglers and merchants are NOT listed — the client generates those figures deterministically. */
+  crew: CrewPublic[];
+}
+
+/** Private ship info — only sent to players aboard that ship (GDD §5: captain & crew can see Hunger + Health). */
+export interface ShipPrivate {
+  id: string;
+  ammo: number;
+  maxAmmo: number;
+  food: number;              // food units in stores (eaten automatically to reduce hunger)
+  hunger: number;            // 0..100
+  holes: Hole[];
+  cargo: Cargo;
+  cargoUsed: number;
+  cargoCapacity: number;
+  purse: number;             // unbanked Gold Coins earned this voyage (lost mostly on sinking)
+  crew: CrewMember[];
+  crewCapacity: number;
+  reload: Record<FireSide, number>; // seconds until each battery can fire again (0 = ready)
+  /** NPC crew aboard (GDD §12): total hired and how many are assigned to each station. Unassigned = idle. */
+  npcCrew: number;
+  npcAssignments: Record<NpcStation, number>;
+}
+
+/** What a boarder learns by inspecting an enemy ship (GDD §6.2: inspect hunger and health). */
+/** `at` is server time in ms since epoch (compare with SnapshotMessage.serverTime). */
+export interface InspectResult { shipId: string; hunger: number; hullHealth: number; maxHullHealth: number; waterLevel: number; cargo: Cargo; at: number }
+
+export type EntityKind = 'merchant' | 'chest' | 'wreck' | 'extraction' | 'harbor';
+
+export interface MerchantPublic {
+  id: string; x: number; z: number; heading: number;
+  /** Seconds until it relocates. */
+  relocatesIn: number;
+}
+
+export interface ChestPublic { id: string; x: number; z: number; value: number; despawnIn: number }
+
+export interface WreckPublic { id: string; x: number; z: number; remaining: number /* 0..1 loot left */ }
+
+export interface ExtractionPublic { id: string; x: number; z: number; radius: number; expiresIn: number }
+
+export interface HarborPublic { faction: FactionId; x: number; z: number; radius: number }
+
+export interface ProjectilePublic { id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number }
+
+/** Persistent-for-the-war player profile (GDD §10, §19.5). Lives on the server. */
+export interface PlayerProfile {
+  id: string;
+  name: string;
+  faction: FactionId | null;
+  gold: number;              // banked Gold Coins (temporary war currency)
+  seaShards: number;         // long-term currency (war-end conversion; displayed only in slice)
+  materials: number;         // banked crafting materials
+  ownedShips: ShipClassId[]; // always includes 'light_skiff'
+  ammoPacks: number;         // packs bought in lobby, consumed on next launch
+  reputation: number;
+  /** Total XP this war (player level derives from it — rules/progression.ts). Resets each war (§11.2). */
+  xp: number;
+  /** Per-skill XP this war (§10.3). Resets each war. */
+  skills: Record<SkillId, number>;
+  /** Registered account name, or null for a guest (token-only) profile. Permanent. */
+  account: string | null;
+  /** Finished the tutorial voyage (§16.2). Permanent. */
+  tutorialDone: boolean;
+  /** Your captain's look (packed Appearance). Permanent across wars (cosmetic, §17.1). */
+  look: number;
+  stats: { voyages: number; extractions: number; sinks: number; shipsSunk: number; goldEarned: number };
+}
+
+export interface FactionScore { faction: FactionId; score: number; players: number }
+
+export interface WarInfo {
+  warNumber: number;
+  endsAt: number;            // ms epoch
+  scores: FactionScore[];
+  /** Shared prize pool in Gold Coins (§11.4). */
+  prizePool: number;
+  /** Past wars, newest first (may be truncated). */
+  history: WarHistoryEntry[];
+}
+
+export interface WarHistoryEntry { warNumber: number; endedAt: number; ranking: FactionScore[]; prizes: Record<FactionId, number> }
+
+/** Summary of a voyage's end, shown to the player in the lobby. */
+export interface VoyageResult {
+  outcome: 'extracted' | 'sunk' | 'abandoned';
+  goldBanked: number;
+  materialsBanked: number;
+  cargoLostValue: number;
+  durationSec: number;
+}
+
+export function emptyCargo(): Cargo {
+  return { fish: 0, materials: 0, trade_goods: 0, treasure: 0 };
+}

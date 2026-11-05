@@ -1,0 +1,308 @@
+// Swimming & boarding (GDD §6.2) on top of the pure state machine in rules/boarding.ts.
+// A swimmer stays a crew member of their home ship (ship.crew unchanged, player.shipId unchanged); while overboard
+// their station does no work. Swimmers live in World.swimmers (plain data, keyed by playerId).
+import {
+  BOARDING, PROGRESSION, REPUTATION, SHIP_CLASSES, WORLD_SIZE,
+  addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
+  type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook,
+} from '@ahoy/shared';
+import { SERVER } from '../config.js';
+import { clamp, randId, round } from '../util.js';
+import { createChest } from './entities.js';
+import { rawPublic, type ServerShip } from './ship.js';
+import { GAMEPLAY } from './tuning.js';
+import type { World } from './world.js';
+
+export interface Swimmer {
+  /** rules/boarding.ts state (position, phase, hp, carried cargo, target, action progress). */
+  state: BoarderState;
+  name: string;
+  /** Desired swim direction from the client (world X/Z, length ≤ 1). */
+  dir: Vec2;
+  /** Held boarding action (applied every tick while boarding). */
+  action: BoardingAction | null;
+  /** Heading back: auto-swim toward home while `dir` is zero, and board the first allied ship in reach. */
+  returning: boolean;
+  /** Cannonball damage received this tick, applied in the next swimmer step. */
+  pendingDamage: number;
+  /** While dead: seconds until respawn aboard the home ship. */
+  respawnIn: number;
+}
+
+export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean };
+
+const isAllied = (ship: ServerShip, faction: FactionId) => !ship.isNpc && ship.faction === faction && !ship.sinking;
+const isEnemy = (ship: ServerShip, s: BoarderState) => ship.id !== s.homeShipId && ship.faction !== s.faction && !ship.sinking;
+
+export function inWater(sw: Swimmer): boolean { return sw.state.phase === 'swimming' || sw.state.phase === 'climbing'; }
+
+/** Place a point just outside the port side of a hull (out of boarding reach). */
+function besideHull(ship: ServerShip): Vec2 {
+  const p = portVec(ship.heading);
+  const off = SHIP_CLASSES[ship.shipClass].beam / 2 + BOARDING.reach + GAMEPLAY.jumpClearance;
+  return { x: ship.x + p.x * off, z: ship.z + p.z * off };
+}
+
+function clampToWorld(s: BoarderState): void {
+  const half = WORLD_SIZE / 2 - SERVER.worldEdgeMargin;
+  s.x = clamp(s.x, -half, half); s.z = clamp(s.z, -half, half);
+}
+
+/** Nearest ship (by center distance) within boarding reach of a point, matching a filter. */
+function nearestInReach(world: World, pos: Vec2, filter: (s: ServerShip) => boolean): ServerShip | null {
+  let best: ServerShip | null = null, bestD = Infinity;
+  for (const s of world.ships.values()) {
+    if (s.sinking || !filter(s)) continue;
+    const cls = SHIP_CLASSES[s.shipClass];
+    const lim = cls.length / 2 + BOARDING.reach + 1;
+    if (Math.abs(s.x - pos.x) > lim || Math.abs(s.z - pos.z) > lim) continue;
+    if (!withinBoardingReach(pos, rawPublic(s))) continue;
+    const d = (s.x - pos.x) ** 2 + (s.z - pos.z) ** 2;
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return best;
+}
+
+export function canClimb(world: World, sw: Swimmer): boolean {
+  return sw.state.phase === 'swimming' && !!nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+}
+
+// ───────── Commands (validated intent from voyage.ts) — return an error string or null ─────────
+
+export function jumpOverboard(world: World, ship: ServerShip, me: CrewMember): string | null {
+  if (ship.sinking) return 'Your ship is sinking';
+  if (ship.isNpc || ship.faction === 'npc') return 'Cannot jump from this ship';
+  if (world.swimmers.has(me.playerId)) return 'You are already overboard';
+  const pos = besideHull(ship);
+  const b = createBoarder(me.playerId, ship.faction, ship.id, pos);
+  const state = stepBoarder(b, 0, { kind: 'jump' }).state;
+  clampToWorld(state);
+  world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0 });
+  // Station is irrelevant while overboard; if they held the helm it is now empty (rudder centers, sail stays).
+  if (me.station === 'helm') { me.station = 'cannons'; ship.steer = 0; }
+  world.emit({ e: 'jumped', playerId: me.playerId, shipId: ship.id, x: round(state.x), z: round(state.z) });
+  return null;
+}
+
+export function setSwim(world: World, playerId: string, dx: number, dz: number): string | null {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
+  if (!Number.isFinite(dx) || !Number.isFinite(dz)) return 'Invalid direction';
+  const len = Math.hypot(dx, dz);
+  sw.dir = len > 1 ? { x: dx / len, z: dz / len } : { x: dx, z: dz };
+  return null;
+}
+
+export function climb(world: World, playerId: string): string | null {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
+  if (sw.state.phase !== 'swimming') return 'You are already climbing or aboard';
+  // Climbing your own / an allied hull = getting back aboard.
+  const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
+  if (ally) { tryReturnAboard(world, sw, ally); return null; }
+  const target = nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+  if (!target) return 'No enemy hull within reach';
+  const res = stepBoarder(sw.state, 0, { kind: 'climb' }, { target: rawPublic(target) });
+  if (res.state.phase !== 'climbing') return 'Cannot climb that ship';
+  sw.state = res.state; sw.returning = false; sw.action = null;
+  return null;
+}
+
+export function setBoardAction(world: World, playerId: string, action: BoardingAction | null): string | null {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || sw.state.phase !== 'boarding') return action ? 'You are not aboard an enemy ship' : null;
+  sw.action = action;
+  if (!action) { sw.state = { ...sw.state, actionKey: null, actionProgressSec: 0 }; }
+  return null;
+}
+
+export function returnToShip(world: World, playerId: string): string | null {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
+  if (sw.state.phase === 'climbing' || sw.state.phase === 'boarding') {
+    const target = sw.state.targetShipId ? world.ships.get(sw.state.targetShipId) : undefined;
+    sw.state = stepBoarder(sw.state, 0, { kind: 'jump' }).state;
+    if (target) { const p = besideHull(target); sw.state.x = p.x; sw.state.z = p.z; clampToWorld(sw.state); }
+  }
+  sw.action = null;
+  sw.returning = true;
+  sw.dir = { x: 0, z: 0 }; // auto-swim home until the player steers
+  const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
+  if (ally) tryReturnAboard(world, sw, ally);
+  return null;
+}
+
+/** Remove a swimmer record (abandon / disconnect / ship gone). Carried loot drops as a chest if `dropLoot`. */
+export function removeSwimmer(world: World, playerId: string, dropLoot: boolean): void {
+  const sw = world.swimmers.get(playerId);
+  if (!sw) return;
+  world.swimmers.delete(playerId);
+  if (dropLoot && sw.state.phase !== 'dead') dropChest(world, sw.state.x, sw.state.z, sw.state.carried);
+}
+
+function dropChest(world: World, x: number, z: number, cargo: Record<CargoKind, number>): void {
+  const value = cargoValue(cargo);
+  if (value <= 0) return;
+  const chest = createChest(randId('c_', 4), x, z, value);
+  world.chests.push(chest);
+  world.emit({ e: 'chest_spawned', chestId: chest.id, x: round(chest.x), z: round(chest.z), value: chest.value });
+}
+
+/** Swimmer within reach of an allied ship: deposit carried cargo; climb aboard home, or transfer to an ally with a
+ *  free slot (non-captains only). Returns true if the swimmer is back aboard (record removed). */
+function tryReturnAboard(world: World, sw: Swimmer, ship: ServerShip): boolean {
+  const s = sw.state;
+  const home = world.ships.get(s.homeShipId);
+  if (ship.id === s.homeShipId) {
+    const res = stepBoarder(s, 0, { kind: 'return' }, { home: rawPublic(ship) });
+    if (res.state.phase !== 'returned') return false;
+    deposit(ship, res.returnedCargo); // overflow beyond hold capacity is lost
+    world.swimmers.delete(s.playerId);
+    world.emit({ e: 'returned_aboard', playerId: s.playerId, shipId: ship.id });
+    return true;
+  }
+  // Allied (non-home) ship: deposit what fits, keep the rest carried.
+  const left = deposit(ship, s.carried);
+  sw.state = { ...s, carried: left };
+  const isCaptain = home?.captainId === s.playerId;
+  const free = ship.crew.length + ship.npcCrew < ship.crewCapacity;
+  if (!home || isCaptain || !free || ship.captainDisconnectedAt !== null || !world.gameplay) return false;
+  const idx = home.crew.findIndex(c => c.playerId === s.playerId);
+  if (idx < 0) return false;
+  const [member] = home.crew.splice(idx, 1);
+  ship.crew.push({ playerId: member.playerId, name: member.name, station: 'cannons', isCaptain: false });
+  world.swimmers.delete(s.playerId);
+  world.gameplay.transferCrew(s.playerId, ship.id);
+  world.emit({ e: 'returned_aboard', playerId: s.playerId, shipId: ship.id });
+  return true;
+}
+
+/** Add cargo into a ship's hold up to capacity. Returns what did not fit. */
+function deposit(ship: ServerShip, cargo: Record<CargoKind, number>): Record<CargoKind, number> {
+  const cap = SHIP_CLASSES[ship.shipClass].cargoCapacity;
+  const left = emptyCargo();
+  for (const k of CARGO_KINDS) {
+    const n = cargo[k] ?? 0;
+    if (n <= 0) continue;
+    left[k] = n - addCargo(ship.cargo, k, n, cap);
+  }
+  return left;
+}
+
+// ───────── Simulation ─────────
+
+/** Cannonball targets: swimmers in the water. */
+export function swimmerTargets(world: World): { playerId: string; x: number; z: number; faction: FactionId }[] {
+  const out: { playerId: string; x: number; z: number; faction: FactionId }[] = [];
+  for (const sw of world.swimmers.values()) if (inWater(sw)) out.push({ playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, faction: sw.state.faction });
+  return out;
+}
+
+export function stepSwimmers(world: World, dt: number): void {
+  for (const sw of [...world.swimmers.values()]) {
+    const pid = sw.state.playerId;
+    const home = world.ships.get(sw.state.homeShipId);
+    // Orphan sweep: home ship gone / sinking / player left its crew (abandon, disconnect, extraction, sinking —
+    // those flows already ended the voyage through the crew list).
+    if (!home || home.sinking || !home.crew.some(c => c.playerId === pid)) { removeSwimmer(world, pid, true); continue; }
+
+    if (sw.state.phase === 'dead') {
+      sw.respawnIn -= dt;
+      if (sw.respawnIn <= 0) {
+        world.swimmers.delete(pid);
+        world.emit({ e: 'returned_aboard', playerId: pid, shipId: home.id });
+      }
+      continue;
+    }
+
+    const prevPhase = sw.state.phase;
+    const target = sw.state.targetShipId ? world.ships.get(sw.state.targetShipId) : undefined;
+    let command: BoarderCommand = { kind: 'wait' };
+    if (sw.state.phase === 'swimming') {
+      let dir = sw.dir;
+      if (sw.returning && dir.x === 0 && dir.z === 0) {
+        const dx = home.x - sw.state.x, dz = home.z - sw.state.z, len = Math.hypot(dx, dz);
+        dir = len > 1e-6 ? { x: dx / len, z: dz / len } : dir;
+      }
+      if (dir.x !== 0 || dir.z !== 0) command = { kind: 'swim', direction: dir };
+    }
+    const damage = sw.pendingDamage;
+    sw.pendingDamage = 0;
+    const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage });
+    sw.state = res.state;
+    clampToWorld(sw.state);
+
+    if (sw.state.phase === 'dead') {
+      dropChest(world, sw.state.x, sw.state.z, res.droppedCargo);
+      world.emit({ e: 'swimmer_died', playerId: pid, x: round(sw.state.x), z: round(sw.state.z) });
+      sw.respawnIn = GAMEPLAY.swimmerRespawnSec;
+      sw.action = null; sw.returning = false; sw.dir = { x: 0, z: 0 };
+      continue;
+    }
+    if (prevPhase === 'climbing' && sw.state.phase === 'boarding' && target) {
+      world.emit({ e: 'boarded', playerId: pid, shipId: target.id });
+    }
+    if (sw.state.phase === 'swimming') {
+      sw.action = null;
+      if (sw.returning) {
+        const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
+        if (ally && tryReturnAboard(world, sw, ally)) continue;
+      }
+    }
+    if (sw.state.phase === 'boarding' && target && sw.action) stepAction(world, sw, target, dt);
+  }
+}
+
+function stepAction(world: World, sw: Swimmer, target: ServerShip, dt: number): void {
+  const pid = sw.state.playerId;
+  const action = sw.action!;
+  const bonus = world.skillBonusOf(pid, 'boarding');
+  const res = applyBoardingAction(sw.state, { ship: rawPublic(target), cargo: target.cargo, hunger: target.hunger }, action, dt * bonus, target.sabotage);
+  sw.state = res.state;
+  // Cargo theft.
+  for (const k of CARGO_KINDS) {
+    const taken = target.cargo[k] - res.cargo[k];
+    if (taken > 0) {
+      world.emit({ e: 'cargo_stolen', fromShipId: target.id, byPlayerId: pid, kind: k, amount: taken });
+      world.ledger.addRep(pid, REPUTATION.perCargoStolen * taken);
+    }
+  }
+  target.cargo = res.cargo;
+  target.sabotage = res.effects;
+  if (!res.completed) return;
+  world.ledger.addXp(pid, 'boarding', PROGRESSION.xp.boardingPerAction);
+  if (action.kind === 'damage' || action.kind === 'plant') {
+    const kind = action.kind === 'damage' ? action.component : action.effect;
+    world.emit({ e: 'sabotage_planted', shipId: target.id, kind, byPlayerId: pid });
+  }
+  if (res.inspection) {
+    world.inspections.set(pid, {
+      shipId: target.id, hunger: round(target.hunger, 1), hullHealth: round(target.hull, 1), maxHullHealth: target.maxHull,
+      waterLevel: round(target.waterLevel, 3), cargo: { ...target.cargo }, at: world.lastNow,
+    });
+  }
+}
+
+// ───────── Views ─────────
+
+export function swimmerPublic(sw: Swimmer, name = sw.name, look = defaultLook(sw.state.playerId)): SwimmerPublic {
+  const s = sw.state;
+  return {
+    playerId: s.playerId, name, look, faction: s.faction, x: round(s.x), z: round(s.z),
+    phase: s.phase === 'climbing' || s.phase === 'boarding' ? s.phase : 'swimming',
+    hp: round(Math.max(0, s.hp), 1), maxHp: BOARDING.maxHp, targetShipId: s.targetShipId, homeShipId: s.homeShipId,
+    climbRemainingSec: s.phase === 'climbing' ? round(Math.max(0, s.climbRemainingSec), 2) : 0,
+  };
+}
+
+/** Private swimmer view for YouState. A dead swimmer awaiting respawn is reported as phase 'swimming' with hp 0. */
+export function swimmerView(world: World, sw: Swimmer): SwimmerView {
+  return {
+    ...swimmerPublic(sw, sw.name, world.gameplay?.look(sw.state.playerId)),
+    carried: { ...sw.state.carried },
+    actionKey: sw.state.actionKey,
+    actionProgressSec: round(sw.state.actionProgressSec, 2),
+    canClimb: canClimb(world, sw),
+  };
+}

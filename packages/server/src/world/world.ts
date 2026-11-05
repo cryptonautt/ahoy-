@@ -1,0 +1,573 @@
+// Authoritative world simulation: ships, projectiles, merchants, chests, wrecks, extraction zones, NPCs,
+// swimmers/boarders (v2), sabotage (v2), NPC crew work (v2), and XP/reputation accrual (v2).
+// Knows nothing about sockets or profiles — the Game reacts to sinkings through `hooks`, and progression flows
+// through an attachable GameplayBridge (world/progress.ts, installed by voyage.ts bindGameplay).
+import {
+  BOARDING, CANNON, ENEMY_HARBOR_DPS, EXTRACTION, FACTION_IDS, FISHING, FLOOD, HARBOR_POSITIONS, HARBOR_RADIUS, MERCHANT,
+  NPC_CREW, NPC_SHIPS, PROGRESSION, SHIP_CLASSES, SINK, WRECKS,
+  addCargo, cargoUsed, dist2, effectiveModifiersFromSabotage, factionMods, hungerPenalty, sinkSplit, skillBonus,
+  stepFlooding, stepHunger, stepSabotage, defaultLook,
+  type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
+  type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
+  type WreckPublic, type YouState,
+} from '@ahoy/shared';
+import { SERVER } from '../config.js';
+import { pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
+import { fireBattery, projectilePublic, stepProjectile, type FireResult, type Projectile } from './combat.js';
+import {
+  chestPublic, createChest, createMerchant, createWreck, createZone, fullStock, merchantPublic, placeMerchant, placeWreck,
+  placeZone, wreckPublic, zonePublic,
+  type Chest, type ExtractionZone, type Merchant, type Wreck,
+} from './entities.js';
+import { newWaypoint, stepNpc } from './npc.js';
+import { ProgressLedger, type GameplayBridge } from './progress.js';
+import { collisionRadius, createShip, stepMotion, toPrivate, toPublic, type ServerShip } from './ship.js';
+import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
+import { GAMEPLAY } from './tuning.js';
+
+export interface WorldHooks {
+  /** A ship just sank (flooded, or scuttled by its captain). Called before its crew list is cleared. */
+  onShipSunk(ship: ServerShip, by: ServerShip | null, split: SinkSplit): void;
+  /** A ship's purse changed due to world events (chest pickup, bounty). Optional. */
+  onShipRemoved?(ship: ServerShip): void;
+  /** v2: progression port (profiles). May also be attached later with `world.attachGameplay`. */
+  gameplay?: GameplayBridge;
+}
+
+export interface WorldPublicView {
+  ships: ShipPublic[]; projectiles: ProjectilePublic[]; merchants: MerchantPublic[]; chests: ChestPublic[];
+  wrecks: WreckPublic[]; extractions: ExtractionPublic[]; swimmers: SwimmerPublic[];
+}
+
+const NPC_NAMES = ['Black Gull', 'Rusty Eel', 'Quiet Moray', 'Salt Wraith', 'Grey Widow', 'Lucky Bilge', 'Night Heron', 'Crooked Mast'];
+
+/** Per-tick work force of a ship (humans weighted by skill bonus, NPCs by NPC_CREW.efficiency). */
+interface Workforce {
+  repair: number; bail: number; fishing: number;
+  /** Human contributions (playerId, weight) for XP attribution. */
+  repairShares: [string, number][]; bailShares: [string, number][]; fishShares: [string, number][];
+  helm: string | null;
+}
+
+export class World {
+  ships = new Map<string, ServerShip>();
+  projectiles: Projectile[] = [];
+  merchants: Merchant[] = [];
+  chests: Chest[] = [];
+  wrecks: Wreck[] = [];
+  zones: ExtractionZone[] = [];
+  /** v2: players overboard (swimming / climbing / boarding / dead awaiting respawn), keyed by playerId. Plain data. */
+  swimmers = new Map<string, Swimmer>();
+  /** v2: latest inspection per player (YouState.inspected). */
+  inspections = new Map<string, InspectResult>();
+  /** v2: buffered XP / reputation (flushed through `gameplay`). */
+  ledger = new ProgressLedger();
+  gameplay: GameplayBridge | null;
+  /** Events accumulated since the last snapshot broadcast. */
+  events: GameEvent[] = [];
+  tick = 0;
+  /** `now` (ms epoch) of the last step. */
+  lastNow: number;
+  private nextProjectileId = 1;
+  private npcRespawnTimers: number[] = [];
+  private crewIndex = new Map<string, string>();
+  private crewIndexTick = -1;
+
+  constructor(public rng: Rng, private hooks: WorldHooks, now: number) {
+    this.lastNow = now;
+    this.gameplay = hooks.gameplay ?? null;
+    for (let i = 0; i < MERCHANT.count; i++) this.merchants.push(createMerchant(`m${i + 1}`, rng, this.avoidList(), (i + 1) / MERCHANT.count));
+    for (let i = 0; i < EXTRACTION.temporaryCount; i++) this.zones.push(createZone(`x${i + 1}`, rng, this.avoidList(), (i + 1) / EXTRACTION.temporaryCount));
+    for (let i = 0; i < WRECKS.count; i++) this.wrecks.push(createWreck(`w${i + 1}`, rng, this.avoidList()));
+    for (let i = 0; i < NPC_SHIPS.count; i++) this.spawnNpc(now);
+  }
+
+  /** Install the progression bridge (idempotent: keeps the first one unless `force`). */
+  attachGameplay(bridge: GameplayBridge, force = false): void {
+    if (!this.gameplay || force) this.gameplay = bridge;
+  }
+
+  private avoidList(): { x: number; z: number; r: number }[] {
+    return [
+      ...this.merchants.map(m => ({ x: m.x, z: m.z, r: 120 })),
+      ...this.zones.map(zn => ({ x: zn.x, z: zn.z, r: 150 })),
+      ...this.wrecks.map(w => ({ x: w.x, z: w.z, r: 80 })),
+    ];
+  }
+
+  spawnNpc(now: number): ServerShip {
+    const p = randomOpenWater(this.rng, MERCHANT.minDistFromHarbor, 150);
+    const shipClass = pick(this.rng, SERVER.npcClasses);
+    const ship = createShip({
+      id: randId('npc_', 4), name: `Smuggler ${pick(this.rng, NPC_NAMES)}`, faction: 'npc', shipClass,
+      x: p.x, z: p.z, heading: rand(this.rng, -Math.PI, Math.PI),
+      ammo: SHIP_CLASSES[shipClass].maxAmmo, maxAmmo: SHIP_CLASSES[shipClass].maxAmmo, now,
+      npc: { waypoint: newWaypoint(this.rng), targetId: null, retargetTimer: 0, escaping: false },
+    });
+    ship.sail = SERVER.npcWanderSail;
+    addCargo(ship.cargo, 'trade_goods', NPC_SHIPS.startingCargoUnits, SHIP_CLASSES[shipClass].cargoCapacity);
+    this.ships.set(ship.id, ship);
+    return ship;
+  }
+
+  addShip(ship: ServerShip): void { this.ships.set(ship.id, ship); }
+
+  emit(e: GameEvent): void { this.events.push(e); }
+
+  // ───────── v2 helpers ─────────
+
+  /** True while the player is overboard (swimming, climbing, boarding an enemy, or dead awaiting respawn). */
+  isOverboard(playerId: string): boolean { return this.swimmers.has(playerId); }
+
+  /** skillBonus for a player (1 if no bridge / unknown player). */
+  skillBonusOf(playerId: string | null | undefined, skill: SkillId): number {
+    if (!playerId || !this.gameplay) return 1;
+    const skills = this.gameplay.skills(playerId);
+    return skills ? skillBonus(skills, skill) : 1;
+  }
+
+  /** Flush buffered XP/reputation now (all players or one) — call before voyage_end so the profile is current. */
+  flushProgress(playerId?: string): void {
+    if (this.gameplay) this.ledger.flush(this.gameplay, e => this.emit(e), playerId);
+  }
+
+  /** Reload multiplier for a ship's next volley: sabotage × NPC gunners ÷ gunnery skill of the firing player. */
+  reloadMultiplier(ship: ServerShip, byPlayerId?: string | null): number {
+    const sab = effectiveModifiersFromSabotage(ship.sabotage, ship.id);
+    const gunners = ship.npcAssignments.cannons * NPC_CREW.efficiency;
+    const npcMult = Math.max(GAMEPLAY.npcGunnerMinReloadMult, 1 - GAMEPLAY.npcGunnerReloadCut * gunners);
+    return (sab.reload * npcMult) / this.skillBonusOf(byPlayerId, 'gunnery');
+  }
+
+  /** Try to fire a battery; emits cannon_fired / out_of_ammo events. `byPlayerId` = the human who fired (XP). */
+  fire(ship: ServerShip, side: FireSide, aimPitch: number | undefined, byPlayerId?: string | null): FireResult {
+    const disabled = effectiveModifiersFromSabotage(ship.sabotage, ship.id).disabledBatteries.includes(side);
+    const { result } = fireBattery(ship, side, aimPitch, this.rng, () => this.nextProjectileId++, this.projectiles, {
+      byPlayerId: byPlayerId ?? null, disabled, reloadMult: this.reloadMultiplier(ship, byPlayerId),
+    });
+    if (result === 'fired') this.emit({ e: 'cannon_fired', shipId: ship.id, side, x: ship.x, z: ship.z });
+    else if (result === 'out_of_ammo' && ship.outOfAmmoTimer <= 0) {
+      ship.outOfAmmoTimer = SERVER.outOfAmmoEventSec;
+      this.emit({ e: 'out_of_ammo', shipId: ship.id });
+    }
+    return result;
+  }
+
+  /** Mark a ship as sunk: event, loot split, chest, bounty, then the hook (payouts), then clear crew. Idempotent. */
+  sinkShip(ship: ServerShip, now: number): void {
+    if (ship.sinking) return;
+    ship.sinking = true;
+    ship.sinkTimer = FLOOD.sinkRemoveDelay;
+    ship.waterLevel = 1;
+    ship.sail = 0;
+    ship.steer = 0;
+    let by: ServerShip | null = null;
+    if (ship.lastAttackerId && now - ship.lastAttackedAt <= SERVER.attackerCreditSec * 1000) {
+      const a = this.ships.get(ship.lastAttackerId);
+      if (a && !a.sinking && a.id !== ship.id) by = a;
+    }
+    this.emit({ e: 'ship_sunk', shipId: ship.id, x: ship.x, z: ship.z, byShipId: by?.id });
+    const split = sinkSplit(ship.purse, ship.cargo);
+    if (split.chestValue > 0) {
+      const chest = createChest(randId('c_', 4), ship.x, ship.z, split.chestValue);
+      this.chests.push(chest);
+      this.emit({ e: 'chest_spawned', chestId: chest.id, x: chest.x, z: chest.z, value: chest.value });
+    }
+    if (by && (by.faction !== ship.faction || ship.isNpc)) {
+      by.purse += ship.isNpc ? SINK.bountyNpcShip : SINK.bountyPlayerShip;
+    }
+    this.hooks.onShipSunk(ship, by, split);
+    this.dropSwimmersOf(ship);
+    ship.crew = [];
+    ship.captainId = null;
+    ship.purse = 0;
+    ship.sabotage = [];
+    for (const k of Object.keys(ship.cargo) as CargoKind[]) ship.cargo[k] = 0;
+  }
+
+  /** Remove a ship immediately (extraction). Its crew's swimmers are removed too (carried loot drops as a chest). */
+  removeShip(ship: ServerShip): void {
+    this.dropSwimmersOf(ship);
+    this.ships.delete(ship.id);
+    this.hooks.onShipRemoved?.(ship);
+  }
+
+  private dropSwimmersOf(ship: ServerShip): void {
+    for (const sw of [...this.swimmers.values()]) if (sw.state.homeShipId === ship.id) removeSwimmer(this, sw.state.playerId, true);
+  }
+
+  /** Inside own faction harbor or any temporary extraction zone. */
+  inExtractZone(ship: ServerShip): boolean {
+    if (ship.isNpc || ship.faction === 'npc') return false;
+    const h = HARBOR_POSITIONS[ship.faction];
+    if (dist2(ship.x, ship.z, h.x, h.z) <= HARBOR_RADIUS * HARBOR_RADIUS) return true;
+    return this.zones.some(zn => dist2(ship.x, ship.z, zn.x, zn.z) <= zn.radius * zn.radius);
+  }
+
+  nearestMerchantWithin(ship: ServerShip, radius: number): Merchant | null {
+    let best: Merchant | null = null, bestD = radius * radius;
+    for (const m of this.merchants) {
+      const d = dist2(ship.x, ship.z, m.x, m.z);
+      if (d <= bestD) { bestD = d; best = m; }
+    }
+    return best;
+  }
+
+  // ───────── Snapshot seam (TASKS seam 1) ─────────
+
+  /** Everything public, un-filtered (the Game applies interest management). */
+  publicView(): WorldPublicView {
+    const swimmers: SwimmerPublic[] = [];
+    for (const sw of this.swimmers.values()) if (sw.state.phase !== 'dead') swimmers.push(swimmerPublic(sw, sw.name, this.gameplay?.look(sw.state.playerId)));
+    return {
+      ships: [...this.ships.values()].map(s => toPublic(s, { look: id => this.gameplay?.look(id) ?? defaultLook(id), overboard: id => this.swimmers.has(id) })),
+      projectiles: this.projectiles.map(projectilePublic),
+      merchants: this.merchants.map(merchantPublic),
+      chests: this.chests.map(chestPublic),
+      wrecks: this.wrecks.map(wreckPublic),
+      extractions: this.zones.map(zonePublic),
+      swimmers,
+    };
+  }
+
+  /** The ship (not sinking) whose crew list contains this player. */
+  shipOfPlayer(playerId: string): ServerShip | null {
+    if (this.crewIndexTick !== this.tick) {
+      this.crewIndex.clear();
+      for (const s of this.ships.values()) if (!s.sinking) for (const c of s.crew) this.crewIndex.set(c.playerId, s.id);
+      this.crewIndexTick = this.tick;
+    }
+    const id = this.crewIndex.get(playerId);
+    const s = id ? this.ships.get(id) : undefined;
+    if (s && !s.sinking && s.crew.some(c => c.playerId === playerId)) return s;
+    // Crew changed since the index was built (join / launch / transfer mid-tick): fall back to a scan.
+    for (const x of this.ships.values()) if (!x.sinking && x.crew.some(c => c.playerId === playerId)) { this.crewIndex.set(playerId, x.id); return x; }
+    return null;
+  }
+
+  /** Full private state for a crew member (null if not part of any ship's crew). */
+  youState(playerId: string): YouState | null {
+    const ship = this.shipOfPlayer(playerId);
+    const me = ship?.crew.find(c => c.playerId === playerId);
+    if (!ship || !me) return null;
+    const sw = this.swimmers.get(playerId);
+    let inspected = this.inspections.get(playerId) ?? null;
+    if (inspected && this.lastNow - inspected.at > GAMEPLAY.inspectionTtlSec * 1000) { this.inspections.delete(playerId); inspected = null; }
+    return {
+      shipId: ship.id,
+      station: me.station,
+      ship: toPrivate(ship),
+      nearMerchantId: this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
+      inExtractZone: this.inExtractZone(ship),
+      swimmer: sw ? swimmerView(this, sw) : null,
+      inspected,
+    };
+  }
+
+  // ───────── Simulation ─────────
+
+  step(dt: number, now: number): void {
+    this.tick++;
+    this.lastNow = now;
+    const ships = [...this.ships.values()];
+
+    // 1. NPC decisions.
+    for (const s of ships) {
+      if (!s.npc) continue;
+      for (const f of stepNpc(s, ships, dt, this.rng)) this.fire(s, f.side, f.pitch);
+    }
+
+    // 2. Timers & motion (helm sailing skill scales acceleration/turn; sailing XP for distance at the helm).
+    for (const s of ships) {
+      for (const side of ['port', 'starboard', 'bow'] as const) s.reload[side] = Math.max(0, s.reload[side] - dt);
+      s.outOfAmmoTimer = Math.max(0, s.outOfAmmoTimer - dt);
+      const helm = s.isNpc || s.sinking ? null : this.helmsman(s);
+      stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'));
+      if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
+    }
+
+    // 3. Ship-ship and ship-merchant separation.
+    this.separate(ships);
+
+    // 4. Projectiles (ships, then swimmers in the water).
+    const targets = swimmerTargets(this);
+    const live: Projectile[] = [];
+    for (const p of this.projectiles) {
+      const out = stepProjectile(p, dt, ships, targets);
+      if (!out) { live.push(p); continue; }
+      if (out.kind === 'hit') this.applyHit(out.ship, p, out.x, out.z, now);
+      else if (out.kind === 'swimmer') this.applySwimmerHit(out.playerId, p, out.x, out.z);
+      else if (out.kind === 'splash') this.emit({ e: 'splash', x: out.x, z: out.z });
+    }
+    this.projectiles = live;
+
+    // 5. Swimmers & boarders.
+    stepSwimmers(this, dt);
+
+    // 6. Per-ship survival systems.
+    for (const s of ships) {
+      if (s.sinking) {
+        s.sinkTimer -= dt;
+        if (s.sinkTimer <= 0) {
+          this.ships.delete(s.id);
+          if (s.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+          this.hooks.onShipRemoved?.(s);
+        }
+        continue;
+      }
+      this.stepShipSystems(s, dt, now);
+    }
+
+    // 7. World content timers.
+    this.stepContent(dt, now);
+
+    // 8. Progression flush.
+    this.ledger.timer += dt;
+    if (this.ledger.timer >= GAMEPLAY.xpFlushSec) { this.ledger.timer = 0; this.flushProgress(); }
+  }
+
+  /** Human at the helm who is actually aboard (not overboard), else null. */
+  private helmsman(s: ServerShip): string | null {
+    for (const c of s.crew) if (c.station === 'helm' && !this.swimmers.has(c.playerId)) return c.playerId;
+    return null;
+  }
+
+  private workforce(s: ServerShip): Workforce {
+    const w: Workforce = { repair: 0, bail: 0, fishing: 0, repairShares: [], bailShares: [], fishShares: [], helm: null };
+    if (s.isNpc) { w.repair = SERVER.npcRepairers; w.bail = SERVER.npcBailers; return w; }
+    let humanFishers = 0;
+    for (const c of s.crew) {
+      if (this.swimmers.has(c.playerId)) continue;
+      switch (c.station) {
+        case 'repair': { const b = this.skillBonusOf(c.playerId, 'repair'); w.repair += b; w.repairShares.push([c.playerId, b]); break; }
+        case 'bail': { const b = this.skillBonusOf(c.playerId, 'repair'); w.bail += b; w.bailShares.push([c.playerId, b]); break; }
+        case 'fishing': { const b = this.skillBonusOf(c.playerId, 'fishing'); w.fishing += b; w.fishShares.push([c.playerId, b]); humanFishers++; break; }
+        case 'helm': w.helm = c.playerId; break;
+        default: break;
+      }
+    }
+    const eff = NPC_CREW.efficiency;
+    w.repair += s.npcAssignments.repair * eff;
+    w.bail += s.npcAssignments.bail * eff;
+    // Fishing spots (fishersAllowed) are shared by humans and NPCs; humans get them first.
+    const allowed = SHIP_CLASSES[s.shipClass].fishersAllowed;
+    const npcFishers = Math.max(0, Math.min(s.npcAssignments.fishing, allowed - humanFishers));
+    w.fishing += npcFishers * eff;
+    if (humanFishers > allowed) {
+      const scale = allowed / humanFishers;
+      w.fishing *= scale;
+      w.fishShares = w.fishShares.map(([p, b]) => [p, b * scale]);
+    }
+    return w;
+  }
+
+  /** Split an XP amount among human contributors by weight (NPC share of `total` earns nothing). */
+  private shareXp(shares: [string, number][], total: number, skill: SkillId, amount: number): void {
+    if (!(amount > 0) || !(total > 0)) return;
+    for (const [pid, wgt] of shares) this.ledger.addXp(pid, skill, amount * (wgt / total));
+  }
+
+  private applyHit(ship: ServerShip, p: Projectile, x: number, z: number, now: number): void {
+    const dmg = Math.round(p.damage * 10) / 10;
+    ship.hull = Math.max(0, ship.hull - dmg);
+    ship.lastAttackerId = p.ownerId;
+    ship.lastAttackerPlayerId = p.firedBy;
+    ship.lastAttackedAt = now;
+    if (this.rng() < CANNON.holeChance) {
+      ship.holes.push({ id: ship.nextHoleId++, severity: rand(this.rng, CANNON.holeSeverityMin, CANNON.holeSeverityMax) });
+    }
+    if (p.firedBy && (ship.isNpc || ship.faction !== p.ownerFaction)) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
+    this.emit({ e: 'hit', shipId: ship.id, x, z, damage: dmg });
+  }
+
+  private applySwimmerHit(playerId: string, p: Projectile, x: number, z: number): void {
+    const sw = this.swimmers.get(playerId);
+    if (!sw || !inWater(sw)) return;
+    const dmg = Math.round(p.damage * GAMEPLAY.swimmerDamageMult * 10) / 10;
+    sw.pendingDamage += dmg;
+    if (p.firedBy) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
+    this.emit({ e: 'swimmer_hit', playerId, x, z, damage: dmg });
+  }
+
+  private stepShipSystems(s: ServerShip, dt: number, now: number): void {
+    const cls = SHIP_CLASSES[s.shipClass];
+    const mods = factionMods(s.faction);
+    const work = this.workforce(s);
+
+    // Hunger (players only). NPC sailors eat too (GDD §12).
+    if (!s.isNpc) {
+      const rate = mods.hungerRate * (1 + NPC_CREW.hungerPerNpc * s.npcCrew);
+      const h = stepHunger({ hunger: s.hunger, food: s.food, eatTimer: s.eatTimer }, dt, rate);
+      s.hunger = h.hunger; s.food = h.food; s.eatTimer = h.eatTimer;
+    }
+
+    // Enemy harbor protection.
+    for (const f of FACTION_IDS) {
+      if (f === s.faction) continue;
+      const hp = HARBOR_POSITIONS[f];
+      if (dist2(s.x, s.z, hp.x, hp.z) > HARBOR_RADIUS * HARBOR_RADIUS) continue;
+      s.hull = Math.max(0, s.hull - ENEMY_HARBOR_DPS * dt);
+      s.harborHitTimer -= dt;
+      if (s.harborHitTimer <= 0) {
+        s.harborHitTimer = SERVER.harborHitEventSec;
+        this.emit({ e: 'hit', shipId: s.id, x: s.x, z: s.z, damage: ENEMY_HARBOR_DPS * SERVER.harborHitEventSec });
+      }
+    }
+
+    // Catastrophic breach at 0 hull (once).
+    if (s.hull <= 0 && !s.breached) {
+      s.breached = true;
+      s.holes.push({ id: s.nextHoleId++, severity: FLOOD.breachSeverity });
+    }
+
+    // Sabotage (GDD §6.2): the repair station clears sabotage (oldest effect first) BEFORE patching holes.
+    let holeRepairers = work.repair;
+    if (s.sabotage.length) {
+      const first = s.sabotage[0];
+      const before = s.sabotage;
+      const res = stepSabotage(before, dt, work.repair > 0 ? { [first.id]: work.repair } : {});
+      s.sabotage = res.effects;
+      s.waterLevel = Math.min(1, s.waterLevel + (res.floodByShip[s.id] ?? 0));
+      for (const e of before) if (!s.sabotage.some(x => x.id === e.id)) this.emit({ e: 'sabotage_cleared', shipId: s.id, effectId: e.id });
+      const cleared = Math.min(first.clearRemainingSec, work.repair * dt);
+      this.shareXp(work.repairShares, work.repair, 'repair', (cleared / BOARDING.clearSec) * GAMEPLAY.repairXpPerSabotageCleared);
+      holeRepairers = 0;
+    }
+
+    // Flooding (humans × repair skill + NPCs × efficiency). XP only for real work done.
+    const sevBefore = s.holes.reduce((a, h) => a + h.severity, 0);
+    const waterBefore = s.waterLevel;
+    const bailRate = cls.bailRate;
+    const fl = stepFlooding({ waterLevel: s.waterLevel, holes: s.holes }, dt, {
+      repairers: holeRepairers, bailers: work.bail, repairRate: cls.repairRate * mods.repair, bailRate,
+    });
+    const sevAfter = fl.holes.reduce((a, h) => a + h.severity, 0);
+    const inflow = sevAfter * FLOOD.inflowPerSeverity * dt;
+    const bailed = Math.max(0, Math.min(work.bail * bailRate * dt, waterBefore + inflow));
+    s.waterLevel = fl.waterLevel;
+    s.holes = fl.holes;
+    if (!s.isNpc) {
+      this.shareXp(work.repairShares, holeRepairers, 'repair', (sevBefore - sevAfter) * PROGRESSION.xp.repairPerSeverity);
+      this.shareXp(work.bailShares, work.bail, 'repair', bailed * PROGRESSION.xp.repairPerWater);
+    }
+    if (fl.sunk) { this.sinkShip(s, now); return; }
+
+    if (s.isNpc) return;
+
+    // Fishing (humans × fishing skill + NPCs × efficiency; spots capped by fishersAllowed).
+    if (work.fishing > 0 && Math.abs(s.speed) < FISHING.maxSpeed) {
+      s.fishTimer += dt * work.fishing * mods.fishing * hungerPenalty(s.hunger).fishing;
+      while (s.fishTimer >= FISHING.attemptSec) {
+        s.fishTimer -= FISHING.attemptSec;
+        if (this.rollFish(s)) this.shareXp(work.fishShares, work.fishing, 'fishing', PROGRESSION.xp.fishingPerCatch);
+      }
+    }
+
+    // Wreck salvage.
+    if (Math.abs(s.speed) < WRECKS.maxSpeed && cargoUsed(s.cargo) < cls.cargoCapacity) {
+      for (const w of this.wrecks) {
+        if (w.remaining <= 0) continue;
+        if (dist2(s.x, s.z, w.x, w.z) > WRECKS.salvageRadius * WRECKS.salvageRadius) continue;
+        const take = Math.min(w.remaining, WRECKS.salvagePerSec * dt);
+        w.remaining -= take;
+        s.salvageAccum += take * WRECKS.lootValueUnits;
+        while (s.salvageAccum >= 1) {
+          s.salvageAccum -= 1;
+          const kind: CargoKind = this.rng() < SERVER.salvageMaterialsFraction ? 'materials' : 'trade_goods';
+          addCargo(s.cargo, kind, 1, cls.cargoCapacity);
+        }
+        if (w.remaining <= 1e-6) { w.remaining = 0; w.respawnIn = SERVER.wreckRespawnSec; }
+        break;
+      }
+    }
+
+    // Chest pickup.
+    for (let i = this.chests.length - 1; i >= 0; i--) {
+      const c = this.chests[i];
+      const r = SINK.chestPickupRadius + cls.length / 2;
+      if (dist2(s.x, s.z, c.x, c.z) > r * r) continue;
+      s.purse += c.value;
+      this.chests.splice(i, 1);
+      this.emit({ e: 'chest_collected', chestId: c.id, shipId: s.id });
+    }
+  }
+
+  /** Roll the catch table; returns true if something was caught. */
+  private rollFish(s: ServerShip): boolean {
+    const cls = SHIP_CLASSES[s.shipClass];
+    const total = FISHING.table.reduce((a, r) => a + r.weight, 0);
+    let roll = this.rng() * total;
+    let row = FISHING.table[FISHING.table.length - 1];
+    for (const r of FISHING.table) { if (roll < r.weight) { row = r; break; } roll -= r.weight; }
+    if (!row.kind || row.amount <= 0) return false;
+    let got = 0;
+    if (row.kind === 'fish') {
+      const toFood = Math.min(row.amount, Math.max(0, FISHING.foodStoreMax - s.food));
+      s.food += toFood;
+      got = toFood + addCargo(s.cargo, 'fish', row.amount - toFood, cls.cargoCapacity);
+    } else {
+      got = addCargo(s.cargo, row.kind, row.amount, cls.cargoCapacity);
+    }
+    if (got > 0) this.emit({ e: 'fish_caught', shipId: s.id, kind: row.kind, amount: got });
+    return got > 0;
+  }
+
+  private separate(ships: ServerShip[]): void {
+    for (let i = 0; i < ships.length; i++) {
+      const a = ships[i];
+      if (a.sinking) continue;
+      const ra = collisionRadius(a);
+      for (let j = i + 1; j < ships.length; j++) {
+        const b = ships[j];
+        if (b.sinking) continue;
+        const rb = collisionRadius(b);
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const d2 = dx * dx + dz * dz, min = ra + rb;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2) || 0.001;
+        const push = (min - d) / 2;
+        const nx = d2 > 0 ? dx / d : 1, nz = d2 > 0 ? dz / d : 0;
+        a.x -= nx * push; a.z -= nz * push;
+        b.x += nx * push; b.z += nz * push;
+      }
+      for (const m of this.merchants) {
+        const dx = a.x - m.x, dz = a.z - m.z;
+        const min = ra + SERVER.merchantRadius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2) || 0.001;
+        a.x = m.x + (d2 > 0 ? dx / d : 1) * min;
+        a.z = m.z + (d2 > 0 ? dz / d : 0) * min;
+      }
+    }
+  }
+
+  private stepContent(dt: number, now: number): void {
+    for (const m of this.merchants) {
+      m.relocatesIn -= dt;
+      if (m.relocatesIn <= 0) {
+        placeMerchant(m, this.rng, this.avoidList().filter(a => a.x !== m.x || a.z !== m.z));
+        if (MERCHANT.restockOnRelocate) m.stock = fullStock();
+        this.emit({ e: 'merchant_relocated', merchantId: m.id, x: m.x, z: m.z });
+      }
+    }
+    for (let i = this.chests.length - 1; i >= 0; i--) {
+      const c = this.chests[i];
+      c.despawnIn -= dt;
+      if (c.despawnIn <= 0) this.chests.splice(i, 1);
+    }
+    for (const w of this.wrecks) {
+      if (w.remaining > 0) continue;
+      w.respawnIn -= dt;
+      if (w.respawnIn <= 0) placeWreck(w, this.rng, this.avoidList().filter(a => a.x !== w.x || a.z !== w.z));
+    }
+    for (const zn of this.zones) {
+      zn.expiresIn -= dt;
+      if (zn.expiresIn <= 0) placeZone(zn, this.rng, this.avoidList().filter(a => a.x !== zn.x || a.z !== zn.z));
+    }
+    for (let i = this.npcRespawnTimers.length - 1; i >= 0; i--) {
+      this.npcRespawnTimers[i] -= dt;
+      if (this.npcRespawnTimers[i] <= 0) { this.npcRespawnTimers.splice(i, 1); this.spawnNpc(now); }
+    }
+  }
+}

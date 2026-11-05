@@ -1,0 +1,23 @@
+.ahoy-guide { position: fixed; inset: 0; z-index: 20; pointer-events: none; font-family: var(--ui-font, 'Segoe UI', sans-serif); color: var(--parchment, #efe2bf); }
+.ahoy-guide * { box-sizing: border-box; }
+.ahoy-guide .guide-card { pointer-events: auto; position: absolute; right: 18px; bottom: calc(108px + env(safe-area-inset-bottom)); width: min(360px, calc(100% - 32px)); max-height: calc(100dvh - 190px); overflow-y: auto; padding: 17px; background: linear-gradient(150deg, #17354df5, #06111df5); border: 1px solid var(--brass, #c9a24a); border-radius: 10px; box-shadow: 0 12px 36px #0008, inset 0 0 0 3px #c9a24a12; }
+.ahoy-guide .guide-eyebrow { display: flex; justify-content: space-between; gap: 12px; color: var(--brass-hi, #ecc96e); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.ahoy-guide h2 { margin: 9px 0; color: var(--parchment, #efe2bf); font: 28px/1.1 var(--display-font, Georgia, serif); }
+.ahoy-guide p { margin: 9px 0; font-size: 15px; line-height: 1.45; }
+.ahoy-guide .guide-live { color: var(--foam, #8fd6d0); font-size: 12px; }
+.ahoy-guide .guide-safety { margin: 12px 0; border-top: 1px solid #c9a24a45; padding-top: 10px; font-size: 12px; color: var(--text-dim, #b8ad92); }
+.ahoy-guide .guide-safety summary { cursor: pointer; color: var(--brass-hi, #ecc96e); }
+.ahoy-guide .guide-safety p { font-size: 12px; }
+.ahoy-guide .guide-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+.ahoy-guide button { pointer-events: auto; min-height: 42px; padding: 8px 11px; cursor: pointer; color: var(--parchment, #efe2bf); border: 1px solid #c9a24a80; border-radius: 5px; background: #17354d; font: 600 13px/1.2 var(--ui-font, sans-serif); }
+.ahoy-guide button:hover { filter: brightness(1.15); }
+.ahoy-guide button:focus-visible, .ahoy-guide .guide-card:focus-visible, .ahoy-guide summary:focus-visible { outline: 2px solid var(--foam, #8fd6d0); outline-offset: 3px; }
+.ahoy-guide .guide-primary { color: #2b1d0e; background: linear-gradient(#ecc96e, #c9a24a); }
+.ahoy-guide .guide-resume { position: absolute; right: 18px; bottom: calc(108px + env(safe-area-inset-bottom)); box-shadow: 0 3px 15px #0006; }
+@media (max-width: 600px) {
+  .ahoy-guide .guide-card { top: calc(78px + env(safe-area-inset-top)); bottom: auto; right: 10px; width: calc(100% - 20px); max-height: 39dvh; padding: 12px; }
+  .ahoy-guide h2 { font-size: 25px; }
+  .ahoy-guide p { font-size: 14px; }
+  .ahoy-guide .guide-resume { top: calc(78px + env(safe-area-inset-top)); bottom: auto; right: 10px; font-size: 12px; }
+}
+@media (max-height: 480px) { .ahoy-guide .guide-card { top: 12px; bottom: auto; max-height: calc(100dvh - 24px); } }

@@ -1,0 +1,149 @@
+// AHOY network protocol. CONTRACT FILE — do not edit without the lead's approval.
+// Transport: a single WebSocket per client, JSON text frames, one message per frame.
+// The server is authoritative (GDD §19.3–19.4): clients send INTENT only, never results.
+
+import type {
+  ChestPublic, ExtractionPublic, FactionId, FireSide, HarborPublic, MerchantItem, MerchantPublic,
+  PlayerProfile, ProjectilePublic, SailLevel, ShipClassId, ShipPrivate, ShipPublic, Station,
+  VoyageResult, WarInfo, WreckPublic, CargoKind, InspectResult, NpcStation, SwimmerPublic, FactionScore, SabotagePublic, SkillId,
+} from './types.js';
+import type { BoardingAction } from './rules/boarding.js';
+import type { WarSummary } from './rules/war.js';
+
+export const PROTOCOL_VERSION = 2;
+export const DEFAULT_SERVER_PORT = 8787;
+/** Simulation ticks per second on the server. */
+export const TICK_RATE = 20;
+/** Snapshots sent per second to each client. */
+export const SNAPSHOT_RATE = 10;
+
+// ───────────────────────── Client → Server ─────────────────────────
+
+export type ClientMessage =
+  /** First message after connecting. `token` lets a returning player reclaim their profile. */
+  | { t: 'hello'; v: number; name: string; token?: string }
+  /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
+  | { t: 'choose_faction'; faction: FactionId }
+  /** Lobby: buy ammo packs with banked gold (GDD §9.1). */
+  | { t: 'buy_ammo_pack'; count: number }
+  /** Lobby: craft the next ship in progression order (GDD §4.2/4.4). */
+  | { t: 'craft_ship'; shipClass: ShipClassId }
+  /** Lobby: launch a voyage as captain of one of your owned ships. `npcCrew` NPC sailors are hired with banked gold
+   *  (NPC_CREW.hireCost each, at most crewCapacity - 1) — GDD §12. */
+  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number }
+  /** Lobby: create an account for this profile (name 3–20 chars [A-Za-z0-9_], password 8–128 chars). */
+  | { t: 'register'; username: string; password: string }
+  /** Lobby: log into an existing account from any device. On success the server sends a fresh `welcome`. */
+  | { t: 'login'; username: string; password: string }
+  /** Lobby: mark the tutorial as finished (or skipped). */
+  | { t: 'tutorial_done' }
+  /** Lobby: change your captain's appearance (packed Appearance; server validates with isValidLook). */
+  | { t: 'set_appearance'; look: number }
+  /** Lobby: join an allied ship at sea as crew (GDD §13.1). */
+  | { t: 'join_crew'; shipId: string }
+  /** At sea: continuous control input. Sent at ~10–20 Hz while at sea, or on change. Only the helm station's input moves the ship. */
+  | { t: 'input'; seq: number; steer: number /* -1 (port/left) .. 1 (starboard/right) */; sail: SailLevel }
+  /** At sea: fire a battery. Allowed from 'helm' (captain guns) or 'cannons' station. */
+  | { t: 'fire'; side: FireSide; aimPitch?: number /* radians, optional elevation 0..0.35 */ }
+  /** At sea: move yourself to a station aboard your ship. Captain may leave the helm (ship keeps sail, steer resets to 0). */
+  | { t: 'set_station'; station: Station }
+  /** At sea, captain only: assign idle NPC crew to a station (sets the absolute count for that station). */
+  | { t: 'assign_npc'; station: NpcStation; count: number }
+  /** At sea: jump overboard to swim (GDD §6.2). You stay a crew member of your home ship. */
+  | { t: 'jump_overboard' }
+  /** While swimming: desired swim direction (world X/Z, any length; zero = tread water). Send on change and ~10 Hz. */
+  | { t: 'swim'; dx: number; dz: number }
+  /** While swimming within reach of an enemy hull: start climbing aboard. */
+  | { t: 'climb' }
+  /** While aboard an enemy ship: perform/continue a timed boarding action (null = stop). */
+  | { t: 'board_action'; action: BoardingAction | null }
+  /** While swimming or boarding: head back to your home ship (or any allied ship you reach). */
+  | { t: 'return_to_ship' }
+  /** At sea: trade with a merchant you are within MERCHANT_TRADE_RADIUS of (GDD §8.3). */
+  | { t: 'trade'; merchantId: string; op: 'buy'; item: MerchantItem; qty: number }
+  | { t: 'trade'; merchantId: string; op: 'sell'; item: CargoKind; qty: number }
+  /** At sea: bank cargo while inside your faction harbor or an extraction zone (GDD §7). Ends the voyage for the whole crew. */
+  | { t: 'extract' }
+  /** At sea: leave the voyage. Captain abandoning counts as sinking for cargo purposes. */
+  | { t: 'abandon' }
+  | { t: 'chat'; channel: 'crew' | 'faction' | 'all'; text: string }
+  | { t: 'ping'; now: number };
+
+// ───────────────────────── Server → Client ─────────────────────────
+
+export type GameEvent =
+  | { e: 'cannon_fired'; shipId: string; side: FireSide; x: number; z: number }
+  | { e: 'splash'; x: number; z: number }
+  | { e: 'hit'; shipId: string; x: number; z: number; damage: number }
+  | { e: 'ship_sunk'; shipId: string; x: number; z: number; byShipId?: string }
+  | { e: 'chest_spawned'; chestId: string; x: number; z: number; value: number }
+  | { e: 'chest_collected'; chestId: string; shipId: string }
+  | { e: 'fish_caught'; shipId: string; kind: CargoKind; amount: number }
+  | { e: 'merchant_relocated'; merchantId: string; x: number; z: number }
+  | { e: 'extracted'; shipId: string }
+  | { e: 'out_of_ammo'; shipId: string }
+  | { e: 'jumped'; playerId: string; shipId: string; x: number; z: number }
+  | { e: 'boarded'; playerId: string; shipId: string }
+  | { e: 'sabotage_planted'; shipId: string; kind: SabotagePublic['kind']; byPlayerId: string }
+  | { e: 'sabotage_cleared'; shipId: string; effectId: string }
+  | { e: 'cargo_stolen'; fromShipId: string; byPlayerId: string; kind: CargoKind; amount: number }
+  | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
+  | { e: 'swimmer_died'; playerId: string; x: number; z: number }
+  | { e: 'returned_aboard'; playerId: string; shipId: string }
+  | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number };
+
+export type ServerMessage =
+  | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
+  | { t: 'profile'; profile: PlayerProfile }
+  /** Lobby info: allied ships at sea that have free crew slots. */
+  | { t: 'lobby'; war: WarInfo; joinableShips: { shipId: string; name: string; shipClass: ShipClassId; crew: number; crewCapacity: number }[] }
+  /** Sent when your voyage begins (you are now aboard shipId). */
+  | { t: 'voyage_start'; shipId: string; station: Station }
+  /** Sent when your voyage ends (extracted / sunk / abandoned). You are back in the lobby. */
+  | { t: 'voyage_end'; result: VoyageResult; profile: PlayerProfile }
+  /** World snapshot at SNAPSHOT_RATE while at sea. Interest-managed: `ships`, `projectiles`, `chests`, `swimmers`
+   *  contain only entities near you. `merchants`, `wrecks`, `extractions` may be OMITTED when unchanged since your last
+   *  snapshot — the client keeps the previous list (see client Store). */
+  | SnapshotMessage
+  /** Login/register outcome. On success a fresh `welcome` follows. */
+  | { t: 'auth_result'; ok: boolean; message: string }
+  /** The war ended (§11.2). Your profile has been reset; `summary` describes your conversion. `war` is the new war. */
+  | { t: 'war_ended'; warNumber: number; ranking: FactionScore[]; prizes: Record<FactionId, number>; summary: WarSummary; war: WarInfo; profile: PlayerProfile }
+  | { t: 'trade_result'; ok: boolean; message: string }
+  | { t: 'chat'; channel: 'crew' | 'faction' | 'all'; from: string; text: string }
+  | { t: 'error'; message: string }
+  | { t: 'pong'; now: number; serverTime: number };
+
+export interface YouState {
+  shipId: string;
+  station: Station;
+  ship: ShipPrivate;
+  nearMerchantId: string | null;
+  inExtractZone: boolean;
+  /** Present while you are overboard (swimming / climbing / boarding an enemy). */
+  swimmer: (SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean }) | null;
+  /** Latest inspection of an enemy ship you boarded (GDD §6.2). */
+  inspected: InspectResult | null;
+}
+
+export interface SnapshotMessage {
+  t: 'snapshot';
+  tick: number;
+  serverTime: number;
+  ships: ShipPublic[];
+  projectiles: ProjectilePublic[];
+  merchants?: MerchantPublic[];
+  chests: ChestPublic[];
+  wrecks?: WreckPublic[];
+  extractions?: ExtractionPublic[];
+  swimmers: SwimmerPublic[];
+  /** Your private state (null if you are not part of a ship's crew). */
+  you: YouState | null;
+  events: GameEvent[];
+  /** Echo of the last input seq processed for you. */
+  ackSeq: number;
+}
+
+export function encode(msg: ClientMessage | ServerMessage): string {
+  return JSON.stringify(msg);
+}

@@ -1,0 +1,27 @@
+// AHOY client entry. Owner: lead. Wires the network, the store, the 3D world, the UI, audio and the tutorial together.
+import { Connection } from './net/connection';
+import { Store } from './state/store';
+import { createWorld } from './world/index';
+import { createUI } from './ui/index';
+import { createAudio } from './audio/index';
+import { createTutorial } from './tutorial/index';
+import './ui/styles.css';
+
+if (new URLSearchParams(location.search).get('cast') === '1') {
+  import('./world/characters/viewer').then(m => m.createCastViewer());
+} else {
+const store = new Store();
+const net = new Connection(store);
+
+createWorld(document.getElementById('world')!, store, net);
+createUI(document.getElementById('ui')!, store, net);
+createAudio(store);
+createTutorial(document.getElementById('tutorial')!, store, net);
+
+net.connect();
+const castLink = document.createElement('a');
+castLink.href = '/?cast=1';
+castLink.textContent = 'Meet the 10 characters';
+castLink.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:30;padding:8px 12px;background:#102630e8;color:#e4c680;border:1px solid #a78b55;border-radius:5px;font:12px system-ui;text-decoration:none';
+document.body.append(castLink);
+}

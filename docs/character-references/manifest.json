@@ -1,0 +1,122 @@
+[
+  {
+    "id": "player-captain",
+    "reference": "player-captain.png",
+    "category": "player",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "tide-reaver-boarder",
+    "reference": "tide-reaver-boarder.png",
+    "category": "faction",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "ember-fleet-gunner",
+    "reference": "ember-fleet-gunner.png",
+    "category": "faction",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "saltborn-marauder",
+    "reference": "saltborn-marauder.png",
+    "category": "faction",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "stormcaller-saboteur",
+    "reference": "stormcaller-saboteur.png",
+    "category": "faction",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "merchant-captain",
+    "reference": "merchant-captain.png",
+    "category": "npc",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "harbor-quartermaster",
+    "reference": "harbor-quartermaster.png",
+    "category": "npc",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "shipwright-repair-master",
+    "reference": "shipwright-repair-master.png",
+    "category": "npc",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "fisher-deckhand",
+    "reference": "fisher-deckhand.png",
+    "category": "npc",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  {
+    "id": "tavern-guide",
+    "reference": "tavern-guide.png",
+    "category": "npc",
+    "modelStatus": "not-created",
+    "views": [
+      "hero",
+      "front",
+      "side",
+      "back"
+    ]
+  }
+]

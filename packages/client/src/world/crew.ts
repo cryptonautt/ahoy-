@@ -1,0 +1,434 @@
+// Deck crew (K3, Agent D): character figures standing at their stations on every ship.
+//
+// - Anchors come from ShipVisual.layout (deck.ts) — computed from the hull geometry, feet on the walkable surface.
+// - Figures live in ShipVisual.deck (mirrors the body's bob/roll/sink, but outside its MaterialFader) and fade with
+//   the ship via Character.setFade.
+// - Assignment is stable: a person keeps their spot until their station changes; then they take the nearest free
+//   anchor of the new station and WALK there along the deck (around masts / wheel / guns, via a ladder to the castle).
+//   Station overflow stands on an idle spot.
+// - Who is listed: ShipPublic.crew (humans aboard + NPC sailors, from the server). NPC smuggler ships and merchants
+//   get deterministic client-side crews (npcLook).
+// - Budget by settings.quality (CREW_BUDGET): figure caps per ship, max distance, max ships; hidden figures are
+//   disposed after a while and re-created lazily.
+import * as THREE from 'three';
+import { SHIP_CLASSES, hashSeed, npcLook, type CharacterRole, type FactionId, type ShipPublic } from '@ahoy/shared';
+import type { Quality } from '../state/store';
+import { createCharacter, type Character, type Pose } from './characters';
+import { useReferenceCast } from './characters/reference-cast';
+import type { AnchorStation, DeckLayout, DeckSpot } from './deck';
+import type { ShipVisual } from './ships';
+
+export type CrewOwner = FactionId | 'npc' | 'merchant';
+/** Anchor list a figure stands at ('showcase' = the lobby captain's spot). */
+export type CrewSlotKind = AnchorStation | 'showcase';
+
+export interface CrewSpec {
+  id: string;
+  look: number;
+  role: CharacterRole;
+  owner: CrewOwner;
+  station: CrewSlotKind;
+  /** Pose once at the spot (default: the station's pose; idle/showcase → 'idle'). */
+  pose?: Pose;
+  /** Local player's own figure (gold highlight). */
+  own?: boolean;
+  /** Lower = shown first when the quality budget caps the figures on this ship. */
+  priority: number;
+}
+
+// ───────── Budgets ─────────
+
+export interface CrewBudgetRule {
+  /** Figures beyond this distance (m, from the camera focus) are hidden. */
+  maxDist: number;
+  /** Max figures per (non-own) ship. */
+  perShip: number;
+  /** Max (non-own) ships with figures. */
+  maxShips: number;
+}
+export const CREW_BUDGET: Record<Quality, CrewBudgetRule> = {
+  high: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
+  medium: { maxDist: 250, perShip: 8, maxShips: Infinity },
+  low: { maxDist: 150, perShip: 4, maxShips: 3 },
+};
+
+export interface CrewBudgetEntry { id: string; dist: number; own: boolean }
+
+/** Allots visible-figure counts per ship (with 10% distance hysteresis so ships at the edge don't flicker). */
+export class CrewBudget {
+  private shown = new Set<string>();
+  private out = new Map<string, number>();
+
+  allot(entries: CrewBudgetEntry[], quality: Quality): Map<string, number> {
+    const rule = CREW_BUDGET[quality] ?? CREW_BUDGET.high;
+    this.out.clear();
+    const cands: CrewBudgetEntry[] = [];
+    for (const e of entries) {
+      if (e.own) { this.out.set(e.id, Infinity); continue; }
+      const lim = rule.maxDist * (this.shown.has(e.id) ? 1.1 : 1);
+      if (e.dist <= lim) cands.push(e);
+    }
+    cands.sort((a, b) => a.dist - b.dist);
+    for (let i = 0; i < cands.length && i < rule.maxShips; i++) this.out.set(cands[i].id, rule.perShip);
+    this.shown.clear();
+    for (const [id, n] of this.out) if (n > 0) this.shown.add(id);
+    return this.out;
+  }
+}
+
+// ───────── Crew lists ─────────
+
+/** Figures for a snapshot ship: its public crew list, or a generated smuggler crew for NPC ships. */
+export function shipCrewSpecs(s: ShipPublic, myPlayerId: string | null, ownAboard: boolean): CrewSpec[] {
+  const cap = SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3;
+  const owner: CrewOwner = s.faction;
+  const list = s.crew ?? [];
+  if (s.isNpc && list.length === 0) {
+    // Smugglers (§12): 2–4 hands, one at the helm, the rest on the guns.
+    const n = Math.min(cap, 2 + (hashSeed(s.id) % 3));
+    const out: CrewSpec[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = `${s.id}:s${i}`;
+      out.push({ id, look: npcLook(id, 'smuggler'), role: 'smuggler', owner: 'npc', station: i === 0 ? 'helm' : 'cannons', priority: i === 0 ? 2 : 4 });
+    }
+    return out;
+  }
+  return list.map((c) => {
+    const own = ownAboard && c.id === myPlayerId;
+    const role: CharacterRole = c.isNpc ? 'npc_sailor' : c.isCaptain ? 'captain' : 'crew';
+    const priority = own ? 0 : c.isCaptain ? 1 : c.station === 'helm' ? 2 : c.isNpc ? 5 : 3;
+    return { id: c.id, look: c.look, role, owner, station: c.station, own, priority };
+  });
+}
+
+/** Merchant ship hands (§8.1): 2–3 traders in white & gold, gesturing at the rail or idling. */
+export function merchantCrewSpecs(merchantId: string): CrewSpec[] {
+  const n = 2 + (hashSeed(merchantId) % 2);
+  const out: CrewSpec[] = [];
+  for (let i = 0; i < n; i++) {
+    const id = `${merchantId}:m${i}`;
+    // Traders stand at the rails (one per side, facing outboard toward visiting ships); the third idles amidships.
+    out.push({ id, look: npcLook(id, 'merchant'), role: 'merchant', owner: 'merchant', station: i === 1 ? 'idle' : 'repair', pose: i === 1 ? 'idle' : 'trade', priority: i });
+  }
+  return out;
+}
+
+// ───────── Paths ─────────
+
+interface PathPt { x: number; z: number; y: number; stair: boolean }
+
+const CLEAR = 0.4;
+
+function segDist(px: number, pz: number, qx: number, qz: number, ox: number, oz: number): { d: number; cx: number; cz: number } {
+  const dx = qx - px, dz = qz - pz;
+  const l2 = dx * dx + dz * dz || 1e-9;
+  const u = Math.max(0, Math.min(1, ((ox - px) * dx + (oz - pz) * dz) / l2));
+  const cx = px + dx * u, cz = pz + dz * u;
+  return { d: Math.hypot(ox - cx, oz - cz), cx, cz };
+}
+
+/** Straight-line route on one walking plane, detouring around obstacle circles. */
+function route(layout: DeckLayout, px: number, pz: number, qx: number, qz: number, depth: number, out: { x: number; z: number }[]): void {
+  if (depth < 4) {
+    let best: { o: DeckLayout['obstacles'][number]; cx: number; cz: number; u: number } | null = null;
+    for (const o of layout.obstacles) {
+      const need = o.r + (o.clear ?? CLEAR);
+      if (Math.hypot(px - o.x, pz - o.z) < need || Math.hypot(qx - o.x, qz - o.z) < need) continue; // endpoint hugs it (helm, gun)
+      const s = segDist(px, pz, qx, qz, o.x, o.z);
+      if (s.d >= need) continue;
+      const u = Math.hypot(s.cx - px, s.cz - pz);
+      if (!best || u < best.u) best = { o, cx: s.cx, cz: s.cz, u };
+    }
+    if (best) {
+      const { o } = best;
+      let vx = best.cx - o.x, vz = best.cz - o.z;
+      let vl = Math.hypot(vx, vz);
+      if (vl < 1e-3) {
+        // Head-on: step aside toward the roomier side (or starboard).
+        const dx = qx - px, dz = qz - pz, l = Math.hypot(dx, dz) || 1;
+        vx = -dz / l; vz = dx / l;
+        if (Math.sign(vx) !== (Math.sign(px + qx) || 1)) { vx = -vx; vz = -vz; }
+        vl = 1;
+      }
+      const r = o.r + (o.clear ?? CLEAR) + 0.12;
+      const dzp = o.z + (vz / vl) * r;
+      let dxp = o.x + (vx / vl) * r;
+      const mx = layout.maxX(dzp);
+      if (Math.abs(dxp) > mx) dxp = Math.sign(dxp) * mx;
+      route(layout, px, pz, dxp, dzp, depth + 1, out);
+      route(layout, dxp, dzp, qx, qz, depth + 1, out);
+      return;
+    }
+  }
+  out.push({ x: qx, z: qz });
+}
+
+/** Deck path from a to b (excluding a): via a castle ladder when changing level, around masts / wheel / guns. */
+export function planDeckPath(layout: DeckLayout, ax: number, az: number, bx: number, bz: number): PathPt[] {
+  const legs: { x: number; z: number; stair: boolean }[] = [];
+  const flat = (px: number, pz: number, qx: number, qz: number) => {
+    const pts: { x: number; z: number }[] = [];
+    route(layout, px, pz, qx, qz, 0, pts);
+    for (const p of pts) legs.push({ ...p, stair: false });
+  };
+  const ca = layout.onCastle(ax, az), cb = layout.onCastle(bx, bz);
+  if (ca !== cb && layout.stairs.length) {
+    const midX = (ax + bx) / 2;
+    const st = layout.stairs.reduce((m, s) => (Math.abs(s.x - midX) < Math.abs(m.x - midX) ? s : m), layout.stairs[0]);
+    // Down: castle → top → front edge → (stairs) → foot → deck. Up: the reverse.
+    if (ca) { flat(ax, az, st.x, st.topZ); legs.push({ x: st.x, z: st.edgeZ, stair: false }); legs.push({ x: st.x, z: st.footZ, stair: true }); flat(st.x, st.footZ, bx, bz); }
+    else { flat(ax, az, st.x, st.footZ); legs.push({ x: st.x, z: st.edgeZ, stair: true }); legs.push({ x: st.x, z: st.topZ, stair: false }); flat(st.x, st.topZ, bx, bz); }
+  } else flat(ax, az, bx, bz);
+  return legs.map((p) => ({ ...p, y: layout.surfaceAt(p.x, p.z) }));
+}
+
+// ───────── Figures ─────────
+
+const WALK_SPEED = 2.1;   // m/s
+const FIG_FADE_SEC = 0.35;
+/** Hidden (budget/distance) figures release their character after this long. */
+const DISPOSE_HIDDEN_SEC = 8;
+
+const STATION_POSE: Record<CrewSlotKind, Pose> = {
+  helm: 'helm', cannons: 'cannons', repair: 'repair', bail: 'bail', fishing: 'fishing', idle: 'idle', showcase: 'idle',
+};
+
+function wrapAngle(a: number): number { return Math.atan2(Math.sin(a), Math.cos(a)); }
+
+interface Slot { kind: CrewSlotKind; idx: number; overflow: boolean }
+
+class Figure {
+  readonly holder = new THREE.Group();
+  char: Character | null = null;
+  charKey = '';
+  slot: Slot | null = null;
+  x = 0; z = 0; y = 0; yaw = 0;
+  path: PathPt[] = [];
+  segFrom = { x: 0, z: 0, y: 0 };
+  alpha: number;
+  leaving = false;
+  hiddenFor = 0;
+  pose: Pose | null = null;
+  lastFade = -1;
+  lastOwn: boolean | null = null;
+  walkPhase = 0;
+
+  constructor(public spec: CrewSpec, instant: boolean) { this.alpha = instant ? 1 : 0; }
+
+  get walking(): boolean { return this.path.length > 0; }
+
+  releaseChar(): void {
+    if (!this.char) return;
+    this.char.root.removeFromParent();
+    this.char.dispose();
+    this.char = null;
+    this.charKey = '';
+    this.pose = null;
+    this.lastFade = -1;
+    this.lastOwn = null;
+  }
+}
+
+export interface CrewFrame {
+  t: number;
+  dt: number;
+  /** Ship fade (0..1, eased). */
+  fade: number;
+  /** Max figures visible on this ship this frame (0 = none). */
+  shown: number;
+  quality: Quality;
+}
+
+/** All figures on one ship. */
+export class DeckCrew {
+  private figs = new Map<string, Figure>();
+  private order: Figure[] = [];
+  private sig = '';
+  private readonly group = new THREE.Group();
+  private readonly layout: DeckLayout;
+  private readonly capacity: number;
+
+  /** @param capacity max figures ever shown on this hull (crew capacity). */
+  constructor(private vis: ShipVisual, capacity: number) {
+    this.layout = vis.layout;
+    this.capacity = capacity;
+    this.group.name = 'crew';
+    vis.deck.add(this.group);
+  }
+
+  get size(): number { return this.figs.size; }
+
+  /** Update who is aboard and where they stand. Cheap when nothing changed. `instant` = no fade-in for newcomers. */
+  setSpecs(specs: CrewSpec[], instant = false): void {
+    let sig = '';
+    for (const s of specs) sig += `${s.id}:${s.station}:${s.pose ?? ''}:${s.look}:${s.role}:${s.owner}:${s.own ? 1 : 0}|`;
+    if (sig === this.sig) return;
+    this.sig = sig;
+
+    const ids = new Set<string>();
+    for (const s of specs) ids.add(s.id);
+    for (const [id, f] of this.figs) if (!ids.has(id) && !f.leaving) { f.leaving = true; f.slot = null; }
+
+    // Occupancy from figures that keep their slot (station unchanged).
+    const taken = new Map<CrewSlotKind, Set<number>>();
+    const take = (s: Slot) => { let m = taken.get(s.kind); if (!m) taken.set(s.kind, m = new Set()); m.add(s.idx); };
+    const moving: Figure[] = [];
+    const fresh: Figure[] = [];
+    for (const s of specs) {
+      let f = this.figs.get(s.id);
+      if (f && f.leaving) { f.leaving = false; } // came back while fading out
+      if (!f) { f = new Figure(s, instant); this.figs.set(s.id, f); this.group.add(f.holder); fresh.push(f); f.spec = s; continue; }
+      const stationChanged = f.spec.station !== s.station;
+      f.spec = s;
+      if (f.slot && !stationChanged) take(f.slot);
+      else moving.push(f);
+    }
+    const free = (kind: CrewSlotKind, near: { x: number; z: number } | null): Slot | null => {
+      const list = this.list(kind);
+      const used = taken.get(kind);
+      let best = -1, bestD = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        if (used?.has(i)) continue;
+        if (!near) { best = i; break; }
+        const d = Math.hypot(list[i].x - near.x, list[i].z - near.z);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best >= 0 ? { kind, idx: best, overflow: false } : null;
+    };
+    const assign = (f: Figure, near: { x: number; z: number } | null) => {
+      let slot = free(f.spec.station, near);
+      if (!slot && f.spec.station !== 'idle') { slot = free('idle', near); if (slot) slot.overflow = true; }
+      if (slot) take(slot);
+      return slot;
+    };
+    moving.sort((a, b) => (a.spec.id < b.spec.id ? -1 : 1));
+    for (const f of moving) {
+      const slot = assign(f, f.slot || f.char ? { x: f.x, z: f.z } : null);
+      f.slot = slot;
+      if (slot) this.walkTo(f, this.spot(slot));
+    }
+    fresh.sort((a, b) => (a.spec.id < b.spec.id ? -1 : 1));
+    for (const f of fresh) {
+      f.slot = assign(f, null);
+      if (f.slot) { const sp = this.spot(f.slot); f.x = sp.x; f.z = sp.z; f.y = sp.y; f.yaw = sp.yaw; }
+    }
+    this.order = [...this.figs.values()].sort((a, b) => a.spec.priority - b.spec.priority || (a.spec.id < b.spec.id ? -1 : 1));
+  }
+
+  private list(kind: CrewSlotKind): DeckSpot[] {
+    return kind === 'showcase' ? [this.layout.showcase] : this.layout[kind];
+  }
+
+  private spot(s: Slot): DeckSpot { return this.list(s.kind)[s.idx]; }
+
+  private walkTo(f: Figure, to: DeckSpot): void {
+    if (!f.char && f.alpha <= 0) { f.x = to.x; f.z = to.z; f.y = to.y; f.path = []; return; }
+    f.path = planDeckPath(this.layout, f.x, f.z, to.x, to.z);
+    f.segFrom = { x: f.x, z: f.z, y: f.y };
+  }
+
+  /** World-ish debug: current figure positions (ship-local), for harness checks. */
+  debugFigures(): { id: string; x: number; y: number; z: number; walking: boolean; pose: Pose | null; visible: boolean; slot: string }[] {
+    return [...this.figs.values()].map((f) => ({
+      id: f.spec.id, x: f.x, y: f.y, z: f.z, walking: f.walking, pose: f.pose, visible: f.holder.visible,
+      slot: f.slot ? `${f.slot.kind}#${f.slot.idx}${f.slot.overflow ? '(overflow)' : ''}` : '-',
+    }));
+  }
+
+  update(fr: CrewFrame): void {
+    const shown = Math.min(fr.shown, this.capacity);
+    let rank = 0;
+    for (const f of this.order) {
+      if (f.leaving) {
+        f.alpha = Math.max(0, f.alpha - fr.dt / FIG_FADE_SEC);
+        if (f.alpha <= 0) { this.remove(f); continue; }
+      } else f.alpha = Math.min(1, f.alpha + fr.dt / FIG_FADE_SEC);
+      const visible = fr.fade > 0.01 && !!(f.slot || f.leaving) && (f.leaving || rank++ < shown);
+      if (!visible) {
+        f.holder.visible = false;
+        f.hiddenFor += fr.dt;
+        // Hidden walkers just arrive (they'll be in place when they reappear).
+        if (f.walking) { const last = f.path[f.path.length - 1]; f.x = last.x; f.z = last.z; f.y = last.y; f.path = []; if (f.slot) f.yaw = this.spot(f.slot).yaw; }
+        if (f.hiddenFor > DISPOSE_HIDDEN_SEC) f.releaseChar();
+        continue;
+      }
+      f.hiddenFor = 0;
+      f.holder.visible = true;
+      this.ensureChar(f, fr.quality);
+      this.step(f, fr);
+      const c = f.char!;
+      const a = fr.fade * f.alpha;
+      if (Math.abs(a - f.lastFade) > 0.004 || (a >= 1 && f.lastFade < 1)) { c.setFade(a); f.lastFade = a; }
+      const own = !!f.spec.own;
+      if (own !== f.lastOwn) { c.setOwn(own); f.lastOwn = own; }
+      c.update(fr.dt, fr.t);
+    }
+  }
+
+  private ensureChar(f: Figure, quality: Quality): void {
+    const key = `${f.spec.look}|${f.spec.role}|${f.spec.owner}|${quality}`;
+    if (f.char && f.charKey === key) return;
+    f.releaseChar();
+    const referenceId = useReferenceCast() && f.spec.role === 'npc_sailor'
+      ? f.spec.station === 'fishing' ? 'fisher-deckhand' : f.spec.station === 'repair' ? 'shipwright-repair-master' : undefined
+      : undefined;
+    f.char = createCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId });
+    f.charKey = key;
+    f.holder.add(f.char.root);
+    f.walkPhase = (hashSeed(f.spec.id) % 1000) / 159;
+  }
+
+  private step(f: Figure, fr: CrewFrame): void {
+    const c = f.char!;
+    let bob = 0, sway = 0;
+    if (f.walking) {
+      let budget = WALK_SPEED * fr.dt;
+      let dirX = 0, dirZ = 0;
+      while (budget > 0 && f.path.length) {
+        const tg = f.path[0];
+        const dx = tg.x - f.x, dz = tg.z - f.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1e-4) { dirX = dx / d; dirZ = dz / d; }
+        if (d <= budget) {
+          f.x = tg.x; f.z = tg.z; f.y = tg.y; budget -= d;
+          f.segFrom = { x: tg.x, z: tg.z, y: tg.y };
+          f.path.shift();
+        } else {
+          f.x += (dx / d) * budget; f.z += (dz / d) * budget; budget = 0;
+          if (tg.stair) {
+            const total = Math.hypot(tg.x - f.segFrom.x, tg.z - f.segFrom.z) || 1;
+            const u = 1 - Math.hypot(tg.x - f.x, tg.z - f.z) / total;
+            f.y = f.segFrom.y + (tg.y - f.segFrom.y) * Math.max(0, Math.min(1, u));
+          } else f.y = this.layout.surfaceAt(f.x, f.z);
+        }
+      }
+      if (dirX || dirZ) f.yaw += wrapAngle(Math.atan2(dirX, dirZ) - f.yaw) * (1 - Math.exp(-fr.dt * 12));
+      f.walkPhase += fr.dt * Math.PI * 2 * 1.7;
+      bob = Math.abs(Math.sin(f.walkPhase)) * 0.06;
+      sway = Math.sin(f.walkPhase) * 0.05;
+      if (f.pose !== 'idle') { c.setPose('idle'); f.pose = 'idle'; }
+    } else if (f.slot) {
+      const sp = this.spot(f.slot);
+      f.yaw += wrapAngle(sp.yaw - f.yaw) * (1 - Math.exp(-fr.dt * 6));
+      const pose: Pose = f.slot.overflow ? 'idle' : f.spec.pose ?? STATION_POSE[f.slot.kind];
+      if (f.pose !== pose) { c.setPose(pose); f.pose = pose; }
+    }
+    f.holder.position.set(f.x, f.y + bob, f.z);
+    f.holder.rotation.set(0, f.yaw, sway, 'YXZ');
+  }
+
+  private remove(f: Figure): void {
+    f.releaseChar();
+    f.holder.removeFromParent();
+    this.figs.delete(f.spec.id);
+    this.order = this.order.filter((x) => x !== f);
+  }
+
+  dispose(): void {
+    for (const f of this.figs.values()) { f.releaseChar(); f.holder.removeFromParent(); }
+    this.figs.clear();
+    this.order = [];
+    this.group.removeFromParent();
+    this.sig = '';
+  }
+}

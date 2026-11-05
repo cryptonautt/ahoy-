@@ -1,0 +1,105 @@
+// Graphics quality levels (W4) from store.settings.quality, plus the adaptive auto-drop: if the average frame rate
+// stays below AUTO_DROP_FPS for AUTO_DROP_SEC at the current level, step down one level (persisted via
+// store.updateSettings, announced with a toast). Never raises quality on its own.
+import type { Quality, Store } from '../state/store';
+
+export interface QualityPreset {
+  /** Upper bound for renderer pixel ratio. */
+  pixelRatio: number;
+  /** Ocean grid segments per side (one draw call; vertex count ~ segments²). */
+  oceanSegments: number;
+  /** Ocean fragment extras: sun glint + crest foam. */
+  oceanDetail: boolean;
+  /** Soft caps on live particles in the two pools (normal, additive). */
+  particles: number;
+  glowParticles: number;
+  /** Multiplier for ambient emitter rates (wakes, trails, sabotage smoke). */
+  emitScale: number;
+  /** Label visibility distance multiplier and max simultaneously shown labels. */
+  labelDist: number;
+  maxLabels: number;
+}
+
+export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
+  low: { pixelRatio: 1, oceanSegments: 72, oceanDetail: false, particles: 900, glowParticles: 260, emitScale: 0.4, labelDist: 0.65, maxLabels: 10 },
+  medium: { pixelRatio: 1.5, oceanSegments: 110, oceanDetail: true, particles: 1900, glowParticles: 560, emitScale: 0.7, labelDist: 0.85, maxLabels: 22 },
+  high: { pixelRatio: 2, oceanSegments: 150, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
+};
+
+const ORDER: Quality[] = ['low', 'medium', 'high'];
+const LABEL: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+
+const AUTO_DROP_FPS = 40;
+const AUTO_DROP_SEC = 5;
+/** Ignore the first seconds after a level change (shader compiles, geometry rebuilds). */
+const WARMUP_SEC = 3;
+
+/** Harness / debugging escape hatch: `?autoquality=0` or `window.__ahoyNoAutoQuality = true`. */
+function autoDropDisabled(): boolean {
+  try {
+    if ((window as unknown as { __ahoyNoAutoQuality?: boolean }).__ahoyNoAutoQuality) return true;
+    return new URLSearchParams(location.search).get('autoquality') === '0';
+  } catch { return false; }
+}
+
+export class QualityManager {
+  private level: Quality;
+  private listeners: ((p: QualityPreset, q: Quality) => void)[] = [];
+  private warm = WARMUP_SEC;
+  private window: number[] = [];
+  private windowSum = 0;
+
+  constructor(private store: Store) {
+    this.maybeDefaultForTouch();
+    this.level = store.settings.quality in QUALITY_PRESETS ? store.settings.quality : 'high';
+    store.subscribe(() => {
+      const q = this.store.settings.quality;
+      if (q !== this.level && q in QUALITY_PRESETS) this.apply(q);
+    });
+  }
+
+  get quality(): Quality { return this.level; }
+  get preset(): QualityPreset { return QUALITY_PRESETS[this.level]; }
+
+  onChange(fn: (p: QualityPreset, q: Quality) => void): void { this.listeners.push(fn); fn(this.preset, this.level); }
+
+  private apply(q: Quality): void {
+    this.level = q;
+    this.resetMeasure();
+    for (const l of this.listeners) l(this.preset, q);
+  }
+
+  private resetMeasure(): void { this.warm = WARMUP_SEC; this.window.length = 0; this.windowSum = 0; }
+
+  /**
+   * Coarse-pointer devices start at 'medium' if the player never chose a quality. "Never chose" = the persisted
+   * settings JSON has no `quality` key (store.updateSettings writes the full object, so after the first save the
+   * choice — ours or theirs — sticks).
+   */
+  private maybeDefaultForTouch(): void {
+    try {
+      if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+      const raw = localStorage.getItem('ahoy.settings');
+      const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+      if (!('quality' in saved) && this.store.settings.quality === 'high') this.store.updateSettings({ quality: 'medium' });
+    } catch { /* storage unavailable: keep defaults */ }
+  }
+
+  /** Feed one raw (unclamped) frame delta in seconds. */
+  sample(rawDt: number): void {
+    if (document.hidden || rawDt <= 0 || rawDt > 0.25) return; // tab switches, stalls, breakpoints
+    if (this.warm > 0) { this.warm -= rawDt; return; }
+    this.window.push(rawDt);
+    this.windowSum += rawDt;
+    while (this.windowSum > AUTO_DROP_SEC && this.window.length > 1) this.windowSum -= this.window.shift()!;
+    if (this.windowSum < AUTO_DROP_SEC * 0.98) return;
+    const fps = this.window.length / this.windowSum;
+    if (fps >= AUTO_DROP_FPS) return;
+    const i = ORDER.indexOf(this.level);
+    if (i <= 0 || autoDropDisabled()) { this.resetMeasure(); return; }
+    const next = ORDER[i - 1];
+    this.store.updateSettings({ quality: next }); // subscription applies it
+    this.store.toast(`Low frame rate (${Math.round(fps)} FPS) — graphics quality set to ${LABEL[next]}`, 'info');
+    this.resetMeasure();
+  }
+}

@@ -1,0 +1,217 @@
+// Server-side ship model, construction, public/private views, and motion physics.
+// ServerShip is plain JSON-serializable data (voyage persistence relies on it — TASKS seam 5).
+import {
+  SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
+  factionMods, headingRate, wrapAngle, defaultLook, npcLook, type CrewPublic,
+  type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
+  type ShipClassId, type ShipPrivate, type ShipPublic, type Station,
+} from '@ahoy/shared';
+import { SERVER } from '../config.js';
+import { clamp, round } from '../util.js';
+import { GAMEPLAY } from './tuning.js';
+
+export interface NpcBrain {
+  waypoint: { x: number; z: number };
+  targetId: string | null;
+  retargetTimer: number;
+  /** True while steering out of a harbor-avoid band toward an escape waypoint. */
+  escaping: boolean;
+}
+
+export interface ServerShip {
+  id: string;
+  name: string;
+  faction: FactionId | 'npc';
+  shipClass: ShipClassId;
+  isNpc: boolean;
+  x: number; z: number; heading: number; speed: number;
+  hull: number; maxHull: number;
+  waterLevel: number;
+  holes: Hole[];
+  nextHoleId: number;
+  breached: boolean;
+  sail: SailLevel;
+  steer: number;
+  sinking: boolean;
+  sinkTimer: number;
+  ammo: number; maxAmmo: number;
+  food: number; hunger: number; eatTimer: number;
+  cargo: Cargo;
+  purse: number;
+  /** Human crew. Captain (if any) is always index 0. Crew who are overboard (World.swimmers) stay listed here. */
+  crew: CrewMember[];
+  /** Total crew slots (humans + NPC sailors share them — lobby join checks crew.length + npcCrew). */
+  crewCapacity: number;
+  reload: Record<FireSide, number>;
+  captainId: string | null;
+  /** ms epoch when the captain disconnected (disconnect protection), else null. */
+  captainDisconnectedAt: number | null;
+  lastAttackerId: string | null;
+  /** Player who fired the last ball that hit this ship (gunnery sink XP), if any. */
+  lastAttackerPlayerId: string | null;
+  lastAttackedAt: number;
+  fishTimer: number;
+  salvageAccum: number;
+  harborHitTimer: number;
+  outOfAmmoTimer: number;
+  launchedAt: number;
+  npc: NpcBrain | null;
+  /** v2: hired NPC sailors (GDD §12) and how many work each station (the rest are idle). */
+  npcCrew: number;
+  npcAssignments: Record<NpcStation, number>;
+  /** v2: active sabotage on this ship (rules/boarding.ts). */
+  sabotage: SabotageEffect[];
+}
+
+export function emptyNpcAssignments(): Record<NpcStation, number> {
+  return { cannons: 0, repair: 0, bail: 0, fishing: 0 };
+}
+
+/** Default launch spread: cycle repair → bail → cannons so a solo captain of a big ship keeps her afloat. */
+export function defaultNpcAssignments(n: number): Record<NpcStation, number> {
+  const a = emptyNpcAssignments();
+  const order = GAMEPLAY.npcDefaultOrder;
+  for (let i = 0; i < n; i++) a[order[i % order.length]]++;
+  return a;
+}
+
+export function npcAssigned(ship: ServerShip): number {
+  let n = 0;
+  for (const s of NPC_STATIONS) n += ship.npcAssignments[s];
+  return n;
+}
+
+export function createShip(opts: {
+  id: string; name: string; faction: FactionId | 'npc'; shipClass: ShipClassId; x: number; z: number; heading: number;
+  ammo: number; maxAmmo: number; now: number; npc?: NpcBrain | null;
+  /** v2: NPC sailors hired at launch (clamped to 0..crewCapacity-1). Defaults to 0. */
+  npcCrew?: number;
+}): ServerShip {
+  const cls = SHIP_CLASSES[opts.shipClass];
+  const maxHull = Math.round(cls.maxHull * factionMods(opts.faction).hull);
+  const npcCrew = opts.faction === 'npc' ? 0 : clamp(Math.floor(opts.npcCrew ?? 0) || 0, 0, cls.crewCapacity - 1);
+  return {
+    id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
+    x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
+    hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, breached: false,
+    sail: 0, steer: 0, sinking: false, sinkTimer: 0,
+    ammo: opts.ammo, maxAmmo: opts.maxAmmo,
+    food: HUNGER.startingFood, hunger: 0, eatTimer: 0,
+    cargo: emptyCargo(), purse: 0,
+    crew: [], crewCapacity: cls.crewCapacity,
+    reload: { port: 0, starboard: 0, bow: 0 },
+    captainId: null, captainDisconnectedAt: null,
+    lastAttackerId: null, lastAttackerPlayerId: null, lastAttackedAt: 0,
+    fishTimer: 0, salvageAccum: 0, harborHitTimer: 0, outOfAmmoTimer: 0,
+    launchedAt: opts.now,
+    npc: opts.npc ?? null,
+    npcCrew,
+    npcAssignments: defaultNpcAssignments(npcCrew),
+    sabotage: [],
+  };
+}
+
+/** Fill v2 fields missing from a ship restored from older saved data (persistence). Returns the same object. */
+export function normalizeShip(ship: ServerShip): ServerShip {
+  const s = ship as ServerShip & Partial<Pick<ServerShip, 'npcCrew' | 'npcAssignments' | 'sabotage' | 'lastAttackerPlayerId'>>;
+  if (!Number.isFinite(s.npcCrew)) s.npcCrew = 0;
+  if (!s.npcAssignments || typeof s.npcAssignments !== 'object') s.npcAssignments = defaultNpcAssignments(s.npcCrew ?? 0);
+  for (const st of NPC_STATIONS) if (!Number.isFinite(s.npcAssignments[st])) s.npcAssignments[st] = 0;
+  if (!Array.isArray(s.sabotage)) s.sabotage = [];
+  if (s.lastAttackerPlayerId === undefined) s.lastAttackerPlayerId = null;
+  return ship;
+}
+
+/** Human crew at a station. `overboard` excludes players currently in the water / boarding (they don't work). */
+export function crewAt(ship: ServerShip, station: Station, overboard?: { has(playerId: string): boolean }): number {
+  let n = 0;
+  for (const c of ship.crew) if (c.station === station && !overboard?.has(c.playerId)) n++;
+  return n;
+}
+
+export function shipMaxSpeed(ship: ServerShip): number {
+  const base = effectiveMaxSpeed({
+    shipClass: ship.shipClass, faction: ship.faction, sail: ship.sail, waterLevel: ship.waterLevel,
+    hullFrac: ship.maxHull > 0 ? ship.hull / ship.maxHull : 0, hunger: ship.isNpc ? 0 : ship.hunger,
+  });
+  return base * effectiveModifiersFromSabotage(ship.sabotage, ship.id).speed;
+}
+
+export function collisionRadius(ship: ServerShip): number {
+  const c = SHIP_CLASSES[ship.shipClass];
+  return ((c.length + c.beam) / 4) * SERVER.collisionRadiusMult;
+}
+
+/** Integrate speed, heading and position for dt seconds. `helmBonus` = sailing skillBonus of the human at the helm
+ *  (scales acceleration and turn rate, not top speed). Sabotage speed/turn impairment is applied here. */
+export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1): void {
+  const cls = SHIP_CLASSES[ship.shipClass];
+  const mods = factionMods(ship.faction);
+  const sab = effectiveModifiersFromSabotage(ship.sabotage, ship.id);
+  const target = ship.sinking ? 0 : shipMaxSpeed(ship);
+  const accel = cls.acceleration * helmBonus;
+  if (ship.speed < target) ship.speed = Math.min(target, ship.speed + accel * dt);
+  else ship.speed = Math.max(target, ship.speed - cls.acceleration * SERVER.decelFactor * dt);
+  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus) * dt);
+  ship.x += Math.sin(ship.heading) * ship.speed * dt;
+  ship.z += Math.cos(ship.heading) * ship.speed * dt;
+  const half = WORLD_SIZE / 2 - SERVER.worldEdgeMargin;
+  ship.x = clamp(ship.x, -half, half);
+  ship.z = clamp(ship.z, -half, half);
+}
+
+export function toPublic(ship: ServerShip, context?: { look(id: string): number; overboard(id: string): boolean }): ShipPublic {
+  const crew: CrewPublic[] = ship.isNpc ? [] : ship.crew
+    .filter(c => !context?.overboard(c.playerId))
+    .map(c => ({ id: c.playerId, name: c.name, station: c.station, isCaptain: c.isCaptain, isNpc: false, look: context?.look(c.playerId) ?? defaultLook(c.playerId) }));
+  if (!ship.isNpc) {
+    // Stable station order and serial IDs; never transmit derived NPC names.
+    const stations: CrewPublic['station'][] = [];
+    for (const station of NPC_STATIONS) {
+      const count = Math.min(ship.npcCrew - stations.length, Math.max(0, Math.floor(ship.npcAssignments[station] || 0)));
+      for (let n = 0; n < count; n++) stations.push(station);
+    }
+    for (let i = 0; i < ship.npcCrew; i++) {
+      const id = `${ship.id}:npc:${i}`;
+      crew.push({ id, station: stations[i] ?? 'idle', isCaptain: false, isNpc: true, look: npcLook(id, 'npc_sailor') });
+    }
+  }
+  return {
+    crew,
+    id: ship.id, name: ship.name, faction: ship.faction, shipClass: ship.shipClass,
+    x: round(ship.x), z: round(ship.z), heading: round(ship.heading, 4), speed: round(ship.speed),
+    hullHealth: round(ship.hull, 1), maxHullHealth: ship.maxHull,
+    waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
+    crewCount: ship.crew.length, isNpc: ship.isNpc,
+    sabotage: ship.sabotage
+      .filter(e => e.remainingSec > 0 && e.clearRemainingSec > 0)
+      .map(e => (e.side ? { id: e.id, kind: e.kind, side: e.side, remainingSec: round(e.remainingSec, 1) } : { id: e.id, kind: e.kind, remainingSec: round(e.remainingSec, 1) })),
+  };
+}
+
+/** Unrounded public view for rules functions (withinBoardingReach etc.). */
+export function rawPublic(ship: ServerShip): ShipPublic {
+  return {
+    id: ship.id, name: ship.name, faction: ship.faction, shipClass: ship.shipClass,
+    x: ship.x, z: ship.z, heading: ship.heading, speed: ship.speed,
+    hullHealth: ship.hull, maxHullHealth: ship.maxHull, waterLevel: ship.waterLevel, sail: ship.sail, sinking: ship.sinking,
+    crewCount: ship.crew.length, isNpc: ship.isNpc, sabotage: [], crew: [],
+  };
+}
+
+export function toPrivate(ship: ServerShip): ShipPrivate {
+  const cls = SHIP_CLASSES[ship.shipClass];
+  return {
+    id: ship.id,
+    ammo: ship.ammo, maxAmmo: ship.maxAmmo,
+    food: ship.food, hunger: round(ship.hunger, 1),
+    holes: ship.holes.map(h => ({ id: h.id, severity: round(h.severity, 3) })),
+    cargo: { ...ship.cargo }, cargoUsed: cargoUsed(ship.cargo), cargoCapacity: cls.cargoCapacity,
+    purse: Math.floor(ship.purse),
+    crew: ship.crew.map(c => ({ ...c })),
+    crewCapacity: ship.crewCapacity,
+    reload: { port: round(ship.reload.port, 2), starboard: round(ship.reload.starboard, 2), bow: round(ship.reload.bow, 2) },
+    npcCrew: ship.npcCrew,
+    npcAssignments: { ...ship.npcAssignments },
+  };
+}

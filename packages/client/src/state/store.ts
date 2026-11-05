@@ -1,0 +1,141 @@
+// Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
+// The store never decides game outcomes; it only mirrors what the server sent.
+import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
+
+/** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
+export type Snapshot = Required<SnapshotMessage>;
+export type WarEnded = Extract<ServerMessage, { t: 'war_ended' }>;
+
+export type Quality = 'low' | 'medium' | 'high';
+/** Per-device client settings, persisted in localStorage. UI edits them; world/audio read them. */
+export interface Settings {
+  quality: Quality;
+  /** Master volume 0..1. */
+  volume: number;
+  muted: boolean;
+  /** 'auto' = show touch controls on coarse-pointer devices. */
+  touchControls: 'auto' | 'on' | 'off';
+  /** Lobby-only: user dismissed/finished the tutorial prompt on this device. */
+  tutorialPromptDismissed: boolean;
+}
+const SETTINGS_KEY = 'ahoy.settings';
+const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false };
+function loadSettings(): Settings {
+  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
+}
+export type LobbyInfo = Extract<ServerMessage, { t: 'lobby' }>;
+export type ChatLine = { channel: string; from: string; text: string; at: number };
+
+export type Mode = 'lobby' | 'sea';
+export type Status = 'connecting' | 'connected' | 'disconnected';
+
+type Listener = () => void;
+type EventListener = (e: GameEvent) => void;
+
+export class Store {
+  status: Status = 'connecting';
+  mode: Mode = 'lobby';
+  playerId: string | null = null;
+  profile: PlayerProfile | null = null;
+  war: WarInfo | null = null;
+  harbors: HarborPublic[] = [];
+  worldSize = 2400;
+  lobby: LobbyInfo | null = null;
+  lastVoyage: VoyageResult | null = null;
+  /** Latest two snapshots, for interpolation. `snapshot` is the newest. */
+  snapshot: Snapshot | null = null;
+  prevSnapshot: Snapshot | null = null;
+  /** performance.now() when `snapshot` arrived. */
+  snapshotAt = 0;
+  prevSnapshotAt = 0;
+  chat: ChatLine[] = [];
+  /** Set when a war_ended message arrives; UI shows the results and clears it via dismissWarEnded(). */
+  warEnded: WarEnded | null = null;
+  settings: Settings = loadSettings();
+  /** Lobby wardrobe: an unsaved look being previewed (packed Appearance). World shows previewLook ?? profile.look. */
+  previewLook: number | null = null;
+  toasts: { text: string; kind: 'info' | 'error' | 'good'; at: number }[] = [];
+
+  private listeners = new Set<Listener>();
+  private eventListeners = new Set<EventListener>();
+
+  /** Subscribe to any state change. Returns an unsubscribe fn. */
+  subscribe(fn: Listener): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  /** Subscribe to discrete game events (hits, splashes, sinkings…) as they arrive in snapshots. */
+  onEvent(fn: EventListener): () => void { this.eventListeners.add(fn); return () => this.eventListeners.delete(fn); }
+
+  setStatus(s: Status) { this.status = s; this.emit(); }
+
+  updateSettings(patch: Partial<Settings>) {
+    this.settings = { ...this.settings, ...patch };
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* ignore */ }
+    this.emit();
+  }
+
+  dismissWarEnded() { this.warEnded = null; this.emit(); }
+
+  setPreviewLook(look: number | null) { this.previewLook = look; this.emit(); }
+
+  toast(text: string, kind: 'info' | 'error' | 'good' = 'info') {
+    this.toasts.push({ text, kind, at: performance.now() });
+    if (this.toasts.length > 6) this.toasts.shift();
+    this.emit();
+  }
+
+  handle(msg: ServerMessage): void {
+    switch (msg.t) {
+      case 'welcome':
+        this.status = 'connected';
+        this.playerId = msg.playerId;
+        this.profile = msg.profile;
+        this.war = msg.war;
+        this.harbors = msg.harbors;
+        this.worldSize = msg.worldSize;
+        this.mode = 'lobby';
+        break;
+      case 'profile': this.profile = msg.profile; break;
+      case 'lobby': this.lobby = msg; this.war = msg.war; break;
+      case 'voyage_start':
+        this.mode = 'sea';
+        this.snapshot = this.prevSnapshot = null;
+        break;
+      case 'voyage_end':
+        this.mode = 'lobby';
+        this.lastVoyage = msg.result;
+        this.profile = msg.profile;
+        this.snapshot = this.prevSnapshot = null;
+        break;
+      case 'snapshot': {
+        const prev = this.snapshot;
+        const full: Snapshot = {
+          ...msg,
+          merchants: msg.merchants ?? prev?.merchants ?? [],
+          wrecks: msg.wrecks ?? prev?.wrecks ?? [],
+          extractions: msg.extractions ?? prev?.extractions ?? [],
+        };
+        this.prevSnapshot = prev;
+        this.prevSnapshotAt = this.snapshotAt;
+        this.snapshot = full;
+        this.snapshotAt = performance.now();
+        for (const e of msg.events) for (const l of this.eventListeners) l(e);
+        break;
+      }
+      case 'auth_result': this.toast(msg.message, msg.ok ? 'good' : 'error'); return;
+      case 'war_ended':
+        this.warEnded = msg;
+        this.war = msg.war;
+        this.profile = msg.profile;
+        break;
+      case 'trade_result': this.toast(msg.message, msg.ok ? 'good' : 'error'); return;
+      case 'error': this.toast(msg.message, 'error'); return;
+      case 'chat':
+        this.chat.push({ channel: msg.channel, from: msg.from, text: msg.text, at: Date.now() });
+        if (this.chat.length > 50) this.chat.shift();
+        break;
+      case 'pong': return;
+    }
+    this.emit();
+  }
+
+  private emit() { for (const l of this.listeners) l(); }
+}
