@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { STATION_SPOTS, type Station } from '@ahoy/shared';
 import {
-  awayCrewIds, classifyStationFull, clearStationRequests, fullTitle, holesSummary, isFullFor, noteStationRequest, npcCapMessage,
-  npcCapTitle, npcSpotsNote, occupancyLabel, sailCondition, stationFullMessage, stationOccupancy,
+  ammoView, awayCrewIds, classifyStationFull, clearStationRequests, deckStatus, deckStatusHint, fullTitle, holdsSpot, holesSummary, isFullFor,
+  noteStationRequest, npcCapMessage, npcCapTitle, npcSpotsNote, occupancyLabel, sailCondition, stationFullMessage, stationOccupancy,
 } from './stations';
 import { npcView } from './npc';
 
@@ -122,6 +122,10 @@ describe('classifyStationFull', () => {
     expect(classifyStationFull('repair', false, 10_000).kind).toBe('set_station');
     expect(classifyStationFull('helm', true, 10_000).kind).toBe('set_station');
   });
+  it('a walking captain claiming a spot on board is a set_station refusal, not an NPC cap', () => {
+    expect(classifyStationFull('cannons', true, 10_000, true).kind).toBe('set_station');
+    expect(classifyStationFull('cannons', true, 10_000, false).kind).toBe('assign_npc');
+  });
 });
 
 describe('npcView', () => {
@@ -131,5 +135,71 @@ describe('npcView', () => {
     expect(v.cap).toEqual({ cannons: 3, repair: 0, bail: 2, fishing: 3 });
     expect(v.idle).toBe(2);
     expect(npcView(1, undefined, null).cap.cannons).toBe(Infinity);
+  });
+});
+
+describe('v4 Phase C: walkers hold no spot, travellers do', () => {
+  const cutterCrew = [
+    { playerId: 'cap', station: 'helm' as Station },
+    { playerId: 'a', station: 'repair' as Station, atPost: false },          // walking the deck: last claim = repair
+    { playerId: 'b', station: 'repair' as Station, spot: 1 },                // quick-travelling to repair spot 1 (holds it)
+  ];
+  it('skips only atPost === false', () => {
+    const o = stationOccupancy('coastal_cutter', cutterCrew, { cannons: 0, repair: 2, bail: 0, fishing: 0 });
+    expect(o.repair).toMatchObject({ spots: 2, humans: 1, npcs: 1, used: 2, npcCap: 1, humansFull: false });
+    expect(o.helm.humans).toBe(1);
+  });
+  it('atPost true (explicit) still occupies', () => {
+    const o = stationOccupancy('light_skiff', [{ station: 'repair', atPost: true }], null);
+    expect(o.repair).toMatchObject({ humans: 1, humansFull: true });
+  });
+  it('a walking helmsman frees the helm for a crewmate', () => {
+    const o = stationOccupancy('storm_brig', [{ playerId: 'h', station: 'helm', atPost: false }], null);
+    expect(o.helm).toMatchObject({ humans: 0, used: 0, humansFull: false });
+    expect(isFullFor(o.helm, null)).toBe(false);
+  });
+  it('walkers still count as aboard (they are on the public crew list as idle)', () => {
+    const pub = [{ id: 'cap', isNpc: false }, { id: 'a', isNpc: false }, { id: 'b', isNpc: false }];
+    expect(awayCrewIds(cutterCrew, pub, []).size).toBe(0);
+  });
+  it('holdsSpot follows the same rule', () => {
+    expect(holdsSpot({})).toBe(true);
+    expect(holdsSpot({ atPost: true })).toBe(true);
+    expect(holdsSpot({ atPost: false })).toBe(false);
+    expect(holdsSpot(null)).toBe(false);
+  });
+});
+
+describe('v4 Phase C: deck status', () => {
+  const d = (atPost: boolean, arriveIn = 0, loading = false) => ({ atPost, arriveIn, loading });
+  it('en route / loading / off station / at post', () => {
+    expect(deckStatus(d(false, 2.4))).toEqual({ kind: 'en_route', arriveIn: 2.4 });
+    expect(deckStatus(d(false, 0, true))).toEqual({ kind: 'loading' });
+    expect(deckStatus(d(false))).toEqual({ kind: 'off_station' });
+    expect(deckStatus(d(true))).toEqual({ kind: 'at_post' });
+    expect(deckStatus(null)).toBeNull();
+    expect(deckStatus(undefined)).toBeNull();
+  });
+  it('hint copy', () => {
+    expect(deckStatusHint(deckStatus(d(false, 2.44)), 'cannons', 'external')).toBe('En route to the Cannons — 2.4 s');
+    expect(deckStatusHint(deckStatus(d(false)), 'helm', 'external')).toBe('Off station — press 1–5 to take a post');
+    expect(deckStatusHint(deckStatus(d(false)), 'helm', 'onboard')).toMatch(/walk to a post and press F/);
+    expect(deckStatusHint(deckStatus(d(false, 0, true)), 'helm', 'onboard')).toMatch(/Loading the guns/);
+    expect(deckStatusHint(deckStatus(d(true)), 'helm', 'onboard')).toBeNull();
+    expect(deckStatusHint(null, 'helm', null)).toBeNull();
+  });
+});
+
+describe('v4 Phase C: ammo readout', () => {
+  it('without a rack it is unchanged', () => {
+    expect(ammoView({ ammo: 18, maxAmmo: 24 }, 2)).toEqual({ text: '18 / 24', empty: false, low: false });
+    expect(ammoView({ ammo: 0, maxAmmo: 24 }, 2)).toMatchObject({ text: 'EMPTY', empty: true });
+    expect(ammoView({ ammo: 3, maxAmmo: 24 }, 2).low).toBe(true);
+  });
+  it('with a rack: Ready/Magazine, out only when ammo + rack = 0', () => {
+    expect(ammoView({ ammo: 18, maxAmmo: 30, rack: 6, rackMax: 6 }, 2)).toEqual({ text: 'Ready 6/6 · Magazine 18', empty: false, low: false });
+    expect(ammoView({ ammo: 0, maxAmmo: 30, rack: 4, rackMax: 6 }, 2)).toMatchObject({ text: 'Ready 4/6 · Magazine 0', empty: false });
+    expect(ammoView({ ammo: 0, maxAmmo: 30, rack: 0, rackMax: 6 }, 2)).toMatchObject({ text: 'EMPTY', empty: true });
+    expect(ammoView({ ammo: 2, maxAmmo: 30, rack: 1, rackMax: 6 }, 2).low).toBe(true); // 3 total < 2 × gunsPerSide
   });
 });

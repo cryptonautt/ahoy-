@@ -1,6 +1,6 @@
 // In-game HUD (GDD §15.2–15.3): ship, crew, cargo/risk panels, station bar, extract/abandon, controls strip.
 import {
-  CANNON, CARGO_KINDS, EXTRACTION, FISHING, HUNGER, NPC_STATIONS, SHIP_CLASSES, STATIONS,
+  AMMO_RACK, CANNON, CARGO_KINDS, EXTRACTION, FISHING, HUNGER, NPC_STATIONS, SHIP_CLASSES, STATIONS,
   extractionPayout, factionMods, hungerPenalty, sinkSplit,
   type CargoKind, type FireSide, type NpcStation, type SabotagePublic, type ShipClassId, type ShipPublic, type Station,
 } from '@ahoy/shared';
@@ -11,7 +11,12 @@ import { CARGO_LABEL, EXTRACT_MAX_KNOTS, ICONS, NPC_STATION_LABEL, SABOTAGE_LABE
 import type { Modal } from './modal';
 import type { PortraitOwner } from './portrait';
 import { RosterList, npcEntries, type RosterEntry } from './roster';
-import { awayCrewIds, fullTitle, holesSummary, isFullFor, noteStationRequest, occupancyLabel, sailCondition, stationOccupancy } from './stations';
+import {
+  ammoView, awayCrewIds, deckStatus, deckStatusHint, fullTitle, holdsSpot, holesSummary, isFullFor, noteStationRequest, occupancyLabel,
+  sailCondition, stationOccupancy,
+} from './stations';
+import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
+import { DECK_PROP_EVENT, PromptWidget } from './prompt';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -100,6 +105,14 @@ export class Hud {
   private extractBtn: HTMLButtonElement;
   private extractHint = h('div', 'extract-hint');
   private abandonBtn: HTMLButtonElement;
+  /** v4 Phase C: the on-board proximity prompt (only in on-board view). */
+  private prompt: PromptWidget;
+  private cargoPanel: HTMLElement;
+  private cargoFlash: number | null = null;
+  /** Controls strip: one set per camera view (external sailing / on-board walking). */
+  private controlsExternal: HTMLElement;
+  private controlsOnboard: HTMLElement;
+  private onboard: OnboardApi | null = null;
 
   private you: You | null = null;
   private me: ShipPublic | null = null;
@@ -178,9 +191,19 @@ export class Hud {
     this.abandonBtn = button('Abandon voyage', 'btn btn-ghost btn-small btn-abandon', () => this.confirmAbandon());
     const actions = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint, this.abandonBtn);
 
-    const controls = h('div', 'controls-strip', null,
-      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
-        .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
+    const ctl = (list: readonly (readonly [string, string])[]) => list.map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d));
+    this.controlsExternal = h('span', 'ctl-set', null,
+      ...ctl([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['1–5', 'Stations'], ['V', 'On-board view'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']]));
+    this.controlsOnboard = h('span', 'ctl-set', null,
+      ...ctl([['WASD', 'Walk (helm: sail & steer)'], ['Shift', 'Run'], ['F', 'Use / take post'], ['Drag', 'Look'], ['1–5', 'Walk to station'], ['Q/E', 'Fire at post'], ['V', 'Ship view'], ['N', 'NPC crew'], ['Enter', 'Chat']]));
+    this.controlsOnboard.hidden = true;
+    const controls = h('div', 'controls-strip', null, this.controlsExternal, this.controlsOnboard);
+
+    this.prompt = new PromptWidget();
+    // "F: Open hold" at the cargo hatch: world/onboard.ts dispatches the client-only prop interaction.
+    window.addEventListener(DECK_PROP_EVENT, (e) => {
+      if ((e as CustomEvent<{ prop?: string }>).detail?.prop === 'cargo_hatch') this.openCargo();
+    });
 
     this.sinkBanner = h('div', 'sink-banner', null, 'Your ship is sinking!');
     this.sinkBanner.hidden = true;
@@ -202,11 +225,12 @@ export class Hud {
       ...extras.popovers,
       h('div', 'hud-bottom', null,
         extras.boarding,
-        h('div', 'hud-bottom-main', null, h('div', 'station-wrap', null, stationBar, this.stationHint), actions),
+        h('div', 'hud-bottom-main', null, h('div', 'station-wrap', null, this.prompt.el, stationBar, this.stationHint), actions),
         controls),
       extras.chat,
       this.sinkBanner);
 
+    this.cargoPanel = cargo.el;
     this.el = h('div', 'hud', null, this.waiting, this.body);
     this.el.hidden = true;
 
@@ -221,10 +245,36 @@ export class Hud {
 
   setStation(st: Station): void {
     if (!this.you || this.you.swimmer) return;
-    if (this.you.station === st) return;
+    // Already holding a spot there (at post or quick-travelling to it): nothing to do. A walker (atPost false) may
+    // re-claim their last station — same rule as the server's setStation.
+    if (this.you.station === st && holdsSpot(this.myCrew())) return;
     // A full station (every spot taken by crewmates) still sends: the server refuses it with `station_full`.
     noteStationRequest('set_station', st);
     this.net.send({ t: 'set_station', station: st });
+  }
+
+  /** Your ShipPrivate.crew entry (atPost / spot), or a stand-in that holds a spot when the list lacks you. */
+  private myCrew(): { atPost?: boolean } {
+    return this.you?.ship.crew.find((c) => c.playerId === this.store.playerId) ?? {};
+  }
+
+  /** v4 Phase C: the cargo hatch "F: Open hold" — expand the cargo panel (collapsed on small screens) and flash it. */
+  openCargo(): void {
+    const el = this.cargoPanel;
+    el.classList.remove('collapsed');
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('flash');
+    if (this.cargoFlash !== null) window.clearTimeout(this.cargoFlash);
+    this.cargoFlash = window.setTimeout(() => { el.classList.remove('flash'); this.cargoFlash = null; }, 1400);
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  /** Bind the on-board API explicitly (otherwise it is read from the world registry, getOnboardApi()). */
+  setOnboard(api: OnboardApi | null): void { this.onboard = api; }
+
+  private onboardApi(): OnboardApi | null {
+    return this.onboard ?? getOnboardApi();
   }
 
   stationByIndex(i: number): void {
@@ -317,10 +367,15 @@ export class Hud {
     toggleClass(this.sailsEl, 'bad', sails.bad);
     setText(this.speedEl, `${(Math.abs(me.speed) * MS_TO_KNOTS).toFixed(1)} kn`);
     this.sailPips.forEach((p, i) => toggleClass(p, 'on', i < me.sail));
-    setText(this.ammoEl, ship.ammo <= 0 ? 'EMPTY' : `${ship.ammo} / ${ship.maxAmmo}`);
-    const lowAmmo = ship.ammo > 0 && (ship.ammo < (cls?.gunsPerSide ?? 1) * 2 || ship.ammo < ship.maxAmmo * 0.2);
-    toggleClass(this.ammoRow, 'warn', lowAmmo);
-    toggleClass(this.ammoRow, 'empty', ship.ammo <= 0);
+    // v4 Phase C: with the ready rack (ShipPrivate.rack present) "Ready 6/6 · Magazine 18"; out = ammo + rack = 0.
+    const ammo = ammoView(ship, cls?.gunsPerSide ?? 1);
+    setText(this.ammoEl, ammo.text);
+    toggleClass(this.ammoRow, 'warn', ammo.low);
+    toggleClass(this.ammoRow, 'empty', ammo.empty);
+    toggleClass(this.ammoRow, 'has-rack', ship.rack !== undefined);
+    setTitle(this.ammoEl, ship.rack !== undefined
+      ? 'Ready rounds at the guns · rounds in the magazine. The rack refills from the magazine — faster with a loader at the ammo crate.'
+      : 'Cannonballs aboard');
 
     const reloadMod = factionMods(me.faction).reload * hungerPenalty(ship.hunger).reload;
     for (const side of ['port', 'bow', 'starboard'] as FireSide[]) {
@@ -423,16 +478,25 @@ export class Hud {
     // Stations (v4): every button shows used/spots — humans first, NPC sailors capped at the spots left over.
     // "Full" = crewmates alone fill every spot (NPCs make room for a human); pressing it still asks the server.
     // Crewmates overboard / swimming / boarding hold no spot.
+    // v4 Phase C: walkers / loaders (CrewMember.atPost === false) hold no spot; quick-travellers do.
     const away = awayCrewIds(ship.crew, me?.crew, this.store.snapshot?.swimmers);
     const occ = this.lastClass ? stationOccupancy(this.lastClass, ship.crew, npcAt, away) : null;
+    const holding = holdsSpot(this.myCrew());
+    const status = deckStatus(you.deck);
+    const enRoute = status?.kind === 'en_route';
+    const off = status?.kind === 'off_station' || status?.kind === 'loading' || !holding;
     for (const st of STATIONS) {
       const { btn, count } = this.stationBtns[st];
       const info = STATION_INFO[st];
-      toggleClass(btn, 'active', you.station === st);
+      const mine = you.station === st;
+      // active = working it; travel = walking there; last = your last claim while you walk the deck (holds nothing).
+      toggleClass(btn, 'active', mine && !off && !enRoute);
+      toggleClass(btn, 'travel', mine && !off && enRoute);
+      toggleClass(btn, 'last', mine && off);
       const slot = occ?.[st];
       setText(count, slot ? occupancyLabel(slot) : '');
       toggleClass(count, 'with-npc', (slot?.npcs ?? 0) > 0);
-      const full = !!slot && isFullFor(slot, you.station);
+      const full = !!slot && isFullFor(slot, holding ? you.station : null);
       toggleClass(btn, 'full', full);
       const spotsNote = slot ? ` (${slot.used}/${slot.spots} spots taken)` : '';
       setTitle(btn, `${info.label} (${info.key}) — ${full && slot ? fullTitle(slot) : `${info.hint}${spotsNote}`}`);
@@ -440,9 +504,25 @@ export class Hud {
       if (st === 'repair') toggleClass(btn, 'urgent', (ship.holes.length > 0 || (me?.sabotage?.length ?? 0) > 0) && working === 0);
       if (st === 'bail') toggleClass(btn, 'urgent', (me?.waterLevel ?? 0) > 0.15 && working === 0);
     }
+    const api = this.onboardApi();
+    const view = api ? api.view : null;
+    const onboard = view === 'onboard';
     let hint = STATION_INFO[you.station]?.hint ?? '';
     if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = 'Too fast to fish — lower the sail (S)';
-    setText(this.stationHint, `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`);
+    const deckHint = you.swimmer ? null : deckStatusHint(status ?? (holding ? null : { kind: 'off_station' }), you.station, view);
+    let line = deckHint ?? `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`;
+    // The V-view hint, only while the on-board view can be entered (or you are in it).
+    if (api && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
+    setText(this.stationHint, line);
+    toggleClass(this.stationHint, 'off-station', !!deckHint && !enRoute);
+    toggleClass(this.stationHint, 'en-route', enRoute);
+    this.controlsExternal.hidden = onboard;
+    this.controlsOnboard.hidden = !onboard;
+    toggleClass(this.body, 'is-onboard', onboard);
+
+    // Proximity prompt (on-board view only; hidden overboard / sinking).
+    this.prompt.setApi(api);
+    this.prompt.update({ food: ship.food, ammo: ship.ammo, rackOn: AMMO_RACK.enabled }, onboard && !you.swimmer && !me?.sinking);
 
     // Extract
     const blocker = this.extractBlocker();

@@ -1210,3 +1210,48 @@ html, body {
   .ahoy-ui .captain-badge { width: 13px; height: 13px; right: -3px; }
   .ahoy-ui .captain-badge .icon { width: 8px; height: 8px; }
 }
+
+/* ───────── v4 Phase C: on-board prompt, deck status, per-view controls (lane C3) ───────── */
+.ahoy-ui .deck-prompt {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none;
+  padding: 6px 14px 6px 8px; margin-bottom: 4px;
+  font: 600 1rem/1.1 var(--ui-font); color: var(--parchment);
+  background: var(--panel-bg); border: 1px solid var(--brass); border-radius: 999px;
+  box-shadow: 0 0 14px rgba(236, 201, 110, 0.35), 0 4px 12px rgba(0, 0, 0, 0.4);
+  text-shadow: 0 1px 2px #000; animation: prompt-in 0.16s ease-out;
+}
+.ahoy-ui .deck-prompt:hover { border-color: var(--brass-hi); }
+.ahoy-ui .deck-prompt .prompt-key {
+  min-width: 1.6em; text-align: center; font-weight: 800; color: var(--ink);
+  background: linear-gradient(var(--brass-hi), var(--brass)); border-color: #fff3c4;
+}
+.ahoy-ui .deck-prompt.hold .prompt-text::after { content: ' (hold)'; color: var(--text-dim); font-weight: 400; }
+.ahoy-ui .deck-prompt.muted {
+  cursor: default; padding-left: 14px; color: var(--text-dim);
+  border-color: rgba(201, 162, 74, 0.35); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+@keyframes prompt-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* Station you are walking to (quick-travel) and your last claim while you walk the deck (holds no spot). */
+.ahoy-ui .station.travel {
+  border-color: var(--brass-hi); border-style: dashed;
+  background: linear-gradient(rgba(236, 201, 110, 0.28), rgba(138, 106, 40, 0.25));
+  animation: pulse-glow 1.2s ease-in-out infinite;
+}
+.ahoy-ui .station.last { border-color: rgba(236, 201, 110, 0.7); border-style: dashed; }
+.ahoy-ui .station.last .station-label::after { content: ' ·'; color: var(--brass-hi); }
+.ahoy-ui .station-hint.off-station { color: var(--warn); font-weight: 700; }
+.ahoy-ui .station-hint.en-route { color: var(--brass-hi); }
+
+/* "F: Open hold" at the cargo hatch: the cargo panel opens and flashes. */
+.ahoy-ui .cargo-panel.flash { animation: cargo-flash 1.4s ease-out; }
+@keyframes cargo-flash {
+  0%, 30% { border-color: var(--brass-hi); box-shadow: 0 0 0 2px var(--brass-hi), 0 0 22px rgba(236, 201, 110, 0.7); }
+}
+
+.ahoy-ui .ctl-set { display: contents; }
+.ahoy-ui .ammo-row.has-rack .kv-value { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 760px) {
+  .ahoy-ui .deck-prompt { font-size: 0.9rem; }
+}
