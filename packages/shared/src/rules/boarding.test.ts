@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCargo, type FactionId, type ShipPublic } from '../types.js';
 import { applyBoardingAction, BOARDING, createBoarder, effectiveModifiersFromSabotage, stepBoarder, stepSabotage, withinBoardingReach, type BoardingAction, type BoardingTarget } from './boarding.js';
-const ship: ShipPublic = { id: 'enemy', name: 'Enemy', faction: 'ember_fleet', shipClass: 'light_skiff', x: 0, z: 0, heading: 0, speed: 0, hullHealth: 70, maxHullHealth: 100, waterLevel: 0, sail: 0, sinking: false, crewCount: 1, isNpc: false, sabotage: [], crew: [] };
+const ship: ShipPublic = { id: 'enemy', name: 'Enemy', faction: 'ember_fleet', shipClass: 'light_skiff', x: 0, z: 0, heading: 0, speed: 0, hullHealth: 70, maxHullHealth: 100, waterLevel: 0, sail: 0, sinking: false, crewCount: 1, isNpc: false, sabotage: [], crew: [], holes: [], sailDamage: 0 };
 const target: BoardingTarget = { ship, cargo: { ...emptyCargo(), treasure: 10, fish: 2 }, hunger: 65 };
 const make = (faction: FactionId = 'saltborn') => createBoarder('p', faction, 'home', { x: 0, z: 0 });
 const swimmer = (faction: FactionId = 'saltborn') => stepBoarder(make(faction), 0, { kind: 'jump' }).state;

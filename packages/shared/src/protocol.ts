@@ -74,7 +74,8 @@ export type ClientMessage =
 export type GameEvent =
   | { e: 'cannon_fired'; shipId: string; side: FireSide; x: number; z: number }
   | { e: 'splash'; x: number; z: number }
-  | { e: 'hit'; shipId: string; x: number; z: number; damage: number }
+  /** v4: `holeId` = the hole this hit opened (look it up in ShipPublic.holes); `sailTorn` = the hit also tore the sails. */
+  | { e: 'hit'; shipId: string; x: number; z: number; damage: number; holeId?: number; sailTorn?: boolean }
   | { e: 'ship_sunk'; shipId: string; x: number; z: number; byShipId?: string }
   | { e: 'chest_spawned'; chestId: string; x: number; z: number; value: number }
   | { e: 'chest_collected'; chestId: string; shipId: string }
@@ -90,7 +91,9 @@ export type GameEvent =
   | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
   | { e: 'swimmer_died'; playerId: string; x: number; z: number }
   | { e: 'returned_aboard'; playerId: string; shipId: string }
-  | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number };
+  | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number }
+  /** v4 (spec §5.1): set_station / assign_npc refused or capped because every spot of that station is taken. `playerId` = who asked (the captain for assign_npc). */
+  | { e: 'station_full'; shipId: string; playerId: string; station: Station };
 
 export type ServerMessage =
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }

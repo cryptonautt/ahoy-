@@ -35,10 +35,19 @@ export type MerchantItem = 'ammo' | 'food' | 'materials' | 'repair_kit';
 
 export interface Vec2 { x: number; z: number }
 
+/** v4: which side of the hull. Ship-body-local +X is port (see client ships.ts). */
+export type HullSide = 'port' | 'starboard';
+
 export interface Hole {
   id: number;
   /** 0..1 — how fast water comes in through this hole. Patching reduces to 0 then removes it. */
   severity: number;
+  /** v4 (Ship spec §6): side of the hull the hole is on. */
+  side: HullSide;
+  /** v4: position along the keel as a fraction of hull length: -0.5 = stern … 0 = midships … +0.5 = bow. */
+  along: number;
+  /** v4: height on the hull side: 0 = at the waterline … 1 = at the gunwale. Hull breaches use 0. */
+  height: number;
 }
 
 export interface CrewMember {
@@ -129,6 +138,10 @@ export interface ShipPublic {
   /** Figures on deck: human crew aboard (not overboard) at their stations, plus every NPC sailor (assigned station or 'idle').
    *  Crews of NPC smugglers and merchants are NOT listed — the client generates those figures deterministically. */
   crew: CrewPublic[];
+  /** v4 (Ship spec §6.1): hull holes are PUBLIC — every ship sees them on the hull, crew also sees them from inside. */
+  holes: Hole[];
+  /** v4 (Ship spec §6.1): 0..1 torn sails from cannon hits. Slows the ship (SAIL_DAMAGE); repaired after holes. */
+  sailDamage: number;
 }
 
 /** Private ship info — only sent to players aboard that ship (GDD §5: captain & crew can see Hunger + Health). */

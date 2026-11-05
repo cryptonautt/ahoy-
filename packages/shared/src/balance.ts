@@ -106,6 +106,49 @@ export const FLOOD = {
   sinkRemoveDelay: 6,
 };
 
+// ───────── v4: Ship mechanic spec (docs/TASKS-v4-ships.md) ─────────
+/** Torn sails (spec §6.1). */
+export const SAIL_DAMAGE = {
+  /** Chance a cannonball hit also tears the sails. */
+  tearChance: 0.35,
+  /** sailDamage added per tearing hit. */
+  perTear: 0.12,
+  /** Speed multiplier at sailDamage = 1 (linear from 1 at 0). */
+  speedAtFull: 0.55,
+  /** sailDamage mended per second per repairing crew member — only once there are no holes and no sabotage. */
+  repairRate: 0.05,
+};
+
+/** Listing (spec §6.1): the ship leans toward the side whose holes let in more water. */
+export const LIST = {
+  /** Max roll (radians) at waterLevel = 1 with every hole on one side. */
+  maxRad: 0.26,
+  /** Roll per unit waterLevel that is always present when flooded (squat, not side-specific). Kept small. */
+  floodPitchRad: 0.04,
+};
+
+/** Hole placement (spec §6): heights at which cannonball hits open holes. */
+export const HOLE_PLACEMENT = {
+  /** Hits land between these fractions of the hull side (0 = waterline, 1 = gunwale). */
+  heightMin: 0.05,
+  heightMax: 0.75,
+  /** Hull-ends margin: `along` is clamped to ±(0.5 − this). */
+  endMargin: 0.06,
+};
+
+/**
+ * Physical station spots per tier (spec §5, §5.1, builder priority 5): ONE body per spot. Humans and NPC sailors both
+ * occupy spots; humans take precedence (an NPC assignment is capped at spots − humans there). Fishing = fishersAllowed.
+ * The client's deck anchors (client/src/world/deck.ts) must provide at least this many spots per station.
+ */
+export const STATION_SPOTS: Record<ShipClassId, Record<'helm' | 'cannons' | 'repair' | 'bail' | 'fishing', number>> = {
+  light_skiff:    { helm: 1, cannons: 2, repair: 1, bail: 1, fishing: 1 },
+  coastal_cutter: { helm: 1, cannons: 2, repair: 2, bail: 1, fishing: 2 },
+  storm_brig:     { helm: 1, cannons: 4, repair: 2, bail: 2, fishing: 3 },
+  iron_frigate:   { helm: 1, cannons: 6, repair: 3, bail: 3, fishing: 4 },
+  sovereign:      { helm: 1, cannons: 8, repair: 4, bail: 4, fishing: 6 },
+};
+
 // ───────── Hunger (GDD §5.1, §5.2) ─────────
 export const HUNGER = {
   ratePerSec: 0.35,          // hunger points gained per second at sea (×faction mod)

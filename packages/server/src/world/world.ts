@@ -6,7 +6,7 @@ import {
   BOARDING, CANNON, ENEMY_HARBOR_DPS, EXTRACTION, FACTION_IDS, FISHING, FLOOD, HARBOR_POSITIONS, HARBOR_RADIUS, MERCHANT,
   NPC_CREW, NPC_SHIPS, PROGRESSION, SHIP_CLASSES, SINK, WRECKS,
   addCargo, cargoUsed, dist2, effectiveModifiersFromSabotage, factionMods, hungerPenalty, sinkSplit, skillBonus,
-  stepFlooding, stepHunger, stepSabotage, defaultLook,
+  stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
   type WreckPublic, type YouState,
@@ -374,7 +374,9 @@ export class World {
     ship.lastAttackerPlayerId = p.firedBy;
     ship.lastAttackedAt = now;
     if (this.rng() < CANNON.holeChance) {
-      ship.holes.push({ id: ship.nextHoleId++, severity: rand(this.rng, CANNON.holeSeverityMin, CANNON.holeSeverityMax) });
+      const cls = SHIP_CLASSES[ship.shipClass];
+      const place = holeFromImpact(x, z, Math.max(0, p.y), { x: ship.x, z: ship.z, heading: ship.heading, length: cls.length }, hullFreeboard(cls.length), this.rng());
+      ship.holes.push({ id: ship.nextHoleId++, severity: rand(this.rng, CANNON.holeSeverityMin, CANNON.holeSeverityMax), ...place });
     }
     if (p.firedBy && (ship.isNpc || ship.faction !== p.ownerFaction)) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
     this.emit({ e: 'hit', shipId: ship.id, x, z, damage: dmg });
@@ -417,7 +419,7 @@ export class World {
     // Catastrophic breach at 0 hull (once).
     if (s.hull <= 0 && !s.breached) {
       s.breached = true;
-      s.holes.push({ id: s.nextHoleId++, severity: FLOOD.breachSeverity });
+      s.holes.push({ id: s.nextHoleId++, severity: FLOOD.breachSeverity, side: this.rng() < 0.5 ? 'port' : 'starboard', along: 0, height: 0 });
     }
 
     // Sabotage (GDD §6.2): the repair station clears sabotage (oldest effect first) BEFORE patching holes.

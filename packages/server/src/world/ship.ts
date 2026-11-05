@@ -29,6 +29,8 @@ export interface ServerShip {
   waterLevel: number;
   holes: Hole[];
   nextHoleId: number;
+  /** v4: torn sails 0..1 (SAIL_DAMAGE). */
+  sailDamage: number;
   breached: boolean;
   sail: SailLevel;
   steer: number;
@@ -93,7 +95,7 @@ export function createShip(opts: {
   return {
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
-    hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, breached: false,
+    hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,
     sail: 0, steer: 0, sinking: false, sinkTimer: 0,
     ammo: opts.ammo, maxAmmo: opts.maxAmmo,
     food: HUNGER.startingFood, hunger: 0, eatTimer: 0,
@@ -119,6 +121,9 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   for (const st of NPC_STATIONS) if (!Number.isFinite(s.npcAssignments[st])) s.npcAssignments[st] = 0;
   if (!Array.isArray(s.sabotage)) s.sabotage = [];
   if (s.lastAttackerPlayerId === undefined) s.lastAttackerPlayerId = null;
+  // v4: holes gained side/along/height; ships gained sailDamage.
+  if (!Number.isFinite(s.sailDamage)) s.sailDamage = 0;
+  s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
   return ship;
 }
 
@@ -183,6 +188,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     hullHealth: round(ship.hull, 1), maxHullHealth: ship.maxHull,
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
+    holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage
       .filter(e => e.remainingSec > 0 && e.clearRemainingSec > 0)
       .map(e => (e.side ? { id: e.id, kind: e.kind, side: e.side, remainingSec: round(e.remainingSec, 1) } : { id: e.id, kind: e.kind, remainingSec: round(e.remainingSec, 1) })),
@@ -195,8 +201,13 @@ export function rawPublic(ship: ServerShip): ShipPublic {
     id: ship.id, name: ship.name, faction: ship.faction, shipClass: ship.shipClass,
     x: ship.x, z: ship.z, heading: ship.heading, speed: ship.speed,
     hullHealth: ship.hull, maxHullHealth: ship.maxHull, waterLevel: ship.waterLevel, sail: ship.sail, sinking: ship.sinking,
-    crewCount: ship.crew.length, isNpc: ship.isNpc, sabotage: [], crew: [],
+    crewCount: ship.crew.length, isNpc: ship.isNpc, sabotage: [], crew: [], holes: [], sailDamage: 0,
   };
+}
+
+/** v4: wire form of a hole (rounded). Used by both toPublic and toPrivate. */
+export function holePublic(h: Hole): Hole {
+  return { id: h.id, severity: round(h.severity, 3), side: h.side, along: round(h.along, 3), height: round(h.height, 2) };
 }
 
 export function toPrivate(ship: ServerShip): ShipPrivate {
@@ -205,7 +216,7 @@ export function toPrivate(ship: ServerShip): ShipPrivate {
     id: ship.id,
     ammo: ship.ammo, maxAmmo: ship.maxAmmo,
     food: ship.food, hunger: round(ship.hunger, 1),
-    holes: ship.holes.map(h => ({ id: h.id, severity: round(h.severity, 3) })),
+    holes: ship.holes.map(holePublic),
     cargo: { ...ship.cargo }, cargoUsed: cargoUsed(ship.cargo), cargoCapacity: cls.cargoCapacity,
     purse: Math.floor(ship.purse),
     crew: ship.crew.map(c => ({ ...c })),
