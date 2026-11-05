@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Game } from '../packages/server/src/game.ts';
-import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, PROTOCOL_VERSION } from '../packages/shared/src/index.ts';
+import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, PROTOCOL_VERSION, DECK, deckLayoutFor, spotsFor, claimTolFor } from '../packages/shared/src/index.ts';
 
 let fakeNow = 1_800_000_000_000;
 let seed = 42;
@@ -306,7 +306,7 @@ raider.send({ t: 'board_action', action: { kind: 'inspect' } }); steps(3.3);
 raider.send({ t: 'board_action', action: null });
 assert(rp.xp >= 60); assert(raider.events().some(e => e.e === 'level_up' && e.playerId === rid && e.skill === null));
 assert(raider.last('snapshot').you.inspected?.shipId === V.id); ok('v2 real boarding XP emits player level_up and inspection');
-defender.send({ t: 'set_station', station: 'repair' }); steps(3.3);
+defender.send({ t: 'set_station', station: 'repair' }); steps(DECK.travelCapSec + 3.3); // v4 Phase C: walk helm → repair first
 assert.equal(V.sabotage.length, 0);
 assert(defender.events().some(e => e.e === 'sabotage_cleared')); ok('v2 defender repair clears sabotage');
 raider.send({ t: 'return_to_ship' }); steps(5);
@@ -342,3 +342,68 @@ ok(`v4 hit opens public hole ${JSON.stringify(pubHole)}`);
 assert(tornHit, 'a hit should tear the sails within 30 volleys');
 assert(T.sailDamage > 0 && tPub.sailDamage > 0); ok(`v4 sail torn: sailDamage ${tPub.sailDamage}`);
 console.log('ALL V4 SCENARIOS PASSED');
+
+// v4 Phase C (docs/v4-onboard-design.md §5.3): on board — quick-travel timing, leave_station, walking via deck_pos,
+// a far claim refused, a claim at the fishing spot accepted, a teleport rejected with a `corr` bump.
+for (const ship of [...W.ships.values()]) W.removeShip(ship);
+const walker = client('V4Walker'), deckmate = client('V4Deckmate');
+walker.send({ t: 'choose_faction', faction: 'saltborn' }); deckmate.send({ t: 'choose_faction', faction: 'saltborn' });
+const wid = walker.last('welcome').playerId;
+game.store.get(wid)!.ownedShips.push('storm_brig');
+walker.send({ t: 'launch', shipClass: 'storm_brig' });
+const WS = W.ships.get(walker.last('voyage_start').shipId)!;
+WS.x = 0; WS.z = 0; WS.heading = 0; WS.sail = 0; WS.speed = 0;
+deckmate.send({ t: 'join_crew', shipId: WS.id });
+steps(0.2);
+const deckOf = () => walker.last('snapshot').you.deck;
+const layout = deckLayoutFor('storm_brig');
+assert.equal(deckOf().atPost, true); assert.equal(deckOf().spot, 0); assert.equal(deckOf().arriveIn, 0);
+assert.equal(deckmate.last('snapshot').you.deck.atPost, true); ok('captain at post at helm spot 0; joiner at post at once (no travel)');
+// Quick-travel (keys 1–5): helm → nearest free cannon spot costs walking time; no fire until arrival.
+const helmAt = spotsFor(layout, 'helm')[0];
+walker.send({ t: 'set_station', station: 'cannons' }); steps(0.1);
+const qt = deckOf();
+const gun = spotsFor(layout, 'cannons')[qt.spot];
+const expectSec = Math.min(DECK.travelCapSec, Math.hypot(gun.x - helmAt.x, gun.z - helmAt.z) / DECK.walkSpeed);
+assert.equal(qt.atPost, false); assert(Math.abs(qt.arriveIn - (expectSec - 0.1)) <= 0.11, `arriveIn ${qt.arriveIn} vs ${expectSec}`);
+walker.send({ t: 'fire', side: 'port' });
+assert.match(walker.last('error').message, /Man a gun or the helm/);
+const ammoBefore = WS.ammo;
+steps(expectSec);
+assert.equal(deckOf().atPost, true); assert.equal(deckOf().arriveIn, 0);
+walker.send({ t: 'fire', side: 'port' }); assert(WS.ammo < ammoBefore);
+ok(`quick-travel helm -> cannon spot ${qt.spot}: ${expectSec.toFixed(2)} s, fire refused en route, allowed on arrival`);
+// Step off and walk via deck_pos to fishing spot 0.
+walker.send({ t: 'leave_station' }); steps(0.1);
+assert.equal(deckOf().atPost, false); assert.equal(deckOf().spot, null);
+assert.equal(walker.last('snapshot').ships.find((s: any) => s.id === WS.id).crew.find((c: any) => c.id === wid).station, 'idle');
+const fishAt = spotsFor(layout, 'fishing')[0];
+walker.send({ t: 'set_station', station: 'fishing', spot: 0 });
+assert.match(walker.last('error').message, /Too far/); assert.equal(deckOf().atPost, false);
+ok('leave_station: walking (public station idle); a far claim is refused with an error');
+const corr0 = deckOf().corr;
+walker.send({ t: 'deck_pos', x: fishAt.x, z: fishAt.z, yaw: 0 }); steps(0.2); // teleport across the deck
+assert.equal(deckOf().corr, corr0 + 1); ok('teleporting deck_pos rejected: corr bumped, server pos kept');
+let [px, pz] = deckOf().pos;
+for (let i = 0; i < 60; i++) {
+  const dx = fishAt.x - px, dz = fishAt.z - pz, d = Math.hypot(dx, dz);
+  if (d < 0.05) break;
+  const stepLen = Math.min(d, DECK.walkSpeed * 0.2);
+  px += (dx / d) * stepLen; pz += (dz / d) * stepLen;
+  walker.send({ t: 'deck_pos', x: Math.round(px * 100) / 100, z: Math.round(pz * 100) / 100, yaw: Math.atan2(dx, dz) });
+  steps(0.2);
+}
+assert.equal(deckOf().corr, corr0 + 1, 'walking at walk speed is never rejected');
+const pub = walker.last('snapshot').ships.find((s: any) => s.id === WS.id).crew.find((c: any) => c.id === wid);
+assert(Math.hypot(pub.pos[0] - fishAt.x, pub.pos[1] - fishAt.z) < 0.1, 'crewmates see the walker at the spot: ' + JSON.stringify(pub.pos));
+assert(Math.hypot(deckOf().pos[0] - fishAt.x, deckOf().pos[1] - fishAt.z) <= claimTolFor('storm_brig'));
+walker.send({ t: 'set_station', station: 'fishing', spot: 0 }); steps(0.1);
+assert.equal(walker.last('snapshot').you.station, 'fishing'); assert.equal(deckOf().atPost, true); assert.equal(deckOf().spot, 0); assert.equal(deckOf().arriveIn, 0);
+ok('walked via deck_pos to fishing spot 0 and claimed it (at post at once)');
+deckmate.send({ t: 'leave_station' }); steps(0.1);
+deckmate.send({ t: 'set_station', station: 'fishing', spot: 0 });
+const mateId = deckmate.last('welcome').playerId;
+assert(W.events.some(e => e.e === 'station_full' && e.playerId === mateId && e.station === 'fishing'), 'a taken spot is refused with station_full');
+assert.equal(deckmate.last('snapshot').you.deck.atPost, false);
+ok('a taken spot is refused with station_full');
+console.log('ALL V4 ON-BOARD SCENARIOS PASSED');

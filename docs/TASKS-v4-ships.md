@@ -42,6 +42,11 @@ Source: *Ahoy Ship Mechanic Specification* (PDF, 3 pages). Worktree: `C:\Users\v
 | **C0** | Design doc `docs/v4-onboard-design.md`: camera toggle (key, touch), walking model (client-side movement on deck surfaces, position broadcast at low rate, server validates station *claims* by spot index + distance), input conflicts with sailing/station keys, captain spawns at helm, last-known position, ammo-crate/food-store interactions, how crew.ts anchors and walking players coexist, protocol additions, perf | Agent P (read-only + that doc) |
 | **C1–C4** | Implementation lanes from C0 (protocol, server claims, client walking + camera, UI) | after C0 + v3 merge |
 
+**Carry-over from v3.1 in-game measurements (game-34, 13:18):** deck.ts bail spacing ≥ 1.5 m, repair ≥ 1.3 m from guns,
+cannon edge margin 0.75 → handed to C1 (both deck copies). **C2 must add a closer sea-camera zoom**: the default is
+~70 m from a brig and ~112 m from a Sovereign, min zoom 28/45 m, so crew read as specks. After merging v3.1, re-run
+`scripts/ingame-cast-shots.ts` (ports 8831/5431/9331) and check placement.json.
+
 ## Phase D — interiors (after C)
 Lower deck / hold (tier 2+) with rising water plane and holes visible from inside; cabin / wheelhouse (tier 3+); portholes;
 cargo hatch; cutaway hull rendering when on board. Design doc first (D0).

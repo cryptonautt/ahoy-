@@ -25,6 +25,8 @@ import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
 import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
+import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
+import { stepRack } from './rack.js';
 import { GAMEPLAY } from './tuning.js';
 
 export interface WorldHooks {
@@ -60,6 +62,12 @@ export class World {
   zones: ExtractionZone[] = [];
   /** v2: players overboard (swimming / climbing / boarding / dead awaiting respawn), keyed by playerId. Plain data. */
   swimmers = new Map<string, Swimmer>();
+  /** v4 Phase C: where each human aboard stands and which spot they hold (world/deck.ts). In memory only. */
+  deck = new Map<string, DeckPresence>();
+  /** v4 Phase C: players holding NO station spot — overboard, or walking the deck / loading at the crate. Pass this
+   *  (not `swimmers`) to the spot counters humanRoom / freeStation / capNpcAssignments / crewAt. Quick-travellers
+   *  still hold their reserved spot. */
+  readonly offPost = { has: (playerId: string): boolean => this.swimmers.has(playerId) || this.deck.get(playerId)?.atPost === false };
   /** v2: latest inspection per player (YouState.inspected). */
   inspections = new Map<string, InspectResult>();
   /** v2: buffered XP / reputation (flushed through `gameplay`). */
@@ -123,6 +131,9 @@ export class World {
 
   /** True while the player is overboard (swimming, climbing, boarding an enemy, or dead awaiting respawn). */
   isOverboard(playerId: string): boolean { return this.swimmers.has(playerId); }
+
+  /** v4 Phase C: aboard, holding a spot and arrived (quick-travel done) — works their station, steers, fires. */
+  isWorking(playerId: string, now = this.lastNow): boolean { return isWorking(this, playerId, now); }
 
   /** skillBonus for a player (1 if no bridge / unknown player). */
   skillBonusOf(playerId: string | null | undefined, skill: SkillId): number {
@@ -225,7 +236,9 @@ export class World {
     const swimmers: SwimmerPublic[] = [];
     for (const sw of this.swimmers.values()) if (sw.state.phase !== 'dead') swimmers.push(swimmerPublic(sw, sw.name, this.gameplay?.look(sw.state.playerId)));
     return {
-      ships: [...this.ships.values()].map(s => toPublic(s, { look: id => this.gameplay?.look(id) ?? defaultLook(id), overboard: id => this.swimmers.has(id) })),
+      ships: [...this.ships.values()].map(s => toPublic(s, {
+        look: id => this.gameplay?.look(id) ?? defaultLook(id), overboard: id => this.swimmers.has(id), deck: id => publicDeck(this, id, this.lastNow),
+      })),
       projectiles: this.projectiles.map(projectilePublic),
       merchants: this.merchants.map(merchantPublic),
       chests: this.chests.map(chestPublic),
@@ -261,11 +274,12 @@ export class World {
     return {
       shipId: ship.id,
       station: me.station,
-      ship: toPrivate(ship),
+      ship: toPrivate(ship, { deck: id => privateDeck(this, id) }),
       nearMerchantId: this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
       inExtractZone: this.inExtractZone(ship),
       swimmer: sw ? swimmerView(this, sw) : null,
       inspected,
+      deck: youDeck(this, ship, playerId, this.lastNow),
     };
   }
 
@@ -325,6 +339,9 @@ export class World {
       this.stepShipSystems(s, dt, now);
     }
 
+    // 6b. v4 Phase C: drop deck presences of players who left their ship.
+    prunePresences(this, this.ships);
+
     // 7. World content timers.
     this.stepContent(dt, now);
 
@@ -333,9 +350,9 @@ export class World {
     if (this.ledger.timer >= GAMEPLAY.xpFlushSec) { this.ledger.timer = 0; this.flushProgress(); }
   }
 
-  /** Human at the helm who is actually aboard (not overboard), else null. */
+  /** Human at the helm who is actually aboard and at post (v4: not walking / still travelling), else null. */
   private helmsman(s: ServerShip): string | null {
-    for (const c of s.crew) if (c.station === 'helm' && !this.swimmers.has(c.playerId)) return c.playerId;
+    for (const c of s.crew) if (c.station === 'helm' && this.isWorking(c.playerId)) return c.playerId;
     return null;
   }
 
@@ -344,7 +361,7 @@ export class World {
     if (s.isNpc) { w.repair = SERVER.npcRepairers; w.bail = SERVER.npcBailers; return w; }
     let humanFishers = 0;
     for (const c of s.crew) {
-      if (this.swimmers.has(c.playerId)) continue;
+      if (!this.isWorking(c.playerId)) continue; // overboard, walking, or still quick-travelling (v4 Phase C)
       switch (c.station) {
         case 'repair': { const b = this.skillBonusOf(c.playerId, 'repair'); w.repair += b; w.repairShares.push([c.playerId, b]); break; }
         case 'bail': { const b = this.skillBonusOf(c.playerId, 'repair'); w.bail += b; w.bailShares.push([c.playerId, b]); break; }
@@ -408,7 +425,7 @@ export class World {
    * assignments are capped at spots − humans (excess sailors idle). set_station / assign_npc / join enforce it up front.
    */
   enforceStationSpots(s: ServerShip): void {
-    const ob = this.swimmers;
+    const ob = this.offPost;
     for (const st of STATIONS) {
       let over = crewAt(s, st, ob) - stationSpots(s.shipClass, st);
       if (over <= 0) continue;
@@ -427,6 +444,8 @@ export class World {
     }
     capNpcAssignments(s, ob);
     for (const c of s.crew) if (!ob.has(c.playerId)) this.onDeckNow.add(c.playerId);
+    // v4 Phase C: every spot-holder gets a valid, unique spot index for their (possibly just changed) station.
+    reconcileDeck(this, s, this.lastNow);
   }
 
   private stepShipSystems(s: ServerShip, dt: number, now: number): void {
@@ -434,6 +453,8 @@ export class World {
     const mods = factionMods(s.faction);
     if (!s.isNpc) this.enforceStationSpots(s);
     const work = this.workforce(s);
+    // v4 Phase C ready rack (AMMO_RACK, off by default): refill from the magazine.
+    if (!s.isNpc) { const ld = loaderOf(this, s); stepRack(s, dt, ld ? this.skillBonusOf(ld, 'gunnery') : null); }
 
     // Hunger (players only). NPC sailors eat too (GDD §12).
     if (!s.isNpc) {

@@ -1,7 +1,7 @@
 // Game: owns the world, profiles and connected players. Socket-agnostic — inject `send`/`close` per connection.
 // Construction has no side effects (no timers, no disk) unless `dataDir` is given (then profiles are loaded from it).
 import {
-  FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, MAX_CHAT_LEN, MAX_PLAYER_NAME, MERCHANT, PROTOCOL_VERSION,
+  DECK, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, MAX_CHAT_LEN, MAX_PLAYER_NAME, MERCHANT, PROTOCOL_VERSION,
   SNAPSHOT_RATE, TICK_RATE, WORLD_SIZE, NETWORK, type SnapshotMessage,
   type ClientMessage, type HarborPublic, type PlayerProfile, type ServerMessage, type VoyageResult,
 } from '@ahoy/shared';
@@ -41,6 +41,10 @@ export interface Player {
   ackSeq: number;
   chatLimiter: RateLimiter;
   fireLimiter: RateLimiter;
+  /** v4 Phase C: deck_pos token bucket (DECK.posBurst, DECK.posPerSec); excess is dropped silently. */
+  deckLimiter: RateLimiter;
+  /** v4 Phase C: ms of the last "Guns not loaded" error (AMMO_RACK rack_empty), for rate limiting. */
+  rackWarnAt: number;
   /** A voyage that ended while this player was offline; delivered on reconnect. */
   pendingVoyageEnd: VoyageResult | null;
 }
@@ -248,6 +252,7 @@ export class Game {
         id: profile.id, profile, conn: null, shipId: null, voyageStartedAt: 0, ackSeq: 0,
         chatLimiter: new RateLimiter(SERVER.chatPerWindow, SERVER.chatPerWindow / SERVER.chatWindowSec, now),
         fireLimiter: new RateLimiter(SERVER.firePerSec, SERVER.firePerSec, now),
+        deckLimiter: new RateLimiter(DECK.posBurst, DECK.posPerSec, now), rackWarnAt: 0,
         pendingVoyageEnd: null,
       };
       this.players.set(player.id, player);
@@ -303,13 +308,14 @@ export class Game {
   restorePlayer(profile: PlayerProfile, shipId: string | null, voyageStartedAt: number, pendingVoyageEnd: VoyageResult | null = null): Player {
     const player: Player = { id: profile.id, profile, conn: null, shipId, voyageStartedAt, ackSeq: 0,
       chatLimiter: new RateLimiter(SERVER.chatPerWindow, SERVER.chatPerWindow / SERVER.chatWindowSec, this.now()),
-      fireLimiter: new RateLimiter(SERVER.firePerSec, SERVER.firePerSec, this.now()), pendingVoyageEnd };
+      fireLimiter: new RateLimiter(SERVER.firePerSec, SERVER.firePerSec, this.now()),
+      deckLimiter: new RateLimiter(DECK.posBurst, DECK.posPerSec, this.now()), rackWarnAt: 0, pendingVoyageEnd };
     this.players.set(player.id, player); return player;
   }
   saveState(): void { this.store.save(true); this.persistence.save(this); }
   clearVoyageTransients(): void {
     this.world.projectiles = []; this.world.chests = []; this.world.events = [];
-    this.world.swimmers.clear(); this.world.inspections.clear();
+    this.world.swimmers.clear(); this.world.inspections.clear(); this.world.deck.clear();
     this.world.ledger.xp.clear(); this.world.ledger.rep.clear(); this.world.ledger.timer = 0;
   }
 

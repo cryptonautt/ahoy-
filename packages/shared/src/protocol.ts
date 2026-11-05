@@ -6,6 +6,7 @@ import type {
   ChestPublic, ExtractionPublic, FactionId, FireSide, HarborPublic, MerchantItem, MerchantPublic,
   PlayerProfile, ProjectilePublic, SailLevel, ShipClassId, ShipPrivate, ShipPublic, Station,
   VoyageResult, WarInfo, WreckPublic, CargoKind, InspectResult, NpcStation, SwimmerPublic, FactionScore, SabotagePublic, SkillId,
+  DeckPos,
 } from './types.js';
 import type { BoardingAction } from './rules/boarding.js';
 import type { WarSummary } from './rules/war.js';
@@ -45,8 +46,12 @@ export type ClientMessage =
   | { t: 'input'; seq: number; steer: number /* -1 (port/left) .. 1 (starboard/right) */; sail: SailLevel }
   /** At sea: fire a battery. Allowed from 'helm' (captain guns) or 'cannons' station. */
   | { t: 'fire'; side: FireSide; aimPitch?: number /* radians, optional elevation 0..0.35 */ }
-  /** At sea: move yourself to a station aboard your ship. Captain may leave the helm (ship keeps sail, steer resets to 0). */
-  | { t: 'set_station'; station: Station }
+  /** At sea: move yourself to a station aboard your ship. Captain may leave the helm (ship keeps sail, steer resets to 0).
+   *  v4 Phase C: without `spot`/`holeId` = quick-travel (keys 1–5): the server picks the free spot nearest to you and work
+   *  starts after the walk (distance ÷ DECK.walkSpeed, ≤ DECK.travelCapSec; see YouState.deck.arriveIn).
+   *  With `spot` (index into spotsFor(layout, station)) or `holeId` (repair at that hole's patch point) = a physical claim:
+   *  valid within claimTolFor(class) of the anchor, refused with station_full when taken, `error` when too far / bad. */
+  | { t: 'set_station'; station: Station; spot?: number; holeId?: number }
   /** At sea, captain only: assign idle NPC crew to a station (sets the absolute count for that station). */
   | { t: 'assign_npc'; station: NpcStation; count: number }
   /** At sea: jump overboard to swim (GDD §6.2). You stay a crew member of your home ship. */
@@ -67,7 +72,15 @@ export type ClientMessage =
   /** At sea: leave the voyage. Captain abandoning counts as sinking for cargo purposes. */
   | { t: 'abandon' }
   | { t: 'chat'; channel: 'crew' | 'faction' | 'all'; text: string }
-  | { t: 'ping'; now: number };
+  | { t: 'ping'; now: number }
+  /** v4 Phase C, on board: your walking position (ship-local, metres / radians), ≤ DECK.posHz while moving, once on stop.
+   *  Ignored while you hold a spot. Rejected positions (out of the deck box, too fast) bump YouState.deck.corr. */
+  | { t: 'deck_pos'; x: number; z: number; yaw: number }
+  /** v4 Phase C, on board: step off your post (or cancel a quick-travel) and walk. `x/z` = where your body is now
+   *  (accepted within claimTol of the server's point, else the server point wins and corr bumps). */
+  | { t: 'leave_station'; x?: number; z?: number }
+  /** v4 Phase C, on board: hold / release an interactable. Only the ammo crate is server-side (AMMO_RACK). */
+  | { t: 'interact'; target: 'ammo_crate'; on: boolean };
 
 // ───────────────────────── Server → Client ─────────────────────────
 
@@ -127,6 +140,26 @@ export interface YouState {
   swimmer: (SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean }) | null;
   /** Latest inspection of an enemy ship you boarded (GDD §6.2). */
   inspected: InspectResult | null;
+  /** v4 Phase C: your body on the deck. null while overboard (absent from older servers). */
+  deck?: YouDeck | null;
+}
+
+/** v4 Phase C: YouState.deck. */
+export interface YouDeck {
+  /** True when you are working your station: holding a spot AND arrived (false while walking, travelling or loading). */
+  atPost: boolean;
+  /** Spot index held at `station` (also while travelling to it); null at a patch point or while walking. */
+  spot: number | null;
+  /** Patch point (hole id) you claimed, else null. */
+  holeId: number | null;
+  /** Server truth: last accepted position (interpolated along the route while quick-travelling). */
+  pos: DeckPos;
+  /** Bumps whenever the server rejected your deck_pos / leave_station point: snap your walker to `pos`. */
+  corr: number;
+  /** Seconds until a quick-travel arrives and work starts (0 = arrived). */
+  arriveIn: number;
+  /** Holding the ammo crate (AMMO_RACK). */
+  loading: boolean;
 }
 
 export interface SnapshotMessage {

@@ -4,11 +4,12 @@ import {
   SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
   factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
-  type ShipClassId, type ShipPrivate, type ShipPublic, type Station,
+  type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, round } from '../util.js';
 import { GAMEPLAY } from './tuning.js';
+import { rackActive, rackMax } from './rack.js';
 
 export interface NpcBrain {
   waypoint: { x: number; z: number };
@@ -37,6 +38,10 @@ export interface ServerShip {
   sinking: boolean;
   sinkTimer: number;
   ammo: number; maxAmmo: number;
+  /** v4 Phase C (AMMO_RACK): ready rounds at the guns, carved out of the pool (ammo + rack ≤ maxAmmo); 0 when off. */
+  rack: number;
+  /** Fractional rounds of rack refill carried between ticks. */
+  rackFill: number;
   food: number; hunger: number; eatTimer: number;
   cargo: Cargo;
   purse: number;
@@ -101,12 +106,14 @@ export function createShip(opts: {
   const cls = SHIP_CLASSES[opts.shipClass];
   const maxHull = Math.round(cls.maxHull * factionMods(opts.faction).hull);
   const npcCrew = opts.faction === 'npc' ? 0 : clamp(Math.floor(opts.npcCrew ?? 0) || 0, 0, cls.crewCapacity - 1);
+  // v4 (AMMO_RACK, off by default): the rack starts full, carved out of the launch magazine.
+  const rack = rackActive({ isNpc: opts.faction === 'npc' }) ? Math.max(0, Math.min(rackMax(opts.shipClass), opts.ammo)) : 0;
   return {
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
     hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,
     sail: 0, steer: 0, sinking: false, sinkTimer: 0,
-    ammo: opts.ammo, maxAmmo: opts.maxAmmo,
+    ammo: opts.ammo - rack, maxAmmo: opts.maxAmmo, rack, rackFill: 0,
     food: HUNGER.startingFood, hunger: 0, eatTimer: 0,
     cargo: emptyCargo(), purse: 0,
     crew: [], crewCapacity: cls.crewCapacity,
@@ -132,11 +139,15 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   if (s.lastAttackerPlayerId === undefined) s.lastAttackerPlayerId = null;
   // v4: holes gained side/along/height; ships gained sailDamage.
   if (!Number.isFinite(s.sailDamage)) s.sailDamage = 0;
+  // v4 Phase C: a missing rack is 0 (never minted; the trickle refills it).
+  if (!Number.isFinite(s.rack) || s.rack < 0) s.rack = 0;
+  if (!Number.isFinite(s.rackFill)) s.rackFill = 0;
   s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
   return ship;
 }
 
-/** Human crew at a station. `overboard` excludes players currently in the water / boarding (they don't work). */
+/** Human crew at a station. `overboard` excludes players holding no spot: in the water / boarding, or (v4 Phase C)
+ *  walking the deck — pass World.offPost. */
 export function crewAt(ship: ServerShip, station: Station, overboard?: { has(playerId: string): boolean }): number {
   let n = 0;
   for (const c of ship.crew) if (c.station === station && !overboard?.has(c.playerId)) n++;
@@ -150,7 +161,8 @@ export function crewAt(ship: ServerShip, station: Station, overboard?: { has(pla
 /** Stations a human is placed at by default (join, displaced from a full station), in preference order. Never the helm. */
 export const DEFAULT_HUMAN_STATIONS: readonly Station[] = ['cannons', 'repair', 'bail', 'fishing'];
 
-/** Free spots for humans at a station: spots − humans on deck there (excluding `exceptId`). NPCs do not block humans. */
+/** Free spots for humans at a station: spots − humans holding a spot there (excluding `exceptId`). NPCs do not block
+ *  humans. `overboard` = players holding no spot (World.offPost: overboard or walking; quick-travellers DO hold one). */
 export function humanRoom(ship: ServerShip, station: Station, overboard: { has(playerId: string): boolean }, exceptId?: string): number {
   let n = 0;
   for (const c of ship.crew) if (c.station === station && c.playerId !== exceptId && !overboard.has(c.playerId)) n++;
@@ -206,10 +218,20 @@ export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1): void {
   ship.z = clamp(ship.z, -half, half);
 }
 
-export function toPublic(ship: ServerShip, context?: { look(id: string): number; overboard(id: string): boolean }): ShipPublic {
+/** v4 Phase C: per-human deck fields for toPublic (see world/deck.ts publicDeck). */
+export type PublicDeckFields = { spot?: number; pos?: DeckPos; idle?: true };
+
+export function toPublic(ship: ServerShip, context?: { look(id: string): number; overboard(id: string): boolean; deck?(id: string): PublicDeckFields }): ShipPublic {
   const crew: CrewPublic[] = ship.isNpc ? [] : ship.crew
     .filter(c => !context?.overboard(c.playerId))
-    .map(c => ({ id: c.playerId, name: c.name, station: c.station, isCaptain: c.isCaptain, isNpc: false, look: context?.look(c.playerId) ?? defaultLook(c.playerId) }));
+    .map(c => {
+      const pub: CrewPublic = { id: c.playerId, name: c.name, station: c.station, isCaptain: c.isCaptain, isNpc: false, look: context?.look(c.playerId) ?? defaultLook(c.playerId) };
+      const d = context?.deck?.(c.playerId);
+      if (d?.idle) pub.station = 'idle';
+      if (d?.spot !== undefined) pub.spot = d.spot;
+      if (d?.pos) pub.pos = d.pos;
+      return pub;
+    });
   if (!ship.isNpc) {
     // Stable station order and serial IDs; never transmit derived NPC names.
     const stations: CrewPublic['station'][] = [];
@@ -251,19 +273,21 @@ export function holePublic(h: Hole): Hole {
   return { id: h.id, severity: round(h.severity, 3), side: h.side, along: round(h.along, 3), height: round(h.height, 2) };
 }
 
-export function toPrivate(ship: ServerShip): ShipPrivate {
+export function toPrivate(ship: ServerShip, context?: { deck?(id: string): { atPost?: false; spot?: number } }): ShipPrivate {
   const cls = SHIP_CLASSES[ship.shipClass];
-  return {
+  const out: ShipPrivate = {
     id: ship.id,
     ammo: ship.ammo, maxAmmo: ship.maxAmmo,
     food: ship.food, hunger: round(ship.hunger, 1),
     holes: ship.holes.map(holePublic),
     cargo: { ...ship.cargo }, cargoUsed: cargoUsed(ship.cargo), cargoCapacity: cls.cargoCapacity,
     purse: Math.floor(ship.purse),
-    crew: ship.crew.map(c => ({ ...c })),
+    crew: ship.crew.map(c => ({ ...c, ...context?.deck?.(c.playerId) })),
     crewCapacity: ship.crewCapacity,
     reload: { port: round(ship.reload.port, 2), starboard: round(ship.reload.starboard, 2), bow: round(ship.reload.bow, 2) },
     npcCrew: ship.npcCrew,
     npcAssignments: { ...ship.npcAssignments },
   };
+  if (rackActive(ship)) { out.rack = ship.rack; out.rackMax = rackMax(ship.shipClass); }
+  return out;
 }

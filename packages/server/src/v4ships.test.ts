@@ -1,7 +1,7 @@
 // v4 ship mechanics (docs/TASKS-v4-ships.md S1/S2): sail tearing & mending, station spots, public holes.
 import { describe, expect, it, vi } from 'vitest';
 import {
-  PROGRESSION, PROTOCOL_VERSION, SAIL_DAMAGE, STATION_SPOTS, TICK_RATE, effectiveMaxSpeed, factionMods,
+  DECK, PROGRESSION, PROTOCOL_VERSION, SAIL_DAMAGE, STATION_SPOTS, TICK_RATE, effectiveMaxSpeed, factionMods,
   type FactionId, type GameEvent, type ServerMessage, type ShipClassId,
 } from '@ahoy/shared';
 import { Game } from './game.js';
@@ -223,6 +223,7 @@ describe('S1 sail tearing and mending', () => {
     const v = voyage('light_skiff');
     const w = v.game.world, s = v.ship;
     v.cap.send({ t: 'set_station', station: 'repair' });
+    v.step(DECK.travelCapSec); // v4 Phase C: quick-travel helm → repair (work starts on arrival)
     s.sailDamage = 0.5;
     s.holes = [{ id: 1, severity: 0.3, side: 'starboard', along: 0.1, height: 0.4 }];
     s.sabotage = [{ id: 'sab1', shipId: s.id, kind: 'slow', strength: 0.5, remainingSec: 60, clearRemainingSec: 0.5 }];

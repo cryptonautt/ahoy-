@@ -55,6 +55,12 @@ export interface CrewMember {
   name: string;
   station: Station;
   isCaptain: boolean;
+  /** v4 Phase C: false while this human holds NO spot (walking the deck, or loading at the ammo crate) — `station` then
+   *  stays their LAST claim. Absent or true = holds a spot at `station` (at post, or quick-travelling there).
+   *  HUD occupancy counts only crew with atPost !== false. */
+  atPost?: boolean;
+  /** v4 Phase C: spot index held at `station` (spotsFor order, < STATION_SPOTS). Absent at a patch point / walking. */
+  spot?: number;
 }
 
 /** Public ship info — visible to everyone (sent for every ship in the snapshot). */
@@ -116,7 +122,16 @@ export interface CrewPublic {
   isNpc: boolean;
   /** Packed Appearance (encodeAppearance). */
   look: number;
+  /** v4 Phase C: humans holding a fixed anchor: index into spotsFor(layout, station) (< STATION_SPOTS). Also sent
+   *  while quick-travelling to it (with `pos`). */
+  spot?: number;
+  /** v4 Phase C: humans NOT standing on a fixed anchor (walking, quick-travelling, at a patch point, at the ammo
+   *  crate). Walking / loading humans are listed with station 'idle'. Absent = place the figure at its anchor. */
+  pos?: DeckPos;
 }
+
+/** v4 Phase C: ship-body-local deck pose [x (+port), z (+bow), yaw (rotation.y, 0 = facing the bow)], rounded 0.05 m / 0.05 rad. */
+export type DeckPos = [number, number, number];
 
 export interface ShipPublic {
   id: string;
@@ -162,6 +177,10 @@ export interface ShipPrivate {
   /** NPC crew aboard (GDD §12): total hired and how many are assigned to each station. Unassigned = idle. */
   npcCrew: number;
   npcAssignments: Record<NpcStation, number>;
+  /** v4 Phase C: ready rounds at the guns (AMMO_RACK); `ammo` is then the magazine. Absent = no rack (NPC ships, or
+   *  AMMO_RACK.enabled is false). Out of ammo = ammo + rack = 0. */
+  rack?: number;
+  rackMax?: number;
 }
 
 /** What a boarder learns by inspecting an enemy ship (GDD §6.2: inspect hunger and health). */

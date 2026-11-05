@@ -110,9 +110,9 @@ function joinCrew(game: Game, player: Player, shipId: string): void {
   if (ship.crew.length + ship.npcCrew >= ship.crewCapacity) { game.error(player, 'That ship has no free crew slots'); return; }
   if (ship.captainDisconnectedAt !== null) { game.error(player, 'That ship\'s captain is away'); return; }
   // v4 (spec §5.1): land on the first station with a free human spot (cannons → repair → bail → fishing); NPCs there make room.
-  const station = freeStation(ship, game.world.swimmers);
+  const station = freeStation(ship, game.world.offPost);
   ship.crew.push({ playerId: player.id, name: p.name, station, isCaptain: false });
-  capNpcAssignments(ship, game.world.swimmers);
+  capNpcAssignments(ship, game.world.offPost);
   player.shipId = ship.id;
   player.voyageStartedAt = game.now();
   player.ackSeq = 0;

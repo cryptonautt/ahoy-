@@ -16,6 +16,19 @@ function isObj(v: unknown): v is Record<string, unknown> { return typeof v === '
 function num(v: unknown): number | null { return typeof v === 'number' && Number.isFinite(v) ? v : null; }
 function str(v: unknown, maxLen: number): string | null { return typeof v === 'string' && v.length <= maxLen ? v : null; }
 function oneOf<T extends string>(v: unknown, list: readonly T[]): T | null { return typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : null; }
+/** v4 Phase C: optional non-negative integer (absent / null → undefined; anything else invalid → null). */
+function optIndex(v: unknown, max: number): number | undefined | null {
+  if (v === undefined || v === null) return undefined;
+  const n = num(v);
+  return n !== null && Number.isSafeInteger(n) && n >= 0 && n <= max ? n : null;
+}
+/** v4 Phase C: deck coordinate (ship-local metres), rounded to 0.01. Decks are < 40 m long. */
+function deckCoord(v: unknown): number | null {
+  const n = num(v);
+  return n !== null && Math.abs(n) <= 100 ? Math.round(n * 100) / 100 : null;
+}
+const MAX_SPOT_INDEX = 64, MAX_HOLE_ID = 1e9;
+
 function qty(v: unknown): number | null {
   const n = num(v);
   if (n === null) return null;
@@ -132,7 +145,32 @@ export function validate(data: unknown): ParseResult {
     }
     case 'set_station': {
       const station = oneOf<Station>(data.station, STATIONS);
-      return station ? { ok: true, msg: { t: 'set_station', station } } : bad('station');
+      if (!station) return bad('station');
+      const spot = optIndex(data.spot, MAX_SPOT_INDEX), holeId = optIndex(data.holeId, MAX_HOLE_ID);
+      if (spot === null) return bad('spot');
+      if (holeId === null) return bad('holeId');
+      if (spot !== undefined && holeId !== undefined) return bad('spot and holeId');
+      const msg: Extract<ClientMessage, { t: 'set_station' }> = { t: 'set_station', station };
+      if (spot !== undefined) msg.spot = spot;
+      if (holeId !== undefined) msg.holeId = holeId;
+      return { ok: true, msg };
+    }
+    case 'deck_pos': {
+      const x = deckCoord(data.x), z = deckCoord(data.z), yaw = num(data.yaw);
+      if (x === null || z === null) return bad('position');
+      if (yaw === null) return bad('yaw');
+      return { ok: true, msg: { t: 'deck_pos', x, z, yaw: Math.round(Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 100) / 100 } };
+    }
+    case 'leave_station': {
+      if (data.x === undefined && data.z === undefined) return { ok: true, msg: { t: 'leave_station' } };
+      const x = deckCoord(data.x), z = deckCoord(data.z);
+      if (x === null || z === null) return bad('position');
+      return { ok: true, msg: { t: 'leave_station', x, z } };
+    }
+    case 'interact': {
+      if (data.target !== 'ammo_crate') return bad('target');
+      if (typeof data.on !== 'boolean') return bad('on');
+      return { ok: true, msg: { t: 'interact', target: 'ammo_crate', on: data.on } };
     }
     case 'trade': {
       const merchantId = str(data.merchantId, 64);
