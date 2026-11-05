@@ -6,14 +6,23 @@
 //   Right: sail −/+, port / bow / starboard fire; contextual JUMP / CLIMB and BACK (return to ship).
 // Every control tracks its own pointerId with pointer capture, so several fingers work at once.
 // Sets <html data-touch-controls="on|off"> so the UI layer can make room (occupied regions: see TOUCH_LAYOUT).
+// v4 Phase C: a VIEW button (External ⇄ On-board, dimmed when unavailable) above the stick; on board the stick WALKs
+// (except at the helm) and the context button performs the on-board prompt (pointer down / up = press / release, so the
+// ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
+// v4 ready rack (AMMO_RACK, when the server sends ShipPrivate.rack): fire buttons dim only when rack + magazine are
+// empty, and a thin outer ring shows the rack fill (rack / rackMax).
 import { CANNON, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
+import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
+import { getOnboardApi } from './onboard-api';
 
 /** Screen regions the controls occupy (CSS px from the bottom corners) — documented for the UI lane. */
 export const TOUCH_LAYOUT = {
   stick: { left: 14, bottom: 204, size: 128 },
   cluster: { right: 10, bottom: 196, width: 186, height: 196 },
+  /** v4 Phase C: External ⇄ On-board toggle, above the stick. */
+  view: { left: 14, bottom: 346, w: 56, h: 40 },
 };
 
 const CSS = `
@@ -43,14 +52,19 @@ const CSS = `
 .ahoy-touch .btn.dim { opacity: .45; }
 .ahoy-touch .btn.fire { width: 58px; height: 58px; background: radial-gradient(circle at 40% 30%, rgba(150,60,40,.95), rgba(70,22,14,.95)); }
 .ahoy-touch .btn.fire .cd { position: absolute; inset: -2px; border-radius: 50%; pointer-events: none; }
+.ahoy-touch .btn.fire .rk { position: absolute; inset: -7px; border-radius: 50%; pointer-events: none; display: none;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px)); }
 .ahoy-touch .btn.sail { width: 48px; height: 48px; border-radius: 12px; font-size: 22px; }
 .ahoy-touch .btn.ctx { width: 62px; height: 52px; border-radius: 14px; background: radial-gradient(circle at 40% 30%, rgba(40,120,140,.95), rgba(10,50,64,.95)); }
 .ahoy-touch .btn.ctx.ret { background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+.ahoy-touch .btn.view { position: absolute; left: ${TOUCH_LAYOUT.view.left}px; bottom: ${TOUCH_LAYOUT.view.bottom}px;
+  width: ${TOUCH_LAYOUT.view.w}px; height: ${TOUCH_LAYOUT.view.h}px; border-radius: 10px; font-size: 11px; }
 .ahoy-touch .sail-level { position: absolute; width: 48px; text-align: center; font: 800 11px/1.1 system-ui, sans-serif; color: #f3e6c6;
   text-shadow: 0 1px 2px #000; pointer-events: none; }
 `;
 
-type BtnKind = 'port' | 'bow' | 'starboard' | 'sailUp' | 'sailDown' | 'primary' | 'return';
+type BtnKind = 'port' | 'bow' | 'starboard' | 'sailUp' | 'sailDown' | 'primary' | 'return' | 'view';
 
 export class TouchControls {
   private root: HTMLDivElement;
@@ -59,11 +73,14 @@ export class TouchControls {
   private stickLabel: HTMLDivElement;
   private btns = new Map<BtnKind, HTMLDivElement>();
   private cds = new Map<FireSide, HTMLDivElement>();
+  /** v4: ready-rack fill rings (shown only when the server sends ShipPrivate.rack). */
+  private rks = new Map<FireSide, HTMLDivElement>();
   private sailLevel: HTMLDivElement;
   private stickPointer: number | null = null;
   private shown = false;
   private coarse: MediaQueryList | null;
   private lastSig = '';
+  private viewBtn: HTMLDivElement;
 
   constructor(private store: Store, private input: SailingInput) {
     if (!document.getElementById('ahoy-touch-css')) {
@@ -103,7 +120,8 @@ export class TouchControls {
       b.dataset.kind = kind;
       place(b, right, bottom);
       b.addEventListener('pointerdown', (e) => this.onBtnDown(e, kind, b));
-      const up = () => b.classList.remove('pressed');
+      // v4: the on-board context button can be a hold (ammo crate): pointer up releases it (press(false) is idempotent).
+      const up = () => { if (kind === 'primary') this.input.onboard?.press(false); b.classList.remove('pressed'); };
       b.addEventListener('pointerup', up);
       b.addEventListener('pointercancel', up);
       b.addEventListener('lostpointercapture', up);
@@ -124,6 +142,10 @@ export class TouchControls {
       cd.className = 'cd';
       b.appendChild(cd);
       this.cds.set(kind, cd);
+      const rk = document.createElement('div');
+      rk.className = 'rk';
+      b.appendChild(rk);
+      this.rks.set(kind, rk);
     };
     fire('bow', 'BOW', 89, 72);
     fire('port', 'PORT', 124, 6);
@@ -131,10 +153,19 @@ export class TouchControls {
     mk('primary', 'ctx', 'JUMP', 116, 140);
     mk('return', 'ctx ret', 'BACK<small>TO SHIP</small>', 48, 140);
 
-    this.root.append(this.stick, cluster);
+    this.viewBtn = document.createElement('div');
+    this.viewBtn.className = 'tc btn view';
+    this.viewBtn.textContent = 'VIEW';
+    this.viewBtn.addEventListener('pointerdown', (e) => this.onBtnDown(e, 'view', this.viewBtn));
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) this.viewBtn.addEventListener(ev, () => this.viewBtn.classList.remove('pressed'));
+    this.btns.set('view', this.viewBtn);
+
+    this.root.append(this.stick, cluster, this.viewBtn);
     document.body.appendChild(this.root);
 
     store.subscribe(() => this.refresh());
+    // The on-board view / prompt changes between snapshots: refresh on its own change signal too.
+    queueMicrotask(() => getOnboardApi()?.onChange(() => this.refresh()));
     window.addEventListener('blur', () => this.releaseStick());
     this.refresh();
   }
@@ -162,19 +193,30 @@ export class TouchControls {
     const swimming = ctx.phase === 'swimming' && ctx.alive;
     const overboard = ctx.phase !== null;
     const stickOn = ctx.aboard || swimming;
-    const primaryLabel = ctx.aboard ? 'JUMP<small>OVERBOARD</small>' : 'CLIMB<small>ABOARD</small>';
-    const sig = `${ctx.alive}|${ctx.aboard}|${ctx.phase}|${stickOn}|${ctx.canClimb}|${ctx.canJump}|${ctx.canReturn}`;
+    const ob = getOnboardApi();
+    const onboard = ctx.aboard && ob?.view === 'onboard';
+    const walk = onboard && !!this.input.onboard?.walkKeys();
+    // On board, the context button is the prompt (hidden when there is none, or when it is info only, e.g. food store).
+    const priv = this.store.snapshot?.you?.ship;
+    const tl = onboard ? touchLabel(ob!.promptInfo(), { food: priv?.food, ammo: priv?.ammo }) : null;
+    const obLabel = tl ? `${esc(tl.main)}${tl.sub ? `<small>${esc(tl.sub)}</small>` : ''}` : '';
+    const primaryLabel = onboard ? obLabel : ctx.aboard ? 'JUMP<small>OVERBOARD</small>' : 'CLIMB<small>ABOARD</small>';
+    const primaryDim = onboard ? !!tl?.dim : ctx.aboard ? !ctx.canJump : !ctx.canClimb;
+    const sig = `${ctx.alive}|${ctx.aboard}|${ctx.phase}|${stickOn}|${ctx.canClimb}|${ctx.canJump}|${ctx.canReturn}|${onboard}|${walk}|${primaryLabel}|${primaryDim}|${ob?.available}`;
     if (sig !== this.lastSig) {
       this.lastSig = sig;
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
-      this.stickLabel.textContent = swimming ? 'SWIM' : 'STEER';
+      this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
+      this.viewBtn.classList.toggle('hidden', !ctx.aboard);
+      this.viewBtn.classList.toggle('dim', !ob?.available);
+      this.viewBtn.textContent = onboard ? 'SEA VIEW' : 'DECK';
       for (const k of ['port', 'bow', 'starboard', 'sailUp', 'sailDown'] as BtnKind[]) this.btns.get(k)!.classList.toggle('hidden', overboard);
       this.sailLevel.style.display = overboard ? 'none' : '';
       const prim = this.btns.get('primary')!;
       prim.innerHTML = primaryLabel;
-      prim.classList.toggle('hidden', !(ctx.aboard || swimming));
-      prim.classList.toggle('dim', ctx.aboard ? !ctx.canJump : !ctx.canClimb);
+      prim.classList.toggle('hidden', !(ctx.aboard || swimming) || (onboard && !tl));
+      prim.classList.toggle('dim', primaryDim);
       this.btns.get('return')!.classList.toggle('hidden', !ctx.canReturn);
     }
     if (!overboard) {
@@ -186,7 +228,14 @@ export class TouchControls {
         const p = Math.max(0, Math.min(1, rem / full));
         const cd = this.cds.get(side)!;
         cd.style.background = p > 0.01 ? `conic-gradient(rgba(0,0,0,.55) ${(p * 360).toFixed(0)}deg, transparent 0)` : 'none';
-        this.btns.get(side)!.classList.toggle('dim', (ship?.ammo ?? 1) <= 0);
+        // Out of ammo = ready rack + magazine empty (rack absent: NPC ships / AMMO_RACK off → magazine only).
+        this.btns.get(side)!.classList.toggle('dim', ship ? ship.ammo + (ship.rack ?? 0) <= 0 : false);
+        const rk = this.rks.get(side)!;
+        if (ship?.rack !== undefined && (ship.rackMax ?? 0) > 0) {
+          const f = Math.max(0, Math.min(1, ship.rack / ship.rackMax!));
+          rk.style.display = 'block';
+          rk.style.background = `conic-gradient(rgba(240,200,96,.95) ${(f * 360).toFixed(0)}deg, rgba(0,0,0,.35) 0)`;
+        } else if (rk.style.display !== 'none') rk.style.display = 'none';
       }
     }
   }
@@ -202,6 +251,7 @@ export class TouchControls {
       case 'sailDown': this.input.sailStep(-1); break;
       case 'primary': this.input.primaryAction(); break;
       case 'return': this.input.returnToShip(); break;
+      case 'view': this.input.onboard?.toggle(); break;
     }
     this.refresh();
   }
@@ -245,4 +295,9 @@ export class TouchControls {
     this.knob.style.transform = '';
     this.input.setTouchStick(0, 0);
   }
+}
+
+/** touchLabel() text is plain; the button uses innerHTML for its <small> sub-line. */
+function esc(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 }

@@ -47,6 +47,13 @@ cannon edge margin 0.75 → handed to C1 (both deck copies). **C2 must add a clo
 ~70 m from a brig and ~112 m from a Sovereign, min zoom 28/45 m, so crew read as specks. After merging v3.1, re-run
 `scripts/ingame-cast-shots.ts` (ports 8831/5431/9331) and check placement.json.
 
+**Pending merges from the main tree (uncommitted there as of 18:18):** (1) an unclaimed "graphics upgrade first pass"
+(docs/GRAPHICS-UPGRADE.md; touches ships.ts, ocean, sky, textures, quality) — conflicts expected in ships.ts; (2) game-aa's
+second graphics pass: new world/post*.ts, camerafx*.ts, atmosphere/weatherfx/clouds/birds/backdrop*.ts,
+shared/src/atmosphere.ts, edits to world/index.ts (render-loop hook — overlaps C2), sky.ts, ocean.ts, waves.ts (storms
+raise wave amplitude via the shared sampler; v4 roll/flood already use waveHeight()); (3) game-18's character asset pass
+(characters/**, reference-cast GLBs).
+
 ## Phase D — interiors (after C)
 Lower deck / hold (tier 2+) with rising water plane and holes visible from inside; cabin / wheelhouse (tier 3+); portholes;
 cargo hatch; cutaway hull rendering when on board. Design doc first (D0).

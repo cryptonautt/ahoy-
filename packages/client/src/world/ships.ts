@@ -536,6 +536,9 @@ export class ShipVisual {
   private bobY = 0;
   private pitch = 0;
   private roll = 0;
+  /** Smoothed `heel` argument of animate() (turn heel + list), so `motion` can report wave-only roll. */
+  private heelS = 0;
+  private waterS = 0;
   private phase = Math.random() * 10;
   private first = true;
 
@@ -749,8 +752,10 @@ export class ShipVisual {
     this.bobY += (tY - this.bobY) * kb;
     this.pitch += (tPitch - this.pitch) * kb;
     this.roll += (tRoll - this.roll) * kb;
+    this.heelS += (heel - this.heelS) * kb;
 
     const wl = Math.max(0, Math.min(1, water));
+    this.waterS = wl;
     const sinkDepth = Math.pow(sinkP, 1.5) * (this.mastTop + this.draft + 3);
     this.body.position.y = this.bobY - wl * this.freeboard * 0.75 - sinkDepth;
     this.body.rotation.x = this.pitch + wl * 0.09 + sinkP * 0.55;
@@ -758,6 +763,15 @@ export class ShipVisual {
     this.deck.position.copy(this.body.position);
     this.deck.quaternion.copy(this.body.quaternion);
     if (this.ring) this.ring.visible = sinkP <= 0;
+  }
+
+  /**
+   * v4 Phase C (on-board camera): the parts of the body tilt, smoothed exactly as applied in animate(). `pitch`/`roll`
+   * are the wave-only components; `heel` is the smoothed heel argument (turn heel + list, split by the caller);
+   * `floodPitch`/`floodRoll` the flooding tilt. Sinking is not reported (the on-board view exits on sinking).
+   */
+  get motion(): { pitch: number; roll: number; heel: number; floodPitch: number; floodRoll: number } {
+    return { pitch: this.pitch, roll: this.roll - this.heelS, heel: this.heelS, floodPitch: this.waterS * 0.09, floodRoll: this.waterS * 0.05 };
   }
 
   dispose(): void {

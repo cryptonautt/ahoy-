@@ -5,6 +5,11 @@
 //   F climbs when `you.swimmer.canClimb`; R returns to your ship while swimming/boarding. Q/E/Space and ship `input`
 //   are never sent while you have a swimmer (a captain in the water must not steer the ship from the sea).
 // Never binds 1–5, X, T, N, K, Enter or Esc (UI-owned). Ignores keys while a text field is focused; releases on blur.
+// v4 Phase C (docs/v4-onboard-design.md §1.1, §3.3–3.4): V toggles External ⇄ On-board. In on-board view
+//   (`onboard.walkKeys()`): WASD / arrows / the stick walk instead of sailing (Shift runs), except at the helm where
+//   they sail and steer as before; F only performs the on-board prompt (keydown = press, keyup = release, for the
+//   hold-type ammo crate); Q/E/Space are not sent while you work no post. The 10 Hz `input` stream runs only for the
+//   helmsman at the wheel when the server sends deck data (older servers: unchanged).
 // The touch controls call the public methods below, so keyboard and touch share one sender (no competing 10 Hz streams).
 import type { FireSide, SailLevel } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
@@ -16,6 +21,22 @@ const STEER_STBD = new Set(['KeyD', 'ArrowRight']);
 const FWD = new Set(['KeyW', 'ArrowUp']);
 const BACK = new Set(['KeyS', 'ArrowDown']);
 const MOVE_KEYS = new Set([...STEER_PORT, ...STEER_STBD, ...FWD, ...BACK]);
+const RUN = new Set(['ShiftLeft', 'ShiftRight']);
+
+/** v4 Phase C: what the on-board controller (world/onboard.ts) offers the keyboard / touch input. */
+export interface OnboardInput {
+  readonly view: 'external' | 'onboard';
+  /** True: movement keys / stick walk the body (not sail / steer). */
+  walkKeys(): boolean;
+  /** Camera-relative walk intent, each −1..1. */
+  setMove(fwd: number, right: number, run: boolean): void;
+  setStick(x: number, y: number): void;
+  toggle(): void;
+  /** F / context button: down performs the prompt, up releases a hold (ammo crate). */
+  press(down: boolean): void;
+  blocksFire(): boolean;
+  streamInput(): boolean;
+}
 
 function isEditable(el: Element | null): boolean {
   if (!el) return false;
@@ -50,6 +71,9 @@ export class SailingInput {
   private seededFor: string | null = null;
   private wasSea = false;
   private wasOverboard = false;
+  /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
+  onboard: OnboardInput | null = null;
+  private wasWalking = false;
 
   /** `cameraForward` = horizontal camera look direction (unit XZ), for camera-relative swimming. */
   constructor(private store: Store, private net: Connection, private cameraForward: () => { x: number; z: number }) {
@@ -122,11 +146,14 @@ export class SailingInput {
     if (!this.atSea() || isEditable(document.activeElement)) return;
     const c = e.code;
     const overboard = !!this.swimmer();
+    if (c === 'KeyV') { if (!e.repeat) this.onboard?.toggle(); return; }
+    if (RUN.has(c)) { this.held.add(c); if (this.walking()) this.updateWalk(); return; }
     if (MOVE_KEYS.has(c)) {
       const fresh = !this.held.has(c);
       this.held.add(c);
       e.preventDefault();
       if (overboard) { if (this.swimming()) this.sendSwimIfChanged(); return; }
+      if (this.walking()) { this.updateWalk(); return; }
       if (STEER_PORT.has(c) || STEER_STBD.has(c)) { this.updateSteer(); return; }
       // W/S: one sail step per press (not per auto-repeat).
       if (fresh && !e.repeat) this.sailStep(FWD.has(c) ? 1 : -1);
@@ -134,6 +161,7 @@ export class SailingInput {
     }
     if (c === 'Space') e.preventDefault();
     if (e.repeat) return;
+    if (c === 'KeyF' && !overboard && this.onboard?.view === 'onboard') { this.fKey = true; this.onboard.press(true); return; }
     switch (c) {
       case 'KeyQ': this.fire('port'); break;
       case 'KeyE': this.fire('starboard'); break;
@@ -144,8 +172,11 @@ export class SailingInput {
     }
   };
 
+  private fKey = false;
+
   private onKeyUp = (e: KeyboardEvent): void => {
     // Always process releases (even while typing) so held steering/swimming can't get stuck.
+    if (e.code === 'KeyF' && this.fKey) { this.fKey = false; this.onboard?.press(false); }
     if (this.held.delete(e.code)) this.onHeldChanged();
     if (e.code === 'Space' && this.atSea() && !isEditable(document.activeElement)) e.preventDefault();
   };
@@ -158,8 +189,44 @@ export class SailingInput {
 
   private onHeldChanged(): void {
     if (this.swimmer()) { if (this.swimming()) this.sendSwimIfChanged(); }
+    else if (this.walking()) this.updateWalk();
     else this.updateSteer();
   }
+
+  // ───────── Walking on deck (v4 Phase C) ─────────
+
+  /** Movement keys walk the body right now (on-board view, not at the wheel). */
+  private walking(): boolean { return !!this.onboard && !this.swimmer() && this.onboard.walkKeys(); }
+
+  private updateWalk(): void {
+    let fwd = 0, right = 0, run = false;
+    for (const k of this.held) {
+      if (FWD.has(k)) fwd += 1; if (BACK.has(k)) fwd -= 1;
+      if (STEER_STBD.has(k)) right += 1; if (STEER_PORT.has(k)) right -= 1;
+      if (RUN.has(k)) run = true;
+    }
+    this.onboard?.setMove(Math.max(-1, Math.min(1, fwd)), Math.max(-1, Math.min(1, right)), run);
+  }
+
+  /** Walk ⇄ sail hand-over (leaving / taking the helm, toggling the view): no stuck rudder, no stuck walk. */
+  private syncWalkMode(): void {
+    const w = this.walking();
+    if (w === this.wasWalking) return;
+    this.wasWalking = w;
+    if (w) {
+      this.keySteer = 0; this.touchSteer = 0;
+      if (this.lastSent && this.lastSent.steer !== 0 && this.streams()) this.send();
+      this.updateWalk();
+      this.onboard?.setStick(this.touchMove.x, this.touchMove.y);
+    } else {
+      this.onboard?.setMove(0, 0, false);
+      this.onboard?.setStick(0, 0);
+      this.updateSteer();
+    }
+  }
+
+  /** Whether the 10 Hz ship `input` stream runs (always on older servers). */
+  private streams(): boolean { return this.onboard ? this.onboard.streamInput() : true; }
 
   private updateSteer(): void {
     let port = false, stbd = false;
@@ -171,7 +238,7 @@ export class SailingInput {
   private get steer(): number { return this.keySteer !== 0 ? this.keySteer : this.touchSteer; }
 
   private sendIfChanged(): void {
-    if (this.swimmer()) return;
+    if (this.swimmer() || this.walking()) return;
     if (!this.lastSent || this.lastSent.steer !== this.steer || this.lastSent.sail !== this.sail) this.send();
   }
 
@@ -217,7 +284,8 @@ export class SailingInput {
   private tick = (): void => {
     if (!this.atSea() || !this.store.snapshot?.you) return;
     const sw = this.swimmer();
-    if (!sw) this.send();
+    this.syncWalkMode();
+    if (!sw) { if (this.streams() && !this.walking()) this.send(); }
     else if (sw.phase === 'swimming') this.sendSwim();
     // climbing / boarding: nothing continuous (boarding actions are UI-owned).
   };
@@ -226,7 +294,7 @@ export class SailingInput {
 
   /** Sail one level up (+1) or down (-1). Ignored overboard. */
   sailStep(d: 1 | -1): void {
-    if (!this.atSea() || this.swimmer()) return;
+    if (!this.atSea() || this.swimmer() || this.walking()) return;
     const l = Math.max(0, Math.min(3, this.sail + d)) as SailLevel;
     if (l === this.sail) return;
     this.sail = l;
@@ -235,12 +303,14 @@ export class SailingInput {
 
   fire(side: FireSide): void {
     if (!this.atSea() || this.swimmer() || !this.store.snapshot?.you) return;
+    if (this.onboard?.blocksFire()) return;
     this.net.send({ t: 'fire', side });
   }
 
-  /** F: jump overboard when aboard; climb when swimming within reach of an enemy hull. */
+  /** F: jump overboard when aboard; climb when swimming within reach of an enemy hull. On-board view: the prompt. */
   primaryAction(): void {
     const ctx = this.context;
+    if (ctx.aboard && this.onboard?.view === 'onboard') { this.onboard.press(true); return; }
     if (ctx.canJump) {
       // Let go of the wheel first so the ship doesn't keep turning without you.
       this.keySteer = 0; this.touchSteer = 0;
@@ -266,10 +336,11 @@ export class SailingInput {
   setTouchStick(x: number, y: number): void {
     this.touchMove = { x: Math.abs(x) < 0.12 ? 0 : q2(x), y: Math.abs(y) < 0.12 ? 0 : q2(y) };
     if (this.swimmer()) { if (this.swimming()) this.sendSwimIfChanged(); }
+    else if (this.walking()) this.onboard!.setStick(this.touchMove.x, this.touchMove.y);
     else this.setTouchSteer(x);
   }
 
   /** Locally-held sail level (for the world to show immediate feedback on the own ship). */
   get localSail(): SailLevel { return this.sail; }
-  get atHelm(): boolean { const y = this.store.snapshot?.you; return y?.station === 'helm' && !y.swimmer; }
+  get atHelm(): boolean { const y = this.store.snapshot?.you; return y?.station === 'helm' && !y.swimmer && (!y.deck || y.deck.spot !== null); }
 }
