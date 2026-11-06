@@ -1226,8 +1226,6 @@ html, body {
 /* ───────── Spec §2: hull repairs (ui/repair.ts) ───────── */
 .ahoy-ui .collapsed.hud-repairs .panel-body { display: flex; }
 .ahoy-ui .collapsed.hud-repairs .panel-body > :not(.repair-options):not(.repair-progress-row):not(.repair-alert) { display: none; }
-.ahoy-ui .collapsed.hud-repairs .repair-meta, .ahoy-ui .collapsed.hud-repairs .repair-why { display: none; }
-.ahoy-ui .collapsed.hud-repairs .repair-options { flex-direction: row; }
 .ahoy-ui .hud-repairs .repair-options { display: flex; flex-direction: column; gap: 5px; }
 .ahoy-ui .hud-repairs .repair-option { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; flex: 1; }
 .ahoy-ui .hud-repairs .repair-btn { min-width: 96px; min-height: 36px; }
@@ -1241,4 +1239,4 @@ html, body {
 .ahoy-ui .hud-repairs .repair-alert { color: var(--bad); font-weight: 700; font-size: 0.85rem; animation: blink 1s steps(2, start) infinite; }
 .ahoy-ui .hud-repairs.critical { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad), 0 6px 18px rgba(0, 0, 0, 0.35); }
 .ahoy-ui .hud-repairs .repair-note { font-size: 0.72rem; }
-@media (hover: none) and (pointer: coarse) { .ahoy-ui .hud-repairs .repair-key { display: none; } }
+@media (hover: none) and (pointer: coarse) { .ahoy-ui .hud-repairs .repair-key { display: none; } .ahoy-ui .hud-repairs .repair-btn { min-height: 44px; } }
