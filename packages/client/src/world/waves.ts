@@ -29,6 +29,20 @@ export const WAVE_FADE_END = 900;
 const center = { x: 0, z: 0 };
 export function setWaveCenter(x: number, z: number): void { center.x = x; center.z = z; }
 
+/**
+ * Global wave amplitude multiplier (weather: storms raise the sea). The CPU sampler and the GPU ocean share it —
+ * `waveScaleUniform` is attached by reference to the ocean material — so floating objects stay on the visible water.
+ * Change it slowly (it is read before and after the ocean update within one frame).
+ */
+export const WAVE_SCALE_MAX = 1.8;
+let waveScale = 1;
+export const waveScaleUniform = { value: 1 };
+export function setWaveScale(s: number): void {
+  waveScale = Math.max(0, Math.min(WAVE_SCALE_MAX, s));
+  waveScaleUniform.value = waveScale;
+}
+export function getWaveScale(): number { return waveScale; }
+
 function smoothstep(e0: number, e1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
@@ -39,7 +53,7 @@ export function waveHeight(x: number, z: number, t: number): number {
   let y = 0;
   for (const w of WAVES) y += w.a * Math.sin(w.k * (w.dx * x + w.dz * z - w.c * t));
   const d = Math.hypot(x - center.x, z - center.z);
-  return y * (1 - smoothstep(WAVE_FADE_START, WAVE_FADE_END, d));
+  return y * waveScale * (1 - smoothstep(WAVE_FADE_START, WAVE_FADE_END, d));
 }
 
 function f(n: number): string {

@@ -44,7 +44,7 @@ packages/shared/src/rules/*.test.ts, scripts/smoke.ts   tests + headless bot smo
    Out of ammo → cannot fire (`out_of_ammo` event). Reload timers per side. Server simulates ballistic projectiles; a ball
    hitting a hull (`pointInHull`, y < `CANNON.hitHeight`) deals damage and may open a hole; else `splash` on water.
 7. Flooding & sinking (§5.3, §5.4, §6.3): holes → water inflow (`stepFlooding`), repairers patch, bailers bail.
-   waterLevel 1 → sunk. Hull 0 → catastrophic breach hole. Sunk ships linger `FLOOD.sinkRemoveDelay` s then removed.
+   waterLevel 1 → sunk. Hull 0 → immediate sinking (repairs and bailing cannot save a destroyed hull). Sunk ships linger `FLOOD.sinkRemoveDelay` s then removed.
 8. Hunger (§5.1–5.2): `stepHunger` each tick, auto-eats from food stores, penalties via `hungerPenalty`.
 9. Fishing: crew at `fishing` station, ship speed < `FISHING.maxSpeed`, roll the `FISHING.table` every `attemptSec`
    (scaled by faction fishing mod & hunger). Fish fill the food store first (up to `foodStoreMax`), overflow to cargo.
@@ -85,3 +85,7 @@ mobile touch controls, weather/day-night (§14.2), accounts/auth, matchmaking re
 Original look — not a recreation of any existing game. Stylized low-poly ocean, readable silhouettes, warm sunset palette.
 Faction colors from `FACTIONS[f].color` on sails/flags. Merchants: bright white sail with a gold coin emblem (§8.1).
 Treasure chests bob and glint. Extraction zones: tall translucent light pillars. Harbors: simple dock + lighthouse.
+
+### Boarding capture
+Press F aboard to jump, use movement keys to swim, and F within hull reach to climb an enemy vessel. On deck, damage its helm, then select Take control. Capture requires 12 uninterrupted action-seconds while helm sabotage remains active. Clearing that sabotage at Repair resets capture progress. Sinking, leaving the deck or dying prevents completion.
+A successful boarder becomes captain at the helm; faction, steering and cannon permissions transfer. The ship keeps its class, design, hull, supplies and cargo. Defeated crew receive a captured voyage result and return to the lobby without banking the ship's loot. The boarder's former crew stays on its ship with a replacement captain when necessary; a completely deserted old ship is scuttled through the normal sinking/loot path. Capturing does not permanently unlock a crafted ship class.

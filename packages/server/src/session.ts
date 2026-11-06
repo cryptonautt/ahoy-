@@ -1,3 +1,4 @@
+import { isShipDesign } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
   CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, isValidLook,
@@ -76,7 +77,8 @@ export function validate(data: unknown): ParseResult {
       if (data.t === 'craft_ship') return { ok: true, msg: { t: 'craft_ship', shipClass } };
       const npcCrew = data.npcCrew === undefined ? 0 : num(data.npcCrew);
       if (npcCrew === null || !Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= SHIP_CLASSES[shipClass].crewCapacity) return bad('npcCrew');
-      return { ok: true, msg: { t: 'launch', shipClass, npcCrew } };
+      if (data.shipDesign !== undefined && !isShipDesign(data.shipDesign)) return bad('shipDesign');
+      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: data.shipDesign ?? 'classic' } };
     }
     case 'register':
     case 'login': {
@@ -105,6 +107,7 @@ export function validate(data: unknown): ParseResult {
       const a = data.action;
       if (a === null) return { ok: true, msg: { t: 'board_action', action: null } };
       if (!isObj(a)) return bad('action');
+      if (a.kind === 'capture') return { ok: true, msg: { t: 'board_action', action: { kind: 'capture' } } };
       if (a.kind === 'inspect') return { ok: true, msg: { t: 'board_action', action: { kind: 'inspect' } } };
       if (a.kind === 'steal') {
         const cargo = oneOf(a.cargo, CARGO_KINDS);

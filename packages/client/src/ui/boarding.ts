@@ -45,6 +45,7 @@ const ACTIONS: { action: BoardingAction; label: string; hint: string; group: Gro
   { action: { kind: 'plant', effect: 'disable_battery', side: 'port' }, label: 'Spike port', hint: 'Spike the port battery: it cannot fire', group: 'plant' },
   { action: { kind: 'plant', effect: 'disable_battery', side: 'bow' }, label: 'Spike bow', hint: 'Spike the bow gun: it cannot fire', group: 'plant' },
   { action: { kind: 'plant', effect: 'disable_battery', side: 'starboard' }, label: 'Spike stbd', hint: 'Spike the starboard battery: it cannot fire', group: 'plant' },
+  { action: { kind: 'capture' }, label: 'Take control', hint: 'Sabotage the helm, then hold for 12 seconds. Repairing defenders can interrupt capture.', group: 'scout' },
   { action: { kind: 'inspect' }, label: 'Inspect', hint: 'Learn their hull, flooding, hunger and cargo', group: 'scout', key: '5' },
 ];
 
@@ -56,6 +57,7 @@ function sameAction(a: BoardingAction, b: unknown): boolean {
   switch (a.kind) {
     case 'steal': return o.cargo === a.cargo;
     case 'damage': return o.component === a.component;
+    case 'capture': return true;
     case 'inspect': return true;
     case 'plant': return o.effect === a.effect && (a.effect !== 'disable_battery' || o.side === a.side);
   }
@@ -74,6 +76,7 @@ function stealRate(faction: FactionId): number {
 export function actionSeconds(a: BoardingAction, faction: FactionId): number {
   switch (a.kind) {
     case 'steal': return 1 / stealRate(faction);
+    case 'capture': return BOARDING.captureSec;
     case 'inspect': return BOARDING.inspectSec;
     case 'damage': return BOARDING.damageSec;
     case 'plant': return BOARDING.plantSec;
@@ -287,6 +290,11 @@ export class BoardingPanel {
       }
       const pct = `${Math.round(Math.max(0, Math.min(1, frac)) * 1000) / 10}%`;
       if (d.fill.style.width !== pct) d.fill.style.width = pct;
+      if (d.action.kind === 'capture') {
+        const jammed = target?.sabotage?.some(e => e.kind === 'helm' && e.remainingSec > 0) ?? false;
+        setDisabled(d.btn, !jammed);
+        setTitle(d.btn, jammed ? d.hint : 'Sabotage their helm first. Defenders at Repair can interrupt capture.');
+      }
       if (d.action.kind === 'steal') {
         setDisabled(d.btn, full);
         const known = inspFresh ? inspFresh.cargo[d.action.cargo] ?? 0 : null;
@@ -298,6 +306,7 @@ export class BoardingPanel {
     setDisabled(this.stopBtn, !runningDef);
     if (dead) setText(this.statusEl, 'Anything you carried sank with you. You’ll be back aboard your ship shortly.');
     else if (!boarding) setText(this.statusEl, phase === 'climbing' ? 'Hold on — you’ll be aboard in a moment.' : sw.canClimb ? 'Within reach of the hull.' : '');
+    else if (runningDef?.action.kind === 'capture') setText(this.statusEl, 'Taking control — stay aboard. Defenders can stop you by repairing the helm.');
     else if (runningDef) setText(this.statusEl, `${runningDef.group === 'steal' ? 'Stealing' : runningDef.group === 'scout' ? 'Inspecting' : runningDef.group === 'damage' ? 'Damaging' : 'Planting'}: ${runningDef.label}`);
     else if (full) setText(this.statusEl, 'Hands full — dive off (R) and swim home to bank your loot.');
     else setText(this.statusEl, 'Choose an action (1–5 or click). Defenders can clear sabotage at their repair station.');

@@ -27,6 +27,6 @@ COPY --from=build --chown=node:node /app /app
 RUN mkdir -p /app/.data && chown node:node /app/.data
 USER node
 EXPOSE 8787
-VOLUME ["/app/.data"]
+# Persist /app/.data with a mounted volume (docker run -v ..., or a Railway volume at /app/.data).
 HEALTHCHECK --interval=30s --timeout=3s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "--import", "tsx", "packages/server/src/index.ts"]

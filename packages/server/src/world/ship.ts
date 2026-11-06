@@ -20,6 +20,7 @@ export interface NpcBrain {
 }
 
 export interface ServerShip {
+  shipDesign?: import('@ahoy/shared').ShipDesignId;
   id: string;
   name: string;
   faction: FactionId | 'npc';
@@ -101,6 +102,7 @@ export function createShip(opts: {
   id: string; name: string; faction: FactionId | 'npc'; shipClass: ShipClassId; x: number; z: number; heading: number;
   ammo: number; maxAmmo: number; now: number; npc?: NpcBrain | null;
   /** v2: NPC sailors hired at launch (clamped to 0..crewCapacity-1). Defaults to 0. */
+  shipDesign?: import('@ahoy/shared').ShipDesignId;
   npcCrew?: number;
 }): ServerShip {
   const cls = SHIP_CLASSES[opts.shipClass];
@@ -109,6 +111,7 @@ export function createShip(opts: {
   // v4 (AMMO_RACK, off by default): the rack starts full, carved out of the launch magazine.
   const rack = rackActive({ isNpc: opts.faction === 'npc' }) ? Math.max(0, Math.min(rackMax(opts.shipClass), opts.ammo)) : 0;
   return {
+    shipDesign: opts.shipDesign ?? 'classic',
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
     hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,
@@ -246,6 +249,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
   }
   return {
     crew,
+    shipDesign: ship.shipDesign ?? 'classic',
     id: ship.id, name: ship.name, faction: ship.faction, shipClass: ship.shipClass,
     x: round(ship.x), z: round(ship.z), heading: round(ship.heading, 4), speed: round(ship.speed),
     hullHealth: round(ship.hull, 1), maxHullHealth: ship.maxHull,

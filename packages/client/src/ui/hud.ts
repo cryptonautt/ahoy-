@@ -48,6 +48,7 @@ export class Hud {
   private waiting: HTMLDivElement;
   private body: HTMLDivElement;
   private sinkBanner: HTMLDivElement;
+  private boarderWarning = h('div', 'boarder-warning interactive');
 
   // Ship panel
   private shipTitle!: HTMLElement;
@@ -65,6 +66,8 @@ export class Hud {
     starboard: new Bar('bar-reload', 'Stbd'),
   };
   private reloadMax: Record<FireSide, number> = { port: 0, bow: 0, starboard: 0 };
+
+  private fireBtns = {} as Record<FireSide, HTMLButtonElement>;
 
   // Crew panel
   private hungerBar = new Bar('bar-hunger');
@@ -140,6 +143,16 @@ export class Hud {
       this.sabList);
     this.shipTitle = ship.titleEl;
 
+    const batteryControls = h('div', 'battery-controls interactive', { role: 'toolbar', 'aria-label': 'Fire cannons' });
+    for (const [side, label, key] of [['port', 'Port', 'Q'], ['bow', 'Bow', 'Space'], ['starboard', 'Starboard', 'E']] as const) {
+      const btn = button(label + ' · ' + key, 'btn btn-small', () => {
+        if (this.you && !this.you.swimmer) this.net.send({ t: 'fire', side });
+      });
+      this.fireBtns[side] = btn;
+      batteryControls.append(btn);
+    }
+    ship.el.querySelector('.panel-body')!.append(batteryControls);
+
     // ── Crew panel
     this.npcBtn = button(h('span', null, null, html(ICONS.npc), ' NPC crew', this.npcBtnCount, h('kbd', null, null, 'N')),
       'btn btn-small btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
@@ -191,19 +204,9 @@ export class Hud {
     this.abandonBtn = button('Abandon voyage', 'btn btn-ghost btn-small btn-abandon', () => this.confirmAbandon());
     const actions = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint, this.abandonBtn);
 
-    const ctl = (list: readonly (readonly [string, string])[]) => list.map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d));
-    this.controlsExternal = h('span', 'ctl-set', null,
-      ...ctl([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['1–5', 'Stations'], ['V', 'On-board view'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']]));
-    this.controlsOnboard = h('span', 'ctl-set', null,
-      ...ctl([['WASD', 'Walk (helm: sail & steer)'], ['Shift', 'Run'], ['F', 'Use / take post'], ['Drag', 'Look'], ['1–5', 'Walk to station'], ['Q/E', 'Fire at post'], ['V', 'Ship view'], ['N', 'NPC crew'], ['Enter', 'Chat']]));
-    this.controlsOnboard.hidden = true;
-    const controls = h('div', 'controls-strip', null, this.controlsExternal, this.controlsOnboard);
-
-    this.prompt = new PromptWidget();
-    // "F: Open hold" at the cargo hatch: world/onboard.ts dispatches the client-only prop interaction.
-    window.addEventListener(DECK_PROP_EVENT, (e) => {
-      if ((e as CustomEvent<{ prop?: string }>).detail?.prop === 'cargo_hatch') this.openCargo();
-    });
+    const controls = h('div', 'controls-strip', null,
+      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
+        .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
 
     this.sinkBanner = h('div', 'sink-banner', null, 'Your ship is sinking!');
     this.sinkBanner.hidden = true;
@@ -228,6 +231,7 @@ export class Hud {
         h('div', 'hud-bottom-main', null, h('div', 'station-wrap', null, this.prompt.el, stationBar, this.stationHint), actions),
         controls),
       extras.chat,
+      this.boarderWarning,
       this.sinkBanner);
 
     this.cargoPanel = cargo.el;
@@ -334,7 +338,19 @@ export class Hud {
     toggleClass(this.body, 'is-overboard', !!you.swimmer);
     toggleClass(this.body, 'is-boarding', you.swimmer?.phase === 'boarding');
 
+    const invaders = snap.swimmers.filter(sw => sw.targetShipId === you.shipId && sw.phase === 'boarding' && sw.faction !== me?.faction);
+    setHidden(this.boarderWarning, invaders.length === 0);
+    setText(this.boarderWarning, 'Enemy boarder aboard! Use the Repair station to clear helm sabotage and stop capture.');
     const ship = you.ship;
+    for (const side of ['port', 'bow', 'starboard'] as FireSide[]) {
+      const disabled = me?.sabotage?.some(e => e.kind === 'disable_battery' && e.side === side) ?? false;
+      const canFire = !you.swimmer && !!me && !me.sinking && (you.station === 'helm' || you.station === 'cannons');
+      const remaining = ship.reload[side];
+      const btn = this.fireBtns[side];
+      setDisabled(btn, !canFire || ship.ammo <= 0 || remaining > 0 || disabled);
+      setText(btn, (side === 'starboard' ? 'Starboard' : side === 'port' ? 'Port' : 'Bow') + ' · ' + (remaining > 0 ? Math.ceil(remaining) + 's' : ship.ammo <= 0 ? 'Empty' : 'Fire'));
+      setTitle(btn, !canFire ? 'Take the helm or cannon station to fire' : disabled ? 'Battery sabotaged' : 'Fire ' + side + ' cannons');
+    }
     if (me) this.lastClass = me.shipClass;
     const cls = this.lastClass ? SHIP_CLASSES[this.lastClass] : undefined;
     const mine = ship.crew.find((c) => c.playerId === s.playerId);

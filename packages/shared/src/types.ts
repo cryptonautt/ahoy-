@@ -134,6 +134,7 @@ export interface CrewPublic {
 export type DeckPos = [number, number, number];
 
 export interface ShipPublic {
+  shipDesign?: import('./ship-designs.js').ShipDesignId;
   id: string;
   name: string;              // e.g. "Captain Rook's Light Skiff"
   faction: FactionId | 'npc';
@@ -245,7 +246,7 @@ export interface WarHistoryEntry { warNumber: number; endedAt: number; ranking: 
 
 /** Summary of a voyage's end, shown to the player in the lobby. */
 export interface VoyageResult {
-  outcome: 'extracted' | 'sunk' | 'abandoned';
+  outcome: 'extracted' | 'sunk' | 'abandoned' | 'captured';
   goldBanked: number;
   materialsBanked: number;
   cargoLostValue: number;

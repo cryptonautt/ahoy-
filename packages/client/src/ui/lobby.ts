@@ -1,3 +1,4 @@
+import { SHIP_DESIGNS, SHIP_DESIGN_IDS } from '@ahoy/shared';
 // Lobby screen (GDD §15.1): profile, faction pick, shipyard, ammo packs, crew joining, war, last voyage.
 import {
   FACTIONS, FACTION_IDS, LOBBY, MAX_PLAYER_NAME, NPC_CREW, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_CLASS_ORDER, WAR,
@@ -56,6 +57,7 @@ export class Lobby {
   private profileSec = new Section('card profile-section');
   private voyageSec = new Section('card voyage-section');
   private shipyardSec = new Section('card shipyard-section');
+  private designSec = new Section('card ship-design-section');
   private ammoSec = new Section('card ammo-section');
   private joinSec = new Section('card join-section');
   private warSec = new Section('card war-section');
@@ -114,7 +116,7 @@ export class Lobby {
     const left = h('div', 'lobby-col lobby-col-left', null,
       this.factionSec.el, this.profileSec.el, progressCard, this.voyageSec.el, this.warSec.el, this.account.el);
     const right = h('div', 'lobby-col lobby-col-right', null,
-      tip, this.shipyardSec.el, h('div', 'lobby-row', null, this.ammoSec.el, this.joinSec.el), this.howToPlay());
+      tip, this.designSec.el, this.shipyardSec.el, h('div', 'lobby-row', null, this.ammoSec.el, this.joinSec.el), this.howToPlay());
 
     // The middle grid cell stays empty on wide screens: a window onto the 3D harbor behind the lobby.
     // The wardrobe replaces the panels while open so the live preview of your captain stays in view.
@@ -184,6 +186,20 @@ export class Lobby {
       this.profileSec.render('none', () => [h('p', 'muted', null, 'Waiting for your profile…')]);
       return;
     }
+    this.designSec.render(this.store.selectedShipDesign + '|' + this.store.previewShipClass, () => [
+      h('h3', 'card-title', null, 'Choose your ship design'),
+      h('p', 'muted small', null, 'Eight free designs inspired by classic wooden sailing ships. Your design applies to the ship you launch; class stats stay the same.'),
+      h('div', 'ship-design-grid', null, ...SHIP_DESIGN_IDS.map(id => {
+        const d = SHIP_DESIGNS[id];
+        const selected = id === this.store.selectedShipDesign;
+        const image = html('<svg viewBox="0 0 140 86" aria-hidden="true"><path d="M12 59L125 59L109 77L30 77Z" fill="'+d.hull+'"/><path d="M16 61H122" stroke="'+d.trim+'" stroke-width="5"/><path d="M48 13V61M91 8V61" stroke="#745338" stroke-width="3"/><path d="M51 16H80L76 48H51ZM94 11H118L114 47H94Z" fill="'+d.sail+'"/><path d="M27 54H43V59H27Z" fill="'+d.trim+'"/></svg>');
+        return button(h('span', 'ship-design-body', null, image, h('strong', null, null, d.name), h('span', 'small muted', null, d.description)), 'ship-design-card' + (selected ? ' selected' : ''), () => {
+          if (!this.store.previewShipClass) this.store.previewShip(p.ownedShips[p.ownedShips.length - 1] ?? 'light_skiff');
+          this.store.setShipDesign(id);
+        }, { 'aria-pressed': String(selected), title: 'Preview ' + d.name });
+      })),
+      h('p', 'small', null, 'Selected: ' + SHIP_DESIGNS[this.store.selectedShipDesign].name + ' · Use “View harbor” to inspect the full ship.'),
+    ]);
     this.progress.update(p);
     this.factionSec.render(`f:${p.faction}`, () => this.buildFaction(p));
     this.profileSec.render(`p:${JSON.stringify(p)}`, () => this.buildProfile(p));
@@ -270,7 +286,7 @@ export class Lobby {
 
   private buildVoyage(v: VoyageResult | null): Node[] {
     if (!v) return [h('h3', 'card-title', null, 'Last voyage'), h('p', 'muted small', null, 'No voyages yet. The sea awaits.')];
-    const label = v.outcome === 'extracted' ? 'Extracted safely' : v.outcome === 'sunk' ? 'Sunk at sea' : 'Voyage abandoned';
+    const label = v.outcome === 'extracted' ? 'Extracted safely' : v.outcome === 'sunk' ? 'Sunk at sea' : v.outcome === 'captured' ? 'Ship captured by boarders' : 'Voyage abandoned';
     return [
       h('h3', 'card-title', null, 'Last voyage'),
       h('div', `voyage-outcome outcome-${v.outcome}`, null, label),
@@ -309,7 +325,7 @@ export class Lobby {
       if (n !== (this.npcHire.get(id) ?? 0)) this.npcHire.set(id, n);
       const cost = n * NPC_CREW.hireCost;
       const launch = button(n > 0 ? `Launch · ${fmtInt(cost)}g` : 'Launch', 'btn btn-primary btn-small',
-        () => this.net.send({ t: 'launch', shipClass: id, npcCrew: Math.max(0, Math.min(this.npcHire.get(id) ?? 0, limit)) }));
+        () => this.net.send({ t: 'launch', shipClass: id, shipDesign: this.store.selectedShipDesign, npcCrew: Math.max(0, Math.min(this.npcHire.get(id) ?? 0, limit)) }));
       if (!p.faction) { launch.disabled = true; launch.title = 'Choose a faction first'; }
       actions.push(launch);
       if (!p.faction) actions.push(h('span', 'reason', null, 'Choose a faction first'));
@@ -354,6 +370,7 @@ export class Lobby {
         h('dt', null, null, 'Cargo'), h('dd', null, null, String(s.cargoCapacity)),
         h('dt', null, null, 'Guns'), h('dd', null, null, `${s.gunsPerSide}×2 + ${s.bowGuns} bow`),
         h('dt', null, null, 'Ammo'), h('dd', null, null, String(s.maxAmmo))),
+      button('Preview this class', 'btn btn-small', () => { this.store.previewShip(id); this.setHarborView(true); }),
       hire,
       h('div', 'ship-card-foot', null, cost, h('div', 'ship-actions', null, ...actions)));
   }

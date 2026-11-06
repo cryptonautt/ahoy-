@@ -13,6 +13,7 @@ import { B, BUILD_DIMS, LEN, Y, type BuildDims } from './rig';
 import { MeshBuilder, col, mix, shade } from './builder';
 import { buildReferenceBody } from './reference-body';
 import { REFERENCE_IDS, type ReferenceId } from './reference-cast';
+import { surfaceColor } from './materials';
 
 export type Owner = FactionId | 'npc' | 'merchant';
 
@@ -71,9 +72,9 @@ function paints(s: FigureStyle, owner: Owner): Paints {
   const coat = COAT_STYLES[s.a.coat] ?? 'shirt';
   const shirt = coat === 'shirt' ? (role === 'merchant' ? col(WHITE_LINEN) : primary.clone()) : col(role === 'merchant' ? WHITE_LINEN : LINEN);
   return {
-    skin, skinShade: shade(skin, 0.86), hair, brow: shade(hair, 0.8), accent: col(ACCENT_COLORS[s.a.accent] ?? ACCENT_COLORS[0]),
+    skin: surfaceColor(skin, 'skin'), skinShade: surfaceColor(shade(skin, 0.86), 'skin'), hair: surfaceColor(hair, 'hair'), brow: surfaceColor(shade(hair, 0.8), 'hair'), accent: col(ACCENT_COLORS[s.a.accent] ?? ACCENT_COLORS[0]),
     primary, secondary, trim, shirt, pants: secondary,
-    boot: col(BOOT), bootCuff: col(BOOT_CUFF), leather: col(LEATHER), gold: col(PALETTE.gold), eye: col(EYE),
+    boot: surfaceColor(col(BOOT), 'leather'), bootCuff: surfaceColor(col(BOOT_CUFF), 'leather'), leather: surfaceColor(col(LEATHER), 'leather'), gold: surfaceColor(col(PALETTE.gold), 'metal'), eye: col(EYE),
     felt: role === 'smuggler' ? col('#1c1b20') : col(FELT),
   };
 }

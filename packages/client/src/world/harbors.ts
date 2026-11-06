@@ -94,12 +94,13 @@ export class LobbyShip {
     const faction = p?.faction ?? null;
     let cls: ShipClassId = 'light_skiff';
     for (const c of SHIP_CLASS_ORDER) if (p?.ownedShips.includes(c)) cls = c;
-    const key = `${cls}|${faction ?? '-'}`;
+    cls = store.previewShipClass ?? cls;
+    const key = `${cls}|${faction ?? '-'}|${store.selectedShipDesign}`;
     if (key !== this.key) {
       this.key = key;
       this.crew?.dispose();
       this.vis?.dispose();
-      this.vis = ShipVisual.forClass(cls, faction ? { kind: 'faction', faction } : { kind: 'neutral' });
+      this.vis = ShipVisual.forClass(cls, faction ? { kind: 'faction', faction } : { kind: 'neutral' }, store.selectedShipDesign);
       this.vis.setSail(1, true);
       this.scene.add(this.vis.root);
       this.crew = new DeckCrew(this.vis, 3);
@@ -132,7 +133,7 @@ export class LobbyShip {
     crew.update({ t, dt, fade: 1, shown: 3, quality: store.settings.quality });
     const sp = vis.layout.showcase;
     vis.root.updateMatrixWorld();
-    this.focus.subject = vis.root.localToWorld(this.tmp.set(sp.x, sp.y + 1.3, sp.z));
+    this.focus.subject = store.previewShipClass && store.previewLook === null ? null : vis.root.localToWorld(this.tmp.set(sp.x, sp.y + 1.3, sp.z));
   }
 
   hide(): void { if (this.vis) this.vis.root.visible = false; }

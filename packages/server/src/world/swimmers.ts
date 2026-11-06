@@ -202,6 +202,7 @@ export function swimmerTargets(world: World): { playerId: string; x: number; z: 
 export function stepSwimmers(world: World, dt: number): void {
   for (const sw of [...world.swimmers.values()]) {
     const pid = sw.state.playerId;
+    if (world.swimmers.get(pid) !== sw) continue;
     const home = world.ships.get(sw.state.homeShipId);
     // Orphan sweep: home ship gone / sinking / player left its crew (abandon, disconnect, extraction, sinking —
     // those flows already ended the voyage through the crew list).
@@ -272,6 +273,7 @@ function stepAction(world: World, sw: Swimmer, target: ServerShip, dt: number): 
   target.sabotage = res.effects;
   if (!res.completed) return;
   world.ledger.addXp(pid, 'boarding', PROGRESSION.xp.boardingPerAction);
+  if (action.kind === 'capture') { captureShip(world, sw, target); return; }
   if (action.kind === 'damage' || action.kind === 'plant') {
     const kind = action.kind === 'damage' ? action.component : action.effect;
     world.emit({ e: 'sabotage_planted', shipId: target.id, kind, byPlayerId: pid });
@@ -305,4 +307,34 @@ export function swimmerView(world: World, sw: Swimmer): SwimmerView {
     actionProgressSec: round(sw.state.actionProgressSec, 2),
     canClimb: canClimb(world, sw),
   };
+}
+
+/** Complete one authoritative capture; neither cargo nor ships are duplicated. */
+function captureShip(world: World, sw: Swimmer, target: ServerShip): void {
+  const s = sw.state, home = world.ships.get(s.homeShipId);
+  if (!world.gameplay || !home || home.sinking || target.sinking || !isEnemy(target, s)) return;
+  const member = home.crew.find(c => c.playerId === s.playerId);
+  if (!member) return;
+  world.shipCaptured(target, s.playerId);
+  // Remove old crew swimmers even when the simulation is used without game hooks.
+  for (const former of target.crew) removeSwimmer(world, former.playerId, true);
+  home.crew = home.crew.filter(c => c.playerId !== s.playerId);
+  if (home.captainId === s.playerId) {
+    const next = home.crew[0];
+    home.captainId = next?.playerId ?? null;
+    home.captainDisconnectedAt = null;
+    if (next) { next.isCaptain = true; }
+  }
+  target.faction = s.faction; target.isNpc = false; target.npc = null;
+  target.captainId = s.playerId; target.captainDisconnectedAt = null;
+  target.crew = [{ ...member, isCaptain: true, station: 'helm' }];
+  target.npcCrew = 0; target.npcAssignments = { cannons:0, repair:0, bail:0, fishing:0 };
+  target.steer = 0; target.sail = 0; target.sabotage = [];
+  target.lastAttackerId = null; target.lastAttackerPlayerId = null; target.lastAttackedAt = 0;
+  deposit(target, s.carried);
+  world.swimmers.delete(s.playerId);
+  world.gameplay.transferCrew(s.playerId, target.id);
+  world.emit({ e:'returned_aboard', playerId:s.playerId, shipId:target.id });
+  // An unattended old hull is scuttled through the normal loot/sinking lifecycle.
+  if (home.crew.length === 0) world.sinkShip(home, world.lastNow);
 }
