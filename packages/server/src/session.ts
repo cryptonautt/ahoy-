@@ -12,6 +12,7 @@ export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; error:
 const MERCHANT_ITEMS: MerchantItem[] = ['ammo', 'food', 'materials', 'repair_kit'];
 const FIRE_SIDES = ['port', 'starboard', 'bow'] as const;
 const CHAT_CHANNELS = ['crew', 'faction', 'all'] as const;
+const REPAIR_KINDS = ['patch', 'overhaul'] as const; // spec §2 (not Object.keys(REPAIR): it holds tuning keys too)
 
 function isObj(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null && !Array.isArray(v); }
 function num(v: unknown): number | null { return typeof v === 'number' && Number.isFinite(v) ? v : null; }
@@ -189,6 +190,10 @@ export function validate(data: unknown): ParseResult {
         return item ? { ok: true, msg: { t: 'trade', merchantId, op: 'sell', item, qty: q } } : bad('item');
       }
       return bad('op');
+    }
+    case 'repair_hull': {
+      const kind = oneOf(data.kind, REPAIR_KINDS);
+      return kind ? { ok: true, msg: { t: 'repair_hull', kind } } : bad('kind');
     }
     case 'extract': return { ok: true, msg: { t: 'extract' } };
     case 'abandon': return { ok: true, msg: { t: 'abandon' } };

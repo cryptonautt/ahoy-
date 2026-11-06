@@ -50,7 +50,12 @@ packages/shared/src/rules/*.test.ts, scripts/smoke.ts   tests + headless bot smo
    (scaled by faction fishing mod & hunger). Fish fill the food store first (up to `foodStoreMax`), overflow to cargo.
 10. Merchants (§8): `MERCHANT.count` invulnerable NPC ships (white sail, gold coin emblem), relocate every
     `lifetimeSec`, restock. Within `tradeRadius` the HUD trade window opens automatically. Buy ammo/food/materials/
-    repair_kit; sell cargo at `MERCHANT_SELL_MULT` (better than harbor). Proceeds go to the ship **purse** (unbanked).
+    repair_kit (stored aboard as `repairKits`, no hold space); sell cargo at `MERCHANT_SELL_MULT` (better than harbor).
+    Proceeds go to the ship **purse** (unbanked).
+    Hull repairs (spec §2, `REPAIR`, server/src/world/hull-repair.ts): any crew member aboard sends `repair_hull`
+    (Patch: materials; Overhaul: materials + 1 kit, also seals the worst hole). Paid up front, channelled (faster with
+    repair-station hands), restores a fixed share of max hull on completion. The ship keeps taking damage meanwhile;
+    sinking loses the repair. One at a time per ship. HUD "Repairs" block; keys H / Shift+H.
 11. Extraction (§7): inside own faction harbor or a temporary extraction zone, below `EXTRACTION.maxSpeed`, the captain
     sends `extract` → `extractionPayout` banks 100%: gold and materials are each split evenly among crew
     (`splitLoot`). Whole crew returns to lobby with `voyage_end`. Faction score += banked gold.

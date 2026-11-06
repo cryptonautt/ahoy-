@@ -247,7 +247,7 @@ export const MERCHANT_PRICES: Record<MerchantItem, { price: number; amount: numb
   ammo:       { price: 3,  amount: 1, stock: 60 },   // price per round
   food:       { price: 6,  amount: 1, stock: 30 },
   materials:  { price: 14, amount: 1, stock: 25 },
-  repair_kit: { price: 40, amount: 1, stock: 5 },    // instantly patches the worst hole and bails 0.25 water
+  repair_kit: { price: 40, amount: 1, stock: 5 },    // stored aboard (ShipPrivate.repairKits); an Overhaul (REPAIR) spends one
 };
 export const MERCHANT = {
   count: 4,

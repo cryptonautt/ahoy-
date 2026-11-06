@@ -109,7 +109,7 @@ assert.equal(a.last('profile').profile.gold, goldBefore - 42); ok(tr.message);
 a.send({ t: 'trade', merchantId: m.id, op: 'sell', item: 'materials', qty: 2 });
 tr = a.last('trade_result'); assert(tr.ok); assert.equal(A.purse, 25); ok(tr.message);
 a.send({ t: 'trade', merchantId: m.id, op: 'buy', item: 'repair_kit', qty: 1 });
-assert.equal(a.last('trade_result').ok, false); ok(a.last('trade_result').message);
+tr = a.last('trade_result'); assert(tr.ok, tr.message); assert.equal(A.repairKits, 1); ok('spec §2 repair kit stored aboard: ' + tr.message);
 a.send({ t: 'trade', merchantId: m.id, op: 'sell', item: 'gold_bars', qty: 1 });
 assert.match(a.last('error').message, /item/); ok('bad sell item rejected');
 a.send({ t: 'trade', merchantId: m.id, op: 'buy', item: 'ammo', qty: NaN });
