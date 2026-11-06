@@ -239,7 +239,7 @@ function assignNpc(game: Game, player: Player, ship: ServerShip, station: NpcSta
   if (spots < max) { max = spots; spotCapped = true; why = `only ${spots} ${station} spot${spots === 1 ? ' is' : 's are'} free`; }
   const n = Math.min(want, Math.max(0, max));
   ship.npcAssignments[station] = n;
-  forgetBorrowed(ship); // the captain's new spread is final: auto-fire never "returns" a sailor they placed
+  forgetBorrowed(ship, station); // the captain's order is final: auto-fire never "returns" a sailor they placed
   if (n < want) {
     // Spot caps are toasted from station_full (ui/feed.ts); only the free-sailor limit needs the text error.
     if (spotCapped) game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });

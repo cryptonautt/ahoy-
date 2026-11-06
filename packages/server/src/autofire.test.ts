@@ -217,6 +217,17 @@ describe('set_auto_fire over the wire', () => {
     expect(v.ship.npcAssignments.cannons).toBe(1); // now the captain's order, not handed back
   });
 
+  it('an order to an unrelated station still lets OFF return a borrowed sailor', () => {
+    const v = voyage();
+    v.ship.npcAssignments = { cannons: 0, repair: 2, bail: 0, fishing: 0 };
+    v.step(0.2);
+    expect(v.ship.npcAssignments).toEqual({ cannons: 1, repair: 1, bail: 0, fishing: 0 }); // borrowed from repair
+    v.cap.send({ t: 'assign_npc', station: 'fishing', count: 0 });
+    v.cap.send({ t: 'set_auto_fire', on: false });
+    v.step(0.5);
+    expect(v.ship.npcAssignments).toEqual({ cannons: 0, repair: 2, bail: 0, fishing: 0 });
+  });
+
   it('persists through a server restart', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ahoy-autofire-test-'));
     try {

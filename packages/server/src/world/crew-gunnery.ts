@@ -14,8 +14,12 @@ import { rackActive } from './rack.js';
 export interface CrewShot { side: FireSide; pitch: number; yaw: number }
 // Temporarily move one sailor onto the guns during combat, then return them to their old duty.
 const borrowed = new WeakMap<ServerShip, NpcStation | null>();
-/** The captain re-assigned the NPC crew: whatever is at the guns now is theirs, so never hand it back. */
-export function forgetBorrowed(ship: ServerShip): void { borrowed.delete(ship); }
+/** The captain re-assigned `station`: if that touches the borrow (the guns, or the station the sailor came from),
+ *  the new spread is theirs and nothing is handed back. Orders to unrelated stations keep the borrow pending. */
+export function forgetBorrowed(ship: ServerShip, station: NpcStation): void {
+  if (!borrowed.has(ship)) return;
+  if (station === 'cannons' || borrowed.get(ship) === station) borrowed.delete(ship);
+}
 function manGuns(ship: ServerShip, enemyVisible: boolean, offPost?: { has(id: string): boolean }): boolean {
   if (!enemyVisible) {
     if (borrowed.has(ship)) {
