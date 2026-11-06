@@ -16,7 +16,7 @@ import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS } from '@ahoy/shared';
 import {
   WEATHERS, atmosphereAt, composeAtmosphere, lightningAt, timeOfDayAt, weatherFrontAt,
   type AtmosphereState, type LightningState, type Weather,
-} from '../../../shared/src/atmosphere';
+} from '@ahoy/shared';
 import type { Quality, Store } from '../state/store';
 import { gradeWeather, lookAt, newLook, overcastOf, type AtmoFrame } from './atmosphere-look';
 import { Backdrop } from './backdrop';
@@ -188,6 +188,8 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
   let lastState: AtmosphereState | null = null;
   let lastLightning: LightningState | null = null;
   let elapsed = 0;
+  /** Self-timing (CPU ms of update(); env refreshes) for profiling via __ahoyAtmo.stats. */
+  const stats = { frames: 0, updateMsAvg: 0, updateMsMax: 0, envRefreshes: 0, envMsLast: 0, envMsMax: 0 };
 
   const frame: AtmoFrame = {
     dt: 0, t: 0, camera: null as unknown as THREE.PerspectiveCamera, state: null as unknown as AtmosphereState, look, focus,
@@ -217,6 +219,8 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
     get state() { return lastState; },
     get lightning() { return lastLightning; },
     get quality() { return quality; },
+    get stats() { return { ...stats }; },
+    resetStats() { Object.assign(stats, { frames: 0, updateMsAvg: 0, updateMsMax: 0, envRefreshes: 0, envMsLast: 0, envMsMax: 0 }); },
   };
   (window as unknown as { __ahoyAtmo?: typeof api }).__ahoyAtmo = api;
 
@@ -226,6 +230,24 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
 
   return {
     update(dt: number, t: number, camera: THREE.PerspectiveCamera): void {
+      const t0 = performance.now();
+      step(dt, t, camera);
+      const ms = performance.now() - t0;
+      stats.frames++;
+      stats.updateMsAvg += (ms - stats.updateMsAvg) * (stats.frames < 20 ? 1 / stats.frames : 0.02);
+      stats.updateMsMax = Math.max(stats.updateMsMax, ms);
+    },
+    dispose(): void {
+      if (sky && ocean && defaults) restoreDefaults(scene, sky, ocean, defaults);
+      setWaveScale(1);
+      rain.dispose(); bolt.dispose(); clouds.dispose(); birds.dispose(); backdrop.dispose();
+      const w = window as unknown as { __ahoyAtmo?: unknown };
+      if (w.__ahoyAtmo === api) delete w.__ahoyAtmo;
+    },
+  };
+
+  function step(dt: number, t: number, camera: THREE.PerspectiveCamera): void {
+    {
       sky ??= (scene.userData.ahoySky as Sky | undefined) ?? null;
       ocean ??= (scene.userData.ahoyOcean as Ocean | undefined) ?? null;
       if (!sky || !ocean) return;
@@ -321,11 +343,11 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       (ou.uSunDir.value as THREE.Vector3).copy(keyDir.y > 0.02 ? keyDir : lightDir);
       // Glints: dimmed under cloud, softer with a high sun (the regular ripple pattern reads as stripes from above),
       // and a modest moon path at night.
-      ou.uGlint.value = (1 - 0.85 * o) * (sunUp ? Math.max(0.15, keyScale) * (1 - 0.55 * smoothstep(0.35, 0.85, sunDir.y)) : 0.4 * keyScale);
-      // Foam takes the scene's light (it would glow white at night otherwise).
-      const lum = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
-      const foamLight = Math.min(1, 0.12 + lum(look.hemiSky) * look.hemiI * 0.42 + lum(look.light) * look.lightI * keyScale * 0.22 + flash * 0.5);
-      (ou.uFoam.value as THREE.Color).copy(foamBase).multiplyScalar(foamLight);
+      ou.uGlint.value = (1 - 0.85 * o) * (sunUp ? Math.max(0.15, keyScale) * (1 - 0.55 * smoothstep(0.35, 0.85, sunDir.y)) : 0.25 * keyScale);
+      // Foam takes the scene's light: full white by day, a dim moonlit blue-grey at night, greyer under cloud.
+      const night = 1 - st.daylight;
+      const foamLight = Math.min(1, (0.3 + 0.7 * st.daylight) * (1 - 0.3 * o) + flash * 0.5);
+      (ou.uFoam.value as THREE.Color).copy(foamBase).lerp(look.hemiSky, 0.45 * night).multiplyScalar(foamLight);
       ou.uRain.value = st.rain;
       ou.uFoamBoost.value = smoothstep(1.4, 3, st.severity);
       ou.uChop.value = Math.min(1.25, 0.85 + 0.45 * st.windStrength);
@@ -342,7 +364,11 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       if (envDue || (delta > 0.05 && elapsed - envAt >= plan.envEvery)) {
         envDue = false; envAt = elapsed; envSig.copy(envSigNow);
         su.uFlash.value = 0;
+        const e0 = performance.now();
         sky.createEnvironment(renderer, scene);
+        stats.envMsLast = performance.now() - e0;
+        stats.envMsMax = Math.max(stats.envMsMax, stats.envMsLast);
+        stats.envRefreshes++;
         su.uFlash.value = flash * 0.9;
       }
 
@@ -358,13 +384,6 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       clouds.update(frame, sunDir, sunVis);
       birds.update(frame, harborCentres);
       backdrop.update(frame);
-    },
-    dispose(): void {
-      if (sky && ocean && defaults) restoreDefaults(scene, sky, ocean, defaults);
-      setWaveScale(1);
-      rain.dispose(); bolt.dispose(); clouds.dispose(); birds.dispose(); backdrop.dispose();
-      const w = window as unknown as { __ahoyAtmo?: unknown };
-      if (w.__ahoyAtmo === api) delete w.__ahoyAtmo;
-    },
-  };
+    }
+  }
 }

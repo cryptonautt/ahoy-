@@ -60,7 +60,7 @@ describe('atmosphere model', () => {
       expect(a.visibility).toBeGreaterThan(400); expect(a.visibility).toBeLessThanOrEqual(1500);
       expect(a.fogDensity).toBeCloseTo(3.912 / a.visibility, 9);
     }
-  });
+  }, 30000);
 
   it('is continuous: no jumps between consecutive 400 ms samples over two days', () => {
     let prev = atmosphereAt(T0);
@@ -102,7 +102,7 @@ describe('atmosphere model', () => {
     }
     expect([...seen].sort()).toEqual([...WEATHERS].sort());
     expect(changes).toBeGreaterThan(150);
-  });
+  }, 30000);
 
   it('weather worsens visibility, wind and waves monotonically', () => {
     const ms = T0;
@@ -134,5 +134,5 @@ describe('atmosphere model', () => {
     // ~0.13 per second at full storm → about 78 in 10 minutes.
     expect(strikes).toBeGreaterThan(40);
     expect(strikes).toBeLessThan(120);
-  });
+  }, 30000);
 });

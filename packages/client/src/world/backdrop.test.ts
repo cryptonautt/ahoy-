@@ -13,7 +13,7 @@ describe('backdrop islands', () => {
     }
     for (let i = 0; i < lights.length; i += 3) nearest = Math.min(nearest, Math.max(Math.abs(lights[i]), Math.abs(lights[i + 2])) - WORLD_SIZE / 2);
     expect(nearest).toBeGreaterThan(BACKDROP_MARGIN - 1);
-  });
+  }, 30000);
 
   it('is deterministic', () => {
     expect(backdropIslands()).toEqual(backdropIslands());

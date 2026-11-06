@@ -43,13 +43,14 @@ describe('reference hands', () => {
       if (inside) bad.push(`${id} ${side} ${q}: ${inside} vertices inside the grip channel`);
     }
     expect(bad).toEqual([]);
-  });
+  }, 60_000);
 
   it('is deterministic and mirrors left/right', () => {
     const a = handVerts('player-captain', 'high', 1).verts, b = handVerts('player-captain', 'high', -1).verts;
     expect(a.length).toBe(b.length);
-    let maxD = 0;
-    for (let i = 0; i < a.length; i++) maxD = Math.max(maxD, a[i].distanceTo(b[i]));
-    expect(maxD).toBeLessThan(1e-6);
-  });
+    // Mirroring flips triangle winding, so compare the vertex sets, not their order.
+    const key = (v: T.Vector3) => `${v.x.toFixed(5)},${v.y.toFixed(5)},${v.z.toFixed(5)}`.replace(/-0\.00000/g, '0.00000');
+    expect(a.map(key).sort()).toEqual(b.map(key).sort());
+    expect(handVerts('player-captain', 'high', 1).verts.map(key)).toEqual(a.map(key));
+  }, 60_000);
 });

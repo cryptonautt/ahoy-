@@ -44,6 +44,22 @@ Omit `--hardware` to use the script's software-rendering fallback. Shader errors
 
 ## Remaining asset work
 
-This is a rendering/material pass. Characters still use existing stylized anatomy, clothing geometry, hair and animations. Sculpted folds, more realistic hands/faces, hair assets, and new animation clips require a separate asset pass. Existing downloadable GLBs are not regenerated and do not include the runtime custom material shader. Ocean reflections are procedural sky reflections, not scene-object reflections. Broad device and large-battle performance remain unverified.
+The 2026-11-06 character asset pass (work/char-pass/) replaced the stylized first pass. It covers:
+- Sculpted faces: one displaced head mesh within the frozen HEAD envelope.
+- Lofted hands: three-jointed fingers, real thumbs and gloves.
+- Layered hair, beards and seated headwear.
+- Cloth folds and pleated, thick coat skirts.
+- Smooth joint skin weights.
+- Seamless, foot-planted idle/walk and station loops.
+- Six new clips: run, attack, hurt, defeated, cheer and haul.
+- Hand-fitted prop grips.
+- A ~400-tri far LOD beyond 44 m.
+
+Per-region triangle ceilings are enforced by reference-budget.test.ts. The GLBs in public/models/reference-cast were regenerated (10 models, 200 clips, 12.75 MB). They still carry vertex colours only, not the runtime surface shader.
+
+Still open:
+- Ocean reflections are procedural sky reflections, not scene-object reflections.
+- Broad device and large-battle performance remain unverified on a quiet machine.
+- Crowds still cost one draw call and skeleton update per figure.
 
 Pre-existing/concurrent changes to `characters/figure.ts` and `scripts/measure-skirt.ts` were preserved.

@@ -129,7 +129,9 @@ vec2 rainRings(vec2 p, float scale, float speed, float seed) {
 vec2 rippleSlope(vec2 p, vec2 direction, float frequency, float speed, float strength) {
   float phase = dot(p, direction) * frequency + uTime * speed;
   float filterWidth = fwidth(phase);
-  return direction * cos(phase) * strength * (1.0 - smoothstep(0.35, 1.6, filterWidth));
+  // Fade a ripple out well before it approaches the pixel frequency: the three regular sines otherwise beat into a
+  // diagonal moire grid in the mid-distance.
+  return direction * cos(phase) * strength * (1.0 - smoothstep(0.2, 0.85, filterWidth));
 }
 
 void main() {
@@ -140,7 +142,7 @@ void main() {
   ripples += rippleSlope(p, vec2(-0.44, 0.90), 4.1, 2.2, 0.038 * uChop);
   ripples += rippleSlope(p, vec2(0.72, -0.69), 7.3, -3.1, 0.019 * uChop);
   float camDist = distance(cameraPosition, vWorld);
-  float rippleFade = 1.0 - smoothstep(65.0, 320.0, camDist);
+  float rippleFade = 1.0 - smoothstep(50.0, 240.0, camDist);
 #ifdef OCEAN_WEATHER
   if (uRain > 0.01) {
     // Ripple spatter near the camera only; filtered out where cells shrink below a few pixels.
@@ -169,18 +171,25 @@ void main() {
   float spec = pow(nh, 150.0) * 0.65 + pow(nh, 28.0) * 0.10;
   col += uSunColor * spec * uGlint;
 
-  // Crest foam: only the highest crests, broken up by smooth drifting interference bands.
-  float nse = sin(dot(p, vec2(0.83, 0.31)) + uTime * 0.9) * sin(dot(p, vec2(-0.27, 0.91)) * 1.3 - uTime * 0.7);
+  // Crest foam: only the highest crests, broken up by smooth drifting bands. The original product of two
+  // near-perpendicular sines formed a checkerboard of soft squares near the camera; a phase-modulated band
+  // (same two sin() calls) gives curving, irregular streaks instead, sampled at coordinates warped by the surface
+  // normal (one multiply-add).
+  vec2 q = p + n.xz * 7.0;
+  float nse = sin(dot(q, vec2(0.83, 0.31)) + 2.2 * sin(dot(q, vec2(-0.27, 0.91)) * 0.6 - uTime * 0.7) + uTime * 0.9);
 #ifdef OCEAN_WEATHER
   // Storms (high quality): lower threshold and wider breakup → whitecaps across the swell, plus streaky wind foam.
   // Sum of three drifting bands at unrelated angles: a quasi-random breakup instead of the two-sine grid.
-  float brk = (sin(dot(p, vec2(0.83, 0.31)) * 1.07 + uTime * 0.9) + sin(dot(p, vec2(-0.27, 0.96)) * 1.31 - uTime * 0.7)
-             + sin(dot(p, vec2(0.62, -0.78)) * 0.71 + uTime * 0.43)) * 0.42;
+  float brk = (sin(dot(q, vec2(0.83, 0.31)) * 1.07 + uTime * 0.9) + sin(dot(q, vec2(-0.27, 0.96)) * 1.31 - uTime * 0.7)
+             + sin(dot(q, vec2(0.62, -0.78)) * 0.71 + uTime * 0.43)) * 0.42;
   float foamLo = 0.64 - uFoamBoost * 0.14;
   float foam = smoothstep(foamLo, foamLo + 0.3, vH + brk * 0.14) * smoothstep(-0.25 - uFoamBoost * 0.2, 0.6, brk) * vFade;
   // Wind-driven streaks on the crest backs (storm only).
   float streak = sin(dot(p, vec2(0.31, 0.95)) * 0.9 + brk * 2.5) * sin(dot(p, vec2(0.95, -0.31)) * 0.21 - uTime * 0.4);
   foam = max(foam, smoothstep(0.86, 1.0, streak) * uFoamBoost * 0.35 * vFade * smoothstep(0.0, 0.6, vH));
+  // Lacy edges: finer drifting bands eat into thin foam, so patches break up instead of reading as flat cut-outs.
+  float lace = sin(dot(q, vec2(2.3, 1.1)) + uTime * 1.3) * sin(dot(q, vec2(-0.9, 2.7)) - uTime * 1.1);
+  foam *= smoothstep(0.05, 0.75, foam * 1.3 + lace * 0.35 - 0.1);
 #else
   // Medium: the original foam (storm waves still raise vH, so whitecaps grow with the sea).
   float foam = smoothstep(0.62, 0.9, vH + nse * 0.12) * smoothstep(-0.3, 0.65, nse) * vFade;

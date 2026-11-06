@@ -40,14 +40,15 @@ function jointSpecs(d: BuildDims): JointSpec[] {
   const j = (child: number, tip: number, center: number, band: number, rx: number, rz: number, rIn: number, rOut: number, cap = 1, reach = band, soft = band) =>
     out.push({ child, tip, center, band, rx, rz, rIn, rOut, cap, reach, soft });
   // Trunk (the arms/legs are other bones, so only torso parts take part).
-  j(B.spine, B.chest, 0, 0.06, d.ww, d.wd + d.belly, 1.25, 1.65);
+  // Waist: ramp centred 5 cm above the spine joint so the belt, buckle and sash knot stay rigid on the hips.
+  j(B.spine, B.chest, 0.05, 0.06, d.ww, d.wd + d.belly, 1.25, 1.65);
   j(B.chest, B.head, 0, 0.07, d.tw, d.td + 0.02, 1.2, 1.6);
   // Neck: the chest-owned neck tube twists with the head up to the jaw; collars and hair stay put.
   j(B.head, -1, 0.02, 0.045, 0.075, 0.075, 1.1, 1.5, 1, 0.1, 0.05);
   for (const [ua, fa, hd] of [[B.uaL, B.faL, B.hdL], [B.uaR, B.faR, B.hdR]]) {
     // Shoulder: capped and short-reach on the chest side so the flank under the armpit stays with the chest.
     j(ua, fa, 0, 0.06, d.arm * 1.25, d.arm * 1.25, 1.0, 1.5, 0.5, 0.02, 0.05);
-    j(fa, hd, 0, 0.06, d.arm * 1.2, d.arm * 1.2, 1.1, 1.6);
+    j(fa, hd, 0, 0.08, d.arm * 1.2, d.arm * 1.2, 1.1, 1.6);
     j(hd, -1, 0.005, 0.035, d.arm, d.arm, 1.2, 1.7);
   }
   for (const [th, sh, ft] of [[B.thL, B.shL, B.ftL], [B.thR, B.shR, B.ftR]]) {

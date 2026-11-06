@@ -39,6 +39,9 @@ export class PoseState {
   propL: PropId | null = null;
   propLDir = new THREE.Vector3(0, 0, 1);
   propLUp = new THREE.Vector3(0, 1, 0);
+  /** The left hand also grips the right-hand prop's shaft (rammer, rod, levelled harpoon): figure.ts slides the left
+   *  wrist so its grip lands on the shaft line and turns the hand along it. */
+  twoHand = false;
   /** Fishing line: 0 = hidden, else its end point in root space. */
   line = 0;
   lineEnd = new THREE.Vector3();
@@ -103,7 +106,7 @@ function stand(P: PoseState, d: BuildDims): void {
   for (const [l, s] of P.legs) {
     l.ik = true; l.target.set(s * (d.hw + 0.015), Y.ankle, 0); l.pole.set(s * 0.15, 0, 1); l.pitch = 0;
   }
-  P.propR = null; P.propL = null; P.line = 0;
+  P.propR = null; P.propL = null; P.line = 0; P.twoHand = false;
 }
 
 function handsOnHips(P: PoseState, d: BuildDims): void {
@@ -292,11 +295,11 @@ function helm(P: PoseState, c: PoseCtx): void {
 
 // [u, hipsY, hipsZ, spineX, Lx, Ly, Lz, Rx, Ry, Rz, headX, headY]
 const CANNON_KEYS = [
-  [0.0, 0.66, 0.0, 0.8, 0.13, 0.62, 0.52, -0.13, 0.62, 0.52, 0.2, 0],
-  [0.11, 0.74, 0.0, 0.55, 0.12, 0.78, 0.6, -0.12, 0.78, 0.6, 0.0, 0],
-  [0.2, 0.74, 0.04, 0.5, 0.12, 0.76, 0.7, -0.12, 0.76, 0.7, 0.0, 0],
-  [0.28, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
-  [0.62, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
+  [0.0, 0.66, 0.0, 0.8, 0.2, 0.6, 0.52, -0.2, 0.6, 0.52, 0.2, 0],         // shot cradled on both fists (BALL_LIFT)
+  [0.11, 0.74, 0.0, 0.55, 0.19, 0.76, 0.6, -0.19, 0.76, 0.6, 0.0, 0],
+  [0.2, 0.74, 0.04, 0.5, 0.19, 0.74, 0.7, -0.19, 0.74, 0.7, 0.0, 0],
+  [0.28, 0.84, 0.0, 0.25, 0.14, 0.98, 0.4, -0.12, 0.92, 0.04, 0.0, 0],   // rammer: left hand ahead on the staff
+  [0.62, 0.84, 0.0, 0.25, 0.14, 0.98, 0.4, -0.12, 0.92, 0.04, 0.0, 0],
   [0.7, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
   [0.78, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
   [0.82, 0.86, -0.1, -0.08, 0.26, 1.2, 0.26, -0.3, 0.95, -0.12, -0.05, 0.55],
@@ -310,7 +313,7 @@ function cannons(P: PoseState, c: PoseCtx): void {
   const k = spline(u, CANNON_KEYS, KV);
   // Ramming: two strokes, each a slow push and a quicker draw back.
   let thrust = 0;
-  if (u > 0.3 && u < 0.6) { const r = frac((u - 0.3) / 0.15); thrust = 0.24 * (r < 0.62 ? ss(r / 0.62) : 1 - ss((r - 0.62) / 0.38)); }
+  if (u > 0.3 && u < 0.6) { const r = frac((u - 0.3) / 0.15); thrust = 0.18 * (r < 0.62 ? ss(r / 0.62) : 1 - ss((r - 0.62) / 0.38)); }
   // Recoil flinch when the gun fires (u ≈ 0.8): lean back and turn the head away.
   const flinch = bump(u, 0.79, 0.9, 0.025);
   P.hipsPos.set(0, k[0] + 0.01 * flinch, k[1] + thrust * 0.25 - 0.04 * flinch);
@@ -325,7 +328,7 @@ function cannons(P: PoseState, c: PoseCtx): void {
   P.legL.pole.set(0.35, 0, 1); P.legR.pole.set(-0.35, 0, 1);
   if (u < 0.205) P.propR = 'ball';
   else if (u > 0.27 && u < 0.64) {
-    P.propR = 'rammer';
+    P.propR = 'rammer'; P.twoHand = true;
     P.propDir.subVectors(P.armL.target, P.armR.target).normalize();
     P.propUp.set(0, 1, 0);
   }
@@ -432,11 +435,13 @@ function fishing(P: PoseState, c: PoseCtx): void {
   // Left hand: forward on the rod while waiting, cranking the reel while reeling.
   P.armL.ik = true; P.armL.pole.set(1, -0.7, -0.3);
   if (u >= 0.72) {
+    // Crank the reel: its handle turns on the left of the reel (below the rod, ~0.1 m up it from the grip).
     const a = 16 * w;
-    P.armL.target.set(-0.06 + Math.cos(a) * 0.05, ry - 0.12 + Math.sin(a) * 0.05, rz + 0.08);
+    P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.1).addScaledVector(P.propUp, -0.1);
+    P.armL.target.x += 0.17; P.armL.target.y += Math.sin(a) * 0.045; P.armL.target.z += Math.cos(a) * 0.045;
   } else {
-    P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.4);
-    P.armL.target.x += 0.02;
+    // Casting and waiting one-handed; the free hand rests on the hip (the rod's butt is out of the left arm's reach).
+    P.armL.target.set(d.ww + 0.11, Y.hips + 0.1, 0.02); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
   }
   if (lineLen > 0.02) {
     P.line = 1;
@@ -571,7 +576,7 @@ function board(P: PoseState, c: PoseCtx): void {
     P.propR = 'harpoon';
     P.armR.target.set(-0.16, 1.0 + bob, 0.12);
     P.propDir.set(0.08, 0.22, 0.97).normalize(); P.propUp.set(0, 0.97, -0.22);
-    P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.5);
+    P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.5); P.twoHand = true;
   }
 }
 
@@ -751,9 +756,9 @@ function attack(P: PoseState, c: PoseCtx): void {
     // Two-handed harpoon jabs at three heights.
     const j = frac(u * 3), jab = j < 0.25 ? ss(j / 0.25) : 1 - ss((j - 0.25) / 0.6);
     const h = JAB_H[Math.floor(u * 3) % 3];
-    P.armR.ik = true; P.armR.target.set(-0.2, h, 0.05 + 0.42 * jab); P.armR.pole.set(-1, -0.6, -0.4);
+    P.armR.ik = true; P.armR.target.set(-0.18, h, 0.02 + 0.32 * jab); P.armR.pole.set(-1, -0.6, -0.4);
     P.propR = 'harpoon'; P.propDir.set(0.1, 0.12 - 0.08 * jab, 0.98).normalize(); P.propUp.set(0, 1, -0.1);
-    P.armL.ik = true; P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.5); P.armL.pole.set(1, -0.6, -0.4);
+    P.armL.ik = true; P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.3); P.armL.pole.set(1, -0.6, -0.4); P.twoHand = true;
     P.hipsPos.z = 0.02 + 0.1 * jab; P.spine.x = 0.08 + 0.15 * jab;
     return;
   }

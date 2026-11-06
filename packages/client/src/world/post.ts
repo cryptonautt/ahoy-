@@ -6,9 +6,9 @@
 //   low     direct render, exactly today's path and cost (Neutral tone mapping in each material).
 //   medium  still a direct render with no extra passes (the Intel UHD 630 baseline leaves no room for any): the warm/teal
 //           grade is folded into the per-material tone-mapping step (renderer.toneMapping = CustomToneMapping →
-//           Neutral + grade), so tone mapping still happens exactly once and the context MSAA still works. The vignette is
-//           a static CSS overlay, which the browser compositor draws.
-//   high    HDR composer: scene → HalfFloat target (MSAA ×4 below 2× pixel ratio, plus depth texture)
+//           Neutral + grade), so tone mapping still happens exactly once and the context MSAA still works. No vignette:
+//           a CSS overlay measured ~0.7 ms/frame of compositor blending on a UHD 630, against ~0.1 ms for the grade.
+//   high    HDR composer: scene → HalfFloat target with a depth texture (no MSAA; SMAA at the end)
 //           → GTAO at half resolution, using the scene depth so no extra scene render is needed
 //           → dual-filter bloom (5 mips from half resolution, soft threshold, Karis-weighted prefilter)
 //           → one combined output pass: AO, bloom, Neutral tone mapping, the same grade, sRGB, vignette, film grain and a
@@ -311,8 +311,8 @@ class HighStack {
     this.ldrRT.texture.name = 'post.ldr';
     this.gtao = new GTAOPass(scene, camera, 1, 1, { depthTexture });
     this.gtao.output = GTAOPass.OUTPUT.Off;
-    this.gtao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
-    this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
+    this.gtao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 8, distanceFallOff: 1, screenSpaceRadius: false });
+    this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 6 });
     this.smaa.renderToScreen = true;
     this.output = new THREE.RawShaderMaterial({
       name: 'AhoyOutput', vertexShader: OUTPUT_VS, fragmentShader: OUTPUT_FS, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
@@ -388,17 +388,11 @@ export class PostFx {
   private quality: Quality = 'low';
   private mode: Mode = 'direct';
   private size = new THREE.Vector2();
-  private vignette: HTMLDivElement;
   private readonly hdrOk: boolean;
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
     const ext = renderer.extensions;
     this.hdrOk = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
-    // Medium's vignette: a static compositor layer over the canvas (under the HTML labels and UI).
-    this.vignette = document.createElement('div');
-    this.vignette.style.cssText = 'position:absolute;inset:0;pointer-events:none;display:none;'
-      + 'background:radial-gradient(ellipse farthest-corner at 50% 50%, rgba(0,0,0,0) 52%, rgba(12,8,22,0.2) 86%, rgba(12,8,22,0.3) 100%);';
-    renderer.domElement.after(this.vignette);
   }
 
   setQuality(q: Quality): void { this.quality = q; }
@@ -416,16 +410,16 @@ export class PostFx {
     if (m !== 'stack' && this.stack) { this.stack.dispose(); this.stack = null; }
     // Changing toneMapping recompiles the affected programs once (part of the quality-switch hitch).
     this.renderer.toneMapping = m === 'graded' ? THREE.CustomToneMapping : THREE.NeutralToneMapping;
-    this.vignette.style.display = m === 'graded' ? 'block' : 'none';
   }
 
   /** Produce the frame. `renderScene` draws the main scene with the original renderer.render into the current target. */
   render(renderScene: () => void, camera: THREE.PerspectiveCamera, frame: PostFrame): void {
     this.setMode(this.desired());
     if (this.mode !== 'stack') { renderScene(); return; }
-    // MSAA ×4 on the HDR target replaces the (now unused) context MSAA, below 2× pixel ratio like the renderer setup.
+    // Anti-aliasing is SMAA only: MSAA ×4 on the HDR target measured ~4 ms (lobby) to ~20 ms (busy sea) extra on an
+    // Intel UHD 630 at 1280×800 for little visible gain over SMAA. `window.__ahoyPostSamples = 4` re-enables it to compare.
     const forced = (window as unknown as { __ahoyPostSamples?: number }).__ahoyPostSamples;
-    const samples = typeof forced === 'number' ? forced : this.renderer.getPixelRatio() < 1.75 ? 4 : 0;
+    const samples = typeof forced === 'number' ? forced : 0;
     if (this.stack && this.stack.samples !== samples) { this.stack.dispose(); this.stack = null; }
     if (!this.stack) this.stack = new HighStack(this.scene, this.camera, samples);
     this.renderer.getDrawingBufferSize(this.size);

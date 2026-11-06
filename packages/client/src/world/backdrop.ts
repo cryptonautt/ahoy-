@@ -113,7 +113,7 @@ const frag = /* glsl */ `
 uniform vec3 uKeyDir;
 uniform vec3 uKey;
 uniform vec3 uAmb;
-uniform vec3 uHaze;
+uniform vec3 fogColor; // three.js output-space fog colour (material.fog = true)
 uniform float uHazeK;
 uniform float uFlash;
 varying vec3 vWorld;
@@ -125,10 +125,11 @@ void main() {
   float d = distance(cameraPosition.xz, vWorld.xz);
   float haze = max(1.0 - exp(-d * uHazeK), 0.3);
   haze = mix(haze, 1.0, (1.0 - smoothstep(-6.0, 45.0, vWorld.y)) * 0.35);
-  col = mix(col, uHaze, haze) + uFlash * 0.12;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col + uFlash * 0.12, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // Haze toward the exact colour fogged sea gets at the horizon (after output conversion): no seam.
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, haze);
 }
 `;
 
@@ -158,6 +159,10 @@ void main() {
 }
 `;
 
+/** Viewport height, cached on resize (no per-frame layout reads). */
+let viewHeight = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+if (typeof window !== 'undefined') window.addEventListener('resize', () => { viewHeight = window.innerHeight || viewHeight; });
+
 export class Backdrop {
   readonly mesh: THREE.Mesh;
   readonly lights: THREE.Points;
@@ -168,10 +173,11 @@ export class Backdrop {
   constructor(scene: THREE.Scene) {
     const { geo, lights } = islandGeometry(backdropIslands());
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert, fragmentShader: frag, fog: false,
+      vertexShader: vert, fragmentShader: frag, fog: true,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uKeyDir: { value: new THREE.Vector3(0, 1, 0) }, uKey: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() },
-        uHaze: { value: new THREE.Color() }, uHazeK: { value: 0.001 }, uFlash: { value: 0 },
+        uHazeK: { value: 0.001 }, uFlash: { value: 0 },
       },
     });
     this.mesh = new THREE.Mesh(geo, this.mat);
@@ -199,14 +205,13 @@ export class Backdrop {
     (u.uKeyDir.value as THREE.Vector3).copy(f.keyDir);
     (u.uKey.value as THREE.Color).copy(f.keyColor);
     (u.uAmb.value as THREE.Color).copy(f.ambient);
-    (u.uHaze.value as THREE.Color).copy(f.fogColor);
     // ~86 % haze at 1.7× visibility: faint silhouettes in clear air, gone in a storm.
     u.uHazeK.value = 2 / (f.state.visibility * 1.7);
     u.uFlash.value = f.flash;
     const lu = this.lightMat.uniforms;
     lu.uOpacity.value = night * (1 - f.state.rain * 0.6);
     lu.uHazeK.value = u.uHazeK.value;
-    lu.uScale.value = (window.innerHeight || 800) / (2 * Math.tan(THREE.MathUtils.degToRad(f.camera.fov) / 2));
+    lu.uScale.value = viewHeight / (2 * Math.tan(THREE.MathUtils.degToRad(f.camera.fov) / 2));
   }
 
   dispose(): void {
