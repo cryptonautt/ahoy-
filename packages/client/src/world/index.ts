@@ -219,7 +219,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     // Register newly spawned ships and crew at a bounded frequency.
     if (t >= nextShadowScan) {
       scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object)) return;
+        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object) || object.userData.skipAutoShadow) return;
         shadowConfigured.add(object);
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         if (materials.some(m => m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)) {

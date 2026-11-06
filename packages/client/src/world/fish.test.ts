@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
-import { Fish, fishLeap } from './fish';
+import { Fish, fishLeap, fishGeometry } from './fish';
 it('fish rise fully out of the sea and return fully underwater with entry and exit splashes', () => {
   for(let i=0;i<10;i++) {
     const offset = 8.5 - (i*1.71)%8.5;
@@ -26,4 +26,24 @@ it('keeps the nearby fish and splash instance transforms finite at all graphics 
     }
   }
   fish.dispose(); expect(scene.children).toHaveLength(0);
+});
+
+it('uses rounded volumetric anatomy and smooth normals instead of planar silhouettes', () => {
+  const geometry = fishGeometry();
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox!;
+  expect(bounds.max.x-bounds.min.x).toBeGreaterThan(0.8);
+  expect(bounds.max.y-bounds.min.y).toBeGreaterThan(1);
+  expect(bounds.max.z-bounds.min.z).toBeGreaterThan(2);
+  const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal'), skin = geometry.getAttribute('aSkin');
+  const bodyNormals = new Set<string>();
+  for(let i=0;i<positions.count;i++) {
+    const normal = new THREE.Vector3().fromBufferAttribute(normals,i);
+    expect(Number.isFinite(normal.lengthSq())).toBe(true);
+    expect(normal.length()).toBeCloseTo(1,3);
+    if(skin.getX(i)>0.5) bodyNormals.add(normal.toArray().map(n=>n.toFixed(2)).join(','));
+  }
+  expect(bodyNormals.size).toBeGreaterThan(100);
+  expect(positions.count/3).toBeLessThan(4000);
+  geometry.dispose();
 });
