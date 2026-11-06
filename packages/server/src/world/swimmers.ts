@@ -98,11 +98,13 @@ export function climb(world: World, playerId: string): string | null {
   const sw = world.swimmers.get(playerId);
   if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
   if (sw.state.phase !== 'swimming') return 'You are already climbing or aboard';
-  // Climbing your own / an allied hull = getting back aboard.
-  const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
-  if (ally) { tryReturnAboard(world, sw, ally); return null; }
+  // F prioritizes the enemy advertised by canClimb. R explicitly returns to allies.
   const target = nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
-  if (!target) return 'No enemy hull within reach';
+  if (!target) {
+    const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
+    if (ally && tryReturnAboard(world, sw, ally)) return null;
+    return 'No enemy hull within reach';
+  }
   const res = stepBoarder(sw.state, 0, { kind: 'climb' }, { target: rawPublic(target) });
   if (res.state.phase !== 'climbing') return 'Cannot climb that ship';
   sw.state = res.state; sw.returning = false; sw.action = null;

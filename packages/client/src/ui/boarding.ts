@@ -123,7 +123,7 @@ export class BoardingPanel {
   constructor(private store: Store, private net: Connection) {
     const kbdHint = (k: string, label: Node | string, cls: string) =>
       h('span', `board-hint ${cls}`, null, h('kbd', null, null, k), label);
-    this.climbHint = kbdHint('F', 'Climb aboard', 'hint-climb');
+    this.climbHint = button(h('span', null, null, h('kbd', null, null, 'F'), 'Climb enemy ship'), 'btn btn-small board-hint hint-climb', () => this.net.send({ t: 'climb' }), { title: 'Climb onto the enemy deck within reach' });
     this.climbingHint = h('span', 'board-hint hint-climbing', null, h('span', 'climb-spinner'), 'Climbing the hull…');
     this.returnHint = kbdHint('R', this.returnLabel, 'hint-return');
 

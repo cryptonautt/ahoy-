@@ -10,6 +10,7 @@ import { HarborLayer, LobbyShip } from './harbors';
 import { SailingInput } from './input';
 import { Labels } from './labels';
 import { Ocean } from './ocean';
+import { Fish } from './fish';
 import { PALETTE } from './palette';
 import { QualityManager, type QualityPreset } from './quality';
 import { Sky } from './sky';
@@ -48,6 +49,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const sky = new Sky(scene);
   sky.createEnvironment(renderer, scene);
   const ocean = new Ocean(scene);
+  const fish = new Fish(scene);
   const harbors = new HarborLayer(scene);
   const lobbyShip = new LobbyShip(scene);
   const labels = new Labels(host);
@@ -84,6 +86,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     renderer.shadowMap.enabled = p.shadowSize > 0;
     sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
+    fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
     fx.emitScale = p.emitScale;
@@ -144,6 +147,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
 
     ocean.update(t, rig.focus.x, rig.focus.z);
+    fish.update(t, rig.focus, store.harbors);
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
     if (t >= nextShadowScan) {

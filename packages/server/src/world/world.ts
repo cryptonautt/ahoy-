@@ -20,6 +20,7 @@ import {
   type Chest, type ExtractionZone, type Merchant, type Wreck,
 } from './entities.js';
 import { newWaypoint, stepNpc } from './npc.js';
+import { crewShots } from './crew-gunnery.js';
 import { ProgressLedger, type GameplayBridge } from './progress.js';
 import { collisionRadius, createShip, stepMotion, toPrivate, toPublic, type ServerShip } from './ship.js';
 import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
@@ -292,6 +293,9 @@ export class World {
 
     // 3. Ship-ship and ship-merchant separation.
     this.separate(ships);
+
+    // Hired gunners scan after motion so their firing solution uses current positions.
+    for (const s of ships) for (const shot of crewShots(s, ships)) this.fire(s, shot.side, shot.pitch);
 
     // 4. Projectiles (ships, then swimmers in the water).
     const targets = swimmerTargets(this);

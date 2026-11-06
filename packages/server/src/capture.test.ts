@@ -62,3 +62,16 @@ it('validates capture intent without accepting client claimed ownership',()=>{
   const {a,b,target,send,tick}=scenario();send({t:'board_action',action:{kind:'capture'}});tick(15);
   expect(target.captainId).toBe(b.p.id);expect(a.p.shipId).not.toBe(target.id);
 });
+
+it('climbs the enemy when an allied hull is also in reach', () => {
+  const {game, a, home, target, send} = scenario();
+  send({t:'jump_overboard'});
+  const swimmer = game.world.swimmers.get(a.p.id)!;
+  target.x = 7; target.z = 0;
+  swimmer.state.x = 3.5; swimmer.state.z = 0;
+  send({t:'climb'});
+  expect(game.world.swimmers.has(a.p.id)).toBe(true);
+  expect(swimmer.state.phase).toBe('climbing');
+  expect(swimmer.state.targetShipId).toBe(target.id);
+  expect(a.p.shipId).toBe(home.id);
+});
