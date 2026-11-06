@@ -7,7 +7,7 @@ import { Accounts } from '../packages/server/src/accounts.js';
 import { ProfileStore } from '../packages/server/src/profiles.js';
 import { validate } from '../packages/server/src/session.js';
 import { settleWarIfDue } from '../packages/server/src/war.js';
-import { NETWORK, NPC_CREW, PRIZE_POOL, PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '../packages/shared/src/index.js';
+import { LOBBY, NETWORK, NPC_CREW, PRIZE_POOL, PROTOCOL_VERSION, WAR, type ClientMessage, type ServerMessage } from '../packages/shared/src/index.js';
 
 const dirs: string[] = [];
 function temp() { const dir = mkdtempSync(join(tmpdir(), 'ahoy-platform-')); dirs.push(dir); return dir; }
@@ -170,7 +170,7 @@ describe('platform integration', () => {
     expect(settleWarIfDue(game)).toBe(true);
     expect(game.store.warNumber).toBe(2); expect(game.store.history).toHaveLength(1);
     expect(Object.values(game.store.history[0].prizes).reduce((a, b) => a + b, 0)).toBe(PRIZE_POOL.seed + 10);
-    expect(c.player.profile).toMatchObject({ gold: 100, seaShards: 3, xp: 0, skills: { sailing: 0 }, account: 'Captain', tutorialDone: true, faction: null });
+    expect(c.player.profile).toMatchObject({ gold: LOBBY.startingGold, seaShards: Math.floor((LOBBY.startingGold + 200) / WAR.goldToShardRate), xp: 0, skills: { sailing: 0 }, account: 'Captain', tutorialDone: true, faction: null });
     expect(c.player.shipId).toBeNull(); expect(c.messages.some(m => m.t === 'war_ended')).toBe(true);
     expect(settleWarIfDue(game)).toBe(false);
   });

@@ -260,7 +260,7 @@ export const LOBBY = {
   ammoPackPrice: 30,
   ammoPackRounds: 10,
   maxAmmoPacksPerLaunch: 5,
-  startingGold: 100,
+  startingGold: 200,
 };
 
 // ───────── Sinking & extraction (GDD §6.4, §7) ─────────

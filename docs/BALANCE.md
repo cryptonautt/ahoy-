@@ -46,7 +46,7 @@ Short solo fishing's sampling interval is +/-86.3 gold/h; short solo salvage +/-
 
 ## Craft progression, pool and shards
 
-Hold the solo 120-second salvage rates fixed through all upgrades and accumulate every prerequisite cost. Spend the initial 100 gold; retain materials, with no buying/selling of materials and no upgrade efficiency gains. This is a steady-rate approximation, not a simulated first-passage distribution; a real first craft requires whole voyages and may take longer after unlucky sinks.
+Hold the solo 120-second salvage rates fixed through all upgrades and accumulate every prerequisite cost. Spend the initial 200 gold; retain materials, with no buying/selling of materials and no upgrade efficiency gains. This is a steady-rate approximation, not a simulated first-passage distribution; a real first craft requires whole voyages and may take longer after unlucky sinks.
 
 | Ship unlocked | Cumulative earned gold needed | Cumulative materials | Estimated elapsed hours |
 |---|---:|---:|---:|
