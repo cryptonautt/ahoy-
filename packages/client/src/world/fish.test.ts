@@ -20,7 +20,8 @@ it('keeps the nearby fish and splash instance transforms finite at all graphics 
     fish.setCount(budget);
     for(let t=0;t<10;t+=0.25) {
       fish.update(t,{x:0,z:0},[]);
-      expect(fish.mesh.count).toBe(budget);
+      expect(fish.mesh.count + fish.sharks.count).toBe(budget);
+      expect(fish.sharks.count).toBe(budget / 8);
       expect(Array.from(fish.mesh.instanceMatrix.array).every(Number.isFinite)).toBe(true);
       expect(Array.from(fish.splashes.instanceMatrix.array).every(Number.isFinite)).toBe(true);
     }
@@ -28,8 +29,8 @@ it('keeps the nearby fish and splash instance transforms finite at all graphics 
   fish.dispose(); expect(scene.children).toHaveLength(0);
 });
 
-it('uses rounded volumetric anatomy and smooth normals instead of planar silhouettes', () => {
-  const geometry = fishGeometry();
+for(const kind of ['orange','shark'] as const) it(kind + ' has solid volumetric anatomy and complete normals', () => {
+  const geometry = fishGeometry(kind);
   geometry.computeBoundingBox();
   const bounds = geometry.boundingBox!;
   expect(bounds.max.x-bounds.min.x).toBeGreaterThan(0.8);
@@ -46,4 +47,18 @@ it('uses rounded volumetric anatomy and smooth normals instead of planar silhoue
   expect(bodyNormals.size).toBeGreaterThan(100);
   expect(positions.count/3).toBeLessThan(4000);
   geometry.dispose();
+});
+
+it('uses clearly distinct orange-fish and shark shapes and materials', () => {
+  const scene = new THREE.Scene(), fish = new Fish(scene);
+  const orange = fish.mesh.material as THREE.MeshStandardMaterial, shark = fish.sharks.material as THREE.MeshStandardMaterial;
+  expect(orange.flatShading).toBe(true); expect(shark.flatShading).toBe(false);
+  fish.mesh.geometry.computeBoundingBox(); fish.sharks.geometry.computeBoundingBox();
+  const ob=fish.mesh.geometry.boundingBox!, sb=fish.sharks.geometry.boundingBox!;
+  expect(sb.max.x-sb.min.x).toBeGreaterThan((ob.max.x-ob.min.x)*1.5);
+  const colors=fish.mesh.geometry.getAttribute('color');
+  let red=0,blue=0;
+  for(let i=0;i<colors.count;i++){red+=colors.getX(i);blue+=colors.getZ(i);}
+  expect(red).toBeGreaterThan(blue*2);
+  fish.dispose();
 });
