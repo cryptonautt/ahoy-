@@ -137,10 +137,13 @@ try {
     assert.notEqual(home.playerId, away.playerId);
     assert.equal(home.ship!.faction, home.faction); assert.equal(away.ship!.faction, away.faction);
   });
-  await check('v2 NPC hiring charged; captain assigns NPC repair crew', async () => {
+  await check('v2 NPC hiring charged; captain assigns NPC repair crew (v4: capped at STATION_SPOTS, station_full)', async () => {
     for (const station of ['cannons', 'repair', 'bail', 'fishing'] as const) home.send({ t: 'assign_npc', station, count: 0 });
-    home.send({ t: 'assign_npc', station: 'repair', count: 2 });
-    await home.wait(() => home.snapshot?.you?.ship.npcAssignments.repair === 2, 'NPC assignment');
+    home.send({ t: 'assign_npc', station: 'repair', count: 2 }); // light_skiff has 1 repair spot
+    await home.wait(() => home.snapshot?.you?.ship.npcAssignments.repair === 1, 'NPC assignment capped by spots');
+    await home.wait(() => home.messages.some(m => m.t === 'snapshot' && m.events.some(e => e.e === 'station_full' && e.playerId === home.playerId && e.station === 'repair')), 'station_full event');
+    home.send({ t: 'assign_npc', station: 'bail', count: 1 });
+    await home.wait(() => home.snapshot?.you?.ship.npcAssignments.bail === 1, 'NPC bail assignment');
   });
   await check('v3 appearance survives launch; public deck crew carries human and NPC looks', async () => {
     for (const bot of [home, away]) assert(bot.ship!.crew.some(c => c.id === bot.playerId && c.look === bot.look));

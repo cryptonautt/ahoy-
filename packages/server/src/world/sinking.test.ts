@@ -47,7 +47,7 @@ describe('heavy damage sinking', () => {
   });
   it('still sinks from flooding before the hull is destroyed', () => {
     const {world,target} = fixture();
-    target.waterLevel = 0.999; target.holes = [{id:1,severity:2}];
+    target.waterLevel = 0.999; target.holes = [{id:1,severity:2,side:'port',along:0,height:0}];
     world.step(0.1,1000);
     expect(target.hull).toBeGreaterThan(0); expect(target.sinking).toBe(true);
   });

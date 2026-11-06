@@ -2,6 +2,7 @@
 // war results, connection overlay and the UI hotkeys (1–5, X, T, Enter, Esc, N, K — see docs/TASKS.md seam 7).
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
+import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { BoardingPanel } from './boarding';
 import { Chat } from './chat';
 import { ConnectionOverlay } from './connection';
@@ -18,7 +19,14 @@ import { TradeWindow } from './trade';
 import { WarEndedModal } from './war';
 import { Wardrobe } from './wardrobe';
 
-export function createUI(root: HTMLElement, store: Store, net: Connection): void {
+/** Handle returned by createUI (v4 Phase C): bind the on-board API explicitly, open the cargo panel ("F: Open hold"). */
+export interface UIHandle {
+  setOnboard(api: OnboardApi | null): void;
+  openCargo(): void;
+}
+
+/** `onboard` is optional: without it the UI reads the world's registry (world/onboard-api.ts getOnboardApi()). */
+export function createUI(root: HTMLElement, store: Store, net: Connection, onboard?: OnboardApi | null): UIHandle {
   root.classList.add('ahoy-ui');
   document.body.classList.add('ahoy');
 
@@ -44,6 +52,9 @@ export function createUI(root: HTMLElement, store: Store, net: Connection): void
     popovers: [npc.el, skills.el],
     tools: { skills: () => skills.toggle(), npc: () => npc.toggle(), settings: () => settings.toggle() },
   });
+  if (onboard) hud.setOnboard(onboard);
+  let boundOnboard: OnboardApi | null = onboard ?? null;
+  feed.onboardView = () => (boundOnboard ?? getOnboardApi())?.view === 'onboard';
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
   root.append(lobby.el, hud.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
@@ -155,4 +166,9 @@ export function createUI(root: HTMLElement, store: Store, net: Connection): void
       }
     }
   });
+
+  return {
+    setOnboard(api) { boundOnboard = api; hud.setOnboard(api); },
+    openCargo: () => hud.openCargo(),
+  };
 }

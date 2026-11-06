@@ -35,10 +35,19 @@ export type MerchantItem = 'ammo' | 'food' | 'materials' | 'repair_kit';
 
 export interface Vec2 { x: number; z: number }
 
+/** v4: which side of the hull. Ship-body-local +X is port (see client ships.ts). */
+export type HullSide = 'port' | 'starboard';
+
 export interface Hole {
   id: number;
   /** 0..1 — how fast water comes in through this hole. Patching reduces to 0 then removes it. */
   severity: number;
+  /** v4 (Ship spec §6): side of the hull the hole is on. */
+  side: HullSide;
+  /** v4: position along the keel as a fraction of hull length: -0.5 = stern … 0 = midships … +0.5 = bow. */
+  along: number;
+  /** v4: height on the hull side: 0 = at the waterline … 1 = at the gunwale. Hull breaches use 0. */
+  height: number;
 }
 
 export interface CrewMember {
@@ -46,6 +55,12 @@ export interface CrewMember {
   name: string;
   station: Station;
   isCaptain: boolean;
+  /** v4 Phase C: false while this human holds NO spot (walking the deck, or loading at the ammo crate) — `station` then
+   *  stays their LAST claim. Absent or true = holds a spot at `station` (at post, or quick-travelling there).
+   *  HUD occupancy counts only crew with atPost !== false. */
+  atPost?: boolean;
+  /** v4 Phase C: spot index held at `station` (spotsFor order, < STATION_SPOTS). Absent at a patch point / walking. */
+  spot?: number;
 }
 
 /** Public ship info — visible to everyone (sent for every ship in the snapshot). */
@@ -107,7 +122,16 @@ export interface CrewPublic {
   isNpc: boolean;
   /** Packed Appearance (encodeAppearance). */
   look: number;
+  /** v4 Phase C: humans holding a fixed anchor: index into spotsFor(layout, station) (< STATION_SPOTS). Also sent
+   *  while quick-travelling to it (with `pos`). */
+  spot?: number;
+  /** v4 Phase C: humans NOT standing on a fixed anchor (walking, quick-travelling, at a patch point, at the ammo
+   *  crate). Walking / loading humans are listed with station 'idle'. Absent = place the figure at its anchor. */
+  pos?: DeckPos;
 }
+
+/** v4 Phase C: ship-body-local deck pose [x (+port), z (+bow), yaw (rotation.y, 0 = facing the bow)], rounded 0.05 m / 0.05 rad. */
+export type DeckPos = [number, number, number];
 
 export interface ShipPublic {
   shipDesign?: import('./ship-designs.js').ShipDesignId;
@@ -130,6 +154,10 @@ export interface ShipPublic {
   /** Figures on deck: human crew aboard (not overboard) at their stations, plus every NPC sailor (assigned station or 'idle').
    *  Crews of NPC smugglers and merchants are NOT listed — the client generates those figures deterministically. */
   crew: CrewPublic[];
+  /** v4 (Ship spec §6.1): hull holes are PUBLIC — every ship sees them on the hull, crew also sees them from inside. */
+  holes: Hole[];
+  /** v4 (Ship spec §6.1): 0..1 torn sails from cannon hits. Slows the ship (SAIL_DAMAGE); repaired after holes. */
+  sailDamage: number;
 }
 
 /** Private ship info — only sent to players aboard that ship (GDD §5: captain & crew can see Hunger + Health). */
@@ -150,6 +178,10 @@ export interface ShipPrivate {
   /** NPC crew aboard (GDD §12): total hired and how many are assigned to each station. Unassigned = idle. */
   npcCrew: number;
   npcAssignments: Record<NpcStation, number>;
+  /** v4 Phase C: ready rounds at the guns (AMMO_RACK); `ammo` is then the magazine. Absent = no rack (NPC ships, or
+   *  AMMO_RACK.enabled is false). Out of ammo = ammo + rack = 0. */
+  rack?: number;
+  rackMax?: number;
 }
 
 /** What a boarder learns by inspecting an enemy ship (GDD §6.2: inspect hunger and health). */

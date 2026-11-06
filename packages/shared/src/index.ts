@@ -8,3 +8,5 @@ export * from './rules/war.js';
 export * from './characters.js';
 
 export * from './ship-designs.js';
+
+export * from './deck/index.js';

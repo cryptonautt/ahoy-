@@ -84,21 +84,21 @@ describe('modifiers and hunger', () => {
 describe('flooding', () => {
   const idle = { repairers: 0, bailers: 0, repairRate: 0.3, bailRate: 0.1 };
   it('patches worst hole first, carries surplus work forward and does not mutate', () => {
-    const s = { waterLevel: 0.2, holes: [{ id: 1, severity: 0.2 }, { id: 2, severity: 0.8 }] };
+    const s = { waterLevel: 0.2, holes: [{ id: 1, severity: 0.2, side: 'port' as const, along: 0, height: 0.5 }, { id: 2, severity: 0.8, side: 'port' as const, along: 0, height: 0.5 }] };
     const result = r.stepFlooding(s, 1, { ...idle, repairers: 1, repairRate: 0.9 });
     expect(result.holes).toHaveLength(1); expect(result.holes[0].id).toBe(1);
     expect(result.holes[0].severity).toBeCloseTo(0.1);
     expect(result.waterLevel).toBeCloseTo(0.2 + 0.1 * FLOOD.inflowPerSeverity);
-    expect(s.holes).toEqual([{ id: 1, severity: 0.2 }, { id: 2, severity: 0.8 }]);
+    expect(s.holes).toEqual([{ id: 1, severity: 0.2, side: 'port' as const, along: 0, height: 0.5 }, { id: 2, severity: 0.8, side: 'port' as const, along: 0, height: 0.5 }]);
     expect(r.stepFlooding(s, 2, { ...idle, repairers: 2 }).holes).toEqual([]);
   });
   it('scales inflow and bailing by time and crew; clamps both bounds', () => {
-    expect(r.stepFlooding({ waterLevel: 0.6, holes: [{ id: 1, severity: 1 }] }, 2, { ...idle, bailers: 2 }).waterLevel).toBeCloseTo(0.6 + 2 * FLOOD.inflowPerSeverity - 0.4);
+    expect(r.stepFlooding({ waterLevel: 0.6, holes: [{ id: 1, severity: 1, side: 'port' as const, along: 0, height: 0.5 }] }, 2, { ...idle, bailers: 2 }).waterLevel).toBeCloseTo(0.6 + 2 * FLOOD.inflowPerSeverity - 0.4);
     expect(r.stepFlooding({ waterLevel: 0.1, holes: [] }, 10, { ...idle, bailers: 1 })).toEqual({ waterLevel: 0, holes: [], sunk: false });
-    expect(r.stepFlooding({ waterLevel: 0.99, holes: [{ id: 1, severity: 1 }] }, 10, idle).waterLevel).toBe(1);
+    expect(r.stepFlooding({ waterLevel: 0.99, holes: [{ id: 1, severity: 1, side: 'port' as const, along: 0, height: 0.5 }] }, 10, idle).waterLevel).toBe(1);
     expect(r.stepFlooding({ waterLevel: 1, holes: [] }, 0, idle).sunk).toBe(true);
     expect(r.stepFlooding({ waterLevel: 0.999, holes: [] }, 0, idle).sunk).toBe(false);
-    expect(r.stepFlooding({ waterLevel: 0.99, holes: [{ id: 1, severity: 1 }] }, 10, idle).sunk).toBe(true);
+    expect(r.stepFlooding({ waterLevel: 0.99, holes: [{ id: 1, severity: 1, side: 'port' as const, along: 0, height: 0.5 }] }, 10, idle).sunk).toBe(true);
   });
 });
 

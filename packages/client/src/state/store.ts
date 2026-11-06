@@ -18,9 +18,11 @@ export interface Settings {
   touchControls: 'auto' | 'on' | 'off';
   /** Lobby-only: user dismissed/finished the tutorial prompt on this device. */
   tutorialPromptDismissed: boolean;
+  /** v4 Phase C: on-board camera ship motion (waves x1 / x0.3 / x0; list keeps at least x0.5). */
+  cameraSway: 'full' | 'reduced' | 'off';
 }
 const SETTINGS_KEY = 'ahoy.settings';
-const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false };
+const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced' };
 function loadSettings(): Settings {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
 }

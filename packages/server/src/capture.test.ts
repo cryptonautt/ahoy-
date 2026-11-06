@@ -52,7 +52,9 @@ it('defenders stop capture by repairing helm sabotage',()=>{
   const {game,a,b,target,send,tick,board}=scenario();board();
   send({t:'board_action',action:{kind:'damage',component:'helm'}});tick(BOARDING.damageSec+0.1);
   send({t:'board_action',action:{kind:'capture'}});tick(1);
-  game.handle(b.conn,{t:'set_station',station:'repair'});tick(BOARDING.clearSec+0.2);
+  game.handle(b.conn,{t:'set_station',station:'repair'});
+  const walkSec = Math.max(0, (game.world.deck.get(b.p.id)?.arriveAt ?? game.world.lastNow) - game.world.lastNow) / 1000;
+  tick(walkSec + BOARDING.clearSec + 0.2);
   expect(target.sabotage).toEqual([]);
   expect(game.world.swimmers.get(a.p.id)!.state.actionProgressSec).toBe(0);
   tick(BOARDING.captureSec+0.1);expect(target.captainId).toBe(b.p.id);
