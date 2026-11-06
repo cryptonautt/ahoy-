@@ -299,6 +299,22 @@ export const MAX_PLAYER_NAME = 20;
 export const MAX_CHAT_LEN = 200;
 
 // ───────── v2: NPC crew (GDD §12) ─────────
+/**
+ * Spec §2 — hull repairs with merchant materials. A repair is channelled for `seconds` (the ship keeps taking damage
+ * meanwhile, so it is never invincible), then restores `hullFrac` × max hull, capped at max. Costs are paid up front;
+ * without enough materials / kits the repair does not start. Repair crew (players + NPCs at the repair station) speed
+ * the channel. One repair at a time.
+ */
+export const REPAIR = {
+  patch:    { label: 'Patch',    materials: 3, kits: 0, hullFrac: 0.12, seconds: 4 },
+  overhaul: { label: 'Overhaul', materials: 2, kits: 1, hullFrac: 0.35, seconds: 7, sealsWorstHole: true },
+  /** Hull fraction below which the HUD flags the ship as critical (repairs stay allowed at any health). */
+  criticalFrac: 0.3,
+  /** Each repair-station crew member cuts the channel time by this fraction (capped). */
+  crewSpeedup: 0.15,
+  maxSpeedup: 0.5,
+} as const;
+
 export const NPC_CREW = {
   hireCost: 15,              // banked gold per NPC sailor per voyage
   /** Work rate of one NPC relative to a human at the same station. */
