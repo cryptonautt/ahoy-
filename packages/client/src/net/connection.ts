@@ -13,8 +13,12 @@ export function serverUrl(): string {
   if (q) return q;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   // Dev (Vite on :5173): game server runs separately on DEFAULT_SERVER_PORT.
-  // Production: the game server serves the built client, so connect to the same origin (path /ws).
   if (import.meta.env.DEV) return `${proto}://${location.hostname}:${DEFAULT_SERVER_PORT}`;
+  // Split hosting (static client on e.g. Vercel, game server on e.g. Railway): set VITE_SERVER_URL
+  // at build time to the server's WebSocket URL, e.g. wss://ahoy-server.up.railway.app/ws.
+  const configured = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
+  if (configured) return configured;
+  // Default: the game server serves the built client, so connect to the same origin (path /ws).
   return `${proto}://${location.host}/ws`;
 }
 

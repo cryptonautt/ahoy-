@@ -1,11 +1,12 @@
 // NPC crew panel (GDD §12, hotkey N): hired NPC sailors and their station assignments.
 // Captain edits with steppers (sends absolute `assign_npc` counts); everyone else sees it read-only.
-import { NPC_CREW, NPC_STATIONS, SHIP_CLASSES, type NpcStation } from '@ahoy/shared';
+import { NPC_CREW, NPC_STATIONS, type NpcStation, type ShipClassId } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { button, h, html, setDisabled, setHidden, setText, setTitle, toggleClass } from './dom';
 import { ICONS, NPC_STATION_LABEL } from './content';
 import { RosterList, npcEntries } from './roster';
+import { awayCrewIds, noteStationRequest, npcCapTitle, npcSpotsNote, stationOccupancy, type Occupancy } from './stations';
 
 /** How long an optimistic (not yet echoed) assignment is shown before falling back to the server value. */
 const PENDING_MS = 1500;
@@ -16,16 +17,20 @@ export interface NpcView {
   total: number;
   assigned: Record<NpcStation, number>;
   idle: number;
-  /** Max NPCs allowed at the fishing station (fishersAllowed minus human fishers). */
-  fishingCap: number;
+  /** v4: max NPCs per station = its spots (STATION_SPOTS) minus the human crew standing there. Infinity = unknown class. */
+  cap: Record<NpcStation, number>;
 }
 
-/** Pure helper: current NPC numbers + limits from the private ship state. */
-export function npcView(total: number, assigned: Partial<Record<NpcStation, number>> | undefined, fishersAllowed: number, humanFishers: number): NpcView {
+/** Pure helper: current NPC numbers + per-station limits from the private ship state (`occ` null = class unknown). */
+export function npcView(total: number, assigned: Partial<Record<NpcStation, number>> | undefined, occ: Occupancy | null): NpcView {
   const a = { cannons: 0, repair: 0, bail: 0, fishing: 0 } as Record<NpcStation, number>;
-  for (const st of NPC_STATIONS) a[st] = Math.max(0, Math.floor(assigned?.[st] ?? 0));
+  const cap = { cannons: 0, repair: 0, bail: 0, fishing: 0 } as Record<NpcStation, number>;
+  for (const st of NPC_STATIONS) {
+    a[st] = Math.max(0, Math.floor(assigned?.[st] ?? 0));
+    cap[st] = occ ? occ[st].npcCap : Infinity;
+  }
   const used = NPC_STATIONS.reduce((n, st) => n + a[st], 0);
-  return { total, assigned: a, idle: Math.max(0, total - used), fishingCap: Math.max(0, fishersAllowed - humanFishers) };
+  return { total, assigned: a, idle: Math.max(0, total - used), cap };
 }
 
 export class NpcPanel {
@@ -40,7 +45,9 @@ export class NpcPanel {
   private pending: Partial<Record<NpcStation, { count: number; at: number }>> = {};
   private view: NpcView | null = null;
   private isCaptain = false;
-  private fishersAllowed = 1;
+  /** Last known class of our ship (ShipPrivate has none; our ShipPublic is missing while we swim out of range). */
+  private shipClass: ShipClassId | null = null;
+  private occ: Occupancy | null = null;
   /** Every NPC sailor on deck with portrait, name (npcName) and station — from our ShipPublic.crew. */
   private roster = new RosterList('npc-roster', 28);
   private rosterWrap: HTMLElement;
@@ -116,10 +123,11 @@ export class NpcPanel {
     let next = cur + d;
     if (d > 0) {
       if (this.shownIdle() <= 0) return;
-      if (st === 'fishing' && next > v.fishingCap) return;
+      if (next > v.cap[st]) return;
     }
     next = Math.max(0, next);
     if (next === cur) return;
+    if (d > 0) noteStationRequest('assign_npc', st, cur);
     this.pending[st] = { count: next, at: performance.now() };
     this.net.send({ t: 'assign_npc', station: st, count: next });
     this.render();
@@ -132,11 +140,12 @@ export class NpcPanel {
     if (!you) { if (s.mode !== 'sea') this.setOpen(false); return; }
     const ship = you.ship;
     const me = s.snapshot?.ships.find((x) => x.id === you.shipId);
-    if (me) this.fishersAllowed = SHIP_CLASSES[me.shipClass]?.fishersAllowed ?? this.fishersAllowed;
+    if (me) this.shipClass = me.shipClass;
     const mine = ship.crew.find((c) => c.playerId === s.playerId);
     this.isCaptain = mine ? mine.isCaptain : ship.crew.length <= 1;
-    const humanFishers = ship.crew.filter((c) => c.station === 'fishing').length;
-    this.view = npcView(ship.npcCrew ?? 0, ship.npcAssignments, this.fishersAllowed, humanFishers);
+    const away = awayCrewIds(ship.crew, me?.crew, s.snapshot?.swimmers);
+    this.occ = this.shipClass ? stationOccupancy(this.shipClass, ship.crew, ship.npcAssignments, away) : null;
+    this.view = npcView(ship.npcCrew ?? 0, ship.npcAssignments, this.occ);
     // Our own ship may be out of the interest radius while we swim: keep the last roster then.
     if (me) {
       const npcs = npcEntries(me.crew, me.faction);
@@ -164,13 +173,17 @@ export class NpcPanel {
       const n = this.shown(st);
       setText(r.count, n);
       toggleClass(r.el, 'zero', n === 0);
-      const capped = st === 'fishing' && n >= v.fishingCap;
-      setText(r.note, st === 'fishing' ? `max ${v.fishingCap}` : '');
+      // v4: one body per spot — crewmates there first, so + stops at the spots they leave free. − stays usable even
+      // above the cap (a crewmate just took a spot and the server has not re-capped yet).
+      const slot = this.occ?.[st];
+      const capped = n >= v.cap[st];
+      setText(r.note, slot ? npcSpotsNote(slot) : '');
+      toggleClass(r.el, 'capped', capped && !!slot);
       setDisabled(r.minus, !this.isCaptain || n <= 0);
       setDisabled(r.plus, !this.isCaptain || idle <= 0 || capped);
       setTitle(r.plus, !this.isCaptain ? 'Only the captain can assign NPC crew'
-        : idle <= 0 ? 'No idle NPC sailors — take one from another station first'
-          : capped ? `Fishing is limited to ${this.fishersAllowed} fisher${this.fishersAllowed === 1 ? '' : 's'} (crew included)` : '');
+        : capped && slot ? npcCapTitle(slot)
+          : idle <= 0 ? 'No idle NPC sailors — take one from another station first' : '');
     }
   }
 }

@@ -35,6 +35,11 @@ const C = {
   spark: new THREE.Color('#ffd27a'),
   sparkHot: new THREE.Color('#fff2d0'),
   ember: new THREE.Color('#ff7a2a'),
+  // v4 hull damage
+  waterDeep: new THREE.Color('#4f93b0'),
+  soot: new THREE.Color('#38332f'),
+  canvas: new THREE.Color('#efe6d2'),
+  canvasDark: new THREE.Color('#b9ab8c'),
 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -354,6 +359,128 @@ export class Effects {
         life: rnd(0.6, 1.0), size: rnd(0.5, 0.9), sizeEnd: 0.3, color: Math.random() < 0.4 ? C.sprayBlue : C.spray, gravity: 12,
       });
     });
+  }
+
+  // ───────── v4 hull damage (continuous, per frame; positions in world space; driven by hull-damage.ts) ─────────
+  // Budgets at emitScale 1 (live particles ≈ rate × life): holeLeak ≤ ~30/hole, breachGush ≈ 45, lowHullSmoke ≈ 25 per
+  // point, sailTear ≤ 39 per burst. hull-damage.ts drives at most 6 holes and 3 smoke points per ship.
+
+  /**
+   * Water at a hull hole. (x, y, z) = hole center on the hull; (outX, outZ) = outward hull direction (any length).
+   * `severity` 0..1 (>1 clamps; breaches also get breachGush). Above the waterline water spurts outward and falls;
+   * `submerged` shows an inward-sucking foam swirl instead — pass y at the sea surface above the hole for that case.
+   */
+  holeLeak(x: number, y: number, z: number, outX: number, outZ: number, severity: number, submerged: boolean, dt: number): void {
+    const len = Math.hypot(outX, outZ) || 1;
+    const ox = outX / len, oz = outZ / len;
+    const sev = Math.max(0.05, Math.min(1.2, severity));
+    if (!submerged) {
+      // Jet: arcs out and down (water aboard pouring back out through the hole).
+      this.rate(dt, 8 + 22 * sev, () => {
+        const s = rnd(1.2, 3) * (0.6 + sev);
+        this.normal.spawn({
+          x: x + ox * 0.1 + rnd(-0.12, 0.12), y: y + rnd(-0.1, 0.1), z: z + oz * 0.1 + rnd(-0.12, 0.12),
+          vx: ox * s + rnd(-0.35, 0.35), vy: rnd(-0.6, 1.1), vz: oz * s + rnd(-0.35, 0.35),
+          life: rnd(0.5, 0.85), size: rnd(0.28, 0.5) * (0.75 + sev * 0.5), sizeEnd: 0.18,
+          color: Math.random() < 0.45 ? C.sprayBlue : C.spray, alpha: 0.85, gravity: 13, floor: 0.15,
+        });
+      });
+      // Dribble running down the planking.
+      this.rate(dt, 3 + 5 * sev, () => this.normal.spawn({
+        x: x + ox * 0.05, y: y - 0.05, z: z + oz * 0.05, vx: ox * rnd(0.1, 0.4), vy: rnd(-1, -0.3), vz: oz * rnd(0.1, 0.4),
+        life: rnd(0.5, 0.9), size: rnd(0.18, 0.3), sizeEnd: 0.12, color: C.sprayBlue, alpha: 0.7, gravity: 8, floor: 0.15,
+      }));
+      // Foam where the jet lands.
+      this.rate(dt, 1.5 + 3 * sev, () => {
+        const d = rnd(0.4, 1.4) * (0.6 + sev);
+        this.normal.spawn({
+          x: x + ox * d + rnd(-0.3, 0.3), y: 0.25, z: z + oz * d + rnd(-0.3, 0.3),
+          vx: ox * 0.3, vy: 0.2, vz: oz * 0.3, life: rnd(0.9, 1.4), size: 0.6, sizeEnd: 1.4 + sev, color: C.foam, alpha: 0.45, drag: 1.2,
+        });
+      });
+      return;
+    }
+    // Submerged: a foam ring hugging the hull, drawn inward and swirling (velocities are straight, so mix radial-in
+    // with tangential for the swirl read), plus bubbles boiling at the center.
+    const R = 0.45 + 0.6 * sev;
+    const cx = x + ox * R * 0.8, cz = z + oz * R * 0.8;
+    this.rate(dt, 10 + 22 * sev, () => {
+      const a = Math.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const sp = rnd(0.8, 1.5) * (0.6 + sev);
+      this.normal.spawn({
+        x: cx + ca * R, y: y + rnd(0, 0.06), z: cz + sa * R,
+        vx: (-ca * 1.1 - sa * 1.4) * sp, vy: rnd(-0.05, 0.05), vz: (-sa * 1.1 + ca * 1.4) * sp,
+        life: rnd(0.5, 0.85), size: rnd(0.35, 0.65), sizeEnd: 0.15, color: Math.random() < 0.3 ? C.sprayBlue : C.foam, alpha: 0.6, drag: 0.8,
+      });
+    });
+    this.rate(dt, 3 + 5 * sev, () => this.normal.spawn({
+      x: cx + rnd(-0.25, 0.25) * R, y, z: cz + rnd(-0.25, 0.25) * R, vy: rnd(0.1, 0.4),
+      life: rnd(0.4, 0.8), size: rnd(0.25, 0.5), sizeEnd: 0.1, color: C.bubble, alpha: 0.8,
+    }));
+  }
+
+  /** Heavy inrush at a catastrophic breach (severity > 1): churning foam, water rushing at the hull, thrown spray. */
+  breachGush(x: number, y: number, z: number, outX: number, outZ: number, dt: number): void {
+    const len = Math.hypot(outX, outZ) || 1;
+    const ox = outX / len, oz = outZ / len;
+    const tx = -oz, tz = ox; // along the hull
+    this.rate(dt, 16, () => {
+      const u = rnd(-1.6, 1.6), d = rnd(0.3, 1.6);
+      this.normal.spawn({
+        x: x + tx * u + ox * d, y: y + rnd(0, 0.15), z: z + tz * u + oz * d,
+        vx: -ox * rnd(0.3, 1), vy: rnd(0.1, 0.5), vz: -oz * rnd(0.3, 1),
+        life: rnd(1, 1.6), size: rnd(1.1, 1.8), sizeEnd: rnd(2.6, 3.6), color: C.foam, alpha: 0.5, drag: 1.1,
+      });
+    });
+    this.rate(dt, 22, () => {
+      const u = rnd(-1.2, 1.2), d = rnd(1, 2.6), s = rnd(2, 4.5);
+      this.normal.spawn({
+        x: x + tx * u + ox * d, y: y + rnd(0, 0.2), z: z + tz * u + oz * d,
+        vx: -ox * s, vy: rnd(0.2, 0.9), vz: -oz * s,
+        life: rnd(0.35, 0.6), size: rnd(0.5, 0.9), sizeEnd: 0.25, color: Math.random() < 0.5 ? C.waterDeep : C.sprayBlue, alpha: 0.8, drag: 0.4,
+      });
+    });
+    this.rate(dt, 14, () => {
+      const u = rnd(-1, 1);
+      this.normal.spawn({
+        x: x + tx * u + ox * 0.4, y: y + 0.1, z: z + tz * u + oz * 0.4,
+        vx: ox * rnd(0.5, 2) + rnd(-0.5, 0.5), vy: rnd(3, 6.5), vz: oz * rnd(0.5, 2) + rnd(-0.5, 0.5),
+        life: rnd(0.6, 1), size: rnd(0.45, 0.8), sizeEnd: 0.25, color: Math.random() < 0.4 ? C.sprayBlue : C.spray, gravity: 12, floor: 0.15,
+      });
+    });
+  }
+
+  /** Smoke curling up from a battered hull. `intensity` 0..1 (hull-damage.ts: 0 at 35% hull … 1 at 0%). */
+  lowHullSmoke(x: number, y: number, z: number, dt: number, intensity: number): void {
+    const i = Math.max(0, Math.min(1, intensity));
+    if (i <= 0) return;
+    this.rate(dt, 2 + 7 * i, () => this.normal.spawn({
+      x: x + rnd(-0.6, 0.6), y: y + rnd(-0.2, 0.3), z: z + rnd(-0.6, 0.6),
+      vx: rnd(-0.35, 0.35), vy: rnd(1, 2.2), vz: rnd(-0.35, 0.35),
+      life: rnd(2, 3), size: rnd(0.9, 1.4), sizeEnd: rnd(3.5, 5.5), color: Math.random() < 0.6 ? C.soot : C.darkSmoke, alpha: 0.35 + 0.25 * i, drag: 0.7,
+    }));
+    if (i > 0.5) this.rate(dt, 4 * (i - 0.5), () => this.glow.spawn({
+      x: x + rnd(-0.4, 0.4), y, z: z + rnd(-0.4, 0.4), vx: rnd(-0.8, 0.8), vy: rnd(0.8, 2.4), vz: rnd(-0.8, 0.8),
+      life: rnd(0.4, 0.9), size: rnd(0.15, 0.3), sizeEnd: 0.05, color: Math.random() < 0.5 ? C.ember : C.spark, gravity: 2,
+    }));
+  }
+
+  /** One-shot burst of torn sail-cloth scraps fluttering down. `color` = the sail's tint (default plain canvas). */
+  sailTear(x: number, y: number, z: number, count: number, color?: THREE.Color): void {
+    const n = Math.max(0, Math.min(36, Math.round(count)));
+    const tint = color ?? C.canvas;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = rnd(1, 4.5);
+      this.normal.spawn({
+        x: x + rnd(-0.8, 0.8), y: y + rnd(-0.8, 0.8), z: z + rnd(-0.4, 0.4),
+        vx: Math.cos(a) * s, vy: rnd(0.5, 3.5), vz: Math.sin(a) * s,
+        life: rnd(1.6, 2.8), size: rnd(0.3, 0.65), sizeEnd: rnd(0.2, 0.4),
+        color: i % 3 === 0 ? C.canvasDark : tint, alpha: 0.95, gravity: 2.6, drag: 1.8, floor: 0.2,
+      });
+    }
+    for (let i = 0; i < 3; i++) {
+      this.normal.spawn({ x, y, z, vx: rnd(-0.5, 0.5), vy: rnd(0.3, 0.9), vz: rnd(-0.5, 0.5), life: rnd(0.8, 1.2), size: 1, sizeEnd: 2.6, color: C.smoke, alpha: 0.4, drag: 1.2 });
+    }
   }
 
   /** Expected-count spawner scaled by quality (fractional parts resolved randomly). */

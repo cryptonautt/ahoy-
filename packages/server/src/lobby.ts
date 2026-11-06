@@ -5,7 +5,7 @@ import {
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { rand, randId } from './util.js';
-import { createShip } from './world/ship.js';
+import { capNpcAssignments, createShip, freeStation } from './world/ship.js';
 
 /** Returns true if the message was a lobby message (handled, possibly with an error reply). */
 export function handleLobbyMessage(game: Game, player: Player, msg: ClientMessage): boolean {
@@ -13,7 +13,7 @@ export function handleLobbyMessage(game: Game, player: Player, msg: ClientMessag
     case 'choose_faction': chooseFaction(game, player, msg.faction); return true;
     case 'buy_ammo_pack': buyAmmoPacks(game, player, msg.count); return true;
     case 'craft_ship': craftShip(game, player, msg.shipClass); return true;
-    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0); return true;
+    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0, msg.shipDesign); return true;
     case 'join_crew': joinCrew(game, player, msg.shipId); return true;
     default: return false;
   }
@@ -59,7 +59,7 @@ function craftShip(game: Game, player: Player, shipClass: Parameters<typeof canC
   game.log(`${p.name} crafted a ${s.displayName}`);
 }
 
-function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number): void {
+function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number, shipDesign: import('@ahoy/shared').ShipDesignId = 'classic'): void {
   if (!inLobby(game, player)) return;
   const p = player.profile;
   if (!p.faction) { game.error(player, 'Choose a faction first'); return; }
@@ -85,7 +85,7 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
     id: randId('s_', 4), name: `${p.name}'s ${cls.displayName}`, faction: p.faction, shipClass,
     x: h.x + dx * out + -dz * lat, z: h.z + dz * out + dx * lat,
     heading: Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
-    ammo: maxAmmo, maxAmmo, now, npcCrew,
+    ammo: maxAmmo, maxAmmo, now, npcCrew, shipDesign,
   });
   p.gold -= hireCost;
   ship.captainId = player.id;
@@ -109,10 +109,13 @@ function joinCrew(game: Game, player: Player, shipId: string): void {
   if (ship.faction !== p.faction) { game.error(player, 'You can only crew ships of your own faction'); return; }
   if (ship.crew.length + ship.npcCrew >= ship.crewCapacity) { game.error(player, 'That ship has no free crew slots'); return; }
   if (ship.captainDisconnectedAt !== null) { game.error(player, 'That ship\'s captain is away'); return; }
-  ship.crew.push({ playerId: player.id, name: p.name, station: 'cannons', isCaptain: false });
+  // v4 (spec §5.1): land on the first station with a free human spot (cannons → repair → bail → fishing); NPCs there make room.
+  const station = freeStation(ship, game.world.offPost);
+  ship.crew.push({ playerId: player.id, name: p.name, station, isCaptain: false });
+  capNpcAssignments(ship, game.world.offPost);
   player.shipId = ship.id;
   player.voyageStartedAt = game.now();
   player.ackSeq = 0;
-  game.sendTo(player, { t: 'voyage_start', shipId: ship.id, station: 'cannons' });
+  game.sendTo(player, { t: 'voyage_start', shipId: ship.id, station });
   for (const c of ship.crew) if (c.playerId !== player.id) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text: `${p.name} joined the crew` });
 }

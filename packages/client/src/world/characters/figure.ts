@@ -9,6 +9,7 @@ import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './ma
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { LIMBS, POSES, PoseState, type PoseCtx } from './poses';
 import { ROD_TIP, propGeometry, type PropId } from './props';
+import { FAR_TICK, FigureLod } from './lod';
 import { referenceDims, referenceSpec } from './reference-cast';
 
 const BLEND_SEC = 0.32;
@@ -41,6 +42,54 @@ const _down = new THREE.Vector3(0, -1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 const ss = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
+
+/** Keep coat-skirt hems at least this far above the deck (feet stand at root y = 0). */
+const SKIRT_CLEARANCE = 0.03;
+/** Swing search for the skirt fix: step (rad) and maximum swing, tried both forward and backward about the hips' X axis. */
+const SKIRT_STEP = 0.06;
+const SKIRT_MAX = 1.3;
+const _hipsW = new THREE.Quaternion();
+const _skW = new THREE.Quaternion();
+const _skTry = new THREE.Quaternion();
+const _pivot = new THREE.Vector3();
+const _sx = new THREE.Vector3();
+/**
+ * Hem sample points per skirt bone, as bind-pose offsets from that bone's pivot: the lowest vertex overall, the lowest
+ * toward the front and the lowest toward the back (coat panels flare, so a swing that lifts one edge can drop the other).
+ * Cached per shared body geometry; empty = no skirt panels.
+ */
+const skirtHemCache = new WeakMap<THREE.BufferGeometry, { left: THREE.Vector3[]; right: THREE.Vector3[] }>();
+function skirtHem(geo: THREE.BufferGeometry, pivotL: THREE.Vector3, pivotR: THREE.Vector3) {
+  let hem = skirtHemCache.get(geo);
+  if (hem) return hem;
+  hem = { left: [], right: [] };
+  const pos = geo.getAttribute('position'), idx = geo.getAttribute('skinIndex'), wt = geo.getAttribute('skinWeight');
+  if (pos && idx && wt) {
+    for (const [bone, out, pivot] of [[B.skL, hem.left, pivotL], [B.skR, hem.right, pivotR]] as const) {
+      let low: THREE.Vector3 | null = null, front: THREE.Vector3 | null = null, back: THREE.Vector3 | null = null;
+      let minY = Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        let on = false;
+        for (let k = 0; k < 4; k++) if (idx.getComponent(i, k) === bone && wt.getComponent(i, k) > 0.5) { on = true; break; }
+        if (on) minY = Math.min(minY, pos.getY(i));
+      }
+      if (!Number.isFinite(minY)) continue;
+      // Points within 6 cm of the hem count as hem; keep the lowest, the front-most and the back-most of them.
+      for (let i = 0; i < pos.count; i++) {
+        let on = false;
+        for (let k = 0; k < 4; k++) if (idx.getComponent(i, k) === bone && wt.getComponent(i, k) > 0.5) { on = true; break; }
+        if (!on || pos.getY(i) > minY + 0.06) continue;
+        const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).sub(pivot);
+        if (!low || v.y < low.y) low = v;
+        if (!front || v.z > front.z) front = v;
+        if (!back || v.z < back.z) back = v;
+      }
+      for (const v of [low, front, back]) if (v) out.push(v);
+    }
+  }
+  skirtHemCache.set(geo, hem);
+  return hem;
+}
 
 /**
  * Analytic two-bone IK in the parent's space. Writes the upper bone's local rotation into `outQ` and returns the lower
@@ -87,7 +136,8 @@ export class CharacterFigure implements Character {
   private readonly hipsT = new THREE.Vector3();
   private readonly fromHips = new THREE.Vector3();
   private readonly quality: CharacterOptions['quality'];
-  private readonly props = new Map<PropId, THREE.Mesh>();
+  /** Prop meshes keyed by `${hand}:${id}` ('R:cutlass', 'L:cutlass', 'line'). */
+  private readonly props = new Map<string, THREE.Mesh>();
   private readonly phase: number;
   private readonly rate: number;
   private pose: Pose = 'idle';
@@ -99,6 +149,12 @@ export class CharacterFigure implements Character {
   private fadeOwn = false;
   private disposed = false;
   private acc = 0;
+  /** Distance LOD (lod.ts): far body + slower re-solve + no props beyond ~40 m. */
+  private readonly lod: FigureLod;
+  private far = false;
+  /** Hem sample offsets from each skirt pivot (bind pose); empty = no skirt panels. */
+  private hemL: THREE.Vector3[] = [];
+  private hemR: THREE.Vector3[] = [];
 
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
@@ -119,11 +175,15 @@ export class CharacterFigure implements Character {
     // Generous fixed bounds covering every pose (swim stretches ~1.5 m fore/aft, climb reaches overhead).
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.8, 0), 2.4);
     this.root.add(this.mesh);
+    this.lod = new FigureLod(this.mesh, geo, ref, !!opts.own);
     for (let i = 0; i < BONE_COUNT; i++) { this.tq.push(new THREE.Quaternion()); this.fromQ.push(new THREE.Quaternion()); }
+    const bindPivot = (sk: number) => rest[B.root].clone().add(rest[B.hips]).add(rest[sk]);
+    const hem = skirtHem(geo, bindPivot(B.skL), bindPivot(B.skR));
+    this.hemL = hem.left; this.hemR = hem.right;
     const seed = (hashSeed(`${opts.look}:${opts.role}:${opts.owner}`) ^ Math.imul(++instanceCounter, 0x9e3779b1)) >>> 0;
     this.phase = (seed % 10007) / 10007 * 97;
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref, rate: this.rate };
     this.update(0, 0);
   }
 
@@ -138,8 +198,11 @@ export class CharacterFigure implements Character {
 
   update(dt: number, t: number): void {
     if (this.disposed) return;
+    if (this.lod.hidden) return;
     this.acc += dt;
-    if (this.started && this.acc < (TICK[this.quality] ?? 0)) return;
+    const far = this.lod.step(), swapped = far !== this.far;
+    this.far = far;
+    if (this.started && !swapped && this.acc < (far ? FAR_TICK : TICK[this.quality] ?? 0)) return;
     dt = this.acc; this.acc = 0;
     const c = this.ctx;
     c.T = t * this.rate + this.phase;
@@ -193,7 +256,9 @@ export class CharacterFigure implements Character {
       else { q[th].setFromEuler(l.thigh); knee = l.knee; }
       q[sh].setFromAxisAngle(X_AXIS, knee);
       // Coat skirt panel follows the thigh part-way (so crouches don't lift a rigid slab).
-      q[side > 0 ? B.skL : B.skR].identity().slerp(q[th], 0.5);
+      const sk = side > 0 ? B.skL : B.skR;
+      q[sk].identity().slerp(q[th], 0.5);
+      this.keepSkirtAboveDeck(sk, q);
       if (l.pitch === null) q[ft].identity();
       else {
         // Keep the foot level (or at a set pitch) in root space regardless of the leg above it.
@@ -202,6 +267,41 @@ export class CharacterFigure implements Character {
         q[ft].multiplyQuaternions(_q, _q2);
       }
     }
+  }
+
+  /**
+   * Kneeling/crouching lowers the hips, and a long coat skirt hanging from them would pass through the deck.
+   * If the hem would end up below SKIRT_CLEARANCE, swing the panel outward (in the direction it already leans, else
+   * forward) just far enough that the hem clears the deck. Works on the target pose, so blending stays smooth.
+   */
+  private keepSkirtAboveDeck(sk: number, q: THREE.Quaternion[]): void {
+    const hem = sk === B.skL ? this.hemL : this.hemR;
+    if (!hem.length) return;
+    // Pivot of this skirt bone in root space, from the TARGET pose (root → hips → skirt).
+    _hipsW.copy(q[B.root]).multiply(q[B.hips]);
+    _pivot.copy(this.rest[sk]).applyQuaternion(q[B.hips]).add(this.hipsT).applyQuaternion(q[B.root]).add(this.rest[B.root]);
+    _skW.copy(_hipsW).multiply(q[sk]);
+    if (this.lowestHem(hem, _skW) >= SKIRT_CLEARANCE) return;
+    // Smallest swing about the hips' X axis (forward or back) that lifts every hem sample clear of the deck.
+    _sx.set(1, 0, 0).applyQuaternion(_hipsW);
+    let bestQ: THREE.Quaternion | null = null, bestLow = -Infinity;
+    for (let a = SKIRT_STEP; a <= SKIRT_MAX + 1e-6 && !bestQ; a += SKIRT_STEP) {
+      for (const sign of [1, -1]) {
+        _skTry.setFromAxisAngle(_sx, sign * a).multiply(_skW);
+        const low = this.lowestHem(hem, _skTry);
+        if (low >= SKIRT_CLEARANCE) { bestQ = _skTry.clone(); break; }
+        if (low > bestLow) bestLow = low;
+      }
+    }
+    if (!bestQ) return; // can't clear (extreme pose) — leave as is rather than flipping the coat
+    q[sk].copy(_hipsW).invert().multiply(bestQ);
+  }
+
+  /** Lowest root-space y of the hem samples for a skirt orientation `w` (root space) about `_pivot`. */
+  private lowestHem(hem: THREE.Vector3[], w: THREE.Quaternion): number {
+    let low = Infinity;
+    for (const h of hem) low = Math.min(low, _pivot.y + _v.copy(h).applyQuaternion(w).y);
+    return low;
   }
 
   /** Root-space matrix of a bone from the CURRENT (blended) bone transforms. */
@@ -216,12 +316,11 @@ export class CharacterFigure implements Character {
     return out;
   }
 
-  private prop(id: PropId): THREE.Mesh {
-    let m = this.props.get(id);
+  private prop(key: string, id: PropId): THREE.Mesh {
+    let m = this.props.get(key);
     if (!m) {
       m = new THREE.Mesh(propGeometry(id, this.quality), this.currentMaterial());
-      m.frustumCulled = false;
-      this.props.set(id, m);
+      this.props.set(key, m);
       this.root.add(m);
     }
     return m;
@@ -229,11 +328,12 @@ export class CharacterFigure implements Character {
 
   private placeProps(): void {
     const P = this.P;
-    const show = this.blend > 0.55;
-    for (const [id, m] of this.props) m.visible = show && (id === P.propR || id === P.propL || (id === 'line' && P.line > 0));
+    const show = this.blend > 0.55 && !this.far;
+    const keyR = P.propR ? `R:${P.propR}` : '', keyL = P.propL ? `L:${P.propL}` : '';
+    for (const [key, m] of this.props) m.visible = show && (key === keyR || key === keyL || (key === 'line' && P.line > 0 && P.propR === 'rod'));
     if (!show) return;
     if (P.propR) {
-      const m = this.prop(P.propR);
+      const m = this.prop(keyR, P.propR);
       const gripR = this.grip(B.hdR, _v);
       if (P.propR === 'ball') {
         const gripL = this.grip(B.hdL, _v2);
@@ -245,7 +345,7 @@ export class CharacterFigure implements Character {
         orient(m.quaternion, P.propDir, P.propUp);
       }
       if (P.propR === 'rod' && P.line > 0) {
-        const line = this.prop('line');
+        const line = this.prop('line', 'line');
         line.visible = true;
         _v2.copy(m.position).addScaledVector(P.propDir, ROD_TIP);
         line.position.copy(_v2);
@@ -256,7 +356,7 @@ export class CharacterFigure implements Character {
       }
     }
     if (P.propL) {
-      const m = this.prop(P.propL);
+      const m = this.prop(keyL, P.propL);
       m.position.copy(this.grip(B.hdL, _v));
       orient(m.quaternion, P.propLDir, P.propLUp);
     }
@@ -293,6 +393,7 @@ export class CharacterFigure implements Character {
   setOwn(own: boolean): void {
     if (own === this.own) return;
     this.own = own;
+    this.lod.setOwn(own);
     this.applyMaterials();
   }
 
@@ -310,6 +411,7 @@ export class CharacterFigure implements Character {
     this.fadeMat?.dispose();
     this.fadeMat = null;
     this.skeleton.dispose();
+    this.lod.dispose();
     releaseBody(this.bodyKey);
   }
 

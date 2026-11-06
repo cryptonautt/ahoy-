@@ -94,9 +94,10 @@ export interface OutfitPalette { primary: string; secondary: string; trim: strin
 export function outfitPalette(owner: FactionId | 'npc' | 'merchant'): OutfitPalette {
   switch (owner) {
     case 'tide_reavers': return { primary: '#a8322a', secondary: '#3a2a22', trim: '#d4a72c' };
-    case 'ember_fleet':  return { primary: '#d0701f', secondary: '#2e2622', trim: '#f0d08a' };
+    // Ember Fleet & Stormcallers follow the character sheets in docs/character-references (charcoal/brass/red; slate).
+    case 'ember_fleet':  return { primary: '#34302d', secondary: '#8f3230', trim: '#b9914d' };
     case 'saltborn':     return { primary: '#2f7d4c', secondary: '#e9dfc8', trim: '#b98a3b' };
-    case 'stormcallers': return { primary: '#2a6aa0', secondary: '#1f2733', trim: '#c9d6e3' };
+    case 'stormcallers': return { primary: '#3d4e69', secondary: '#1f2733', trim: '#5e6480' };
     case 'merchant':     return { primary: '#f4efe2', secondary: '#7a5a2e', trim: '#d4a72c' };
     case 'npc':          return { primary: '#3d3d3d', secondary: '#1c1c1c', trim: '#7a2a1d' };
   }

@@ -24,4 +24,8 @@ castLink.href = '/?cast=1';
 castLink.textContent = 'Meet the 10 characters';
 castLink.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:30;padding:8px 12px;background:#102630e8;color:#e4c680;border:1px solid #a78b55;border-radius:5px;font:12px system-ui;text-decoration:none';
 document.body.append(castLink);
+// Lobby only: at sea the bottom-left corner belongs to the chat input.
+const syncCastLink = () => { castLink.style.display = store.mode === 'lobby' ? '' : 'none'; };
+store.subscribe(syncCastLink);
+syncCastLink();
 }

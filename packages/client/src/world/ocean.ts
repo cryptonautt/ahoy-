@@ -1,14 +1,13 @@
-// Stylized low-poly ocean: one camera-following grid (dense near the center, coarse toward the horizon),
-// Gerstner-displaced in the vertex shader from world position, flat-shaded via derivatives, fresnel sky
-// reflection, sun glint and crest foam. One draw call.
+// One camera-following ocean grid, with smooth Gerstner normals, wind ripples,
+// Fresnel sky reflection and broken crest foam. No render targets or texture downloads.
 import * as THREE from 'three';
 import { FOG_FAR, PALETTE, SUN_DIR } from './palette';
-import { WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter } from './waves';
+import { WAVES, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter, waveScaleUniform } from './waves';
 
 const HALF = FOG_FAR * 2.2;
 /** Grid coordinate warp: x = HALF * (A*u + (1-A)*u^3), u in [-1, 1]. */
 const A = 0.07;
-/** Inner grid step for a given density — the patch snaps to it so facets don't swim. */
+/** Inner grid step for a given density — the patch snaps to keep tessellation stable. */
 function snapFor(segments: number): number { return HALF * A * (2 / segments); }
 
 function warp(u: number): number { return HALF * (A * u + (1 - A) * u * u * u); }
@@ -30,7 +29,7 @@ function buildGrid(SEGMENTS: number): THREE.BufferGeometry {
   for (let iz = 0; iz < SEGMENTS; iz++) {
     for (let ix = 0; ix < SEGMENTS; ix++) {
       const a = iz * n + ix, b = a + 1, c = a + n, d = c + 1;
-      // Alternate diagonals for a more organic facet pattern.
+      // Alternate diagonals to distribute tessellation evenly.
       if ((ix + iz) & 1) { idx[j++] = a; idx[j++] = c; idx[j++] = b; idx[j++] = b; idx[j++] = c; idx[j++] = d; }
       else { idx[j++] = a; idx[j++] = c; idx[j++] = d; idx[j++] = a; idx[j++] = d; idx[j++] = b; }
     }
@@ -45,18 +44,39 @@ function buildGrid(SEGMENTS: number): THREE.BufferGeometry {
 const vertexShader = /* glsl */ `
 uniform float uTime;
 uniform vec2 uCenter;
+uniform float uWaveScale;
 varying vec3 vWorld;
+varying vec3 vNormal;
 varying float vH;
 varying float vFade;
 #include <fog_pars_vertex>
 ${WAVE_GLSL}
+// Analytic tangents of the same four waves that drive displacement and ship buoyancy.
+// Interpolating these avoids deriving a separate, flat normal for every triangle.
+vec3 waveNormal(vec2 p, float t, float fade) {
+  vec3 tx = vec3(1.0, 0.0, 0.0);
+  vec3 tz = vec3(0.0, 0.0, 1.0);
+  float ph;
+  float s;
+  float c;
+${WAVES.map((w) => `
+  ph = ${w.k.toFixed(6)} * (dot(vec2(${w.dx.toFixed(6)}, ${w.dz.toFixed(6)}), p) - ${w.c.toFixed(6)} * t);
+  s = sin(ph) * ${(w.a * w.k).toFixed(6)} * fade;
+  c = cos(ph) * ${(w.a * w.k).toFixed(6)} * fade;
+  tx += vec3(-${(w.dx * w.dx).toFixed(6)} * s, ${w.dx.toFixed(6)} * c, ${(-w.dx * w.dz).toFixed(6)} * s);
+  tz += vec3(${(-w.dx * w.dz).toFixed(6)} * s, ${w.dz.toFixed(6)} * c, -${(w.dz * w.dz).toFixed(6)} * s);`).join('\n')}
+  return normalize(cross(tz, tx));
+}
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   float fade = 1.0 - smoothstep(${WAVE_FADE_START.toFixed(1)}, ${WAVE_FADE_END.toFixed(1)}, distance(wp.xz, uCenter));
-  vec3 d = waveDisplace(wp.xz, uTime) * fade;
+  // uWaveScale (weather) multiplies every amplitude exactly like the CPU sampler in waves.ts.
+  vec3 d = waveDisplace(wp.xz, uTime) * fade * uWaveScale;
+  vNormal = waveNormal(wp.xz, uTime, fade * uWaveScale);
   wp.xyz += d;
   vWorld = wp.xyz;
-  vH = d.y / ${WAVE_MAX_AMP.toFixed(4)};
+  // Crest height normalized to the current sea state, so foam/crest shading keep their calm-sea distribution.
+  vH = d.y / (${WAVE_MAX_AMP.toFixed(4)} * max(uWaveScale, 0.05));
   vFade = fade;
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
@@ -73,37 +93,99 @@ uniform vec3 uSkyTop;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
 uniform vec3 uFoam;
+// Weather (driven by world/atmosphere.ts; defaults reproduce the calm look): rain ripple density 0..1, extra crest
+// foam 0..1, wind-ripple strength multiplier, sun/moon glint multiplier.
+uniform float uRain;
+uniform float uFoamBoost;
+uniform float uChop;
+uniform float uGlint;
 varying vec3 vWorld;
+varying vec3 vNormal;
 varying float vH;
 varying float vFade;
 #include <fog_pars_fragment>
 
+#ifdef OCEAN_WEATHER
+float oceanHash(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+
+// Raindrop rings: one expanding ring per jittered cell, density gated by uRain. Returns a surface slope.
+vec2 rainRings(vec2 p, float scale, float speed, float seed) {
+  vec2 g = p * scale;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+  float h = oceanHash(id + seed);
+  if (h > uRain) return vec2(0.0);
+  vec2 off = (vec2(oceanHash(id + seed + 3.1), oceanHash(id + seed + 7.7)) - 0.5) * 0.4;
+  float ph = fract(uTime * speed + h * 7.0);
+  vec2 dv = f - off;
+  float r = length(dv);
+  float x = (r - ph * 0.42) * 22.0;
+  float w = exp(-x * x) * (1.0 - ph) * (1.0 - ph);
+  return dv / max(r, 1e-3) * w;
+}
+#endif
+
+// Derivative filtering removes tiny wind ripples before they shimmer at distance.
+vec2 rippleSlope(vec2 p, vec2 direction, float frequency, float speed, float strength) {
+  float phase = dot(p, direction) * frequency + uTime * speed;
+  float filterWidth = fwidth(phase);
+  return direction * cos(phase) * strength * (1.0 - smoothstep(0.35, 1.6, filterWidth));
+}
+
 void main() {
-  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-  if (n.y < 0.0) n = -n;
+  vec3 n = normalize(vNormal);
+#ifdef OCEAN_DETAIL
+  vec2 p = vWorld.xz;
+  vec2 ripples = rippleSlope(p, vec2(0.94, 0.34), 2.4, -1.8, 0.065 * uChop);
+  ripples += rippleSlope(p, vec2(-0.44, 0.90), 4.1, 2.2, 0.038 * uChop);
+  ripples += rippleSlope(p, vec2(0.72, -0.69), 7.3, -3.1, 0.019 * uChop);
+  float camDist = distance(cameraPosition, vWorld);
+  float rippleFade = 1.0 - smoothstep(65.0, 320.0, camDist);
+#ifdef OCEAN_WEATHER
+  if (uRain > 0.01) {
+    // Ripple spatter near the camera only; filtered out where cells shrink below a few pixels.
+    float near = (1.0 - smoothstep(18.0, 55.0, camDist)) * (1.0 - smoothstep(0.25, 0.6, fwidth(p.x * 1.3)));
+    vec2 rr = rainRings(p, 1.3, 1.25, 0.0) + rainRings(p + 0.37, 2.1, 1.6, 19.0) * 0.7;
+    ripples += rr * 0.55 * near;
+  }
+#endif
+  n = normalize(n + vec3(-ripples.x, 0.0, -ripples.y) * rippleFade * vFade);
+#endif
   vec3 v = normalize(cameraPosition - vWorld);
   float ndv = max(dot(n, v), 0.0);
-  float fres = pow(1.0 - ndv, 4.0);
+  float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
 
   float crest = clamp(vH * 0.5 + 0.5, 0.0, 1.0);
   float diff = max(dot(n, uSunDir), 0.0);
-  vec3 water = mix(uDeep, uShallow, crest * 0.75 + diff * 0.25);
+  vec3 water = mix(uDeep, uShallow, crest * 0.45 + diff * 0.18);
 
   vec3 r = reflect(-v, n);
   vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(r.y * 1.6, 0.0, 1.0));
-  vec3 col = mix(water, sky, clamp(fres * 0.7 + 0.04, 0.0, 0.8));
-  col *= 0.8 + 0.3 * diff;
+  vec3 col = mix(water * (0.85 + 0.25 * diff), sky, fres * 0.88);
 
 #ifdef OCEAN_DETAIL
   vec3 h = normalize(uSunDir + v);
-  float spec = pow(max(dot(n, h), 0.0), 260.0);
-  col += uSunColor * spec * 1.3;
+  float nh = max(dot(n, h), 0.0);
+  float spec = pow(nh, 150.0) * 0.65 + pow(nh, 28.0) * 0.10;
+  col += uSunColor * spec * uGlint;
 
   // Crest foam: only the highest crests, broken up by smooth drifting interference bands.
-  vec2 p = vWorld.xz;
   float nse = sin(dot(p, vec2(0.83, 0.31)) + uTime * 0.9) * sin(dot(p, vec2(-0.27, 0.91)) * 1.3 - uTime * 0.7);
-  float foam = smoothstep(0.66, 0.95, vH + nse * 0.14) * vFade;
-  col = mix(col, uFoam, foam * 0.5);
+#ifdef OCEAN_WEATHER
+  // Storms (high quality): lower threshold and wider breakup → whitecaps across the swell, plus streaky wind foam.
+  // Sum of three drifting bands at unrelated angles: a quasi-random breakup instead of the two-sine grid.
+  float brk = (sin(dot(p, vec2(0.83, 0.31)) * 1.07 + uTime * 0.9) + sin(dot(p, vec2(-0.27, 0.96)) * 1.31 - uTime * 0.7)
+             + sin(dot(p, vec2(0.62, -0.78)) * 0.71 + uTime * 0.43)) * 0.42;
+  float foamLo = 0.64 - uFoamBoost * 0.14;
+  float foam = smoothstep(foamLo, foamLo + 0.3, vH + brk * 0.14) * smoothstep(-0.25 - uFoamBoost * 0.2, 0.6, brk) * vFade;
+  // Wind-driven streaks on the crest backs (storm only).
+  float streak = sin(dot(p, vec2(0.31, 0.95)) * 0.9 + brk * 2.5) * sin(dot(p, vec2(0.95, -0.31)) * 0.21 - uTime * 0.4);
+  foam = max(foam, smoothstep(0.86, 1.0, streak) * uFoamBoost * 0.35 * vFade * smoothstep(0.0, 0.6, vH));
+#else
+  // Medium: the original foam (storm waves still raise vH, so whitecaps grow with the sea).
+  float foam = smoothstep(0.62, 0.9, vH + nse * 0.12) * smoothstep(-0.3, 0.65, nse) * vFade;
+#endif
+  col = mix(col, uFoam, foam * 0.65);
 #else
   col = mix(col, uFoam, smoothstep(0.75, 1.0, vH) * vFade * 0.35);
 #endif
@@ -139,14 +221,32 @@ export class Ocean {
           uSunColor: { value: new THREE.Color(PALETTE.sun) },
           uSunDir: { value: SUN_DIR.clone() },
           uFoam: { value: new THREE.Color(PALETTE.foam) },
+          uRain: { value: 0 },
+          uFoamBoost: { value: 0 },
+          uChop: { value: 1 },
+          uGlint: { value: 1 },
         },
       ]),
     });
+    // By reference (merge() clones): the CPU sampler and the shader always see the same weather wave scale.
+    this.material.uniforms.uWaveScale = waveScaleUniform;
+    scene.userData.ahoyOcean = this;
     this.mesh = new THREE.Mesh(buildGrid(this.segments), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
     scene.add(this.mesh);
   }
+
+  /** High-quality weather shading (rain ripple rings, storm whitecaps/streaks); recompiles once on change. */
+  setWeatherDetail(on: boolean): void {
+    const has = 'OCEAN_WEATHER' in this.material.defines;
+    if (has === on) return;
+    if (on) this.material.defines.OCEAN_WEATHER = 1; else delete this.material.defines.OCEAN_WEATHER;
+    this.material.needsUpdate = true;
+  }
+
+  /** Shader uniforms the atmosphere drives (colors, sun direction, rain, foam, chop, glint). */
+  get uniforms(): Record<string, THREE.IUniform> { return this.material.uniforms; }
 
   /** Quality level: grid density (rebuilds the geometry) and the glint/foam shading toggle (recompiles once). */
   setQuality(segments: number, detail: boolean): void {
@@ -164,7 +264,7 @@ export class Ocean {
     }
   }
 
-  /** Follow the focus point (snapped to the inner grid step to avoid facet swimming) and advance time. */
+  /** Follow the focus point on stable grid steps and advance time. */
   update(t: number, focusX: number, focusZ: number): void {
     const x = Math.round(focusX / this.snap) * this.snap;
     const z = Math.round(focusZ / this.snap) * this.snap;

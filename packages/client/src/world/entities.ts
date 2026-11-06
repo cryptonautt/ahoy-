@@ -6,14 +6,16 @@
 // while fading out simply fades back in — never a duplicate. Swimmers/boarders (W1) and sabotage visuals live here too.
 import * as THREE from 'three';
 import {
-  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, wrapAngle,
+  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, wrapAngle,
   type ChestPublic, type ExtractionPublic, type MerchantPublic, type ProjectilePublic, type SabotagePublic, type ShipPublic,
   type SwimmerPublic, type WreckPublic,
 } from '@ahoy/shared';
 import type { Quality, Snapshot, Store } from '../state/store';
-import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudgetEntry } from './crew';
+import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudgetEntry, type DrivePose } from './crew';
+import { DeckProps } from './deck-props';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
 import { FadeState } from './fade';
+import { HullDamage, listRoll, sailTatter } from './hull-damage';
 import type { Labels } from './labels';
 import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
@@ -36,7 +38,20 @@ function interp<T extends { x: number; z: number; heading: number }>(prev: T | u
   return { x: lerp(prev.x, cur.x, a), z: lerp(prev.z, cur.z, a), heading: lerpAngle(prev.heading, cur.heading, a) };
 }
 
-interface ShipEntity { vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState; crew: DeckCrew; crewFor: ShipPublic | null }
+interface ShipEntity {
+  vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState;
+  crew: DeckCrew; crewFor: ShipPublic | null; dmg: HullDamage;
+  /** v4 Phase C: this frame's raw turn heel and list (rad), split for the on-board camera. */
+  turnHeel: number; list: number;
+  /** v4 Phase C (lane C3): ammo crate / cargo hatch / food store meshes + patch markers. Player ships only. */
+  props: DeckProps | null;
+}
+
+/** v4 Phase C: remote deck walkers are interpolated over one deck_pos interval (DECK.posHz = 5 → 200 ms). */
+const WALK_INTERP_SEC = 0.2;
+/** A remote figure counts as walking (walk cycle) for this long after its pos last changed. */
+const WALK_HOLD_SEC = 0.35;
+interface WalkInterp { fx: number; fz: number; fyaw: number; tx: number; tz: number; tyaw: number; t0: number; lastMove: number }
 interface MerchantEntity { vis: ShipVisual; pose: Pose; fade: FadeState; crew: DeckCrew }
 
 /** Figures on a merchant ship (client-generated). */
@@ -92,6 +107,14 @@ export class EntityManager implements EffectsLookup {
   sailOverride: number | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
+  /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */
+  ownDrive: DrivePose | null = null;
+  /** v4 Phase C: hide the own figure (first-person on-board camera). */
+  ownHidden = false;
+  /** v4 Phase C: you are in on-board view (patch markers show on your own ship). Set by world/index.ts. */
+  ownOnboard = false;
+  private walkInterp = new Map<string, WalkInterp>();
+  private walkSeen = new Set<string>();
 
   constructor(private scene: THREE.Scene, private labels: Labels, private fx: () => Effects) {
     const g = new THREE.SphereGeometry(0.42, 8, 6);
@@ -129,6 +152,20 @@ export class EntityManager implements EffectsLookup {
     if (!this.ownShipId) return null;
     const e = this.ships.get(this.ownShipId);
     return e ? { ...e.pose, length: e.vis.length, sinking: e.data.sinking } : null;
+  }
+
+  /** v4 Phase C: the own ship's visual + tilt split for the on-board camera / walker. */
+  ownDeck(): { vis: ShipVisual; data: ShipPublic; heading: number; turnHeel: number; list: number } | null {
+    if (!this.ownShipId) return null;
+    const e = this.ships.get(this.ownShipId);
+    if (!e || e.fade.dir < 0) return null;
+    return { vis: e.vis, data: e.data, heading: e.pose.heading, turnHeel: e.turnHeel, list: e.list };
+  }
+
+  /** v4 Phase C: your own deck figure's current ship-local pose (null when not aboard / not built yet). */
+  ownFigurePose(): ReturnType<DeckCrew['figurePose']> {
+    if (!this.ownShipId || !this.myPlayerId) return null;
+    return this.ships.get(this.ownShipId)?.crew.figurePose(this.myPlayerId) ?? null;
   }
 
   /** Your swimmer / boarder world position, when you are overboard. */
@@ -185,18 +222,20 @@ export class EntityManager implements EffectsLookup {
     const intervalSec = this.interval / 1000;
     for (const s of list) {
       seen.add(s.id);
-      const key = `${s.shipClass}|${s.faction}`;
+      const key = `${s.shipClass}|${s.faction}|${s.shipDesign ?? 'classic'}`;
       let e = this.ships.get(s.id);
       if (e && e.key !== key) { this.removeShip(s.id); e = undefined; }
       const p = pIdx.ships.get(s.id);
       const pose = interp(p, s, a);
       if (!e) {
-        const vis = ShipVisual.forClass(s.shipClass, lookFor(s.faction));
+        const vis = ShipVisual.forClass(s.shipClass, lookFor(s.faction), s.shipDesign ?? 'classic');
         vis.setSail(s.sail, true);
         this.scene.add(vis.root);
         const instant = this.fresh || s.id === this.ownShipId;
-        const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3);
-        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null };
+        const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3, STATION_SPOTS[s.shipClass]);
+        // Deck props follow the class (a class change re-creates the entity: `key` includes the class).
+        const props = s.isNpc ? null : new DeckProps(s.shipClass, vis.deck);
+        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis), turnHeel: 0, list: 0, props };
         this.ships.set(s.id, e);
       }
       e.fade.dir = 1;
@@ -233,10 +272,20 @@ export class EntityManager implements EffectsLookup {
     const own = s.id === this.ownShipId;
     vis.setSail(s.sinking ? 0 : own && this.sailOverride !== null ? this.sailOverride : s.sail);
     vis.setHighlight(own);
-    vis.animate(t, dt, s.waterLevel, sinkP, heel);
+    // v4: list toward the flooded side, inside animate()'s roll so body and deck crew stay in sync (outside the turn clamp).
+    e.turnHeel = heel;
+    e.list = listRoll(s);
+    vis.animate(t, dt, s.waterLevel, sinkP, heel + e.list);
     vis.setFade(eased);
+    vis.setSailTatter(sailTatter(s));
+    if (e.props) {
+      // vis.deck sits outside the body's MaterialFader: the props fade themselves.
+      e.props.setFade(eased);
+      e.props.update(s, own && this.ownOnboard);
+    }
 
     const leaving = e.fade.dir < 0;
+    e.dmg.update(t, dt, s, fx, { fade: eased, fx: !leaving && Math.hypot(pose.x - this.focus.x, pose.z - this.focus.z) < SABOTAGE_FX_DIST });
     if (!s.sinking && !leaving) fx.wake(pose.x, pose.z, pose.heading, pose.speed, vis.length, vis.beam, dt);
     else if (s.sinking && sinkP < 0.95 && Math.random() < dt * 30 * fx.emitScale) fx.bubbles(pose.x, pose.z, vis.length * 0.3);
 
@@ -329,11 +378,46 @@ export class EntityManager implements EffectsLookup {
     }
     for (const [id, e] of this.merchants) entries.push({ id: `m:${id}`, dist: Math.hypot(e.pose.x - this.focus.x, e.pose.z - this.focus.z), own: false });
     const allot = this.crewBudget.allot(entries, quality);
+    this.walkSeen.clear();
     for (const [id, e] of this.ships) {
+      this.driveWalkers(id, e, t, ownAboard && you!.shipId === id);
       e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`s:${id}`) ?? 0, quality });
     }
+    for (const k of this.walkInterp.keys()) if (!this.walkSeen.has(k)) this.walkInterp.delete(k);
     for (const [id, e] of this.merchants) {
       e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`m:${id}`) ?? 0, quality });
+    }
+  }
+
+  /**
+   * v4 Phase C: figures with a deck `pos` (walkers, quick-travellers, patch points, the ammo crate) are driven every
+   * frame, interpolated over one deck_pos interval with shortest-arc yaw. The own body uses `ownDrive` (local
+   * prediction) when set. Without pos (older server, muted walker) figures stay on their anchors as before.
+   */
+  private driveWalkers(shipId: string, e: ShipEntity, t: number, ownHere: boolean): void {
+    const me = this.myPlayerId;
+    if (ownHere && me) {
+      if (this.ownDrive) e.crew.drive(me, { ...this.ownDrive, exact: true });
+      e.crew.setHidden(this.ownHidden ? me : null);
+    } else e.crew.setHidden(null);
+    for (const c of e.data.crew ?? []) {
+      if (!c.pos || (ownHere && c.id === me && this.ownDrive)) continue;
+      const key = `${shipId}:${c.id}`;
+      this.walkSeen.add(key);
+      const [px, pz, pyaw] = c.pos;
+      let w = this.walkInterp.get(key);
+      if (!w) { w = { fx: px, fz: pz, fyaw: pyaw, tx: px, tz: pz, tyaw: pyaw, t0: t, lastMove: -Infinity }; this.walkInterp.set(key, w); }
+      if (w.tx !== px || w.tz !== pz || w.tyaw !== pyaw) {
+        const u = Math.min(1, (t - w.t0) / WALK_INTERP_SEC);
+        w.fx = lerp(w.fx, w.tx, u); w.fz = lerp(w.fz, w.tz, u); w.fyaw = lerpAngle(w.fyaw, w.tyaw, u);
+        if (Math.hypot(px - w.tx, pz - w.tz) > 0.02) w.lastMove = t;
+        w.tx = px; w.tz = pz; w.tyaw = pyaw; w.t0 = t;
+      }
+      const u = Math.min(1, (t - w.t0) / WALK_INTERP_SEC);
+      const moving = t - w.lastMove < WALK_HOLD_SEC;
+      // Standing at a patch point: hammering pose; at the crate / anywhere else: idle.
+      const pose = c.station === 'repair' ? 'repair' as const : 'idle' as const;
+      e.crew.drive(c.id, { x: lerp(w.fx, w.tx, u), z: lerp(w.fz, w.tz, u), yaw: lerpAngle(w.fyaw, w.tyaw, u), moving, pose });
     }
   }
 
@@ -346,6 +430,8 @@ export class EntityManager implements EffectsLookup {
     const e = this.ships.get(id);
     if (!e) return;
     e.crew.dispose();
+    e.dmg.dispose();
+    e.props?.dispose();
     e.vis.dispose();
     this.ships.delete(id);
     this.labels.remove(`s:${id}`);

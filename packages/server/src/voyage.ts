@@ -1,23 +1,29 @@
 // At-sea actions: helm input, firing, stations, NPC crew orders, swimming & boarding, trading, extraction,
 // abandoning, sink payouts, and v2 progression (XP / reputation) via the World's GameplayBridge.
 import {
-  EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPUTATION, SHIP_CLASSES, WAR,
-  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook,
+  AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPUTATION, SHIP_CLASSES, WAR,
+  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
   type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import type { GameplayBridge } from './world/progress.js';
-import { npcAssigned, type ServerShip } from './world/ship.js';
+import { capNpcAssignments, freeStation, humanRoom, npcAssigned, type ServerShip } from './world/ship.js';
+import {
+  acceptDeckPos, applyClaim, checkClaim, ensurePresence, holderOf, holdsSpot, leavePost, quickTravel, startLoading, stopLoading,
+} from './world/deck.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
 import { GAMEPLAY } from './world/tuning.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
   'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship',
+  'deck_pos', 'leave_station', 'interact',
 ]);
-/** Messages that need you aboard your ship (not overboard). */
-const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard']);
+/** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
+const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact']);
+/** Streams / late messages that never earn a "You are not at sea" error. */
+const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
 
 // ───────── Progression bridge (TASKS seam 4) ─────────
 
@@ -68,7 +74,7 @@ export function gameplayBridge(game: Game): GameplayBridge {
       const ship = game.world.ships.get(toShipId);
       player.shipId = toShipId;
       player.ackSeq = 0;
-      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: 'cannons' });
+      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: ship?.crew.find(c => c.playerId === id)?.station ?? 'cannons' });
       if (ship) for (const c of ship.crew) if (c.playerId !== id) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text: `${player.profile.name} climbed aboard from the sea` });
     },
   };
@@ -90,7 +96,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
   const me = ship?.crew.find(c => c.playerId === player.id);
   if (!ship || !me) {
     // Late inputs after a voyage ends are normal; don't spam errors for them.
-    if (msg.t !== 'input' && msg.t !== 'fire' && msg.t !== 'swim') game.error(player, 'You are not at sea');
+    if (!SILENT_WHEN_ASHORE.has(msg.t)) game.error(player, 'You are not at sea');
     return true;
   }
   const w = game.world;
@@ -103,16 +109,43 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
   switch (msg.t) {
     case 'input':
       player.ackSeq = msg.seq;
-      if (!overboard && me.station === 'helm') { ship.steer = msg.steer; ship.sail = msg.sail; }
+      // v4 Phase C: only a helmsman at post steers (not while walking or still travelling to the wheel).
+      if (!overboard && me.station === 'helm' && w.isWorking(player.id, game.now())) { ship.steer = msg.steer; ship.sail = msg.sail; }
       return true;
     case 'fire': {
       if (me.station !== 'helm' && me.station !== 'cannons') { game.error(player, 'Man the helm or the cannons to fire'); return true; }
+      if (!w.isWorking(player.id, game.now())) { game.error(player, 'Man a gun or the helm'); return true; }
       if (!player.fireLimiter.take(game.now())) return true;
       const r = w.fire(ship, msg.side, msg.aimPitch, player.id);
       if (r === 'disabled') game.error(player, `The ${msg.side} battery is sabotaged — clear it at the repair station`);
+      else if (r === 'rack_empty' && game.now() - player.rackWarnAt >= AMMO_RACK.emptyErrorSec * 1000) {
+        player.rackWarnAt = game.now();
+        game.error(player, 'Guns not loaded — rack refilling');
+      }
       return true;
     }
-    case 'set_station': setStation(game, player, ship, msg.station); return true;
+    case 'set_station': setStation(game, player, ship, msg.station, msg.spot, msg.holeId); return true;
+    case 'deck_pos':
+      if (overboard || !player.deckLimiter.take(game.now())) return true; // a stream: never an error
+      acceptDeckPos(w, ship, player.id, msg.x, msg.z, msg.yaw, game.now());
+      return true;
+    case 'leave_station': {
+      const now = game.now();
+      ensurePresence(w, ship, player.id, now);
+      if (!holdsSpot(w, player.id)) { game.error(player, 'You are not at a station'); return true; }
+      if (me.station === 'helm') ship.steer = 0; // leaving the helm: rudder centers, sail stays
+      leavePost(w, ship, player.id, msg.x, msg.z, now);
+      return true;
+    }
+    case 'interact': {
+      if (!AMMO_RACK.enabled) { game.error(player, 'The ammo crate is not in use yet'); return true; }
+      if (!msg.on) { stopLoading(w, player.id); return true; }
+      const wasHelm = me.station === 'helm' && holdsSpot(w, player.id);
+      const err = startLoading(w, ship, player.id, game.now());
+      if (err) game.error(player, err === 'far' ? 'Walk to the ammo crate first' : 'Someone is already loading the guns');
+      else if (wasHelm) ship.steer = 0;
+      return true;
+    }
     case 'assign_npc': assignNpc(game, player, ship, msg.station, msg.count); return true;
     case 'jump_overboard': fail(jumpOverboard(w, ship, me)); return true;
     case 'swim': setSwim(w, player.id, msg.dx, msg.dz); return true; // silently ignore when not swimming (10 Hz stream)
@@ -129,35 +162,63 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
   return true;
 }
 
-/** Humans aboard (not overboard) at a station. */
+/** Humans holding a spot at a station (aboard and not walking; v4 Phase C quick-travellers count). */
 function humansAt(game: Game, ship: ServerShip, station: Station, exceptId?: string): number {
   let n = 0;
-  for (const c of ship.crew) if (c.station === station && c.playerId !== exceptId && !game.world.isOverboard(c.playerId)) n++;
+  for (const c of ship.crew) if (c.station === station && c.playerId !== exceptId && !game.world.offPost.has(c.playerId)) n++;
   return n;
 }
 
-function setStation(game: Game, player: Player, ship: ServerShip, station: Station): void {
+/** v4 (spec §5.1): a station whose spots are all held by humans refuses set_station — the player keeps their old
+ *  station and gets a `station_full` event (toasted by the client).
+ *  The captain is the exception at the helm: they take the wheel back and the helmsman moves to a free station.
+ *  NPC sailors never block a human: NPCs over the remaining spots become idle (capNpcAssignments).
+ *  v4 Phase C (design §5.3): without `spot`/`holeId` it is a QUICK-TRAVEL — the nearest free spot is reserved and work
+ *  starts after the walk (DECK.walkSpeed, capped at DECK.travelCapSec). With `spot` or `holeId` it is a PHYSICAL CLAIM:
+ *  the spot must exist and be free and your deck position within claimTolFor(class) of it; you are at post at once. */
+function setStation(game: Game, player: Player, ship: ServerShip, station: Station, spot?: number, holeId?: number): void {
   const me = ship.crew.find(c => c.playerId === player.id)!;
-  if (me.station === station) return;
-  if (station === 'fishing') {
-    const allowed = SHIP_CLASSES[ship.shipClass].fishersAllowed;
-    const humans = humansAt(game, ship, 'fishing', player.id);
-    if (humans >= allowed) { game.error(player, 'All fishing spots are taken'); return; }
-    // A human takes the spot of an NPC fisher if needed; the NPC moves to the repair station.
-    if (humans + ship.npcAssignments.fishing >= allowed && ship.npcAssignments.fishing > 0) {
-      ship.npcAssignments.fishing--;
-      ship.npcAssignments.repair++;
+  const w = game.world, ob = w.offPost, now = game.now();
+  const p = ensurePresence(w, ship, player.id, now);
+  const physical = spot !== undefined || holeId !== undefined;
+  // Already there (and holding it): nothing to do. A walker may re-claim their last station.
+  if (me.station === station && p.atPost && (!physical || (holeId !== undefined ? p.holeId === holeId : p.spot === spot))) return;
+  const claim = { spot, holeId };
+  if (physical) {
+    const chk = checkClaim(w, ship, player.id, station, claim, now);
+    if (!chk.ok && chk.why !== 'taken') {
+      game.error(player, chk.why === 'far' ? 'Too far from that spot — walk closer' : chk.why === 'no_hole' ? 'No such hole to patch' : 'No such spot');
+      return;
     }
   }
-  if (station === 'helm') {
-    const other = ship.crew.find(c => c.station === 'helm' && c.playerId !== player.id && !game.world.isOverboard(c.playerId));
-    if (other) {
-      if (!me.isCaptain) { game.error(player, `${other.name} has the helm`); return; }
-      other.station = 'cannons'; // captain takes the wheel back
+  let displaced: typeof me | undefined;
+  const spotHolder = physical ? holderOf(w, ship, station, claim, player.id) : null;
+  if (humanRoom(ship, station, ob, player.id) <= 0 || spotHolder) {
+    const helmsman = station === 'helm' && me.isCaptain ? ship.crew.find(c => c.station === 'helm' && c.playerId !== player.id && !ob.has(c.playerId)) : undefined;
+    if (!helmsman) {
+      // The client toasts station_full (ui/feed.ts) — no duplicate `error`.
+      game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });
+      return;
     }
+    displaced = helmsman; // captain takes the wheel back
   }
-  if (me.station === 'helm') ship.steer = 0; // leaving the helm: rudder centers, sail stays
+  if (me.station === 'helm' && holdsSpot(w, player.id)) ship.steer = 0; // leaving the helm: rudder centers, sail stays
+  // Release your old spot first (as before v4, the bumped helmsman may take the station you just left).
   me.station = station;
+  Object.assign(p, { station, spot: null, holeId: null });
+  if (displaced) {
+    // The bumped helmsman walks to a free station (quick-travel from the wheel); their spot is free for the captain.
+    displaced.station = freeStation(ship, ob, displaced.playerId);
+    quickTravel(w, ship, displaced.playerId, displaced.station, now);
+  }
+  if (physical) {
+    const chk = checkClaim(w, ship, player.id, station, claim, now);
+    if (chk.ok) applyClaim(w, ship, player.id, station, claim, chk.at, now);
+    else quickTravel(w, ship, player.id, station, now); // unreachable: the bumped helmsman freed the spot
+  } else {
+    quickTravel(w, ship, player.id, station, now);
+  }
+  capNpcAssignments(ship, ob);
 }
 
 // ───────── NPC crew (GDD §12) ─────────
@@ -170,13 +231,17 @@ function assignNpc(game: Game, player: Player, ship: ServerShip, station: NpcSta
   const others = npcAssigned(ship) - ship.npcAssignments[station];
   let max = ship.npcCrew - others;
   let why = `only ${max} NPC sailor${max === 1 ? ' is' : 's are'} free`;
-  if (station === 'fishing') {
-    const spots = Math.max(0, SHIP_CLASSES[ship.shipClass].fishersAllowed - humansAt(game, ship, 'fishing'));
-    if (spots < max) { max = spots; why = `only ${spots} fishing spot${spots === 1 ? ' is' : 's are'} free`; }
-  }
+  // v4 (spec §5.1): NPCs fill only the spots humans leave free; capping by spots emits station_full to the captain.
+  const spots = Math.max(0, stationSpots(ship.shipClass, station) - humansAt(game, ship, station));
+  let spotCapped = false;
+  if (spots < max) { max = spots; spotCapped = true; why = `only ${spots} ${station} spot${spots === 1 ? ' is' : 's are'} free`; }
   const n = Math.min(want, Math.max(0, max));
   ship.npcAssignments[station] = n;
-  if (n < want) game.error(player, `Assigned ${n} to ${station}: ${why}`);
+  if (n < want) {
+    // Spot caps are toasted from station_full (ui/feed.ts); only the free-sailor limit needs the text error.
+    if (spotCapped) game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });
+    else game.error(player, `Assigned ${n} to ${station}: ${why}`);
+  }
 }
 
 // ───────── Trading (GDD §8.3) ─────────
@@ -200,7 +265,8 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
   let n = Math.min(qty, m.stock[item]);
   if (n <= 0) return fail(`The merchant is out of ${ITEM_LABEL[item]}`);
   switch (item) {
-    case 'ammo': n = Math.min(n, Math.floor((ship.maxAmmo - ship.ammo) / price.amount)); if (n <= 0) return fail('Your magazine is full'); break;
+    // v4 Phase C: the ready rack is part of the same pool (rack is 0 while AMMO_RACK is off).
+    case 'ammo': n = Math.min(n, Math.floor((ship.maxAmmo - (ship.ammo + ship.rack)) / price.amount)); if (n <= 0) return fail('Your magazine is full'); break;
     case 'food': n = Math.min(n, Math.floor((FISHING.foodStoreMax - ship.food) / price.amount)); if (n <= 0) return fail('Your food stores are full'); break;
     case 'materials': n = Math.min(n, Math.floor((cls.cargoCapacity - cargoUsed(ship.cargo)) / price.amount)); if (n <= 0) return fail('Your hold is full'); break;
     case 'repair_kit': {
@@ -225,7 +291,7 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
 
   const units = n * price.amount;
   switch (item) {
-    case 'ammo': ship.ammo = Math.min(ship.maxAmmo, ship.ammo + units); break;
+    case 'ammo': ship.ammo = Math.min(ship.maxAmmo - ship.rack, ship.ammo + units); break;
     case 'food': ship.food = Math.min(FISHING.foodStoreMax, ship.food + units); break;
     case 'materials': addCargo(ship.cargo, 'materials', units, cls.cargoCapacity); break;
     case 'repair_kit':
@@ -349,4 +415,19 @@ export function onShipSunk(game: Game, ship: ServerShip, by: ServerShip | null, 
     });
   });
   game.log(`${ship.id} sank${by ? ` (by ${by.id})` : ''}; crew kept ${split.crewKeepsGold}, chest ${split.chestValue}, cargo was worth ${cargoValue(ship.cargo)}`);
+}
+
+/** Defeated crew lose their voyage cargo; the captured ship retains it for extraction by its new captain. */
+export function onShipCaptured(game: Game, ship: ServerShip, byPlayerId: string): void {
+  for (const c of [...ship.crew]) {
+    removeSwimmer(game.world, c.playerId, true);
+    const player = game.players.get(c.playerId);
+    if (!player) continue;
+    game.world.flushProgress(c.playerId);
+    player.profile.stats.voyages++;
+    game.endVoyage(player, { outcome: 'captured', goldBanked: 0, materialsBanked: 0,
+      cargoLostValue: cargoValue(ship.cargo) + ship.purse,
+      durationSec: Math.round((game.now() - player.voyageStartedAt) / 1000) });
+  }
+  game.send(byPlayerId, {t:'chat',channel:'crew',from:'Ship',text:'Ship captured! You are now captain. Use the helm to sail and fire.'});
 }

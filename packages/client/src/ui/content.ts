@@ -22,6 +22,15 @@ export const STATION_INFO: Record<Station, { label: string; key: string; hint: s
   },
 };
 
+/** v4 station spots (STATION_SPOTS): `spot` names one spot ("2 repair spots"), `at` places a sailor there. */
+export const STATION_SPOT: Record<Station, { spot: string; at: string }> = {
+  helm: { spot: 'helm', at: 'at the helm' },
+  cannons: { spot: 'gun', at: 'at the guns' },
+  repair: { spot: 'repair', at: 'at the repair station' },
+  bail: { spot: 'bailing', at: 'at the pumps' },
+  fishing: { spot: 'fishing', at: 'at the fishing lines' },
+};
+
 export const EXTRACT_MAX_KNOTS = Math.round(EXTRACTION.maxSpeed * MS_TO_KNOTS * 10) / 10;
 
 const svg = (body: string, vb = '0 0 24 24') =>

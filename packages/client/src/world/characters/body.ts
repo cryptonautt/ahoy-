@@ -12,7 +12,8 @@ import { PALETTE } from '../palette';
 import { B, BUILD_DIMS, LEN, Y, type BuildDims } from './rig';
 import { MeshBuilder, col, mix, shade } from './builder';
 import { buildReferenceBody } from './reference-body';
-import type { ReferenceId } from './reference-cast';
+import { REFERENCE_IDS, type ReferenceId } from './reference-cast';
+import { surfaceColor } from './materials';
 
 export type Owner = FactionId | 'npc' | 'merchant';
 
@@ -71,9 +72,9 @@ function paints(s: FigureStyle, owner: Owner): Paints {
   const coat = COAT_STYLES[s.a.coat] ?? 'shirt';
   const shirt = coat === 'shirt' ? (role === 'merchant' ? col(WHITE_LINEN) : primary.clone()) : col(role === 'merchant' ? WHITE_LINEN : LINEN);
   return {
-    skin, skinShade: shade(skin, 0.86), hair, brow: shade(hair, 0.8), accent: col(ACCENT_COLORS[s.a.accent] ?? ACCENT_COLORS[0]),
+    skin: surfaceColor(skin, 'skin'), skinShade: surfaceColor(shade(skin, 0.86), 'skin'), hair: surfaceColor(hair, 'hair'), brow: surfaceColor(shade(hair, 0.8), 'hair'), accent: col(ACCENT_COLORS[s.a.accent] ?? ACCENT_COLORS[0]),
     primary, secondary, trim, shirt, pants: secondary,
-    boot: col(BOOT), bootCuff: col(BOOT_CUFF), leather: col(LEATHER), gold: col(PALETTE.gold), eye: col(EYE),
+    boot: surfaceColor(col(BOOT), 'leather'), bootCuff: surfaceColor(col(BOOT_CUFF), 'leather'), leather: surfaceColor(col(LEATHER), 'leather'), gold: surfaceColor(col(PALETTE.gold), 'metal'), eye: col(EYE),
     felt: role === 'smuggler' ? col('#1c1b20') : col(FELT),
   };
 }
@@ -373,13 +374,18 @@ function buildHead(m: MeshBuilder, s: FigureStyle, P: Paints, q: Detail, hat: st
 
 // ───────── Cache (ref-counted, with a small retain pool for recently released looks) ─────────
 
-interface CacheEntry { geo: THREE.BufferGeometry; refs: number; released: number }
+interface CacheEntry { geo: THREE.BufferGeometry; refs: number; released: number; pinned?: boolean }
 const cache = new Map<string, CacheEntry>();
 const RETAIN = 48;
 let releaseClock = 0;
 
 export function bodyKey(look: number, role: CharacterRole, owner: Owner, quality: Quality): string {
   return `${look}|${role}|${role === 'merchant' ? 'merchant' : owner}|${quality}`;
+}
+
+/** True if acquireBody() with these arguments would reuse a cached geometry (no build this frame). */
+export function bodyCached(look: number, role: CharacterRole, owner: Owner, quality: Quality, referenceId?: ReferenceId): boolean {
+  return cache.has(referenceId ? `ref:${referenceId}|${quality}` : bodyKey(look, role, owner, quality));
 }
 
 export function acquireBody(look: number, role: CharacterRole, owner: Owner, quality: Quality, referenceId?: ReferenceId): { key: string; geo: THREE.BufferGeometry } {
@@ -397,8 +403,41 @@ export function releaseBody(key: string): void {
   if (e.refs > 0) return;
   e.released = ++releaseClock;
   // Evict the oldest unreferenced geometries beyond the retain pool.
-  const idle = [...cache.entries()].filter(([, v]) => v.refs === 0).sort((a, b) => a[1].released - b[1].released);
+  const idle = [...cache.entries()].filter(([, v]) => v.refs === 0 && !v.pinned).sort((a, b) => a[1].released - b[1].released);
   for (let i = 0; i < idle.length - RETAIN; i++) { idle[i][1].geo.dispose(); cache.delete(idle[i][0]); }
+}
+
+const warmQueue: { id: ReferenceId; quality: Quality }[] = [];
+let warmScheduled = false;
+
+function scheduleIdle(fn: () => void): void {
+  const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === 'function') ric(fn, { timeout: 1500 });
+  else setTimeout(fn, 16);
+}
+
+function warmNext(): void {
+  warmScheduled = false;
+  const job = warmQueue.shift();
+  if (!job) return;
+  const key = `ref:${job.id}|${job.quality}`;
+  let e = cache.get(key);
+  if (!e) { e = { geo: buildReferenceBody(job.id, job.quality), refs: 0, released: 0 }; cache.set(key, e); }
+  e.pinned = true;
+  if (warmQueue.length) { warmScheduled = true; scheduleIdle(warmNext); }
+}
+
+/**
+ * Pre-build the reference-model geometries for `quality` during idle time (one per idle callback, setTimeout fallback),
+ * so the first figure of each model doesn't hitch the frame. Warmed geometries are pinned in the cache (never evicted).
+ */
+export function warmReferenceBodies(quality: Quality, ids: readonly ReferenceId[] = REFERENCE_IDS): void {
+  for (const id of ids) {
+    const key = `ref:${id}|${quality}`;
+    if (cache.get(key)?.pinned || warmQueue.some((j) => j.id === id && j.quality === quality)) continue;
+    warmQueue.push({ id, quality });
+  }
+  if (warmQueue.length && !warmScheduled) { warmScheduled = true; scheduleIdle(warmNext); }
 }
 
 /** Debug/perf: number of cached body geometries. */
