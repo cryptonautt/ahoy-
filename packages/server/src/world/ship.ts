@@ -69,6 +69,8 @@ export interface ServerShip {
   npcAssignments: Record<NpcStation, number>;
   /** v2: active sabotage on this ship (rules/boarding.ts). */
   sabotage: SabotageEffect[];
+  /** Spec §4: hired NPC gunners fire automatically (crew-gunnery.ts). Default on; any crew aboard toggles it. */
+  autoFire: boolean;
 }
 
 export function emptyNpcAssignments(): Record<NpcStation, number> {
@@ -129,6 +131,7 @@ export function createShip(opts: {
     npcCrew,
     npcAssignments: defaultNpcAssignments(npcCrew, opts.shipClass),
     sabotage: [],
+    autoFire: true,
   };
 }
 
@@ -145,6 +148,8 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   // v4 Phase C: a missing rack is 0 (never minted; the trickle refills it).
   if (!Number.isFinite(s.rack) || s.rack < 0) s.rack = 0;
   if (!Number.isFinite(s.rackFill)) s.rackFill = 0;
+  // Spec §4: ships saved before the auto-fire toggle keep today's behaviour (on).
+  if (typeof s.autoFire !== 'boolean') s.autoFire = true;
   s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
   return ship;
 }
@@ -255,6 +260,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     hullHealth: round(ship.hull, 1), maxHullHealth: ship.maxHull,
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
+    ...(ship.isNpc ? {} : { autoFire: ship.autoFire !== false }),
     holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage
       .filter(e => e.remainingSec > 0 && e.clearRemainingSec > 0)

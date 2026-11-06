@@ -14,14 +14,15 @@ import {
 } from './world/deck.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
 import { GAMEPLAY } from './world/tuning.js';
+import { forgetBorrowed } from './world/crew-gunnery.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
   'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship',
-  'deck_pos', 'leave_station', 'interact',
+  'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
-const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact']);
+const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
 /** Streams / late messages that never earn a "You are not at sea" error. */
 const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
 
@@ -147,6 +148,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
       return true;
     }
     case 'assign_npc': assignNpc(game, player, ship, msg.station, msg.count); return true;
+    case 'set_auto_fire': setAutoFire(game, player, ship, msg.on); return true;
     case 'jump_overboard': fail(jumpOverboard(w, ship, me)); return true;
     case 'swim': setSwim(w, player.id, msg.dx, msg.dz); return true; // silently ignore when not swimming (10 Hz stream)
     case 'climb': fail(climb(w, player.id)); return true;
@@ -237,11 +239,22 @@ function assignNpc(game: Game, player: Player, ship: ServerShip, station: NpcSta
   if (spots < max) { max = spots; spotCapped = true; why = `only ${spots} ${station} spot${spots === 1 ? ' is' : 's are'} free`; }
   const n = Math.min(want, Math.max(0, max));
   ship.npcAssignments[station] = n;
+  forgetBorrowed(ship); // the captain's new spread is final: auto-fire never "returns" a sailor they placed
   if (n < want) {
     // Spot caps are toasted from station_full (ui/feed.ts); only the free-sailor limit needs the text error.
     if (spotCapped) game.world.emit({ e: 'station_full', shipId: ship.id, playerId: player.id, station });
     else game.error(player, `Assigned ${n} to ${station}: ${why}`);
   }
+}
+
+/** Spec §4: NPC auto-shooting ON/OFF. Any crew member aboard (not overboard — ABOARD_ONLY) may flip it: it is a
+ *  standing order to the gun crews, like manning a station, not a change of the NPC spread (assign_npc stays
+ *  captain-only). Takes effect on the next tick (crewShots); every crewmate sees ShipPublic.autoFire and a notice. */
+function setAutoFire(game: Game, player: Player, ship: ServerShip, on: boolean): void {
+  if (ship.autoFire === on) return;
+  ship.autoFire = on;
+  const text = `Auto-fire ${on ? 'ON' : 'OFF'} (by ${player.profile.name})`;
+  for (const c of ship.crew) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text });
 }
 
 // ───────── Trading (GDD §8.3) ─────────

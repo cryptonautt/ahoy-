@@ -1222,3 +1222,10 @@ html, body {
 .ship-design-card:focus-visible { outline:3px solid #e6bb65; outline-offset:2px; }
 
 .boarder-warning { position:absolute; top:90px; left:50%; transform:translateX(-50%); max-width:min(520px,80vw); padding:12px 18px; border:1px solid #ed9a55; border-radius:8px; background:rgba(85,30,17,.95); color:#fff1d6; text-align:center; font-weight:600; }
+
+/* Spec §4: NPC auto-fire toggle (ship panel). ON = green, OFF = red; the G hint is a <kbd>. */
+.ahoy-ui .hud-autofire { width: 100%; margin-top: 6px; font-size: 11px; display: flex; justify-content: center; }
+.ahoy-ui .hud-autofire-inner { display: inline-flex; align-items: center; gap: 4px; }
+.ahoy-ui .hud-autofire-key { margin-left: 4px; }
+.ahoy-ui .hud-autofire.on { background: rgba(52, 128, 72, 0.85); border-color: #7fd08f; color: #f2fff4; }
+.ahoy-ui .hud-autofire.off { background: rgba(140, 40, 32, 0.85); border-color: #e88a7c; color: #fff1ee; }

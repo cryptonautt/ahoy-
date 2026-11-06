@@ -16,6 +16,7 @@ import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
 import { getOnboardApi } from './onboard-api';
+import { autoFireState } from '../ui/autofire';
 
 /** Screen regions the controls occupy (CSS px from the bottom corners) — documented for the UI lane. */
 export const TOUCH_LAYOUT = {
@@ -23,6 +24,8 @@ export const TOUCH_LAYOUT = {
   cluster: { right: 10, bottom: 196, width: 186, height: 196 },
   /** v4 Phase C: External ⇄ On-board toggle, above the stick. */
   view: { left: 14, bottom: 346, w: 56, h: 40 },
+  /** Spec §4: NPC auto-fire ON/OFF, next to VIEW. */
+  autoFire: { left: 76, bottom: 346, w: 64, h: 40 },
 };
 
 const CSS = `
@@ -60,11 +63,15 @@ const CSS = `
 .ahoy-touch .btn.ctx.ret { background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
 .ahoy-touch .btn.view { position: absolute; left: ${TOUCH_LAYOUT.view.left}px; bottom: ${TOUCH_LAYOUT.view.bottom}px;
   width: ${TOUCH_LAYOUT.view.w}px; height: ${TOUCH_LAYOUT.view.h}px; border-radius: 10px; font-size: 11px; }
+.ahoy-touch .btn.autofire { position: absolute; left: ${TOUCH_LAYOUT.autoFire.left}px; bottom: ${TOUCH_LAYOUT.autoFire.bottom}px;
+  width: ${TOUCH_LAYOUT.autoFire.w}px; height: ${TOUCH_LAYOUT.autoFire.h}px; border-radius: 10px; font-size: 10px; }
+.ahoy-touch .btn.autofire.on { background: radial-gradient(circle at 40% 30%, rgba(60,150,80,.95), rgba(20,70,34,.95)); }
+.ahoy-touch .btn.autofire.off { background: radial-gradient(circle at 40% 30%, rgba(160,50,40,.95), rgba(70,18,14,.95)); }
 .ahoy-touch .sail-level { position: absolute; width: 48px; text-align: center; font: 800 11px/1.1 system-ui, sans-serif; color: #f3e6c6;
   text-shadow: 0 1px 2px #000; pointer-events: none; }
 `;
 
-type BtnKind = 'port' | 'bow' | 'starboard' | 'sailUp' | 'sailDown' | 'primary' | 'return' | 'view';
+type BtnKind = 'port' | 'bow' | 'starboard' | 'sailUp' | 'sailDown' | 'primary' | 'return' | 'view' | 'autoFire';
 
 export class TouchControls {
   private root: HTMLDivElement;
@@ -81,6 +88,7 @@ export class TouchControls {
   private coarse: MediaQueryList | null;
   private lastSig = '';
   private viewBtn: HTMLDivElement;
+  private autoFireBtn: HTMLDivElement;
 
   constructor(private store: Store, private input: SailingInput) {
     if (!document.getElementById('ahoy-touch-css')) {
@@ -160,7 +168,13 @@ export class TouchControls {
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) this.viewBtn.addEventListener(ev, () => this.viewBtn.classList.remove('pressed'));
     this.btns.set('view', this.viewBtn);
 
-    this.root.append(this.stick, cluster, this.viewBtn);
+    this.autoFireBtn = document.createElement('div');
+    this.autoFireBtn.className = 'tc btn autofire on';
+    this.autoFireBtn.addEventListener('pointerdown', (e) => this.onBtnDown(e, 'autoFire', this.autoFireBtn));
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) this.autoFireBtn.addEventListener(ev, () => this.autoFireBtn.classList.remove('pressed'));
+    this.btns.set('autoFire', this.autoFireBtn);
+
+    this.root.append(this.stick, cluster, this.viewBtn, this.autoFireBtn);
     document.body.appendChild(this.root);
 
     store.subscribe(() => this.refresh());
@@ -219,6 +233,14 @@ export class TouchControls {
       prim.classList.toggle('dim', primaryDim);
       this.btns.get('return')!.classList.toggle('hidden', !ctx.canReturn);
     }
+    const af = autoFireState(this.store);
+    this.autoFireBtn.classList.toggle('hidden', !ctx.aboard || af === null);
+    if (af !== null) {
+      this.autoFireBtn.classList.toggle('on', af);
+      this.autoFireBtn.classList.toggle('off', !af);
+      const label = `AUTO<small>${af ? 'ON' : 'OFF'}</small>`;
+      if (this.autoFireBtn.innerHTML !== label) this.autoFireBtn.innerHTML = label;
+    }
     if (!overboard) {
       this.sailLevel.textContent = `SAIL ${this.input.localSail}`;
       const ship = this.store.snapshot?.you?.ship;
@@ -251,6 +273,7 @@ export class TouchControls {
       case 'sailDown': this.input.sailStep(-1); break;
       case 'primary': this.input.primaryAction(); break;
       case 'return': this.input.returnToShip(); break;
+      case 'autoFire': this.input.toggleAutoFire(); break;
       case 'view': if (this.input.camera) this.input.camera.cycle(); else this.input.onboard?.toggle(); break;
     }
     this.refresh();

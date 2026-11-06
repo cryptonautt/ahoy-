@@ -17,6 +17,7 @@ import {
 } from './stations';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { DECK_PROP_EVENT, PromptWidget } from './prompt';
+import { autoFireState, canToggleAutoFire, toggleAutoFire } from './autofire';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -68,6 +69,9 @@ export class Hud {
   private reloadMax: Record<FireSide, number> = { port: 0, bow: 0, starboard: 0 };
 
   private fireBtns = {} as Record<FireSide, HTMLButtonElement>;
+  /** Spec §4: NPC auto-fire toggle (root `.hud-autofire.on|.off`; the G hint is its <kbd>). */
+  private autoFireBtn: HTMLButtonElement;
+  private autoFireVal = h('strong', 'hud-autofire-state', null, 'ON');
 
   // Crew panel
   private hungerBar = new Bar('bar-hunger');
@@ -153,6 +157,11 @@ export class Hud {
     }
     ship.el.querySelector('.panel-body')!.append(batteryControls);
 
+    // ── Auto-fire toggle (spec §4): NPC gunners shoot on their own while ON; manual fire always works.
+    this.autoFireBtn = button(h('span', 'hud-autofire-inner', null, 'Auto-fire: ', this.autoFireVal, h('kbd', 'hud-autofire-key', null, 'G')),
+      'btn btn-small hud-autofire on interactive', () => this.toggleAutoFire(), { 'aria-pressed': 'true' });
+    ship.el.querySelector('.panel-body')!.append(this.autoFireBtn);
+
     // ── Crew panel
     this.npcBtn = button(h('span', null, null, html(ICONS.npc), ' NPC crew', this.npcBtnCount, h('kbd', null, null, 'N')),
       'btn btn-small btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
@@ -205,11 +214,11 @@ export class Hud {
     const actions = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint, this.abandonBtn);
 
     this.controlsExternal = h('div', 'controls-strip', null,
-      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
+      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['G', 'Auto-fire'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
         .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
 
     this.controlsOnboard = h('div', 'controls-strip', null,
-      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['1–5', 'Stations'], ['Enter', 'Chat']] as const)
+      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['1–5', 'Stations'], ['G', 'Auto-fire'], ['Enter', 'Chat']] as const)
         .map(([key, label]) => h('span', 'ctl', null, h('kbd', null, null, key), label)));
     this.controlsOnboard.hidden = true;
     const controls = h('div', null, null, this.controlsExternal, this.controlsOnboard);
@@ -303,6 +312,26 @@ export class Hud {
     return null;
   }
 
+  /** Spec §4: G / the HUD button. Shows the requested state at once; the next snapshot confirms it. */
+  toggleAutoFire(): void {
+    if (toggleAutoFire(this.store, this.net) !== null) this.renderAutoFire();
+  }
+
+  private renderAutoFire(): void {
+    const on = autoFireState(this.store);
+    const btn = this.autoFireBtn;
+    setHidden(btn, on === null);
+    if (on === null) return;
+    toggleClass(btn, 'on', on);
+    toggleClass(btn, 'off', !on);
+    setText(this.autoFireVal, on ? 'ON' : 'OFF');
+    btn.setAttribute('aria-pressed', String(on));
+    setDisabled(btn, !canToggleAutoFire(this.store));
+    const npcGunners = (this.you?.ship.npcCrew ?? 0) > 0;
+    setTitle(btn, (on ? 'NPC gunners fire at enemies in range on their own' : 'NPC gunners hold fire — you can still fire manually')
+      + (npcGunners ? '' : ' (no NPC sailors aboard)') + '. Click or press G to toggle.');
+  }
+
   tryExtract(): void {
     if (this.extractBlocker() === null) this.net.send({ t: 'extract' });
   }
@@ -366,6 +395,7 @@ export class Hud {
     for (const st of NPC_STATIONS) npcAt[st] = ship.npcAssignments?.[st] ?? 0;
 
     if (me) this.updateShipPublic(me, ship, cls);
+    this.renderAutoFire();
     this.updateCrew(ship, me, npcTotal, npcAt);
     this.updateCargoAndStations(you, me, ship, npcAt);
   }

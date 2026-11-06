@@ -1,11 +1,21 @@
 // Hired NPC gunners operate existing batteries without changing the captain's course.
-import { CANNON, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, SHIP_CLASSES, factionMods, wrapAngle, stationSpots, type NpcStation, type FireSide } from '@ahoy/shared';
+// Spec §4 audit: a shot is only taken with auto-fire ON (ServerShip.autoFire), at a live enemy (other faction, not
+// sinking) within cannon range and the ballistic envelope (sinPitch / maxPitch), with a battery that bears (traverse),
+// is off cooldown (reload), not sabotaged, and has the rounds for the volley (magazine, or the ready rack when
+// AMMO_RACK is on), along a clear line (clearShot: no hull or harbor island in the way).
+import {
+  CANNON, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, SHIP_CLASSES, effectiveModifiersFromSabotage, factionMods, wrapAngle,
+  stationSpots, type NpcStation, type FireSide,
+} from '@ahoy/shared';
 import { crewAt, npcAssigned, type ServerShip } from './ship.js';
 import { NPC_GUN_TRAVERSE } from './combat.js';
+import { rackActive } from './rack.js';
 
 export interface CrewShot { side: FireSide; pitch: number; yaw: number }
 // Temporarily move one sailor onto the guns during combat, then return them to their old duty.
 const borrowed = new WeakMap<ServerShip, NpcStation | null>();
+/** The captain re-assigned the NPC crew: whatever is at the guns now is theirs, so never hand it back. */
+export function forgetBorrowed(ship: ServerShip): void { borrowed.delete(ship); }
 function manGuns(ship: ServerShip, enemyVisible: boolean, offPost?: { has(id: string): boolean }): boolean {
   if (!enemyVisible) {
     if (borrowed.has(ship)) {
@@ -55,7 +65,12 @@ function clearShot(ship: ServerShip, target: ServerShip, x: number, z: number, s
 /** One nearest visible enemy per loaded battery. Normal ammo, reload and sabotage rules apply in World.fire. */
 export function crewShots(ship: ServerShip, ships: readonly ServerShip[], offPost?: { has(id: string): boolean }): CrewShot[] {
   if (ship.isNpc || ship.sinking || ship.npcCrew <= 0) return [];
-  if (ship.ammo + ship.rack <= 0) { manGuns(ship, false, offPost); return []; }
+  // Auto-fire OFF: hand any borrowed sailor back; gunners the captain assigned stay (they still speed the reload).
+  if (ship.autoFire === false) { manGuns(ship, false, offPost); return []; }
+  const rack = rackActive(ship);
+  const rounds = ship.ammo + (rack ? ship.rack : 0);
+  if (rounds <= 0) { manGuns(ship, false, offPost); return []; }
+  const disabled = effectiveModifiersFromSabotage(ship.sabotage, ship.id).disabledBatteries;
   const range = CANNON.maxRange * factionMods(ship.faction).cannonRange;
   const selected = new Map<FireSide, { distance: number; pitch: number; yaw: number }>();
   let enemyVisible = false;
@@ -81,7 +96,10 @@ export function crewShots(ship: ServerShip, ships: readonly ServerShip[], offPos
       const mx = ship.x + Math.sin(ship.heading + baseAngle) * muzzleOffset;
       const mz = ship.z + Math.cos(ship.heading + baseAngle) * muzzleOffset;
       const yaw = wrapAngle(Math.atan2(x - mx, z - mz) - ship.heading - baseAngle);
-      if (ship.reload[side] > 0 || (side === 'bow' ? cls.bowGuns : cls.gunsPerSide) <= 0) continue;
+      const guns = side === 'bow' ? cls.bowGuns : cls.gunsPerSide;
+      if (ship.reload[side] > 0 || guns <= 0 || disabled.includes(side)) continue;
+      // Same volley size as fireBattery: with the ready rack on, the rack must hold the whole volley.
+      if (rack && ship.rack < Math.min(guns, rounds)) continue;
       if (Math.abs(yaw) > NPC_GUN_TRAVERSE) continue;
       const travel = Math.max(1, Math.hypot(x - mx, z - mz));
       const sinPitch = CANNON.gravity * travel / (CANNON.muzzleSpeed ** 2);

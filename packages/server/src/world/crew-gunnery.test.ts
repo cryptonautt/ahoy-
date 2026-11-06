@@ -49,8 +49,12 @@ describe('NPC crew gunners', () => {
     a.ammo = 100; a.reload = {bow:3,port:3,starboard:3}; expect(crewShots(a, [a, b])).toEqual([]);
     a.reload.bow = 0;
     a.sabotage = [{ id: 'spike', shipId: a.id, strength: 1, kind: 'disable_battery', side: 'bow', remainingSec: 30, clearRemainingSec: 10 }];
-    for (const shot of crewShots(a, [a, b])) expect(world.fire(a, shot.side, shot.pitch)).toBe('disabled');
-    expect(a.ammo).toBe(100);
+    // A sabotaged battery is skipped (port/starboard are still reloading), so nothing is attempted.
+    expect(crewShots(a, [a, b])).toEqual([]);
+    a.reload.port = 0;
+    expect(crewShots(a, [a, b]).map(s => s.side)).toEqual(['port']);
+    for (const shot of crewShots(a, [a, b])) expect(world.fire(a, shot.side, shot.pitch)).toBe('fired');
+    expect(a.ammo).toBeLessThan(100);
     a.sinking = true; expect(crewShots(a, [a, b])).toEqual([]);
   });
 });
