@@ -37,6 +37,9 @@ uniform float uDeck;
 uniform vec3 uDeckLit;
 uniform vec3 uDeckShade;
 uniform vec2 uWind;
+// Set by three.js (material.fog = true) in OUTPUT colour space, the value fog_fragment mixes into fogged geometry
+// after tone mapping. Blending to it after our own output conversion makes the sky meet the fogged sea seamlessly.
+uniform vec3 fogColor;
 varying vec3 vDir;
 
 float skyHash(vec3 c) { return fract(sin(dot(c, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -119,6 +122,8 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // Horizon seam fix: at and below the horizon the sky IS the fog colour; the blend climbs higher in low visibility.
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - smoothstep(0.0, mix(0.035, 0.5, uHaze), y));
 }
 `;
 
@@ -143,9 +148,11 @@ export class Sky {
       fragmentShader,
       side: THREE.BackSide,
       depthWrite: false,
-      fog: false,
+      // fog: true only so three.js keeps `fogColor` current (no fog chunks are included).
+      fog: true,
       defines: { SKY_DETAIL: 1 },
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uZenith: { value: new THREE.Color(PALETTE.skyZenith) },
         uMid: { value: new THREE.Color(PALETTE.skyMid) },
         uHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },

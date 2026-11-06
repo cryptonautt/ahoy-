@@ -14,6 +14,7 @@ import { HarborLayer, LobbyShip } from './harbors';
 import { SailingInput } from './input';
 import { Labels } from './labels';
 import { Ocean } from './ocean';
+import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
 import { setOnboardApi } from './onboard-api';
@@ -62,6 +63,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const sky = new Sky(scene);
   sky.createEnvironment(renderer, scene);
   const ocean = new Ocean(scene);
+  // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
+  const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
   const harbors = new HarborLayer(scene);
   const lobbyShip = new LobbyShip(scene);
@@ -229,6 +232,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       });
       nextShadowScan = t + 0.5;
     }
+    atmosphere.update(dt, t, camera);
     sky.update(t, camera);
     fx.update(now, dt);
     renderer.render(scene, camera);

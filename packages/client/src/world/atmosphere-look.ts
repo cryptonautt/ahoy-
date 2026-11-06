@@ -2,7 +2,7 @@
 // Keyframes are blended in linear colour space by timeOfDay (0 = midnight); weather then greys, darkens and
 // flattens the result. The 0.764 key is the original warm-sunset palette (palette.ts / sky.ts defaults).
 import * as THREE from 'three';
-import type { AtmosphereState } from '../../../shared/src/atmosphere';
+import type { AtmosphereState } from '@ahoy/shared';
 
 export interface Look {
   zenith: THREE.Color; mid: THREE.Color; horizon: THREE.Color;

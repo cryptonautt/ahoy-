@@ -19,8 +19,10 @@ const MAX_ANGLE = 0.03;
 const DECAY = 1.6;
 /** Enemy events further than this (m) from the camera focus are ignored. */
 const NEAR_RANGE = 170;
+/** Other ships' events can never push trauma above this, so a crowded battle stays a light tremor, not a constant shake. */
+const ENEMY_CAP = 0.3;
 
-interface Pending { at: number; trauma: number; kick: number }
+interface Pending { at: number; trauma: number; kick: number; own: boolean }
 
 export interface CameraFxContext {
   ownShipId: string | null;
@@ -56,6 +58,9 @@ export class CameraFx {
 
   get enabled(): boolean { return !this.reduced; }
 
+  /** Current shake trauma 0..1 (for tests / debugging). */
+  get level(): number { return this.trauma; }
+
   clear(): void { this.trauma = 0; this.kick = 0; this.kickTarget = 0; this.pending.length = 0; }
 
   /** Queue the camera response to a game event; `delayMs` matches the effect queue so the jolt lands with the flash. */
@@ -67,19 +72,19 @@ export class CameraFx {
       const a = Math.max(0, 1 - d / NEAR_RANGE);
       return a * a;
     };
-    let trauma = 0, kick = 0;
+    let trauma = 0, kick = 0, mine = true;
     switch (ev.e) {
       case 'cannon_fired':
         if (own && ev.shipId === own) { trauma = ev.side === 'bow' ? 0.22 : 0.32; kick = ev.side === 'bow' ? 0.6 : 1.0; }
-        else trauma = 0.24 * near(ev.x, ev.z);
+        else { trauma = 0.24 * near(ev.x, ev.z); mine = false; }
         break;
       case 'hit':
         if (own && ev.shipId === own) { trauma = Math.min(0.62, 0.36 + ev.damage * 0.012); kick = -0.9; }
-        else trauma = 0.12 * near(ev.x, ev.z);
+        else { trauma = 0.12 * near(ev.x, ev.z); mine = false; }
         break;
       case 'ship_sunk':
         if (own && ev.shipId === own) { trauma = 0.9; kick = -1.4; }
-        else trauma = 0.45 * near(ev.x, ev.z);
+        else { trauma = 0.45 * near(ev.x, ev.z); mine = false; }
         break;
       case 'swimmer_hit':
         if (ctx.playerId && ev.playerId === ctx.playerId) { trauma = 0.4; kick = -0.6; }
@@ -87,7 +92,7 @@ export class CameraFx {
       default: return;
     }
     if (trauma < 0.02 && kick === 0) return;
-    this.pending.push({ at: now + delayMs, trauma, kick });
+    this.pending.push({ at: now + delayMs, trauma, kick, own: mine });
   }
 
   update(now: number, dt: number): void {
@@ -96,7 +101,7 @@ export class CameraFx {
       for (let i = this.pending.length - 1; i >= 0; i--) {
         const p = this.pending[i];
         if (p.at > now) continue;
-        this.trauma = Math.min(1, this.trauma + p.trauma);
+        this.trauma = p.own ? Math.min(1, this.trauma + p.trauma) : Math.max(this.trauma, Math.min(ENEMY_CAP, this.trauma + p.trauma));
         this.kickTarget += p.kick;
         this.pending.splice(i, 1);
       }

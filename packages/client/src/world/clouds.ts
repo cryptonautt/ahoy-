@@ -82,7 +82,7 @@ const frag = /* glsl */ `
 uniform sampler2D uMap;
 uniform vec3 uLit;
 uniform vec3 uShade;
-uniform vec3 uHaze;
+uniform vec3 fogColor; // three.js output-space fog colour (material.fog = true)
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform float uFlash;
@@ -97,10 +97,11 @@ void main() {
   float fwd = pow(max(dot(vDir, uSunDir), 0.0), 8.0);
   col += uSunCol * fwd * (1.0 - t.r) * 0.9;
   col += vec3(0.75, 0.8, 1.0) * uFlash * 0.6;
-  col = mix(col, uHaze, vMisc.y);
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // Haze toward the exact colour fogged geometry gets, after output conversion (no seam against the sky).
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, vMisc.y);
 }
 `;
 
@@ -140,11 +141,12 @@ export class Clouds {
     this.mat = new THREE.ShaderMaterial({
       vertexShader: vert, fragmentShader: frag,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uMap: { value: cloudAtlas() }, uLit: { value: new THREE.Color() }, uShade: { value: new THREE.Color() },
-        uHaze: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() },
         uFlash: { value: 0 },
       },
-      transparent: true, depthWrite: false, fog: false,
+      transparent: true, depthWrite: false, fog: true,
     });
     this.mesh = new THREE.Mesh(this.geo, this.mat);
     this.mesh.frustumCulled = false;
@@ -208,7 +210,6 @@ export class Clouds {
     const u = this.mat.uniforms;
     (u.uLit.value as THREE.Color).copy(f.look.cloudLit);
     (u.uShade.value as THREE.Color).copy(f.look.cloudShade);
-    (u.uHaze.value as THREE.Color).copy(f.fogColor);
     (u.uSunDir.value as THREE.Vector3).copy(sunDir);
     (u.uSunCol.value as THREE.Color).copy(f.look.sun).multiplyScalar(sunVis);
     u.uFlash.value = f.flash;

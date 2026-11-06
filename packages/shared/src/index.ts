@@ -6,6 +6,7 @@ export * from './rules/progression.js';
 export * from './rules/boarding.js';
 export * from './rules/war.js';
 export * from './characters.js';
+export * from './atmosphere.js';
 
 export * from './ship-designs.js';
 

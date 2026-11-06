@@ -1,7 +1,7 @@
 // Weather effects driven by world/atmosphere.ts: GPU-instanced rain streaks that wrap around the camera (no per-frame
 // CPU work beyond a few uniforms) and the distant lightning bolt. Both are single draw calls and hidden when idle.
 import * as THREE from 'three';
-import type { LightningState } from '../../../shared/src/atmosphere';
+import type { LightningState } from '@ahoy/shared';
 import type { AtmoFrame } from './atmosphere-look';
 
 const RAIN_BOX = 46;
