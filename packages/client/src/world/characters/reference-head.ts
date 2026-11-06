@@ -128,7 +128,7 @@ export function buildHead(r: RefCtx): void {
     // Low: a nose tip ball and wings, a mouth line and a lower lip so the face reads at distance.
     const n=face.nose,tp=surf.at(0,n.tipY);
     s.paint(skin,H,'skin').ell(0,n.tipY-.004,tp.z-.006,n.tip*1.25,.011,.012);
-    s.paint(line,H,'skin').line([-1,0,1].map(u=>{const x=u*mw,p=surf.at(x,ym(x));return [x,ym(x),p.z+.0012];}),.0022);
+    s.paint(line,H,'skin').line([-1,0,1].map(u=>{const x=u*mw*.9,p=surf.at(x,ym(x));return [x,ym(x),p.z+.004-.0015*Math.abs(u)];}),.0024);
     if(F)s.paint(lipL,H,'skin').ell(0,HEAD.mouthY-.0075,surf.at(0,HEAD.mouthY-.0075).z-.002,mw*.62,.0058,.005);
   }
   // Age lines (crow's feet, nasolabial line, forehead lines, under-eye line) and the gunner's forehead scar.

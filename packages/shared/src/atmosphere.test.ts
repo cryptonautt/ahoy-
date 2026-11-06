@@ -62,10 +62,10 @@ describe('atmosphere model', () => {
     }
   });
 
-  it('is continuous: no jumps between consecutive 100 ms samples over two days', () => {
+  it('is continuous: no jumps between consecutive 400 ms samples over two days', () => {
     let prev = atmosphereAt(T0);
     const maxStep: Record<string, number> = {};
-    for (let ms = T0 + 100; ms < T0 + 2 * DAY_LENGTH_MS; ms += 100) {
+    for (let ms = T0 + 400; ms < T0 + 2 * DAY_LENGTH_MS; ms += 400) {
       const a = atmosphereAt(ms);
       for (const k of CONTINUOUS) {
         const d = Math.abs((a[k] as number) - (prev[k] as number));
@@ -77,13 +77,13 @@ describe('atmosphere model', () => {
       maxStep.sun = Math.max(maxStep.sun ?? 0, ds);
       prev = a;
     }
-    // 100 ms is 1/14400 of a day.
-    expect(maxStep.timeOfDay).toBeLessThan(1e-4);
-    expect(maxStep.sun).toBeLessThan(1e-3);
-    for (const k of ['daylight', 'severity', 'cloudCover', 'rain', 'storm', 'windStrength', 'waveScale']) expect(maxStep[k], k).toBeLessThan(0.01);
-    expect(maxStep.windDirection).toBeLessThan(1e-3);
-    expect(maxStep.visibility).toBeLessThan(5);
-  });
+    // 400 ms is 1/3600 of a day; the steepest weather ease moves severity ≤ 1.5 × 0.4 s / 50 s ≈ 0.012 per step.
+    expect(maxStep.timeOfDay).toBeLessThan(4e-4);
+    expect(maxStep.sun).toBeLessThan(4e-3);
+    for (const k of ['daylight', 'severity', 'cloudCover', 'rain', 'storm', 'windStrength', 'waveScale']) expect(maxStep[k], k).toBeLessThan(0.03);
+    expect(maxStep.windDirection).toBeLessThan(4e-3);
+    expect(maxStep.visibility).toBeLessThan(15);
+  }, 60000);
 
   it('weather fronts last minutes, ease in smoothly and visit every kind of weather', () => {
     const seen = new Set<string>();

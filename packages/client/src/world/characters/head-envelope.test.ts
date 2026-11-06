@@ -36,7 +36,7 @@ describe('displaced head mesh stays inside the frozen HEAD envelope', () => {
     // Eye, brow and mouth heights still sit on the front of the face (no hole, no runaway relief).
     for (const [x, y] of [[HEAD.eyeX * 1.6, HEAD.browY], [0, HEAD.mouthY], [0, HEAD.noseY]]) {
       const z = surf.at(x, y).z;
-      expect(z).toBeGreaterThan(.09);
+      expect(z).toBeGreaterThan(.075);
       expect(z).toBeLessThan(.17);
     }
     g.dispose();

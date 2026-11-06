@@ -178,6 +178,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
   const focus = new THREE.Vector3(), fwd = new THREE.Vector3();
   const flashDir = new THREE.Vector3();
   const moonCol = new THREE.Color('#c9d6f5');
+  const foamBase = new THREE.Color('#f4efe6');
   const harborCentres: { x: number; z: number }[] = [];
   let harborSig = '';
   let wave = 1;
@@ -208,7 +209,8 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       if ('tod' in o) override.tod = o.tod === null || o.tod === undefined ? null : ((o.tod % 1) + 1) % 1;
       if ('weather' in o) override.weather = parseWeather(o.weather as string | number | null);
       if (o.timeScale !== undefined) { override.timeScale = o.timeScale; scaledStart = 0; }
-      if (o.enabled !== undefined) { override.enabled = o.enabled; restored = false; envDue = true; }
+      // Re-enabling re-applies the quality plan (restoreDefaults reset the sky/ocean defines).
+      if (o.enabled !== undefined) { override.enabled = o.enabled; restored = false; envDue = true; quality = null; }
       if (o.instant) snapNext = true;
     },
     get override() { return { ...override }; },
@@ -317,10 +319,16 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       if (sunUp) (ou.uSunColor.value as THREE.Color).copy(look.sun);
       else (ou.uSunColor.value as THREE.Color).copy(moonCol).multiplyScalar(0.55);
       (ou.uSunDir.value as THREE.Vector3).copy(keyDir.y > 0.02 ? keyDir : lightDir);
-      ou.uGlint.value = (1 - 0.85 * o) * (sunUp ? Math.max(0.15, keyScale) : 0.7 * keyScale);
+      // Glints: dimmed under cloud, softer with a high sun (the regular ripple pattern reads as stripes from above),
+      // and a modest moon path at night.
+      ou.uGlint.value = (1 - 0.85 * o) * (sunUp ? Math.max(0.15, keyScale) * (1 - 0.55 * smoothstep(0.35, 0.85, sunDir.y)) : 0.4 * keyScale);
+      // Foam takes the scene's light (it would glow white at night otherwise).
+      const lum = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+      const foamLight = Math.min(1, 0.12 + lum(look.hemiSky) * look.hemiI * 0.42 + lum(look.light) * look.lightI * keyScale * 0.22 + flash * 0.5);
+      (ou.uFoam.value as THREE.Color).copy(foamBase).multiplyScalar(foamLight);
       ou.uRain.value = st.rain;
       ou.uFoamBoost.value = smoothstep(1.4, 3, st.severity);
-      ou.uChop.value = 0.8 + 0.8 * st.windStrength;
+      ou.uChop.value = Math.min(1.25, 0.85 + 0.45 * st.windStrength);
 
       // ── shared wave model (CPU sampler + GPU): ease toward the weather's scale ──
       const snap = snapNext; snapNext = false;

@@ -50,11 +50,11 @@ export function buildEye(s: Sculpt, surf: HeadSurface, side: number, L: EyeLook,
   s.paint('#fff6e6', H, 'skin').add(cap(ri * .2, -.32 * ri / E.rx, .36 * ri / E.ry, .001, 0, 6, 1), 0, 0, 0);
   // Lids: from the margin over the eyeball, then out to 1.3 eye radii where they lie on the (un-carved) face, so they
   // merge into the skin with no visible edge while the carved socket stays hidden underneath.
-  const RO = 1.3, nu = hi ? 12 : 9, nt = hi ? 4 : 3;
-  const lidPt = (nx: number, ny: number, off: number, keep?: { k: number; n?: T.Vector3 }) => {
+  const RO = 1.3, nu = hi ? 12 : 9, nt = hi ? 5 : 3;
+  const lidPt = (nx: number, ny: number, off: number, keep?: { k: number; n?: T.Vector3 }, t = 0) => {
     const rho = Math.hypot(nx, ny), x = cx + nx * E.rx, y = cy + ny * E.ry;
-    const inner = rho < 1 ? P(nx, ny, off) : new T.Vector3(x, y, cz + off), k = sstep(.8, RO, rho);
-    if (keep) { keep.k = k; if (k > 0) keep.n = surf.normalAt(x, y); }
+    const inner = rho < 1 ? P(nx, ny, off) : new T.Vector3(x, y, cz + off), k = Math.max(sstep(.8, RO, rho), sstep(.1, .55, t));
+    if (keep) { keep.k = k; if (k > 0) keep.n = surf.normalAt(x, y, .0015, false); }
     return k <= 0 ? inner : new T.Vector3(x, y, inner.z + (surf.faceZ(x, y) + .0004 - inner.z) * k);
   };
   const off = (t: number) => .0007 + .0011 * sstep(0, .25, t);
@@ -63,7 +63,7 @@ export function buildEye(s: Sculpt, surf: HeadSurface, side: number, L: EyeLook,
     const geo = gridGeometry(nu, nt, (a, t) => {
       const u = 2 * a - 1, mv = up > 0 ? vU(u) : vL(u), ev = up * RO * Math.sqrt(Math.max(0, 1 - u * u)), tt = t ** 1.15, keep = { k: 0 };
       keeps.push(keep);
-      return lidPt(u + (RO * u - u) * tt, mv + (ev - mv) * tt, off(t) * (up > 0 ? 1 : .9), keep);
+      return lidPt(u + (RO * u - u) * tt, mv + (ev - mv) * tt, off(t) * (up > 0 ? 1 : .9), keep, t);
     });
     // Where the lid lies on the face, shade it with the face's normal so it doesn't read as a separate flap.
     const nrm = geo.getAttribute('normal'), v = new T.Vector3();
@@ -104,7 +104,7 @@ export interface EarLook { skin: string; shade: string }
 export function buildEar(s: Sculpt, side: number, F: boolean, lod: 0 | 1 | 2, L: EarLook): T.Vector3 {
   const H = B.head, k = F ? .9 : 1, ex = (F ? HEAD.earX.f : HEAD.earX.m) - .004;
   if (lod === 0) {
-    s.paint(L.skin, H, 'skin').ell(side * (ex + .004), HEAD.earY, 0, .024, .042 * k, .022);
+    s.paint(L.skin, H, 'skin').add(new T.SphereGeometry(1, 6, 4), side * (ex + .004), HEAD.earY, 0, .024, .042 * k, .022);
     return new T.Vector3(side * (ex + .01), HEAD.earY - .04 * k, .004);
   }
   const A = new T.Vector3(side * ex, HEAD.earY + .004, -.008);

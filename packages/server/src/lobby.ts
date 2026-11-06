@@ -13,7 +13,7 @@ export function handleLobbyMessage(game: Game, player: Player, msg: ClientMessag
     case 'choose_faction': chooseFaction(game, player, msg.faction); return true;
     case 'buy_ammo_pack': buyAmmoPacks(game, player, msg.count); return true;
     case 'craft_ship': craftShip(game, player, msg.shipClass); return true;
-    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0); return true;
+    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0, msg.shipDesign); return true;
     case 'join_crew': joinCrew(game, player, msg.shipId); return true;
     default: return false;
   }
@@ -59,7 +59,7 @@ function craftShip(game: Game, player: Player, shipClass: Parameters<typeof canC
   game.log(`${p.name} crafted a ${s.displayName}`);
 }
 
-function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number): void {
+function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number, shipDesign: import('@ahoy/shared').ShipDesignId = 'classic'): void {
   if (!inLobby(game, player)) return;
   const p = player.profile;
   if (!p.faction) { game.error(player, 'Choose a faction first'); return; }
@@ -85,7 +85,7 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
     id: randId('s_', 4), name: `${p.name}'s ${cls.displayName}`, faction: p.faction, shipClass,
     x: h.x + dx * out + -dz * lat, z: h.z + dz * out + dx * lat,
     heading: Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
-    ammo: maxAmmo, maxAmmo, now, npcCrew,
+    ammo: maxAmmo, maxAmmo, now, npcCrew, shipDesign,
   });
   p.gold -= hireCost;
   ship.captainId = player.id;

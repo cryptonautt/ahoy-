@@ -30,7 +30,7 @@ export type ClientMessage =
   | { t: 'craft_ship'; shipClass: ShipClassId }
   /** Lobby: launch a voyage as captain of one of your owned ships. `npcCrew` NPC sailors are hired with banked gold
    *  (NPC_CREW.hireCost each, at most crewCapacity - 1) — GDD §12. */
-  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number }
+  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number; shipDesign?: import('./ship-designs.js').ShipDesignId }
   /** Lobby: create an account for this profile (name 3–20 chars [A-Za-z0-9_], password 8–128 chars). */
   | { t: 'register'; username: string; password: string }
   /** Lobby: log into an existing account from any device. On success the server sends a fresh `welcome`. */

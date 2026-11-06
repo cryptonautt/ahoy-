@@ -173,9 +173,10 @@ void main() {
   float nse = sin(dot(p, vec2(0.83, 0.31)) + uTime * 0.9) * sin(dot(p, vec2(-0.27, 0.91)) * 1.3 - uTime * 0.7);
 #ifdef OCEAN_WEATHER
   // Storms (high quality): lower threshold and wider breakup → whitecaps across the swell, plus streaky wind foam.
-  // A third, slowly drifting band at another angle breaks the two-sine interference out of its grid.
-  float brk = nse * (0.6 + 0.4 * sin(dot(p, vec2(0.61, -0.79)) * 0.53 + uTime * 0.31)) + 0.25 * sin(dot(p, vec2(-0.93, -0.37)) * 0.37 - uTime * 0.23);
-  float foamLo = 0.62 - uFoamBoost * 0.22;
+  // Sum of three drifting bands at unrelated angles: a quasi-random breakup instead of the two-sine grid.
+  float brk = (sin(dot(p, vec2(0.83, 0.31)) * 1.07 + uTime * 0.9) + sin(dot(p, vec2(-0.27, 0.96)) * 1.31 - uTime * 0.7)
+             + sin(dot(p, vec2(0.62, -0.78)) * 0.71 + uTime * 0.43)) * 0.42;
+  float foamLo = 0.64 - uFoamBoost * 0.14;
   float foam = smoothstep(foamLo, foamLo + 0.3, vH + brk * 0.14) * smoothstep(-0.25 - uFoamBoost * 0.2, 0.6, brk) * vFade;
   // Wind-driven streaks on the crest backs (storm only).
   float streak = sin(dot(p, vec2(0.31, 0.95)) * 0.9 + brk * 2.5) * sin(dot(p, vec2(0.95, -0.31)) * 0.21 - uTime * 0.4);

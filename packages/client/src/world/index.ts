@@ -56,6 +56,12 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   effects = new Effects(scene, entities);
   const fx = effects;
   const rig = new CameraRig(camera, host, () => store.mode === 'sea');
+  window.addEventListener('keydown', e => {
+    const el = document.activeElement;
+    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || store.mode !== 'sea' || store.snapshot?.you?.swimmer) return;
+    if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    rig.toggleView();
+  });
   const input = new SailingInput(store, net, () => rig.forwardXZ());
   new TouchControls(store, input);
 

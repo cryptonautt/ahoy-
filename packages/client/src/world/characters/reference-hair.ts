@@ -140,7 +140,7 @@ export function buildHair(r: RefCtx): void {
     const edge = hairline([[0, 1.958], [.4, 1.95], [.8, 1.922], [1.2, 1.885], [1.45, 1.874], [1.8, 1.864], [2.05, 1.785], [2.5, 1.72], [PI, 1.70]]);
     put(capGeo(e, { ...capRes, edge, thick: (az, pol) => {
       const a = Math.atan2(Math.sin(az), Math.cos(az)), groove = Math.exp(-(((a * Math.sin(pol)) / .012) ** 2)) * ss(.05, .25, pol) * ss(1.05, .8, pol);
-      return (.012 + .01 * ss(1.7, .4, pol)) * (1 - .75 * groove);
+      return (.016 + .013 * ss(1.7, .4, pol)) * (1 - .7 * groove);
     } }), hair);
     // Darker under-layer behind the hanging locks so no scalp or gaps show between them.
     for (const side of [-1, 1]) for (const [az, yEnd] of P([[2.1, 1.57]], [[1.9, 1.6], [2.5, 1.55]], [[1.85, 1.6], [2.2, 1.56], [2.6, 1.55]]) as [number, number][])
@@ -153,8 +153,8 @@ export function buildHair(r: RefCtx): void {
     const pick = P([0, 2, 4], [0, 1, 3, 5], [0, 1, 2, 3, 4, 5]);
     for (const side of [-1, 1]) for (const j of pick) {
       const [p0, az1, p1, yEnd, w] = sweeps[j];
-      lock(j % 2 ? light : hair, fall(e, side * .1, p0, side * az1, p1, .02, yEnd, { wave: .014, waves: 1.6, ph: j + side, flare: .1, curl: .012 }),
-        { w, th: .5, root: .8, tip: .05 });
+      lock(j % 2 ? light : hair, fall(e, side * .1, p0, side * az1, p1, .026, yEnd, { wave: .018, waves: 1.6, ph: j + side, flare: .16, curl: .014 }),
+        { w: w * 1.1, th: .6, root: .8, tip: .05 });
     }
     // Back of the head combed down into the braid.
     const braidTop = skullPt(e, PI, polAt(e, 1.80), .03);
@@ -180,7 +180,7 @@ export function buildHair(r: RefCtx): void {
     for (let j = 0, n = P(4, 8, 12); j < n; j++) {
       const az = (j % 2 ? 1 : -1) * lerp(1.45, 2.9, Math.floor(j / 2) / Math.max(1, n / 2 - 1)), y = lerp(top(az), bot(az), .45);
       const p = skullAtY(e, az, y, .012), nn = skullN(e, p);
-      lock(j % 3 ? hair : light, [p, add3(add3(p, nn, .018), [0, -.012, 0]), add3(add3(p, nn, .03), [0, -.035 - .01 * hash(j), -.006])], { w: .013, th: .6, root: .8 }, k.SHORT);
+      lock(j % 3 ? hair : light, [p, add3(add3(p, nn, .012), [0, -.016, 0]), add3(add3(p, nn, .016), [0, -.04 - .01 * hash(j), -.01])], { w: .016, th: .45, root: .8, tip: .1 }, k.SHORT);
     }
     const cols = beard(k, hair, {
       azMax: 1.4, nu: P(7, 13, 17), nv: P(6, 9, 12), jut: .055, clump: .15,
@@ -204,12 +204,12 @@ export function buildHair(r: RefCtx): void {
     // Hair pulled up into a big curly puff at the crown, short curls at the temples and nape.
     const edge = hairline([[0, 1.96], [.5, 1.952], [.9, 1.925], [1.25, 1.885], [1.45, 1.874], [1.8, 1.864], [2.05, 1.79], [2.5, 1.735], [PI, 1.715]]);
     put(capGeo(e, { ...capRes, edge, thick: (az, pol) => .011 + .004 * Math.sin(az * 11) * Math.sin(pol * 9) * ss(.2, .6, pol) }), hair);
-    const pc: V3 = [0, 2.035, -.078];
-    k.s.paint(dark, H, 'hair').ell(pc[0], pc[1], pc[2], .078, .068, .074);
+    const pc: V3 = [0, 2.06, -.088];
+    k.s.paint(dark, H, 'hair').ell(pc[0], pc[1], pc[2], .095, .07, .09);
     const n = P(6, 12, 18);
     for (let j = 0; j < n; j++) {
-      const y = 1 - 2 * (j + .5) / n, rr = Math.sqrt(1 - y * y), a = j * 2.39996, d: V3 = [Math.cos(a) * rr, y * .8 + .1, Math.sin(a) * rr];
-      put(curlBall(add3(pc, [d[0] * .075, d[1] * .062, d[2] * .07]), .034 + .006 * hash(j), P(5, 6, 8), P(4, 5, 6), j), j % 3 ? hair : light);
+      const y = 1 - 1.25 * (j + .5) / n, rr = Math.sqrt(1 - y * y), a = j * 2.39996, d: V3 = [Math.cos(a) * rr, y * .8 + .1, Math.sin(a) * rr];
+      put(curlBall(add3(pc, [d[0] * .09, d[1] * .075, d[2] * .085]), .04 + .006 * hash(j), P(5, 6, 8), P(4, 5, 6), j), j % 3 ? hair : light);
     }
     if (r.detail) for (const side of [-1, 1]) {
       ringlet(k, hair, skullAtY(e, side * 1.18, 1.905, .008), [side * .25, -1, .15], .055, .008, 1.6, .0065, side);
@@ -290,7 +290,7 @@ export function buildHair(r: RefCtx): void {
         { w: .017, th: .85, root: .8, tip: .15 });
     }
     // Stubble along the jaw, a pointed goatee and a thin drooping moustache.
-    const stub = blend(c.skin, hair, .5);
+    const stub = blend(c.skin, hair, .62);
     beard(k, stub, { azMax: 1.5, nu: P(6, 10, 14), nv: P(3, 4, 5), top: table([[0, 1.736], [.4, 1.75], [.6, 1.79], [1.1, 1.81], [1.5, 1.84]]), bottom: () => 9, thick: () => .0035 });
     beard(k, hair, { azMax: .42, nu: P(4, 6, 7), nv: P(5, 7, 9), jut: .02, top: table([[0, 1.735], [.3, 1.74], [.42, 1.75]]), bottom: table([[0, 1.62], [.42, 1.66]]), thick: () => .012 });
     for (const side of [-1, 1]) moustache(k, hair, side, [[.004, 1.776, .008], [.03, 1.77, .011], [.044, 1.75, .009], [.047, 1.72, .007]], .0075);
@@ -305,7 +305,7 @@ export function buildHair(r: RefCtx): void {
     for (let j = 0; j < n; j++) {
       // From the hairline up and back over the crown, down the back of the head to the collar, waving.
       const a = lerp(-.8, .8, j / Math.max(1, n - 1)), sw = .06 * Math.sin(j * 2.1);
-      const pts: V3[] = [skullPt(e, a, polAt(e, 1.962) - .03, .012), skullPt(e, a, .62, .036), skullPt(e, a * .7, .3, .04), skullPt(e, PI - a * .5 + sw, .45, .04),
+      const pts: V3[] = [skullPt(e, a, polAt(e, 1.962) - .03, .012), skullPt(e, a, .62, .028), skullPt(e, a * .7, .3, .032), skullPt(e, PI - a * .5 + sw, .45, .034),
         skullPt(e, PI - a * .8 - sw, 1.15, .04), skullPt(e, PI - a * .9 + sw, 1.75, .036), add3(skullPt(e, PI - a, 2.25, .03), [0, -.03, -.02])];
       lock(j % 2 ? light : hair, pts, { w: .036, th: .5, root: .8, tip: .1 });
     }
@@ -327,9 +327,12 @@ export function buildHair(r: RefCtx): void {
     put(capGeo(e, { ...capRes, edge, thick: () => .016 }), hair);
     for (let j = 0, n = P(3, 5, 7); j < n; j++) {
       const a = lerp(-1.1, 1.1, j / Math.max(1, n - 1));
-      lock(j % 2 ? light : hair, fall(e, a, polAt(e, 1.96) - .04, a * 1.3, .22, .02, 9), { w: .03, th: .45, root: .9, tip: .3 }, k.SHORT);
+      // Swept back from the hairline, slipping under the kerchief's front edge (pol ~.3 at the front, ~1.0 at the sides).
+      const kEdge = table([[0, .3], [.8, .5], [1.35, 1.0]]);
+      lock(j % 2 ? light : hair, [skullPt(e, a, polAt(e, 1.96) - .03, .01), skullPt(e, a * 1.1, lerp(polAt(e, 1.96), kEdge(a * 1.25), .5), .02), skullPt(e, a * 1.25, kEdge(a * 1.25) - .08, .01)],
+        { w: .03, th: .4, root: .9, tip: .3 }, k.SHORT);
     }
-    for (const side of [-1, 1]) lock(light, fall(e, side * 1.15, 1.0, side * 1.95, 1.45, .02, 9), { w: .028, th: .45, tip: .2 }, k.SHORT);
+    for (const side of [-1, 1]) lock(light, fall(e, side * 1.12, 1.18, side * 2.0, 1.78, .018, 9), { w: .026, th: .45, tip: .2 }, k.SHORT);
     const nape = skullPt(e, PI, polAt(e, 1.765), .02);
     for (const dx of P([0], [-.012, .012], [-.015, 0, .015])) lock(hair, [add3(nape, [dx, .02, .01]), add3(nape, [dx * 1.4, -.04, -.025]), add3(nape, [dx, -.09, -.03])], { w: .015, th: .6 }, k.SHORT);
     const cols = beard(k, hair, {
@@ -346,16 +349,14 @@ export function buildHair(r: RefCtx): void {
     // Tousled curly mop over the ears' tops, a curled handlebar moustache and a small pointed goatee.
     const edge = hairline([[0, 1.966], [.5, 1.955], [.9, 1.926], [1.25, 1.89], [1.45, 1.876], [1.8, 1.872], [2.05, 1.79], [2.5, 1.735], [PI, 1.715]]);
     put(capGeo(e, { ...capRes, edge, thick: (az, pol) => .02 + .01 * ss(1.6, .4, pol) + .005 * Math.sin(az * 8) * Math.sin(pol * 7) }), hair);
-    const n = P(8, 14, 20);
+    const n = P(8, 16, 24);
     for (let j = 0; j < n; j++) {
       // Fibonacci spread over the upper scalp, skipping the forehead.
-      const pol = Math.acos(1 - (j + .5) / n * 1.15) * 1.05, az = j * 2.39996;
-      const a = Math.atan2(Math.sin(az), Math.cos(az));
-      if (Math.abs(a) < .6 && pol > .7) continue;
+      const az = j * 2.39996, a = Math.atan2(Math.sin(az), Math.cos(az)), pol = Math.acos(1 - (j + .5) / n) * (edge(a) - .12) / (PI / 2);
       const p0 = skullPt(e, a, pol, .014), nn = skullN(e, p0), fl = norm3(add3(skullPt(e, a, pol + .2), p0, -1));
       const side = hash(j) > 0 ? 1 : -1, lat = norm3([nn[1] * fl[2] - nn[2] * fl[1], nn[2] * fl[0] - nn[0] * fl[2], nn[0] * fl[1] - nn[1] * fl[0]]);
-      lock(j % 3 ? hair : light, [p0, add3(add3(p0, nn, .022), fl, .012), add3(add3(add3(p0, nn, .028), fl, .036), lat, side * .008), add3(add3(p0, nn, .012), fl, .046)],
-        { w: .017, th: .7, root: .7, tip: .15, full: .35 }, k.SHORT);
+      lock(j % 3 ? hair : light, [p0, add3(add3(p0, nn, .016), fl, .014), add3(add3(add3(p0, nn, .02), fl, .04), lat, side * .01), add3(add3(add3(p0, nn, .008), fl, .05), lat, -side * .006)],
+        { w: .022, th: .6, root: .7, tip: .2, full: .35 }, k.SHORT);
     }
     for (const side of [-1, 1]) for (const a of P([2.2], [1.95, 2.6], [1.95, 2.35, 2.75])) {
       const p = skullAtY(e, side * a, 1.80, .02);
@@ -435,7 +436,7 @@ export function buildHeadwear(r: RefCtx): void {
     for (const [h, sh] of [[.04, .99], [.08, .95], [.106, .8]]) prof.push([2 + sh, h]); // crown wall (2 + width factor)
     prof.push([0 + 2, .1]);
     const brimY = (az: number, t: number) => {
-      const droop = fisher ? -.006 * Math.cos(az) + .007 * Math.sin(az * 3) : -.03 - .018 * Math.cos(az * 2) - .012 * Math.sin(az * 3 + 1);
+      const droop = fisher ? -.006 * Math.cos(az) + .007 * Math.sin(az * 3) : -.012 - .03 * ss(.5, 2.5, Math.abs(Math.atan2(Math.sin(az), Math.cos(az)))) - .008 * Math.sin(az * 3 + 1);
       return yAt(az) + droop * t * t;
     };
     const ragged = (az: number) => fisher ? 0 : .012 * hash(Math.round(az * 6));
@@ -463,10 +464,10 @@ export function buildHeadwear(r: RefCtx): void {
       const bp = facePt(e, 1.2, yAt(1.2) + .026, .03);
       for (const side of [-1, 1]) lock(c.accent, [bp, add3(bp, [.004, .012 * side, side * .02]), add3(bp, [.01, side * .004, side * .03])], { w: .01, th: .4, root: .8, tip: .6 }, k.SHORT, 'cloth');
       if (r.detail) lock(c.accent, [bp, add3(bp, [.015, -.03, -.01]), add3(bp, [.02, -.06, -.02])], { w: .009, th: .3, tip: .4 }, k.SHORT, 'cloth');
-      for (const [da, dy, col] of [[-.25, .01, '#e7c74a'], [-.08, .02, '#f2ecd9'], [.12, .012, '#d9893f']] as [number, number, string][]) {
+      for (const [da, dy, col] of (r.detail ? [[-.25, .01, '#e7c74a'], [-.08, .02, '#f2ecd9'], [.12, .012, '#d9893f']] : [[-.08, .02, '#e7c74a']]) as [number, number, string][]) {
         const fp = facePt(e, 1.2 + da, yAt(1.2 + da) + .028 + dy * .3, .033);
         s.paint(col, H, 'cloth').star(fp[0], fp[1], fp[2], .016, 1.2 + da, -.2);
-        s.paint('#8a5a2a', H, 'cloth').ell(fp[0] + .003, fp[1], fp[2], .005, .005, .005);
+        if (r.detail) s.paint('#8a5a2a', H, 'cloth').ell(fp[0] + .003, fp[1], fp[2], .005, .005, .005);
       }
     } else if (r.detail) {
       // Shells and a starfish on the band.
@@ -485,7 +486,7 @@ export function buildHeadwear(r: RefCtx): void {
     // Gold headband around the hairline, rising under the puff at the back.
     put(bandGeo(e, { y: (az) => 1.968 + .034 * (1 - Math.cos(az)) / 2, gap: () => .012, h: .012, t: .006, nu: P(10, 20, 26), rad: P(4, 5, 6) }), gold, 'metal');
     // Round spectacles: rims, bridge over the nose and temple arms back over the ears (lens plane in front of HEAD.rz).
-    const z = e.rz + .027, ex = HEAD.eyeX + .002, ey = HEAD.eyeY + .001, rr = .029;
+    const z = e.rz + .027, ex = HEAD.eyeX + .002, ey = HEAD.eyeY - .002, rr = .026;
     for (const side of [-1, 1]) {
       s.paint(gold, H, 'metal').ring(side * ex, ey, z - Math.abs(ex) * .12, rr, .0032, 1, 1, 0, side * -.12);
       lock(gold, [[side * (ex + rr * .96), ey + .004, z - .012], [side * (e.rx - .008), ey + .008, z - .045], [side * (e.rx + .004), ey + .01, .03], [side * (e.earX + .004), HEAD.earY + .048, -.004], [side * (e.earX + .0), HEAD.earY + .02, -.03]],
@@ -496,16 +497,16 @@ export function buildHeadwear(r: RefCtx): void {
 
   if (is('shipwright')) {
     // Red kerchief over the crown and back, knotted at the nape with two tails; work goggles pushed up on the forehead.
-    const edge = table([[0, .6], [.8, .82], [1.35, 1.12], [1.9, 1.62], [2.5, 2.0], [PI, 2.12]]);
+    const edge = table([[0, .3], [.8, .5], [1.35, 1.0], [1.9, 1.6], [2.5, 2.0], [PI, 2.12]]);
     const kc = c.accent;
     put(gridGeo(P(10, 20, 26), P(3, 5, 7), (u, v) => {
       const az = PI + u * PI * 2, w = (v + 1 / 6) / (1 + 1 / 6), pol = w * edge(az);
-      return skullPt(e, az, pol, .024 + .003 * Math.sin(az * 6 + pol * 4) * w - .006 * ss(.85, 1, w));
-    }, { wrapU: true, poleStart: skullPt(e, 0, 0, .025) }), kc, 'cloth');
+      return skullPt(e, az, pol, .028 + .003 * Math.sin(az * 6 + pol * 4) * w - .007 * ss(.85, 1, w));
+    }, { wrapU: true, poleStart: skullPt(e, 0, 0, .029) }), kc, 'cloth');
     // Rolled hem along the kerchief edge.
     const hem: V3[] = [];
     for (let j = 0, n = P(8, 14, 18); j <= n; j++) { const az = -PI * .98 + j / n * PI * 1.96; hem.push(skullPt(e, az, edge(az), .02)); }
-    lock(tint(kc, .85), hem, { w: .006, th: 1, root: 1, tip: 1, full: .05 }, { seg: P(8, 16, 24), rad: P(3, 4, 5) }, 'cloth');
+    if (r.detail) lock(tint(kc, .85), hem, { w: .006, th: 1, root: 1, tip: 1, full: .05 }, { seg: P(5, 16, 24), rad: P(3, 4, 5) }, 'cloth');
     const kn = skullPt(e, PI, 2.0, .03);
     for (const side of [-1, 1]) {
       lock(kc, [kn, add3(kn, [side * .022, .006, -.012]), add3(kn, [side * .032, -.006, -.006])], { w: .013, th: .65, root: .8, tip: .45 }, k.SHORT, 'cloth');
@@ -516,13 +517,15 @@ export function buildHeadwear(r: RefCtx): void {
     const gy = 1.946, gx = .062;
     for (const side of [-1, 1]) {
       const az = Math.asin(gx / faceR(e, 0, gy)), p = skullAtY(e, side * az, gy, .001), n = skullN(e, p);
-      put(along(latheGeo([[.02, -.004], [.029, .001], [.031, .014], [.029, .02], [.024, .021]], P(7, 12, 14)), p, n), leather, 'leather');
-      put(along(latheGeo([[.0235, .019], [.031, .018], [.033, .023], [.03, .027], [.023, .026]], P(7, 12, 14)), p, n), '#b08a3e', 'metal');
-      put(along(latheGeo([[.023, .024], [.012, .0265], [0, .027]], P(7, 12, 14), { pole: true }), p, n), '#5d9aa6', 'metal');
+      if (r.detail) {
+        put(along(latheGeo([[.02, -.004], [.029, .001], [.031, .014], [.029, .02], [.024, .021]], P(7, 12, 14)), p, n), leather, 'leather');
+        put(along(latheGeo([[.0235, .019], [.031, .018], [.033, .023], [.03, .027], [.023, .026]], P(7, 12, 14)), p, n), '#b08a3e', 'metal');
+      } else put(along(latheGeo([[.02, -.004], [.031, .006], [.031, .024], [.024, .026]], 7), p, n), '#b08a3e', 'metal');
+      put(along(latheGeo([[.023, .024], [.012, .0265], [0, .027]], P(6, 12, 14), { pole: true }), p, n), '#5d9aa6', 'metal');
     }
     const sy = (az: number) => lerp(gy, 1.915, ss(.6, PI, Math.abs(Math.atan2(Math.sin(az), Math.cos(az)))));
-    put(bandGeo(e, { y: sy, gap: (az) => lerp(.004, .03, ss(.8, 1.6, Math.abs(Math.atan2(Math.sin(az), Math.cos(az))))), h: .0085, t: .005, nu: P(8, 16, 22), rad: P(4, 4, 5), az0: .82, az1: 2 * PI - .82 }), leather, 'leather');
-    lock(leather, [skullAtY(e, -.32, gy, .008), skullAtY(e, 0, gy + .004, .012), skullAtY(e, .32, gy, .008)], { w: .006, th: .6, root: 1, tip: 1, full: .1 }, k.SHORT, 'cloth');
+    put(bandGeo(e, { y: sy, gap: (az) => lerp(.004, .03, ss(.8, 1.6, Math.abs(Math.atan2(Math.sin(az), Math.cos(az))))), h: .0085, t: .005, nu: P(8, 16, 22), rad: P(3, 4, 5), az0: .82, az1: 2 * PI - .82 }), leather, 'leather');
+    if (r.detail) lock(leather, [skullAtY(e, -.32, gy, .008), skullAtY(e, 0, gy + .004, .012), skullAtY(e, .32, gy, .008)], { w: .006, th: .6, root: 1, tip: 1, full: .1 }, k.SHORT, 'cloth');
   }
 }
 

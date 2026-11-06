@@ -64,7 +64,7 @@ export class HeadSurface {
     let d = 0;
     // Brow ridge (fades out above y 1.905 so fringes keep their clearance) and glabella.
     const browFade = 1 - sstep(1.896, 1.91, y);
-    d += browFade * (S.brow * g(X - .05, .042, y - 1.887, .011) + S.brow * .55 * g(x, .016, y - 1.877, .011));
+    d += browFade * (S.brow * g(X - .05, .042, y - 1.886, .0135) + S.brow * .55 * g(x, .017, y - 1.877, .013));
     // Socket shadow around the eye (the eyeball itself is carved below).
     d -= (lo ? .002 : .0035) * g(X - HEAD.eyeX, .03, y - HEAD.eyeY, .02);
     // Cheekbones, hollows under them, round apple cheeks.
@@ -153,13 +153,13 @@ export class HeadSurface {
     return r;
   }
   /** Final surface point for a ray direction. */
-  vertex(dx: number, dy: number, dz: number): [number, number, number] {
+  vertex(dx: number, dy: number, dz: number, carved = true): [number, number, number] {
     const t = this.ray(dx, dy, dz);
     let x = O.x + t * dx, y = O.y + t * dy, z = O.z + t * dz;
     const r = this.radial(x, y, z, dz);
     x += dx * r; y += dy * r; z += dz * r;
     const wz = this.w(dz);
-    if (wz > 0) z = this.carve(x, y, z + wz * this.dz(x, y));
+    if (wz > 0) { z += wz * this.dz(x, y); if (carved) z = this.carve(x, y, z); }
     return [x, y, z];
   }
   /** Final front surface point at (x, y). */
@@ -167,9 +167,10 @@ export class HeadSurface {
     const p = this.solve(x, y);
     return new T.Vector3(x, y, this.carve(x, y, p.z));
   }
-  /** Outward unit normal of the front surface at (x, y). */
-  normalAt(x: number, y: number, e = .0015): T.Vector3 {
-    const zx = (this.at(x + e, y).z - this.at(x - e, y).z) / (2 * e), zy = (this.at(x, y + e).z - this.at(x, y - e).z) / (2 * e);
+  /** Outward unit normal of the front surface at (x, y) (`carved` false: the face before the eye sockets are cut). */
+  normalAt(x: number, y: number, e = .0015, carved = true): T.Vector3 {
+    const z = (px: number, py: number) => carved ? this.at(px, py).z : this.faceZ(px, py);
+    const zx = (z(x + e, y) - z(x - e, y)) / (2 * e), zy = (z(x, y + e) - z(x, y - e)) / (2 * e);
     return new T.Vector3(-zx, -zy, 1).normalize();
   }
 }
@@ -197,7 +198,7 @@ function snap(a: number[], v: number) {
 }
 
 /** Grid resolution per LOD: columns (even) around Y, rows pole to pole. */
-export const HEAD_GRID = { 0: { n: 18, m: 14 }, 1: { n: 34, m: 28 }, 2: { n: 48, m: 38 } } as const;
+export const HEAD_GRID = { 0: { n: 18, m: 14 }, 1: { n: 34, m: 28 }, 2: { n: 46, m: 37 } } as const;
 
 /** Welded lat/long head mesh: columns crowd toward +Z, rows crowd into the face band (y ≈ 1.69–1.90). */
 export function headMesh(surf: HeadSurface): T.BufferGeometry {
@@ -219,8 +220,14 @@ export function headMesh(surf: HeadSurface): T.BufferGeometry {
   });
   // A row through the skull's widest ring (side silhouette at HEAD.cy) and one through the eye line.
   snap(phis, Math.atan2(HEAD.cy - O.y, surf.sk.rx));
-  const pos: number[] = [], idx: number[] = [];
-  const v = (th: number, ph: number) => pos.push(...surf.vertex(Math.cos(ph) * Math.sin(th), Math.sin(ph), Math.cos(ph) * Math.cos(th)));
+  const pos: number[] = [], pos0: number[] = [], idx: number[] = [];
+  // O sits forward of the skull centre, so the rows near the crown are tilted back until the top pole hits the apex.
+  const apex = Math.atan2(O.z, surf.sk.ry + HEAD.cy - O.y);
+  const v = (th: number, ph: number) => {
+    const dx = Math.cos(ph) * Math.sin(th), dy = Math.sin(ph), dz = Math.cos(ph) * Math.cos(th), a = apex * sstep(.6, Math.PI / 2, ph);
+    const ex = dy * Math.cos(a) + dz * Math.sin(a), ez = -dy * Math.sin(a) + dz * Math.cos(a);
+    pos.push(...surf.vertex(dx, ex, ez)); pos0.push(...surf.vertex(dx, ex, ez, false));
+  };
   v(0, -Math.PI / 2);
   for (let j = 1; j < m; j++) for (const th of thetas) v(th, phis[j]);
   v(0, Math.PI / 2);
@@ -232,9 +239,12 @@ export function headMesh(surf: HeadSurface): T.BufferGeometry {
   }
   for (let i = 0; i < N; i++) idx.push(ring(m - 1, i), ring(m - 1, i + 1), top);
   const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  // Normals come from the un-carved face: the socket pit is hidden under the lids, and its steep walls would
+  // otherwise darken a ring of skin around each eye.
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos0, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
   return geo;
 }
 

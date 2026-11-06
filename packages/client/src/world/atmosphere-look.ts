@@ -99,7 +99,7 @@ export function gradeWeather(look: Look, a: AtmosphereState): Look {
   look.zenith.lerp(look.mid, o * 0.45);
   for (const k of ['zenith', 'mid', 'horizon'] as const) {
     const c = look[k];
-    c.lerp(greyed(c, tint, 1, scratch), o * 0.88).multiplyScalar(dark);
+    c.lerp(greyed(c, tint, 1, scratch), o * (0.72 + 0.2 * rain)).multiplyScalar(dark);
   }
   // Under heavy cloud the horizon is brighter than the zenith, never darker.
   look.mid.lerp(look.horizon, o * 0.25);

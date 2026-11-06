@@ -1,3 +1,4 @@
+import { SHIP_DESIGNS, isShipDesign, type ShipDesignId } from '@ahoy/shared';
 // Procedural low-poly ships built from primitives (no external assets).
 // Geometry is generated once per hull config and shared; materials are cached per look (faction/NPC/merchant).
 // Models are built facing +Z so `root.rotation.y = heading` points them forward (see types.ts convention).
@@ -36,19 +37,24 @@ const TIER_WEIGHTS: Record<number, number[]> = { 1: [1], 2: [0.56, 0.44], 3: [0.
 
 const CLASS_RIG: Record<ShipClassId, { masts: number; tiers: number; bowsprit: boolean; castle: boolean }> = {
   light_skiff: { masts: 1, tiers: 1, bowsprit: false, castle: false },
-  coastal_cutter: { masts: 2, tiers: 1, bowsprit: true, castle: false },
+  coastal_cutter: { masts: 2, tiers: 1, bowsprit: true, castle: true },
   storm_brig: { masts: 3, tiers: 2, bowsprit: true, castle: true },
   iron_frigate: { masts: 3, tiers: 3, bowsprit: true, castle: true },
   sovereign: { masts: 4, tiers: 3, bowsprit: true, castle: true },
 };
 
-function classConfig(c: ShipClassId): HullConfig {
+function classConfig(c: ShipClassId, design?: ShipDesignId): HullConfig {
   const s = SHIP_CLASSES[c];
-  return { length: s.length, beam: s.beam, guns: s.gunsPerSide, bowGuns: s.bowGuns, crew: s.crewCapacity, fishers: s.fishersAllowed, ...CLASS_RIG[c] };
+  return { length: s.length, beam: s.beam, guns: s.gunsPerSide, bowGuns: s.bowGuns, crew: s.crewCapacity, fishers: s.fishersAllowed, ...CLASS_RIG[c], ...(design ? {
+    masts: Math.max(1, Math.min(4, CLASS_RIG[c].masts + SHIP_DESIGNS[design].mastDelta)),
+    tiers: Math.min(CLASS_RIG[c].tiers + 1, SHIP_DESIGNS[design].tiers),
+    castle: s.length >= 14 && SHIP_DESIGNS[design].castle,
+    bowsprit: true,
+  } : {}) };
 }
 
 /** Merchants: fat-bellied trader, distinct from every player class. */
-const MERCHANT_CONFIG: HullConfig = { length: 22, beam: 8, masts: 2, tiers: 1, guns: 0, bowGuns: 0, bowsprit: true, castle: true, crew: 3, fishers: 0 };
+const MERCHANT_CONFIG: HullConfig = { length: 22, beam: 8, masts: 2, tiers: 1, guns: 2, bowGuns: 1, bowsprit: true, castle: true, crew: 3, fishers: 0 };
 
 // ───────── Geometry ─────────
 
@@ -59,7 +65,10 @@ interface ShipGeometry {
   hull: THREE.BufferGeometry;   // groups: 0 wood, 1 paint band, 2 deck
   spars: THREE.BufferGeometry;  // masts, yards, bowsprit
   rigging: THREE.BufferGeometry;
+  fittings: THREE.BufferGeometry;
+  windows: THREE.BufferGeometry | null;
   guns: THREE.BufferGeometry | null;
+  carriages: THREE.BufferGeometry | null;
   sails: SailSpec[];
   jib: THREE.BufferGeometry | null;
   flagGeo: THREE.BufferGeometry;
@@ -86,7 +95,7 @@ export interface MastPoint { z: number; base: number; top: number }
 export function halfWidth(t: number): number {
   if (t <= 0.42) return 0.8 + 0.2 * Math.sin((t / 0.42) * Math.PI * 0.5);
   const u = (t - 0.42) / 0.58;
-  return Math.pow(Math.max(0, 1 - u * u), 0.62);
+  return Math.pow(Math.max(0, 1 - u * u), 0.5);
 }
 
 /** Walkable main-deck height (body-local y) at body-local z — the deck mesh sits 0.18 below the gunwale curve. */
@@ -129,8 +138,8 @@ function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t:
   const outline: P[] = [...r0, ...r0.slice(0, 4).reverse().map(mx)];
   const cy = outline.reduce((acc, p) => acc + p[1], 0) / outline.length;
   const center: P = [0, cy, r0[0][2]];
-  for (let i = 0; i < outline.length - 1; i++) tri(0, center, outline[i + 1], outline[i]);
-  tri(0, center, outline[0], outline[outline.length - 1]);
+  for (let i = 0; i < outline.length - 1; i++) tri(0, center, outline[i], outline[i + 1]);
+  tri(0, center, outline[outline.length - 1], outline[0]);
 
   // Raised stern castle (larger classes): a box merged into the wood group, deck-colored top via group 2.
   if (cfg.castle) {
@@ -234,10 +243,78 @@ function fittingsGeometry(r: number, height: number, layout: DeckLayout, castle:
   return { wheel: merge(parts), steps: steps.length ? merge(steps) : null };
 }
 
+/** Rails, hull wales, stern gallery and ratlines inspired by the reference vessels.
+ * These are merged per hull and ride the same body transform as deck stations. */
+function buildStructure(cfg: HullConfig, fb: number, deckY: (t: number) => number, castle: CastleBox | null) {
+  const L = cfg.length, B = cfg.beam;
+  const wood: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [];
+  const box = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); list.push(g);
+  };
+  const railHeight = Math.min(0.95, 0.55 + L * 0.012);
+  // Follow the curved gunwale; the open rail sits outside all station anchors.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 24; i++) {
+      const t0 = 0.025 + i / 24 * 0.94, t1 = 0.025 + (i + 1) / 24 * 0.94;
+      const a = new THREE.Vector3(side * B / 2 * halfWidth(t0), deckY(t0) + railHeight, (t0 - 0.5) * L);
+      const b = new THREE.Vector3(side * B / 2 * halfWidth(t1), deckY(t1) + railHeight, (t1 - 0.5) * L);
+      wood.push(cylinderBetween(a, b, 0.075, 0.075, 5));
+      if (i % 2 === 0) wood.push(cylinderBetween(new THREE.Vector3(a.x, deckY(t0) - 0.1, a.z), a, 0.065, 0.065, 5));
+      // Two heavy horizontal hull ribs give the rounded body a layered wooden silhouette.
+      for (const f of [0.32, 0.7]) {
+        wood.push(cylinderBetween(new THREE.Vector3(a.x * 0.97, deckY(t0) * f, a.z), new THREE.Vector3(b.x * 0.97, deckY(t1) * f, b.z), 0.075 + L * 0.001, 0.075 + L * 0.001, 5));
+      }
+    }
+  }
+  if (castle) {
+    const z = castle.z0 - 0.035, w = castle.halfW;
+    // Stern gallery windows, timber mullions and a broad upper transom cap.
+    const n = Math.max(3, Math.round(B * 0.65));
+    for (let i = 0; i < n; i++) {
+      const x = -w * 0.8 + (i / (n - 1)) * w * 1.6;
+      box(glass, w * 1.25 / n, 0.5, 0.07, x, castle.top - 0.65, z);
+      box(wood, 0.06, 0.62, 0.1, x, castle.top - 0.65, z - 0.03);
+    }
+    box(wood, w * 2.08, 0.18, 0.25, 0, castle.top, z);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i <= 5; i++) {
+        const rz = castle.z0 + (castle.z1 - castle.z0) * i / 5;
+        box(wood, 0.1, railHeight, 0.1, side * w, castle.top + railHeight / 2, rz);
+      }
+      box(wood, 0.14, 0.14, castle.z1 - castle.z0, side * w, castle.top + railHeight, (castle.z0 + castle.z1) / 2);
+    }
+    box(wood, w * 2, 0.14, 0.14, 0, castle.top + railHeight, castle.z0);
+    for (let i = -3; i <= 3; i++) box(wood, 0.09, railHeight, 0.09, i / 3 * w, castle.top + railHeight / 2, castle.z0);
+  }
+  if (!castle) {
+    // Close the starter ship stern at the same height as its side rails.
+    const z = -L / 2, w = B / 2 * halfWidth(0), y = deckY(0);
+    box(wood, w * 2, 0.3, 0.16, 0, y + 0.1, z);
+    box(wood, w * 2 + 0.12, 0.14, 0.16, 0, y + railHeight, z);
+    for (let i = -3; i <= 3; i++) box(wood, 0.1, railHeight, 0.12, i / 3 * w, y + railHeight / 2, z);
+  }
+  // Rope ladders climb the outer shrouds, with individually readable rungs.
+  const mastLayout = MAST_LAYOUT[cfg.masts];
+  mastLayout.z.forEach((zf, mi) => {
+    const z = zf * L, base = deckY(zf + 0.5) - 0.2;
+    const h = (3.5 + L * 0.78) * mastLayout.h[mi] * 0.85;
+    for (const side of [-1, 1]) for (let y = 0.6; y < h; y += 0.55) {
+      const f = 1 - y / h;
+      const x = side * B * 0.38 * f;
+      wood.push(cylinderBetween(new THREE.Vector3(x, base + y, z - 0.55 * f), new THREE.Vector3(x, base + y, z + 0.55 * f), 0.018, 0.018, 4));
+    }
+  });
+  const merge = (parts: THREE.BufferGeometry[]) => {
+    const result = mergeGeometries(parts.map(p => p.toNonIndexed()));
+    parts.forEach(p => p.dispose()); return result;
+  };
+  return { wood: merge(wood), windows: glass.length ? merge(glass) : null };
+}
+
 function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   const L = cfg.length, B = cfg.beam;
-  const freeboard = 0.75 + L * 0.045;
-  const draft = 0.45 + B * 0.12;
+  const freeboard = 0.95 + L * 0.055;
+  const draft = 0.55 + B * 0.16;
   const deckY = (t: number) => freeboard + 0.35 * freeboard * Math.pow(1 - t, 3) + 0.5 * freeboard * Math.pow(t, 3);
   const hull = buildHull(cfg, freeboard, draft, deckY);
 
@@ -245,8 +322,8 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   const rigging: THREE.BufferGeometry[] = [];
   const sails: SailSpec[] = [];
   const layout = MAST_LAYOUT[cfg.masts];
-  const mainH = 3.2 + L * 0.72;
-  const mastR = 0.12 + L * 0.006;
+  const mainH = 3.5 + L * 0.78;
+  const mastR = 0.15 + L * 0.007;
   let mastTop = 0;
   let flagPos = new THREE.Vector3();
   let mainSail = 0;
@@ -305,19 +382,35 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   }
 
   let guns: THREE.BufferGeometry | null = null;
+  let carriages: THREE.BufferGeometry | null = null;
+  const carriageParts: THREE.BufferGeometry[] = [];
   const gunInfo: HullInfo['guns'] = [];
   const bowInfo: HullInfo['bowGuns'] = [];
   if (cfg.guns > 0 || cfg.bowGuns > 0) {
     const parts: THREE.BufferGeometry[] = [];
-    const gr = 0.13 + B * 0.015;
+    const gr = 0.19 + B * 0.018;
     const gl = 0.9 + B * 0.06;
     for (let i = 0; i < cfg.guns; i++) {
       const t = cfg.guns === 1 ? 0.45 : 0.22 + (i / (cfg.guns - 1)) * 0.5;
       const z = -L / 2 + t * L;
       const w = (B / 2) * halfWidth(t);
-      const y = deckY(t) - Math.min(0.55, freeboard * 0.32) * 0.5 - 0.05;
+      const y = deckY(t) + gr * 0.6;
       gunInfo.push({ z, inboard: w - 0.3, r: gr });
       for (const side of [1, -1]) {
+        // Raised trunnion mount and muzzle collar make each battery readable from the sailing camera.
+        const mount = new THREE.BoxGeometry(0.52, 0.28, gr * 2.4);
+        mount.translate(side * (w - 0.3), y - gr, z);
+        carriageParts.push(mount);
+        for (const dz of [-gr * 0.9, gr * 0.9]) {
+          const wheel = new THREE.CylinderGeometry(gr * 0.55, gr * 0.55, 0.12, 8);
+          wheel.rotateZ(Math.PI / 2);
+          wheel.translate(side * (w - 0.3), y - gr * 1.15, z + dz);
+          carriageParts.push(wheel);
+        }
+        const collar = new THREE.TorusGeometry(gr * 0.86, gr * 0.18, 6, 12);
+        collar.rotateY(Math.PI / 2);
+        collar.translate(side * (w + gl * 0.5), y, z);
+        parts.push(collar);
         parts.push(cylinderBetween(new THREE.Vector3(side * (w - 0.3), y, z), new THREE.Vector3(side * (w + gl * 0.5), y, z), gr, gr * 0.85, 12));
       }
     }
@@ -325,9 +418,14 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
       const x = cfg.bowGuns === 1 ? 0 : (i / (cfg.bowGuns - 1) - 0.5) * B * 0.35;
       const y = deckY(0.9) + 0.15;
       const z = L * 0.36;
+      const mount = new THREE.BoxGeometry(gr * 2.4, 0.25, gl * 0.75);
+      mount.translate(x, y - gr, z);
+      carriageParts.push(mount);
       bowInfo.push({ x, z0: z - gl * 0.5, z1: z + gl * 0.6, r: gr });
       parts.push(cylinderBetween(new THREE.Vector3(x, y, z - gl * 0.5), new THREE.Vector3(x, y, z + gl * 0.6), gr, gr * 0.85, 12));
     }
+    carriages = carriageParts.length ? mergeGeometries(carriageParts.map(p => p.toNonIndexed())) : null;
+    carriageParts.forEach(p => p.dispose());
     guns = mergeGeometries(parts.map((p) => p.toNonIndexed()));
     parts.forEach((p) => p.dispose());
   }
@@ -354,10 +452,11 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
     masts: masts.map((m) => ({ z: m.z, r: mastR })), guns: gunInfo, bowGuns: bowInfo, castle,
     wheel: { z: hz, r: wr }, fishers: cfg.fishers, capacity: cfg.crew,
   });
+  const structure = buildStructure(cfg, freeboard, deckY, castle);
   const { wheel, steps } = fittingsGeometry(wr, wheelLift, deckLayout, castle, deckAt);
 
   return {
-    cfg, hull, spars: sparGeo, rigging: ropeGeo, guns, sails, jib, flagGeo, flagPos, freeboard, draft, mastTop, mainSail, masts, wheel, steps, helm, layout: deckLayout,
+    cfg, hull, spars: sparGeo, rigging: ropeGeo, fittings: structure.wood, windows: structure.windows, guns, carriages, sails, jib, flagGeo, flagPos, freeboard, draft, mastTop, mainSail, masts, wheel, steps, helm, layout: deckLayout,
   };
 }
 
@@ -390,8 +489,8 @@ const lambert = (color: THREE.ColorRepresentation, extra: THREE.MeshLambertMater
 
 function lookKey(l: ShipLook): string { return l.kind === 'faction' ? `f:${l.faction}` : l.kind; }
 
-function lookMaterials(l: ShipLook): LookMaterials {
-  const key = lookKey(l);
+function lookMaterials(l: ShipLook, design?: ShipDesignId): LookMaterials {
+  const key = lookKey(l) + '|' + (design ?? '-');
   const hit = matCache.get(key);
   if (hit) return hit;
   let sail: THREE.Color, band: THREE.Color, flag: THREE.Color, hullWood = new THREE.Color(PALETTE.wood);
@@ -416,6 +515,10 @@ function lookMaterials(l: ShipLook): LookMaterials {
     default:
       sail = new THREE.Color(PALETTE.canvas); band = new THREE.Color('#7a2e22'); flag = new THREE.Color(PALETTE.canvas);
   }
+  if (design) {
+    const style = SHIP_DESIGNS[design];
+    sail = new THREE.Color(style.sail); band = new THREE.Color(style.trim); hullWood = new THREE.Color(style.hull);
+  }
   const m: LookMaterials = {
     hull: [woodMaterial(hullWood), woodMaterial(band), woodMaterial('#c4a578')],
     spar: woodMaterial('#79604a'),
@@ -427,6 +530,8 @@ function lookMaterials(l: ShipLook): LookMaterials {
   matCache.set(key, m);
   return m;
 }
+
+const cabinGlass = new THREE.MeshStandardMaterial({ color: '#193c43', metalness: 0.35, roughness: 0.28, emissive: '#a47e39', emissiveIntensity: 0.18 });
 
 let goldMat: THREE.MeshStandardMaterial | null = null;
 export function goldMaterial(): THREE.MeshStandardMaterial {
@@ -479,9 +584,9 @@ export class ShipVisual {
   private phase = Math.random() * 10;
   private first = true;
 
-  constructor(geoKey: string, cfg: HullConfig, look: ShipLook) {
+  constructor(geoKey: string, cfg: HullConfig, look: ShipLook, design?: ShipDesignId) {
     const g = shipGeometry(geoKey, cfg);
-    const m = lookMaterials(look);
+    const m = lookMaterials(look, design);
     this.length = cfg.length; this.beam = cfg.beam;
     this.freeboard = g.freeboard; this.draft = g.draft; this.mastTop = g.mastTop;
     this.masts = g.masts;
@@ -492,7 +597,10 @@ export class ShipVisual {
     this.body.add(new THREE.Mesh(g.hull, m.hull));
     this.body.add(new THREE.Mesh(g.spars, m.spar));
     this.body.add(new THREE.Mesh(g.rigging, ropeMaterial));
+    this.body.add(new THREE.Mesh(g.fittings, m.spar));
+    if (g.windows) this.body.add(new THREE.Mesh(g.windows, cabinGlass));
     if (g.guns) this.body.add(new THREE.Mesh(g.guns, m.metal));
+    if (g.carriages) this.body.add(new THREE.Mesh(g.carriages, m.spar));
     for (const s of g.sails) {
       const mesh = new THREE.Mesh(s.geo, m.sail);
       mesh.position.set(s.x, s.y, s.z);
@@ -515,8 +623,9 @@ export class ShipVisual {
     this.root.add(this.deck);
   }
 
-  static forClass(shipClass: ShipClassId, look: ShipLook): ShipVisual {
-    return new ShipVisual(shipClass, classConfig(shipClass), look);
+  static forClass(shipClass: ShipClassId, look: ShipLook, design?: ShipDesignId): ShipVisual {
+    const selected = isShipDesign(design) ? design : undefined;
+    return new ShipVisual(shipClass + '|' + (selected ?? '-'), classConfig(shipClass, selected), look, selected);
   }
 
   static merchant(): ShipVisual {

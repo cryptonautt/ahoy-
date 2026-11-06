@@ -7,7 +7,7 @@ import * as T from 'three';
 import { LEN } from './rig';
 import { leather, type RefCtx } from './sculpt';
 import type { CharacterSurface } from './materials';
-import { ellipse, loft, patch, ringsAlong, type Ring } from './hand-loft';
+import { ellipse, loft, patch, ringsAlong } from './hand-loft';
 
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 
@@ -58,7 +58,7 @@ const PALM = {
   /** Shift of the palm toward the little-finger side under the knuckles (the oblique channel sits nearer the index). */
   k: -0.006,
   /** Wrist / base / knuckle half widths (k). */
-  w0: 0.031, w1: 0.038, w2: 0.041,
+  w0: 0.032, w1: 0.040, w2: 0.045,
 };
 /** Palm centre plane n at the knuckles: just behind the channel's volar-most reach (keeps the palm off the handle). */
 const N0 = GP.z - GRIP.R - PALM.tv - 0.004;
@@ -68,13 +68,13 @@ const palmN = (l: number) => N0 * Math.min(1, Math.max(0.45, 0.45 + (l + 0.02) /
 interface Finger { k: number; lk: number; ph: [number, number, number]; r: number; gap: number; curl: number }
 /** Index, middle, ring, little: knuckle k / l, phalanx lengths (middle longest, little shortest), radius, grip gap. */
 const FINGERS: Finger[] = [
-  { k: 0.0225, lk: 0.091, ph: [0.039, 0.025, 0.0195], r: 0.0096, gap: 0.004, curl: 0.92 },
-  { k: 0.0035, lk: 0.095, ph: [0.042, 0.027, 0.0205], r: 0.0101, gap: 0.001, curl: 1 },
-  { k: -0.0155, lk: 0.092, ph: [0.040, 0.026, 0.0195], r: 0.0095, gap: 0, curl: 1 },
-  { k: -0.0335, lk: 0.083, ph: [0.032, 0.020, 0.0165], r: 0.0083, gap: 0, curl: 1.05 },
+  { k: 0.0235, lk: 0.091, ph: [0.037, 0.024, 0.019], r: 0.0112, gap: 0.003, curl: 0.92 },
+  { k: 0.0025, lk: 0.095, ph: [0.040, 0.026, 0.020], r: 0.0118, gap: 0.001, curl: 1 },
+  { k: -0.0175, lk: 0.092, ph: [0.038, 0.025, 0.019], r: 0.0111, gap: 0, curl: 1 },
+  { k: -0.0355, lk: 0.083, ph: [0.031, 0.019, 0.016], r: 0.0097, gap: 0, curl: 1.05 },
 ];
-/** Per-joint flexion limits (rad) for MCP, PIP, DIP. */
-const FLEX_MIN = [0.25, 0.35, 0.18], FLEX_MAX = [1.35, 1.75, 1.05];
+/** Relaxed-curl joint ratios (rad per unit curl) for MCP, PIP, DIP, and the fallback minimum. */
+const CURL = [0.62, 0.78, 0.42], FLEX_MIN = [0.25, 0.35, 0.18];
 
 /**
  * Joint chain of one finger in canonical space: MCP, PIP, DIP, tip. Each joint flexes as far as it can while the
@@ -99,12 +99,12 @@ function fingerChain(f: Finger): T.Vector3[] {
     }
     return pts;
   };
-  // Each joint flexes as far as it can while the rest of the finger (at minimum flexion) still clears the channel.
-  const fl: number[] = [];
-  for (let j = 0; j < 3; j++) {
-    let best = FLEX_MIN[j];
-    for (let a = FLEX_MAX[j] * f.curl; a > FLEX_MIN[j]; a -= 0.02) if (walk([...fl, a])) { best = a; break; }
-    fl.push(best);
+  // Coordinated curl (as in a real relaxed hand the PIP bends most, the DIP least): one scale c for all three joints,
+  // the largest that keeps the whole finger clear of the channel.
+  let fl = FLEX_MIN.slice();
+  for (let c = 1.6; c >= 0.4; c -= 0.02) {
+    const t = CURL.map(w => w * c * f.curl);
+    if (walk(t)) { fl = t; break; }
   }
   return walk(fl) ?? walkLoose(mcp, ang0, f, fl);
 }
@@ -119,7 +119,7 @@ function walkLoose(mcp: T.Vector3, ang0: number, f: Finger, fl: number[]): T.Vec
 /** Thumb chain: CMC (in the thenar pad), MCP, IP, tip. Wraps the channel's radial end from the proximal side toward
  *  the front, opposed to the fingers (which come round from the distal side). */
 function thumbChain(): T.Vector3[] {
-  const R = GRIP.R + 0.0108 + 0.001;
+  const R = GRIP.R + 0.0122 + 0.001;
   // Cylindrical placement about the channel: beta from e1 (volar) toward e2 (distal), both square to the channel axis.
   const e1 = V(0, 0, 1), e2 = new T.Vector3().crossVectors(e1, GA).normalize();
   const at = (k: number, beta: number, rr: number) => {
@@ -130,11 +130,11 @@ function thumbChain(): T.Vector3[] {
   const ip = at(THUMB.k[1], b0 + THUMB.ph[0] / R, R);
   const tip = at(THUMB.k[2], b0 + (THUMB.ph[0] + THUMB.ph[1]) / R, R - 0.001);
   // Metacarpal: back from the MCP toward the wrist's radial side, buried in the thenar pad.
-  const cmc = mcp.clone().add(V(0.012, 0.0, palmN(0.01) + 0.004).sub(mcp).normalize().multiplyScalar(THUMB.meta));
+  const cmc = mcp.clone().add(V(0.014, 0.012, palmN(0.012) + 0.006).sub(mcp).normalize().multiplyScalar(THUMB.meta));
   return [cmc, mcp, ip, tip];
 }
 /** Thumb: k of MCP / IP / tip, MCP angle round the channel (rad, from volar toward distal), phalanx and metacarpal lengths. */
-const THUMB = { k: [0.05, 0.043, 0.03], mcpBeta: -2.15, ph: [0.033, 0.028], meta: 0.046 };
+const THUMB = { k: [0.05, 0.042, 0.029], mcpBeta: -1.95, ph: [0.033, 0.028], meta: 0.044 };
 
 type Glove = { color: string; surface: CharacterSurface; full: boolean };
 /** Gloves per sheet: fingerless leather (captain, raider + smuggler, saboteur, quartermaster), full leather gauntlet
@@ -221,7 +221,7 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
       // Fingerless glove: leather tube over the base of the proximal phalanx, cut off square (the cut edge shows).
       if (glove && !glove.full) {
         const st = [back, mcp, lerp(mcp, pip, 0.42)];
-        add(loft(ringsAlong(st.map(M), K, [ellipse(rr * 1.2, rr * 1.12 * wv), ellipse(rr * 1.18, rr * 1.12 * wv), ellipse(rr * 1.16, rr * 1.1 * wv)]), fs, null, 0),
+        add(loft(ringsAlong(st.map(M), K, [ellipse(rr * 1.2, rr * 1.12 * wv), ellipse(rr * 1.18, rr * 1.12 * wv), ellipse(rr * 1.16, rr * 1.1 * wv)], mx), fs, null, 0),
           glove.color, glove.surface);
       }
       // Fingernails (high): a thin curved plate on the back of the distal phalanx.
@@ -242,10 +242,11 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
   // ── Thumb: metacarpal buried in the thenar pad (its swelling IS the pad), then proximal and distal phalanges.
   const [cmc, tmcp, tip0, ttip] = thumbChain();
   const tl = (a: T.Vector3, b: T.Vector3, t: number) => a.clone().lerp(b, t);
-  const thumbSide = GA;
+  // Width axis: normal of the thumb's curl plane (the channel axis runs too close to the metacarpal to be stable).
+  const thumbSide = new T.Vector3().crossVectors(tip0.clone().sub(tmcp), ttip.clone().sub(tip0)).normalize();
   if (lo) {
-    const pts = [cmc, tmcp, tip0, tl(tip0, ttip, 0.8)].map(M);
-    add(loft(ringsAlong(pts, mdir(thumbSide), [ellipse(0.015, 0.012), ellipse(0.012, 0.011), ellipse(0.0105, 0.0095), ellipse(0.009, 0.008)], mx), 5, 0, 0.007), fingerColor, fingerSurf);
+    const pts = [cmc, tmcp, tip0, tl(tip0, ttip, 0.75)].map(M);
+    add(loft(ringsAlong(pts, mdir(thumbSide), [ellipse(0.018, 0.015), ellipse(0.0145, 0.013), ellipse(0.013, 0.012), ellipse(0.011, 0.01)], mx), 5, 0, 0.009), fingerColor, fingerSurf);
   } else {
     const ts = hi ? 8 : 6;
     const pts = hi
@@ -253,7 +254,7 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
       : [cmc, tl(cmc, tmcp, 0.5), tmcp, tip0, tl(tip0, ttip, 0.8)];
     const prof = hi ? [[1.55, 1.25], [1.45, 1.2], [1.12, 1.0], [1.0, 0.92], [1.04, 0.95], [0.98, 0.9], [0.84, 0.76]]
       : [[1.55, 1.25], [1.4, 1.15], [1.1, 1.0], [1.02, 0.95], [0.84, 0.76]];
-    const tr = 0.0108;
+    const tr = 0.0122;
     const sh = prof.map(([u, v]) => ellipse(tr * u, tr * v));
     // The thenar part follows the palm colour (glove), the phalanges the finger colour.
     const split = hi ? 3 : 3;

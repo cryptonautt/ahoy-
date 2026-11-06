@@ -31,6 +31,17 @@ export class CameraRig {
   private freeBase = 0;
   private shipDistTarget = -1;
   private swimDistTarget = SWIM_DIST;
+  private closeView = false;
+
+  /** Alternate between a close stern view and the tactical chase camera. */
+  toggleView(): void {
+    this.closeView = !this.closeView;
+    if (this.mode !== 'ship' || this.distLen < 0) return;
+    this.distTarget = this.closeView ? 8 + this.distLen * 0.95 : this.distLen * 2.3 + 22;
+    this.pitch = this.closeView ? 0.28 : 0.3;
+    this.yawOffset = 0;
+    this.clampDist();
+  }
 
   constructor(private camera: THREE.PerspectiveCamera, private host: HTMLElement, private interactive: () => boolean) {
     window.addEventListener('pointerdown', this.onDown);
@@ -106,7 +117,7 @@ export class CameraRig {
       return;
     }
     const L = Math.max(8, this.distLen);
-    this.distTarget = Math.max(8 + L * 0.9, Math.min(260, this.distTarget));
+    this.distTarget = Math.max(this.closeView ? 7 + L * 0.85 : 8 + L * 0.9, Math.min(260, this.distTarget));
   }
 
   private place(t: number): void {
@@ -135,7 +146,7 @@ export class CameraRig {
     if (p.length !== this.distLen) {
       // New ship size: reset to a sensible default framing.
       this.distLen = p.length;
-      this.distTarget = p.length * 2.3 + 22;
+      this.distTarget = this.closeView ? 8 + p.length * 0.95 : p.length * 2.3 + 22;
       this.clampDist();
       if (this.snap) this.dist = this.distTarget;
     }
@@ -145,7 +156,7 @@ export class CameraRig {
       this.target.set(tx, ty, tz);
       this.yaw = desiredYaw;
       this.dist = this.distTarget;
-      this.pitch = 0.3;
+      this.pitch = this.closeView ? 0.28 : 0.3;
       this.yawOffset = 0;
       this.snap = false;
     } else {

@@ -125,11 +125,16 @@ function aimDir(dir: THREE.Vector3, up: THREE.Vector3, yaw: number, pitch: numbe
 }
 
 /** Reference ids that carry twin blades / a harpoon (board, attack, cheer). */
-function weaponOf(ref: string | undefined): { main: PropId; twin: boolean; harpoon: boolean } {
-  if (ref === 'tide-reaver-boarder' || ref === 'smuggler-runner') return { main: 'cutlass', twin: true, harpoon: false };
-  if (ref === 'stormcaller-saboteur') return { main: 'dagger', twin: true, harpoon: false };
-  if (ref === 'saltborn-marauder') return { main: 'harpoon', twin: false, harpoon: true };
-  return { main: 'cutlass', twin: false, harpoon: false };
+interface Weapon { readonly main: PropId; readonly twin: boolean; readonly harpoon: boolean }
+const W_TWIN_CUTLASS: Weapon = { main: 'cutlass', twin: true, harpoon: false };
+const W_TWIN_DAGGER: Weapon = { main: 'dagger', twin: true, harpoon: false };
+const W_HARPOON: Weapon = { main: 'harpoon', twin: false, harpoon: true };
+const W_CUTLASS: Weapon = { main: 'cutlass', twin: false, harpoon: false };
+function weaponOf(ref: string | undefined): Weapon {
+  if (ref === 'tide-reaver-boarder' || ref === 'smuggler-runner') return W_TWIN_CUTLASS;
+  if (ref === 'stormcaller-saboteur') return W_TWIN_DAGGER;
+  if (ref === 'saltborn-marauder') return W_HARPOON;
+  return W_CUTLASS;
 }
 
 // ───────── poses ─────────
@@ -713,8 +718,8 @@ function run(P: PoseState, c: PoseCtx): void {
 const ATTACK_KEYS = [
   [0.0, -0.44, 1.78, -0.02, -0.4, 1.9, -0.42, -0.03, 0.0, 0.0, 0.2],     // forehand windup, blade over the right shoulder
   [0.08, -0.46, 1.84, -0.05, -0.45, 2.05, -0.48, -0.04, 0.0, -0.04, 0.22],
-  [0.135, 0.1, 1.08, 0.5, 0.75, -0.45, 0.32, 0.07, 0.05, 0.22, 0.0],     // cut lands low-left
-  [0.2, 0.2, 0.98, 0.38, 0.95, -0.7, 0.4, 0.06, 0.05, 0.25, -0.05],      // follow-through
+  [0.135, 0.12, 1.14, 0.52, 0.8, -0.32, 0.32, 0.07, 0.05, 0.22, 0.0],    // cut lands low-left
+  [0.2, 0.24, 1.08, 0.42, 1.05, -0.45, 0.4, 0.06, 0.05, 0.25, -0.05],    // follow-through, blade clear of the legs
   [0.33, 0.28, 1.58, 0.28, 1.5, 0.55, 0.38, 0.0, 0.01, 0.05, -0.1],      // backhand windup high left
   [0.45, -0.46, 1.22, 0.42, -1.05, -0.12, -0.38, 0.06, 0.04, 0.18, 0.12], // backhand cut
   [0.52, -0.5, 1.15, 0.3, -1.2, -0.3, -0.42, 0.04, 0.04, 0.16, 0.14],

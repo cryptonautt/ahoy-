@@ -129,6 +129,8 @@ export type Fold = (th: number, y: number) => number;
 
 export interface LatheOpts {
   fold?: Fold;
+  /** Segments around, overriding the caller's default (e.g. more for angular folds). */
+  seg?: number;
   /** Close the ends with a fan to a pole (height offset of the pole from its end ring; NaN/undefined = open). */
   capTop?: number; capBot?: number;
   /** Thick open tube: inner wall offset (m) inward, plus rims at the open ends. */
@@ -136,8 +138,8 @@ export interface LatheOpts {
 }
 
 /** Lathed tube through `rings` (top → bottom), `seg` around, with optional fold displacement, caps or thickness. */
-export function foldLathe(rings: Ring[], seg: number, o: LatheOpts = {}): T.BufferGeometry {
-  const b = new Builder(), fold = o.fold ?? (() => 0);
+export function foldLathe(rings: Ring[], segDefault: number, o: LatheOpts = {}): T.BufferGeometry {
+  const b = new Builder(), fold = o.fold ?? (() => 0), seg = o.seg ?? segDefault;
   const ring = (R: Ring, inset: number) => {
     const ids: number[] = [];
     for (let i = 0; i < seg; i++) {
@@ -173,26 +175,41 @@ export function foldLathe(rings: Ring[], seg: number, o: LatheOpts = {}): T.Buff
   return b.geo();
 }
 
+/** A fold band on a lathe: rings every `step` m within `w` of height `c`. */
+export interface Zone { c: number; w: number; step: number }
+
+/**
+ * Ring heights from y0 (top) to y1 (bottom): `n` base rings (denser near the ends, where an ellipsoid profile curves
+ * fastest) plus evenly spaced rings inside each fold zone, so fold displacement is sampled finely where it lives and
+ * nowhere else.
+ */
+export function zoneYs(y0: number, y1: number, n: number, zones: Zone[] = []): number[] {
+  const ys: number[] = [];
+  for (let k = 0; k < n; k++) ys.push(y0 + (y1 - y0) * (.5 - .5 * Math.cos(Math.PI * k / (n - 1))));
+  const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+  for (const z of zones) for (let y = z.c - z.w; y <= z.c + z.w + 1e-9; y += z.step) if (y > lo && y < hi) ys.push(y);
+  ys.sort((a, b) => (y1 < y0 ? b - a : a - b));
+  const out: number[] = [];
+  for (const y of ys) if (!out.length || Math.abs(y - out[out.length - 1]) > .004) out.push(y);
+  if (Math.abs(out[out.length - 1] - y1) > 1e-6) out[out.length - 1] = y1;
+  return out;
+}
+
 /**
  * Rings sampling the outer envelope (max radius) of several vertical ellipsoids (cx, cy, rx, ry, rz) between y0 and
- * y1 (top → bottom), `n` rings. Lets a single lathe replace a stack of overlapping ellipsoid parts.
- * `ex` > 2 squares the profile off (a fuller, more tubular garment).
+ * y1 (top → bottom): `n` rings, or explicit heights (see zoneYs). Lets a single lathe replace a stack of overlapping
+ * ellipsoid parts. `ex` > 2 squares the profile off (a fuller, more tubular garment).
  */
-export function ellRings(ells: { x?: number; z?: number; cy: number; rx: number; ry: number; rz: number }[], y0: number, y1: number, n: number, ex = 2, minR = .004): Ring[] {
-  const out: Ring[] = [];
-  for (let k = 0; k < n; k++) {
-    // Denser sampling near the ends, where the profile curves fastest.
-    const t = .5 - .5 * Math.cos(Math.PI * k / (n - 1));
-    const y = y0 + (y1 - y0) * t;
-    let best: Ring = { y, r: minR, rz: minR };
+export function ellRings(ells: { x?: number; z?: number; cy: number; rx: number; ry: number; rz: number }[], y0: number, y1: number, n: number | number[], ex = 2, minR = .004): Ring[] {
+  const ys = typeof n === 'number' ? zoneYs(y0, y1, n) : n;
+  return ys.map((y) => {
+    let best: Ring = { y, r: minR, rz: minR, x: ells[0].x ?? 0, z: ells[0].z ?? 0 };
     for (const e of ells) {
       const q = Math.abs(y - e.cy) / e.ry;
       if (q >= 1) continue;
       const f = Math.pow(1 - Math.pow(q, ex), 1 / ex);
       if (e.rx * f > best.r) best = { y, r: Math.max(minR, e.rx * f), rz: Math.max(minR, e.rz * f), x: e.x ?? 0, z: e.z ?? 0 };
     }
-    if (best.x === undefined) best = { ...best, x: ells[0].x ?? 0, z: ells[0].z ?? 0 };
-    out.push(best);
-  }
-  return out;
+    return best;
+  });
 }

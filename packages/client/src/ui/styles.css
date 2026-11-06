@@ -1204,3 +1204,15 @@ html, body {
   .ahoy-ui .captain-badge { width: 13px; height: 13px; right: -3px; }
   .ahoy-ui .captain-badge .icon { width: 8px; height: 8px; }
 }
+
+.battery-controls { display:flex; gap:6px; margin-top:10px; }
+.battery-controls .btn { flex:1; padding:8px 4px; font-size:11px; }
+
+.ship-design-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.ship-design-card { padding:9px; border:1px solid #79684b; border-radius:8px; background:rgba(20,26,30,.8); color:inherit; text-align:left; cursor:pointer; }
+.ship-design-card.selected { border:2px solid #e6bb65; padding:8px; background:rgba(98,72,34,.35); }
+.ship-design-body { display:flex; flex-direction:column; gap:5px; }
+.ship-design-body svg { display:block; width:100%; height:70px; background:rgba(127,190,201,.12); border-radius:5px; }
+.ship-design-card:focus-visible { outline:3px solid #e6bb65; outline-offset:2px; }
+
+.boarder-warning { position:absolute; top:90px; left:50%; transform:translateX(-50%); max-width:min(520px,80vw); padding:12px 18px; border:1px solid #ed9a55; border-radius:8px; background:rgba(85,30,17,.95); color:#fff1d6; text-align:center; font-weight:600; }

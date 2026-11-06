@@ -23,24 +23,35 @@ export function backdropIslands(): IslandDef[] {
   const n = 14;
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + (rnd() - 0.5) * 0.3;
-    const rx = 160 + rnd() * 260, rz = 90 + rnd() * 160;
-    const reach = Math.max(rx, rz);
+    const rx = 220 + rnd() * 320, rz = 110 + rnd() * 170;
+    const reach = Math.max(rx, rz) * 1.3; // shoreline wobble reaches ≤ 1.26 × radius
     const need = half + BACKDROP_MARGIN + reach + rnd() * 700;
     // Distance along the ray at which the square's Chebyshev distance reaches `need`.
     const d = need / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
-    out.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, rx, rz, rot: a + Math.PI / 2 + (rnd() - 0.5) * 0.8, h: 55 + rnd() * 150, seed: rnd() * 1000 });
+    out.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, rx, rz, rot: a + Math.PI / 2 + (rnd() - 0.5) * 0.8, h: 45 + rnd() * 110, seed: rnd() * 1000 });
   }
   return out;
 }
 
-function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; lights: number[] } {
-  const RINGS = 7, SEGS = 30;
+export function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; lights: number[] } {
+  const RINGS = 9, SEGS = 40;
   const pos: number[] = [], col: number[] = [], idx: number[] = [], lights: number[] = [];
   const sand = new THREE.Color('#8f8a6c'), green = new THREE.Color('#3d5b38'), rock = new THREE.Color('#6d6a62'), c = new THREE.Color();
   for (const d of defs) {
     const rnd = rng(Math.floor(d.seed * 1000) + 7);
     const k1 = 2 + Math.floor(rnd() * 3), k2 = 5 + Math.floor(rnd() * 4), p1 = rnd() * 6.28, p2 = rnd() * 6.28;
     const peak = { u: (rnd() - 0.5) * 0.5, v: (rnd() - 0.5) * 0.4 };
+    // Several summits of different height and width → an irregular ridgeline instead of a dome.
+    const peaks = Array.from({ length: 3 + Math.floor(rnd() * 3) }, (_, i) => ({
+      u: i === 0 ? peak.u : (rnd() - 0.5) * 1.3, v: i === 0 ? peak.v : (rnd() - 0.5) * 0.9,
+      h: i === 0 ? 1 : 0.35 + rnd() * 0.5, w: 0.16 + rnd() * 0.22,
+    }));
+    const relief = (u: number, v: number) => {
+      let h = 0;
+      for (const pk of peaks) { const du = u - pk.u, dv = v - pk.v; h = Math.max(h, pk.h * Math.exp(-(du * du + dv * dv) / (pk.w * pk.w))); }
+      // Low rolling shoulders + a little crinkle so the skyline is never smooth.
+      return h * 0.85 + 0.12 + 0.05 * Math.sin(u * 23 + p1) * Math.sin(v * 17 + p2);
+    };
     const base = pos.length / 3;
     const cr = Math.cos(d.rot), sr = Math.sin(d.rot);
     // Centre vertex then rings outward.
@@ -49,15 +60,14 @@ function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; lights:
       if (hf < 0.12) c.copy(sand); else if (hf < 0.7) c.copy(green).lerp(rock, (hf - 0.12) * 0.4); else c.copy(rock);
       col.push(c.r, c.g, c.b);
     };
-    vert(peak.u, peak.v, d.h, 1);
+    vert(peak.u, peak.v, d.h * relief(peak.u, peak.v), 1);
     for (let r = 1; r <= RINGS; r++) {
       const rr = r / RINGS;
       for (let s = 0; s < SEGS; s++) {
         const th = (s / SEGS) * Math.PI * 2;
         const wob = 1 + 0.18 * Math.sin(th * k1 + p1) + 0.08 * Math.sin(th * k2 + p2);
         const u = Math.cos(th) * rr * wob + peak.u * (1 - rr), v = Math.sin(th) * rr * wob + peak.v * (1 - rr);
-        const ridge = 0.8 + 0.2 * Math.sin(th * k2 + p1 * 2);
-        const hf = r === RINGS ? 0 : Math.pow(1 - rr * rr, 1.25) * ridge;
+        const hf = r === RINGS ? 0 : Math.min(1, relief(u, v) * (1 - Math.pow(rr, 6)));
         vert(u, v, r === RINGS ? -8 : d.h * hf + 1.5, hf);
       }
     }

@@ -185,13 +185,13 @@ export class EntityManager implements EffectsLookup {
     const intervalSec = this.interval / 1000;
     for (const s of list) {
       seen.add(s.id);
-      const key = `${s.shipClass}|${s.faction}`;
+      const key = `${s.shipClass}|${s.faction}|${s.shipDesign ?? 'classic'}`;
       let e = this.ships.get(s.id);
       if (e && e.key !== key) { this.removeShip(s.id); e = undefined; }
       const p = pIdx.ships.get(s.id);
       const pose = interp(p, s, a);
       if (!e) {
-        const vis = ShipVisual.forClass(s.shipClass, lookFor(s.faction));
+        const vis = ShipVisual.forClass(s.shipClass, lookFor(s.faction), s.shipDesign ?? 'classic');
         vis.setSail(s.sail, true);
         this.scene.add(vis.root);
         const instant = this.fresh || s.id === this.ownShipId;

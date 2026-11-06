@@ -12,7 +12,7 @@ import { emptyCargo, type Cargo, type CargoKind, type FactionId, type FireSide, 
 import { cargoUsed, pointInHull } from './index.js';
 
 export const BOARDING = {
-  maxHp: 30, swimSpeed: 3, exposureDamagePerSec: 1, reach: 2, climbSec: 3,
+  captureSec: 12, maxHp: 30, swimSpeed: 3, exposureDamagePerSec: 1, reach: 2, climbSec: 3,
   carryCapacity: 5, stealPerSec: 1, damageSec: 4, plantSec: 5, inspectSec: 1,
   effectSec: 20, clearSec: 3, slowStrength: 0.25, floodPerSec: 0.01,
   reaverRate: 1.25, stormStrength: 1.25, stormDuration: 1.25,
@@ -24,6 +24,7 @@ export interface SabotageEffect {
 }
 export type BoardingAction = { kind: 'steal'; cargo: CargoKind }
   | { kind: 'inspect' }
+  | { kind: 'capture' }
   | { kind: 'damage'; component: 'mast' | 'cannons' | 'helm' }
   | { kind: 'plant'; effect: 'slow' | 'flood' }
   | { kind: 'plant'; effect: 'disable_battery'; side: FireSide };
@@ -109,6 +110,7 @@ export function applyBoardingAction(state: BoarderState, target: BoardingTarget,
   const s = copy(state), cargo = { ...target.cargo };
   const result: BoardingActionResult = { state: s, cargo, effects: effects.map(e => ({ ...e })), completed: false, inspection: null };
   if (!action || s.phase !== 'boarding' || s.hp <= 0 || !enemy(s, target.ship) || s.targetShipId !== target.ship.id) { resetAction(s); return result; }
+  if (action.kind === 'capture' && !effects.some(e => e.shipId === target.ship.id && e.kind === 'helm' && e.remainingSec > 0 && e.clearRemainingSec > 0)) { resetAction(s); return result; }
   const key = JSON.stringify(action);
   if (s.actionKey !== key) { resetAction(s); s.actionKey = key; }
   s.actionProgressSec += dt;
@@ -121,9 +123,10 @@ export function applyBoardingAction(state: BoarderState, target: BoardingTarget,
     result.completed = taken > 0;
     return result;
   }
-  const required = action.kind === 'inspect' ? BOARDING.inspectSec : action.kind === 'damage' ? BOARDING.damageSec : BOARDING.plantSec;
+  const required = action.kind === 'capture' ? BOARDING.captureSec : action.kind === 'inspect' ? BOARDING.inspectSec : action.kind === 'damage' ? BOARDING.damageSec : BOARDING.plantSec;
   if (s.actionProgressSec < required) return result;
   resetAction(s); result.completed = true;
+  if (action.kind === 'capture') return result;
   if (action.kind === 'inspect') {
     result.inspection = { hunger: target.hunger, hullHealth: target.ship.hullHealth, maxHullHealth: target.ship.maxHullHealth };
     return result;

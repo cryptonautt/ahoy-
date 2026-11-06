@@ -53,8 +53,9 @@ function jointSpecs(d: BuildDims): JointSpec[] {
   for (const [th, sh, ft] of [[B.thL, B.shL, B.ftL], [B.thR, B.shR, B.ftR]]) {
     // Hip: capped like the shoulder so the pelvis / crotch doesn't follow the thighs wholesale.
     j(th, sh, 0.01, 0.06, d.leg * 1.3, d.leg * 1.3, 0.8, 1.3, 0.5, 0.03, 0.05);
-    // Knee: ramp sits mostly above the joint so boot tops just under the knee stay with the shin.
-    j(sh, ft, -0.02, 0.05, d.leg * 1.2, d.leg * 1.2, 1.15, 1.6);
+    // Knee: the ramp sits above the joint (y ≈ knee+0.085 … knee−0.005) so boot tops, cuffs and rings just under the
+    // knee stay rigid with the shin instead of shearing when the leg folds.
+    j(sh, ft, -0.04, 0.045, d.leg * 1.2, d.leg * 1.2, 1.15, 1.6);
     // Ankle: tight radius so the toe and heel stay rigid foot.
     j(ft, -1, 0, 0.035, d.leg, d.leg, 1.0, 1.45);
   }

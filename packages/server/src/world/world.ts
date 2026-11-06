@@ -26,6 +26,7 @@ import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, sw
 import { GAMEPLAY } from './tuning.js';
 
 export interface WorldHooks {
+  onShipCaptured?(ship: ServerShip, byPlayerId: string): void;
   /** A ship just sank (flooded, or scuttled by its captain). Called before its crew list is cleared. */
   onShipSunk(ship: ServerShip, by: ServerShip | null, split: SinkSplit): void;
   /** A ship's purse changed due to world events (chest pickup, bounty). Optional. */
@@ -184,6 +185,9 @@ export class World {
     ship.sabotage = [];
     for (const k of Object.keys(ship.cargo) as CargoKind[]) ship.cargo[k] = 0;
   }
+
+  /** Notify defeated crew before ownership changes. */
+  shipCaptured(ship: ServerShip, byPlayerId: string): void { this.hooks.onShipCaptured?.(ship, byPlayerId); }
 
   /** Remove a ship immediately (extraction). Its crew's swimmers are removed too (carried loot drops as a chest). */
   removeShip(ship: ServerShip): void {
@@ -378,6 +382,8 @@ export class World {
     }
     if (p.firedBy && (ship.isNpc || ship.faction !== p.ownerFaction)) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
     this.emit({ e: 'hit', shipId: ship.id, x, z, damage: dmg });
+    // A destroyed hull cannot be saved by patching holes or bailing.
+    if (ship.hull <= 0) this.sinkShip(ship, now);
   }
 
   private applySwimmerHit(playerId: string, p: Projectile, x: number, z: number): void {
@@ -414,11 +420,9 @@ export class World {
       }
     }
 
-    // Catastrophic breach at 0 hull (once).
-    if (s.hull <= 0 && !s.breached) {
-      s.breached = true;
-      s.holes.push({ id: s.nextHoleId++, severity: FLOOD.breachSeverity });
-    }
+    // Hull destruction (including harbor damage or a restored destroyed ship) is terminal.
+    // Keep the existing sinking event, loot split, crew cleanup and removal animation.
+    if (s.hull <= 0) { this.sinkShip(s, now); return; }
 
     // Sabotage (GDD §6.2): the repair station clears sabotage (oldest effect first) BEFORE patching holes.
     let holeRepairers = work.repair;

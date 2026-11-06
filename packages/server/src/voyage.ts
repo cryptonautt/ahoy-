@@ -68,7 +68,7 @@ export function gameplayBridge(game: Game): GameplayBridge {
       const ship = game.world.ships.get(toShipId);
       player.shipId = toShipId;
       player.ackSeq = 0;
-      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: 'cannons' });
+      game.sendTo(player, { t: 'voyage_start', shipId: toShipId, station: ship?.crew.find(c => c.playerId === id)?.station ?? 'cannons' });
       if (ship) for (const c of ship.crew) if (c.playerId !== id) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text: `${player.profile.name} climbed aboard from the sea` });
     },
   };
@@ -349,4 +349,19 @@ export function onShipSunk(game: Game, ship: ServerShip, by: ServerShip | null, 
     });
   });
   game.log(`${ship.id} sank${by ? ` (by ${by.id})` : ''}; crew kept ${split.crewKeepsGold}, chest ${split.chestValue}, cargo was worth ${cargoValue(ship.cargo)}`);
+}
+
+/** Defeated crew lose their voyage cargo; the captured ship retains it for extraction by its new captain. */
+export function onShipCaptured(game: Game, ship: ServerShip, byPlayerId: string): void {
+  for (const c of [...ship.crew]) {
+    removeSwimmer(game.world, c.playerId, true);
+    const player = game.players.get(c.playerId);
+    if (!player) continue;
+    game.world.flushProgress(c.playerId);
+    player.profile.stats.voyages++;
+    game.endVoyage(player, { outcome: 'captured', goldBanked: 0, materialsBanked: 0,
+      cargoLostValue: cargoValue(ship.cargo) + ship.purse,
+      durationSec: Math.round((game.now() - player.voyageStartedAt) / 1000) });
+  }
+  game.send(byPlayerId, {t:'chat',channel:'crew',from:'Ship',text:'Ship captured! You are now captain. Use the helm to sail and fire.'});
 }

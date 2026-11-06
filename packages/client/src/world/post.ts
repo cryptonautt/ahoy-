@@ -32,14 +32,18 @@ const GRADE_GLSL = /* glsl */`
 vec3 ahoyGrade( vec3 c ) {
 	float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
 	float ws = 1.0 - smoothstep( 0.0, 0.28, l );
-	float wh = smoothstep( 0.32, 0.92, l );
-	c *= mix( vec3( 1.0 ), vec3( 0.95, 1.0, 1.06 ), ws );   // teal-leaning shadows
-	c *= mix( vec3( 1.0 ), vec3( 1.035, 1.0, 0.95 ), wh );  // warm highlights
+	float wh = smoothstep( 0.30, 0.92, l );
+	c *= mix( vec3( 1.0 ), vec3( 0.94, 1.0, 1.07 ), ws );   // teal-leaning shadows
+	c *= mix( vec3( 1.0 ), vec3( 1.045, 1.0, 0.94 ), wh );  // warm highlights
+	// Gentle S-curve on a perceptual (≈ gamma 2) scale: a little more depth without crushing shadows.
+	vec3 p = sqrt( max( c, 0.0 ) );
+	p = mix( p, p * p * ( 3.0 - 2.0 * p ), 0.14 );
+	c = p * p;
 	float mx = max( c.r, max( c.g, c.b ) );
 	float mn = min( c.r, min( c.g, c.b ) );
 	float sat = ( mx - mn ) / max( mx, 1e-4 );
 	l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
-	c = mix( vec3( l ), c, 1.0 + 0.12 * ( 1.0 - sat ) );   // vibrance: lift muted colours, spare saturated ones
+	c = mix( vec3( l ), c, 1.0 + 0.16 * ( 1.0 - sat ) );   // vibrance: lift muted colours, spare saturated ones
 	return max( c, 0.0 );
 }
 `;
@@ -148,16 +152,18 @@ uniform float dofFocus;
 uniform float dofMaxPx;
 varying vec2 vUv;
 
-#include <packing>
 #include <tonemapping_pars_fragment>
 #include <colorspace_pars_fragment>
 
 float viewDist( vec2 uv ) {
-	return -perspectiveDepthToViewZ( texture2D( tDepth, uv ).x, cameraNear, cameraFar );
+	// = -perspectiveDepthToViewZ (the packing chunk needs GLSL 3; this raw shader stays GLSL 1 like OutputShader).
+	float d = texture2D( tDepth, uv ).x;
+	return ( cameraNear * cameraFar ) / ( cameraFar - d * ( cameraFar - cameraNear ) );
 }
 float cocPx( float dist ) {
-	float f = abs( 1.0 - dofFocus / max( dist, 1e-3 ) );
-	return dofMaxPx * smoothstep( 0.06, 0.7, f );
+	// Thin-lens style |1 - focus/dist|; the foreground side is halved so the near deck/hull stays readable.
+	float f = dist < dofFocus ? ( dofFocus / max( dist, 1e-3 ) - 1.0 ) * 0.5 : 1.0 - dofFocus / dist;
+	return dofMaxPx * smoothstep( 0.3, 0.95, f );
 }
 float hash( vec2 p ) {
 	vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
@@ -294,12 +300,12 @@ class HighStack {
   private quad: FullScreenQuad;
   private w = 0;
   private h = 0;
-  private samples = -1;
   private dof = 0;
 
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  /** MSAA sample count of the HDR scene target (fixed per instance; PostFx rebuilds the stack when it should change). */
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, readonly samples: number) {
     const depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);
-    this.sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture, depthBuffer: true });
+    this.sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture, depthBuffer: true, samples });
     this.sceneRT.texture.name = 'post.scene';
     this.ldrRT = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     this.ldrRT.texture.name = 'post.ldr';
@@ -321,10 +327,9 @@ class HighStack {
     this.quad = new FullScreenQuad(this.output);
   }
 
-  private setSize(w: number, h: number, samples: number): void {
-    this.w = w; this.h = h; this.samples = samples;
+  private setSize(w: number, h: number): void {
+    this.w = w; this.h = h;
     this.sceneRT.setSize(w, h);
-    if (this.sceneRT.samples !== samples) { this.sceneRT.samples = samples; this.sceneRT.dispose(); }
     this.ldrRT.setSize(w, h);
     this.bloom.setSize(w, h);
     this.gtao.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
@@ -333,9 +338,7 @@ class HighStack {
   }
 
   render(renderer: THREE.WebGLRenderer, renderScene: () => void, camera: THREE.PerspectiveCamera, frame: PostFrame, size: THREE.Vector2): void {
-    // MSAA on the HDR target replaces the (now unused) context MSAA, below 2× pixel ratio like the renderer setup.
-    const samples = renderer.getPixelRatio() < 1.75 ? 4 : 0;
-    if (size.x !== this.w || size.y !== this.h || samples !== this.samples) this.setSize(size.x, size.y, samples);
+    if (size.x !== this.w || size.y !== this.h) this.setSize(size.x, size.y);
     const u = this.output.uniforms;
     const autoClear = renderer.autoClear;
     renderer.setRenderTarget(this.sceneRT);
@@ -354,7 +357,7 @@ class HighStack {
       u.toneMappingExposure.value = renderer.toneMappingExposure;
       u.dofOn.value = this.dof > 0 ? 1 : 0;
       u.dofFocus.value = Math.max(1, camera.position.distanceTo(frame.focus));
-      u.dofMaxPx.value = this.dof * 5.5 * (this.h / 800);
+      u.dofMaxPx.value = this.dof * 3.6 * (this.h / 800);
       renderer.setRenderTarget(this.ldrRT);
       this.quad.render(renderer);
       this.smaa.render(renderer, null as unknown as THREE.WebGLRenderTarget, this.ldrRT, 0, false);
@@ -411,7 +414,6 @@ export class PostFx {
     if (m === this.mode) return;
     this.mode = m;
     if (m !== 'stack' && this.stack) { this.stack.dispose(); this.stack = null; }
-    if (m === 'stack' && !this.stack) this.stack = new HighStack(this.scene, this.camera);
     // Changing toneMapping recompiles the affected programs once (part of the quality-switch hitch).
     this.renderer.toneMapping = m === 'graded' ? THREE.CustomToneMapping : THREE.NeutralToneMapping;
     this.vignette.style.display = m === 'graded' ? 'block' : 'none';
@@ -420,7 +422,12 @@ export class PostFx {
   /** Produce the frame. `renderScene` draws the main scene with the original renderer.render into the current target. */
   render(renderScene: () => void, camera: THREE.PerspectiveCamera, frame: PostFrame): void {
     this.setMode(this.desired());
-    if (this.mode !== 'stack' || !this.stack) { renderScene(); return; }
+    if (this.mode !== 'stack') { renderScene(); return; }
+    // MSAA ×4 on the HDR target replaces the (now unused) context MSAA, below 2× pixel ratio like the renderer setup.
+    const forced = (window as unknown as { __ahoyPostSamples?: number }).__ahoyPostSamples;
+    const samples = typeof forced === 'number' ? forced : this.renderer.getPixelRatio() < 1.75 ? 4 : 0;
+    if (this.stack && this.stack.samples !== samples) { this.stack.dispose(); this.stack = null; }
+    if (!this.stack) this.stack = new HighStack(this.scene, this.camera, samples);
     this.renderer.getDrawingBufferSize(this.size);
     this.stack.render(this.renderer, renderScene, camera, frame, this.size);
   }
