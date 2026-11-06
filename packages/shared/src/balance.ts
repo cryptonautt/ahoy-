@@ -106,6 +106,105 @@ export const FLOOD = {
   sinkRemoveDelay: 6,
 };
 
+// ───────── v4: Ship mechanic spec (docs/TASKS-v4-ships.md) ─────────
+/** Torn sails (spec §6.1). */
+export const SAIL_DAMAGE = {
+  /** Chance a cannonball hit also tears the sails. */
+  tearChance: 0.35,
+  /** sailDamage added per tearing hit. */
+  perTear: 0.12,
+  /** Speed multiplier at sailDamage = 1 (linear from 1 at 0). */
+  speedAtFull: 0.55,
+  /** sailDamage mended per second per repairing crew member — only once there are no holes and no sabotage. */
+  repairRate: 0.05,
+};
+
+/** Listing (spec §6.1): the ship leans toward the side whose holes let in more water. */
+export const LIST = {
+  /** Max roll (radians) at waterLevel = 1 with every hole on one side. */
+  maxRad: 0.26,
+  /** Roll per unit waterLevel that is always present when flooded (squat, not side-specific). Kept small. */
+  floodPitchRad: 0.04,
+};
+
+/** Hole placement (spec §6): heights at which cannonball hits open holes. */
+export const HOLE_PLACEMENT = {
+  /** Hits land between these fractions of the hull side (0 = waterline, 1 = gunwale). */
+  heightMin: 0.05,
+  heightMax: 0.75,
+  /** Hull-ends margin: `along` is clamped to ±(0.5 − this). */
+  endMargin: 0.06,
+};
+
+/**
+ * Physical station spots per tier (spec §5, §5.1, builder priority 5): ONE body per spot. Humans and NPC sailors both
+ * occupy spots; humans take precedence (an NPC assignment is capped at spots − humans there). Fishing = fishersAllowed.
+ * The client's deck anchors (client/src/world/deck.ts) must provide at least this many spots per station.
+ */
+export const STATION_SPOTS: Record<ShipClassId, Record<'helm' | 'cannons' | 'repair' | 'bail' | 'fishing', number>> = {
+  light_skiff:    { helm: 1, cannons: 2, repair: 1, bail: 1, fishing: 1 },
+  coastal_cutter: { helm: 1, cannons: 2, repair: 2, bail: 1, fishing: 2 },
+  storm_brig:     { helm: 1, cannons: 4, repair: 2, bail: 2, fishing: 3 },
+  iron_frigate:   { helm: 1, cannons: 6, repair: 3, bail: 3, fishing: 4 },
+  sovereign:      { helm: 1, cannons: 8, repair: 4, bail: 4, fishing: 6 },
+};
+
+/**
+ * v4 Phase C: walking on deck and station claims (docs/v4-onboard-design.md §2, §5.3). Positions are ship-body-local
+ * (+X port, +Z bow). The server never simulates walking; it validates `deck_pos` and checks claims against the anchors.
+ */
+export const DECK = {
+  /** Walk speed on deck (m/s), same as the client crew figures (crew.ts WALK_SPEED). */
+  walkSpeed: 2.1,
+  /** Run multiplier (Shift). */
+  runMult: 1.5,
+  /** Max distance (m) from a spot / patch point / the ammo crate when claiming it. */
+  claimTol: 2.0,
+  /** claimTol on the light skiff (anchors are only ~0.85 m apart there). */
+  claimTolSkiff: 1.5,
+  /** Quick-travel (set_station without a spot, keys 1–5) costs distance ÷ walkSpeed, capped at this (s). */
+  travelCapSec: 5,
+  /** Client: proximity prompt radius (m). */
+  promptR: 1.1,
+  /** Client: deck_pos send rate while moving (Hz). */
+  posHz: 5,
+  /** Server deck_pos rate limit: token bucket burst and refill per second (excess dropped silently). */
+  posBurst: 8,
+  posPerSec: 6,
+  /** Speed check: hypot(Δ) ≤ walkSpeed × runMult × max(Δt, posMinDt) × posSlack + posPad. */
+  posMinDt: 0.2,
+  posSlack: 1.3,
+  posPad: 0.3,
+  /** Coarse deck box: |z| ≤ L/2 − boundsZ, |x| ≤ (beam/2)·halfWidth(z/L + 0.5) − boundsX. */
+  boundsZ: 0.5,
+  boundsX: 0.3,
+  /** Five rejected deck_pos within rejectWindowSec stop broadcasting your `pos` for muteSec. */
+  rejectMax: 5,
+  rejectWindowSec: 10,
+  muteSec: 5,
+  /** Walking farther than this (m) from the ammo crate stops loading. */
+  crateStopDist: 1,
+};
+
+/**
+ * v4 Phase C: ready rack at the guns (design §3.6). Firing draws from a per-ship rack carved out of the magazine and
+ * refilled from it (rack + ammo ≤ maxAmmo, never minted). NPC ships are exempt. OFF until balanced (open question Q4):
+ * with `enabled: false` firing, buying and the wire are exactly as before.
+ */
+export const AMMO_RACK = {
+  enabled: false as boolean,
+  /** rackMax = volleys × (2·gunsPerSide + bowGuns). */
+  volleys: 2,
+  /** Refill rates as fractions of the class's sustained demand D = 2·gunsPerSide/reloadSec.port + bowGuns/reloadSec.bow. */
+  trickle: 0.6,
+  /** Per NPC sailor assigned to cannons. */
+  npcGunner: 0.15,
+  /** One human holding F at the crate (× their gunnery skill bonus). */
+  loader: 0.6,
+  /** Min seconds between "Guns not loaded" errors to one player. */
+  emptyErrorSec: 1.5,
+};
+
 // ───────── Hunger (GDD §5.1, §5.2) ─────────
 export const HUNGER = {
   ratePerSec: 0.35,          // hunger points gained per second at sea (×faction mod)

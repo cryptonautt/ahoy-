@@ -2,8 +2,11 @@
 // free-orbit follow for your swimmer/boarder, and the slow lobby orbit. Pointer input is read on window so it still
 // works when the UI layer covers the canvas, but only for gestures that start on the world (not on UI widgets or the
 // touch controls). One pointer orbits; two world pointers pinch-zoom (a finger held on the touch stick never counts).
+// v4 Phase C: the external chase zoom reaches ~10-14 m (crew readable) and lowers its look target toward the deck as it
+// closes in; `DeckCameraRig` (below) is the on-board camera (docs/v4-onboard-design.md section 1).
 import * as THREE from 'three';
-import { wrapAngle } from '@ahoy/shared';
+import { hullFreeboard, wrapAngle, type DeckLayout } from '@ahoy/shared';
+import { CHARACTER_HEIGHT } from './characters';
 import { waveHeight } from './waves';
 
 export interface FollowTarget { x: number; z: number; heading: number; length: number }
@@ -13,6 +16,18 @@ const PITCH_MAX = 1.3;
 const SWIM_DIST = 13;
 const SWIM_MIN = 5;
 const SWIM_MAX = 90;
+
+/** Closest external chase distance (m) for a hull length: 10 m on skiff/brig, ~14 m on a Sovereign (was 8 + 0.9 L). */
+export function chaseMinDist(length: number): number { return Math.max(10, 6 + Math.max(8, length) * 0.2); }
+/** The old minimum (8 + 0.9 L): from here inwards the look target drops from above the deck to crew chest height. */
+function chaseCloseStart(length: number): number { return 8 + Math.max(8, length) * 0.9; }
+
+/** Is this pointer/wheel target "the world" (canvas or the transparent UI root), not a UI widget? */
+export function isWorldTarget(host: HTMLElement, t: EventTarget | null): boolean {
+  if (!(t instanceof Element)) return false;
+  if (host.contains(t)) return true;
+  return t === document.body || t === document.documentElement || t.id === 'ui' || t.id === 'tutorial';
+}
 
 export class CameraRig {
   private target = new THREE.Vector3();
@@ -64,11 +79,7 @@ export class CameraRig {
 
   get dragging(): boolean { return this.pointers.size > 0; }
 
-  private isWorldTarget(t: EventTarget | null): boolean {
-    if (!(t instanceof Element)) return false;
-    if (this.host.contains(t)) return true;
-    return t === document.body || t === document.documentElement || t.id === 'ui' || t.id === 'tutorial';
-  }
+  private isWorldTarget(t: EventTarget | null): boolean { return isWorldTarget(this.host, t); }
 
   private onDown = (e: PointerEvent): void => {
     if (!this.interactive() || e.button !== 0 || !this.isWorldTarget(e.target)) return;
@@ -150,7 +161,11 @@ export class CameraRig {
       this.clampDist();
       if (this.snap) this.dist = this.distTarget;
     }
-    const tx = p.x, ty = 2.5 + p.length * 0.12, tz = p.z;
+    // Zoomed in past the old minimum: aim lower, at crew chest height over the deck, so figures fill the frame.
+    const c0 = chaseCloseStart(p.length), c1 = chaseMinDist(p.length);
+    const close = Math.max(0, Math.min(1, (c0 - this.dist) / Math.max(1, c0 - c1)));
+    const tyFar = 2.5 + p.length * 0.12, tyNear = hullFreeboard(p.length) + 1.3;
+    const tx = p.x, ty = tyFar + (tyNear - tyFar) * close * close * (3 - 2 * close), tz = p.z;
     const desiredYaw = p.heading + Math.PI + this.yawOffset;
     if (this.snap) {
       this.target.set(tx, ty, tz);
@@ -272,4 +287,229 @@ export class CameraRig {
 
   /** Point on the water the camera is focused on (drives the ocean patch center). */
   get focus(): THREE.Vector3 { return this.target; }
+}
+
+// ───────── On-board camera (v4 Phase C, design §1) ─────────
+
+/** Eye height above the feet (m): the 1.2× readability figure is ≈2.1 m tall; eyes sit at ~92 %. */
+export const EYE_H = CHARACTER_HEIGHT * 0.92;
+export const ONBOARD_FOV = 68;
+export const ONBOARD_NEAR = 0.08;
+/** Far plane on board (sky dome r = 1000, interest radius 650 m): keeps depth precision with the 0.08 near plane. */
+export const ONBOARD_FAR = 3000;
+const LOOK_PITCH_MIN = -1.1; // looking up
+const LOOK_PITCH_MAX = 1.2;  // looking down (over the rail)
+const SHOULDER = 0.45;
+/** Boom below this is first person (wheel snaps to 0). */
+const FIRST_PERSON_BOOM = 0.15;
+/** Arm (after clamping) shorter than this: the eye is inside the head, so the own figure is hidden. */
+const HIDE_FIGURE_ARM = 0.6;
+/** In-hull arm shorter than this (and than the wanted boom): try the raised out-of-hull fallback. */
+const PREFER_IN_HULL = 1.2;
+/** Out-of-hull fallback: the eye must clear the walkable deck by this much (bulwark 0.18 m + rail), and stay within
+ *  this distance of the hull outline. */
+const OUT_CLEAR_Y = 1.0;
+const OUT_MAX = 1.8;
+const TILT_TAU = 0.35;
+
+export type CameraSway = 'full' | 'reduced' | 'off';
+const SWAY_WAVES: Record<CameraSway, number> = { full: 1, reduced: 0.3, off: 0 };
+const SWAY_LIST: Record<CameraSway, number> = { full: 1, reduced: 0.7, off: 0.5 };
+
+/** Everything the on-board camera needs for one frame (positions ship-body-local, the ShipVisual.deck frame). */
+export interface DeckFrame {
+  /** ShipVisual.deck: matrixWorld must be current (call root.updateMatrixWorld first). */
+  deck: THREE.Object3D;
+  heading: number;
+  length: number;
+  feet: { x: number; y: number; z: number };
+  layout: DeckLayout;
+  halfBeamAt(z: number): number;
+  /** Smoothed tilt components: wave pitch/roll, turn heel, list (v4), flooding tilt. */
+  motion: { pitch: number; roll: number; heel: number; list: number; floodPitch: number; floodRoll: number };
+  sway: CameraSway;
+}
+
+/**
+ * Over-the-shoulder spring arm with a continuous zoom down to first person (boom 0). Drag on the world looks around
+ * (no pointer lock), wheel / pinch changes the boom. Position rides the deck exactly; orientation is built in a
+ * stabilised frame (heading + attenuated wave pitch/roll, list ×0.7, turn heel ×0.5, low-passed τ 0.35 s). The arm
+ * shortens so the eye stays inside the hull outline, above the deck, out of masts / the wheel and the castle box.
+ */
+export class DeckCameraRig {
+  /** Look yaw relative to the ship (0 = toward the bow, +π/2 = port). */
+  yaw = 0;
+  /** Look pitch, + = down. */
+  pitch = 0.12;
+  private boomTarget = 2.4;
+  private boom = 2.4;
+  private arm = 2.4;
+  private maxBoom = 4;
+  private tiltP = 0;
+  private tiltR = 0;
+  private fresh = true;
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
+  readonly position = new THREE.Vector3();
+  readonly quaternion = new THREE.Quaternion();
+  private eye = new THREE.Vector3();
+  private qa = new THREE.Quaternion();
+  private qb = new THREE.Quaternion();
+  private eu = new THREE.Euler();
+  private yAxis = new THREE.Vector3(0, 1, 0);
+
+  constructor(private host: HTMLElement, private active: () => boolean) {
+    if (typeof window === 'undefined') return; // node (unit tests): pose math only
+    window.addEventListener('pointerdown', this.onDown);
+    window.addEventListener('pointermove', this.onMove);
+    window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
+    window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('blur', () => { this.pointers.clear(); });
+  }
+
+  /** Fresh entry into on-board view: look along `yaw` (ship-local), default boom for this hull. */
+  enter(yaw: number, length: number): void {
+    this.yaw = wrapAngle(yaw);
+    this.pitch = 0.12;
+    this.maxBoom = Math.min(4, 0.3 * length);
+    this.boomTarget = this.boom = this.arm = Math.min(2.4, 0.22 * length);
+    this.fresh = true;
+    this.pointers.clear();
+  }
+
+  /** The own figure is hidden: first person, or the arm clamped so short the eye would sit in the head. */
+  get firstPerson(): boolean { return this.arm < HIDE_FIGURE_ARM; }
+  get dragging(): boolean { return this.pointers.size > 0; }
+  /** Current spring-arm length (m) after clamping (0 = first person). */
+  get armLength(): number { return this.arm; }
+
+  private onDown = (e: PointerEvent): void => {
+    if (!this.active() || e.button !== 0 || !isWorldTarget(this.host, e.target)) return;
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) this.pinchDist = this.spread();
+  };
+  private spread(): number {
+    const [a, b] = [...this.pointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
+  private onMove = (e: PointerEvent): void => {
+    const p = this.pointers.get(e.pointerId);
+    if (!p) return;
+    if (!this.active()) { this.pointers.clear(); return; }
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (this.pointers.size >= 2) {
+      const d = this.spread();
+      if (this.pinchDist > 10 && d > 10) this.setBoom(this.boomTarget * (this.pinchDist / d));
+      this.pinchDist = d;
+      return;
+    }
+    // Drag right → look right (toward starboard = −yaw); drag down → look down.
+    this.yaw = wrapAngle(this.yaw - dx * 0.005);
+    this.pitch = Math.max(LOOK_PITCH_MIN, Math.min(LOOK_PITCH_MAX, this.pitch + dy * 0.004));
+  };
+  private onUp = (e: PointerEvent): void => {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size === 2) this.pinchDist = this.spread();
+  };
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.active() || !isWorldTarget(this.host, e.target)) return;
+    const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    const b = this.boomTarget < FIRST_PERSON_BOOM && d > 0 ? 0.6 : this.boomTarget * Math.exp(Math.max(-300, Math.min(300, d)) * 0.0025);
+    this.setBoom(b);
+  };
+  /** Boom length target (m); below 0.3 snaps to first person. */
+  setBoom(b: number): void {
+    this.boomTarget = b < 0.3 ? 0 : Math.min(this.maxBoom, b);
+  }
+
+  /** Is the deck-local eye point inside the allowed camera volume (design §1.3)? */
+  private allowed(f: DeckFrame, p: THREE.Vector3): boolean {
+    const L = f.length, lay = f.layout;
+    if (p.z < -L / 2 + 0.25 || p.z > L / 2 - 0.4) return false;
+    if (Math.abs(p.x) > Math.max(0, f.halfBeamAt(p.z) - 0.1)) return false;
+    if (p.y < lay.surfaceAt(p.x, p.z) + 0.45) return false;
+    const c = lay.castle;
+    // Feet on the main deck (or a flight): never inside the castle box.
+    if (c && !lay.onCastle(f.feet.x, f.feet.z) && p.y < c.top + 0.3 && p.z < c.z1 + 0.15) return false;
+    return true;
+  }
+
+  /**
+   * Fallback volume (not in the design doc's §1.3 list; see the C2 report): where the in-hull arm would collapse
+   * into the head (a skiff's helm is ~0.5 m from the stern; looking inboard from the rail), the eye may leave the hull
+   * outline by up to OUT_MAX — but only well above the deck (OUT_CLEAR_Y over the nearest walkable point), where there
+   * is no hull geometry to clip through. Castle and mast rules still apply.
+   */
+  private allowedOut(f: DeckFrame, p: THREE.Vector3): boolean {
+    const L = f.length, lay = f.layout;
+    if (p.z < -L / 2 - OUT_MAX || p.z > L / 2 + 0.4) return false;
+    const zc = Math.max(-L / 2 + 0.3, Math.min(L / 2 - 0.5, p.z));
+    const hb = Math.max(0, f.halfBeamAt(zc));
+    if (Math.abs(p.x) > hb + OUT_MAX) return false;
+    const xc = Math.sign(p.x) * Math.min(Math.abs(p.x), Math.max(0, lay.maxX(zc)));
+    if (p.y < lay.surfaceAt(xc, zc) + OUT_CLEAR_Y) return false;
+    const c = lay.castle;
+    if (c && !lay.onCastle(f.feet.x, f.feet.z) && p.y < c.top + 0.3 && p.z < c.z1 + 0.15 && Math.abs(p.x) < c.halfW + 0.2) return false;
+    return true;
+  }
+
+  /** Push a point radially out of the tall obstacles (masts, wheel). */
+  private pushOut(f: DeckFrame, p: THREE.Vector3): void {
+    for (const o of f.layout.obstacles) {
+      if (o.x !== 0 || o.clear !== undefined || o.r < 0.32) continue;
+      const dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz), need = o.r + 0.12;
+      if (d >= need) continue;
+      if (d < 1e-4) { p.x = o.x + need; continue; }
+      p.x = o.x + (dx / d) * need; p.z = o.z + (dz / d) * need;
+    }
+  }
+
+  private eyeAt(f: DeckFrame, b: number, out: THREE.Vector3): THREE.Vector3 {
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    // Look direction d = (sy·cp, −sp, cy·cp); screen-right r = (−cy, 0, sy). Eye = pivot − d·b + shoulder + lift.
+    const s = b / 2.4;
+    out.set(
+      f.feet.x - sy * cp * b - cy * SHOULDER * s,
+      f.feet.y + EYE_H + sp * b + 0.2 * s,
+      f.feet.z - cy * cp * b + sy * SHOULDER * s,
+    );
+    if (b > 0) this.pushOut(f, out);
+    return out;
+  }
+
+  /** Compute this frame's on-board camera pose into `position` / `quaternion`. */
+  update(f: DeckFrame, dt: number): void {
+    const k = this.fresh ? 1 : 1 - Math.exp(-dt * 8);
+    this.boom += (this.boomTarget - this.boom) * k;
+    // Spring arm: shorten (instantly) until the eye is allowed; lengthen back smoothly.
+    const search = (ok: (f: DeckFrame, p: THREE.Vector3) => boolean): number => {
+      for (let i = 0; i <= 12; i++) {
+        const b = this.boom * (1 - i / 12);
+        if (b <= 1e-3) break;
+        if (ok(f, this.eyeAt(f, b, this.eye))) return b;
+      }
+      return 0;
+    };
+    let len = search((ff, pp) => this.allowed(ff, pp));
+    if (len < Math.min(this.boom, PREFER_IN_HULL) - 1e-3) len = Math.max(len, search((ff, pp) => this.allowedOut(ff, pp)));
+    this.arm = len < this.arm || this.fresh ? len : this.arm + (len - this.arm) * (1 - Math.exp(-dt * 5));
+    this.eyeAt(f, this.arm, this.eye);
+    f.deck.localToWorld(this.position.copy(this.eye));
+
+    const m = f.motion, ws = SWAY_WAVES[f.sway] ?? 0.3, wl = SWAY_LIST[f.sway] ?? 0.7;
+    const tp = m.pitch * ws + m.floodPitch * wl;
+    const tr = m.roll * ws + m.list * wl + m.heel * 0.5 + m.floodRoll * wl;
+    const kt = this.fresh ? 1 : 1 - Math.exp(-dt / TILT_TAU);
+    this.tiltP += (tp - this.tiltP) * kt;
+    this.tiltR += (tr - this.tiltR) * kt;
+    this.fresh = false;
+    // q = yaw(heading) · tilt(pitch, roll as the body's XYZ Euler) · look(YXZ: yaw + π, −pitch).
+    this.quaternion.setFromAxisAngle(this.yAxis, f.heading);
+    this.qa.setFromEuler(this.eu.set(this.tiltP, 0, this.tiltR, 'XYZ'));
+    this.qb.setFromEuler(this.eu.set(-this.pitch, Math.PI + this.yaw, 0, 'YXZ'));
+    this.quaternion.multiply(this.qa).multiply(this.qb);
+  }
 }

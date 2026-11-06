@@ -1,17 +1,56 @@
 // Event feed: store.toasts (trade results, errors) + notable GameEvents, fading out on their own.
-import { CARGO_KINDS, SKILL_IDS, playerLevel, skillLevel, type CargoKind, type GameEvent, type PlayerProfile, type SkillId } from '@ahoy/shared';
+import { CARGO_KINDS, SKILL_IDS, playerLevel, skillLevel, type CargoKind, type GameEvent, type PlayerProfile, type SkillId, type Station } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { fmtInt, h, html } from './dom';
 import { CARGO_LABEL, ICONS, SABOTAGE_LABEL, SKILL_INFO } from './content';
+import { awayCrewIds, classifyStationFull, npcCapMessage, stationFullMessage, stationOccupancy, type StationSlot } from './stations';
 
 type Kind = 'info' | 'error' | 'good' | 'warn' | 'level';
 const LIFE_MS = 5000;
 const MAX_ITEMS = 6;
+/** The same toast text within this window is shown once (F-mashing at a far spot, firing while the rack refills). */
+const REPEAT_MS = 1500;
+
+/** Context for friendlier copy: your deck state when the error arrived. */
+export interface ErrorCtx { arriveIn?: number; onboard?: boolean }
+
+/**
+ * v4 Phase C: server error strings (server/src/voyage.ts) → friendly toasts. Exact match; anything else passes through
+ * unchanged. Returns the text and a softer kind ('warn': these are "not yet", not failures).
+ */
+export function friendlyError(message: string, ctx: ErrorCtx = {}): { text: string; kind: Kind } | null {
+  switch (message) {
+    case 'Too far from that spot — walk closer':
+      return { text: 'Too far away — walk right up to it, then press F.', kind: 'warn' };
+    case 'No such spot':
+      return { text: 'There’s no post to take there — try another spot.', kind: 'warn' };
+    case 'No such hole to patch':
+      return { text: 'That hole is already patched.', kind: 'info' };
+    case 'Man a gun or the helm':
+      return (ctx.arriveIn ?? 0) > 0
+        ? { text: 'Still on your way to your post — fire once you get there.', kind: 'warn' }
+        : { text: ctx.onboard ? 'Get to a gun or the helm to fire (walk up and press F, or press 1 / 2).' : 'Take the helm (1) or man the guns (2) to fire.', kind: 'warn' };
+    case 'You are not at a station':
+      return { text: 'You’re not at a post — nothing to leave.', kind: 'info' };
+    case 'Guns not loaded — rack refilling':
+      return { text: 'Guns not loaded yet — the rack is refilling. Load at the ammo crate to speed it up.', kind: 'warn' };
+    case 'The ammo crate is not in use yet':
+      return { text: 'The ammo crate isn’t in use yet — the guns load themselves for now.', kind: 'info' };
+    case 'Walk to the ammo crate first':
+      return { text: 'Walk up to the ammo crate first.', kind: 'warn' };
+    case 'Someone is already loading the guns':
+      return { text: 'A crewmate is already loading the guns.', kind: 'info' };
+    default:
+      return null;
+  }
+}
 
 export class Feed {
   readonly el: HTMLDivElement;
   private seen = new WeakSet<object>();
   private lastOutOfAmmo = 0;
+  /** Last station_full line per station (performance.now) — repeated taps on a full station say it once. */
+  private lastStationFull = new Map<string, number>();
   private fishPending: Partial<Record<CargoKind, number>> = {};
   private fishTimer: number | null = null;
   private stolenPending: Partial<Record<CargoKind, number>> = {};
@@ -32,7 +71,13 @@ export class Feed {
     store.onEvent((e) => this.onEvent(e));
   }
 
+  private lastText = new Map<string, number>();
+
   push(text: string, kind: Kind = 'info'): void {
+    const now = performance.now();
+    if (now - (this.lastText.get(text) ?? -Infinity) < REPEAT_MS) return;
+    this.lastText.set(text, now);
+    if (this.lastText.size > 40) for (const [k, at] of this.lastText) if (now - at > REPEAT_MS) this.lastText.delete(k);
     const item = h('div', `feed-item feed-${kind}`, null, kind === 'level' ? html(ICONS.star) : null, text);
     this.el.append(item);
     while (this.el.childElementCount > MAX_ITEMS) this.el.firstElementChild?.remove();
@@ -46,9 +91,19 @@ export class Feed {
     for (const t of this.store.toasts) {
       if (this.seen.has(t)) continue;
       this.seen.add(t);
-      if (now - t.at < LIFE_MS) this.push(t.text, t.kind);
+      if (now - t.at >= LIFE_MS) continue;
+      const nice = t.kind === 'error' ? friendlyError(t.text, this.errorCtx()) : null;
+      if (nice) this.push(nice.text, nice.kind);
+      else this.push(t.text, t.kind);
     }
     this.trackProfile();
+  }
+
+  /** Set by the UI root: whether you are in on-board view right now (for the copy of a few errors). */
+  onboardView: () => boolean = () => false;
+
+  private errorCtx(): ErrorCtx {
+    return { arriveIn: this.store.snapshot?.you?.deck?.arriveIn ?? 0, onboard: this.onboardView() };
   }
 
   private announce(track: string, level: number): void {
@@ -125,6 +180,11 @@ export class Feed {
       case 'returned_aboard':
         if (e.playerId === me) this.push('Back aboard — your loot is in the hold.', 'good');
         return;
+      case 'station_full': {
+        if (e.playerId !== me || e.shipId !== mine) return;
+        this.stationFull(e.station);
+        return;
+      }
       case 'out_of_ammo': {
         if (e.shipId !== mine) return;
         const now = performance.now();
@@ -162,6 +222,27 @@ export class Feed {
       default:
         return;
     }
+  }
+
+  /** v4: set_station refused (every spot taken) or, for the captain, assign_npc capped at the free spots. */
+  private stationFull(station: Station): void {
+    const you = this.store.snapshot?.you;
+    if (!you) return;
+    const ship = you.ship;
+    const mine = ship.crew.find((c) => c.playerId === this.store.playerId);
+    const isCaptain = mine ? mine.isCaptain : ship.crew.length <= 1;
+    // Walking (holding no spot) = this was an on-board claim, not an NPC cap (see classifyStationFull).
+    const walking = mine?.atPost === false || (!!you.deck && !you.deck.atPost && you.deck.arriveIn <= 0);
+    const req = classifyStationFull(station, isCaptain, performance.now(), walking);
+    const now = performance.now();
+    const key = `${req.kind}:${station}`;
+    if (now - (this.lastStationFull.get(key) ?? -Infinity) < 1500) return;
+    this.lastStationFull.set(key, now);
+    const pub = this.store.snapshot?.ships.find((x) => x.id === you.shipId) ?? this.store.prevSnapshot?.ships.find((x) => x.id === you.shipId);
+    const away = awayCrewIds(ship.crew, pub?.crew, this.store.snapshot?.swimmers);
+    const slot: StationSlot | null = pub ? stationOccupancy(pub.shipClass, ship.crew, ship.npcAssignments, away)[station] : null;
+    if (req.kind === 'assign_npc') this.push(`${npcCapMessage(slot, station, req.fromNpcs)}.`, 'warn');
+    else this.push(`${stationFullMessage(slot, station)}.`, 'warn');
   }
 
   private batch(bucket: Partial<Record<CargoKind, number>>, kind: CargoKind, amount: number, which: 'stolen' | 'raid'): void {

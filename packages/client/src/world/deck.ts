@@ -12,6 +12,10 @@ export const EDGE_MARGIN = 0.6;
 const SPACING = 0.85;
 /** Extra clearance around obstacles beyond their radius (figure body radius). */
 const BODY_R = 0.38;
+/** Cannon spots keep this much more than EDGE_MARGIN from the hull edge (0.75 m total): gunners don't lean past the half-beam. */
+const GUN_INSET = 0.15;
+/** Repair spots keep at least this distance from every cannon spot (v3.1 in-game measurement). */
+const REPAIR_GUN_CLEAR = 1.3;
 
 export interface DeckSpot { x: number; y: number; z: number; /** facing, rotation.y (0 = +Z forward, +π/2 = port) */ yaw: number }
 
@@ -118,7 +122,10 @@ export function buildDeckLayout(h: HullInfo): DeckLayout {
     return true;
   };
   /** Try the candidate, then small nudges (z first, then inboard). Returns the accepted spot or null. */
-  const place = (x: number, z: number, yaw: number, opts: { inboardOnly?: boolean; sep?: number; zRange?: number } = {}): DeckSpot | null => {
+  const place = (
+    x: number, z: number, yaw: number,
+    opts: { inboardOnly?: boolean; sep?: number; zRange?: number; railInset?: number; avoid?: readonly DeckSpot[]; avoidR?: number } = {},
+  ): DeckSpot | null => {
     const zr = opts.zRange ?? 1.2;
     const dzs = [0];
     for (let d = 0.3; d <= zr + 1e-6; d += 0.3) dzs.push(d, -d);
@@ -129,7 +136,9 @@ export function buildDeckLayout(h: HullInfo): DeckLayout {
         const z2 = z + dz;
         let x2 = x - sx * dx;
         // Rail spots hug the (moving) rail line at their new z.
-        if (Math.abs(x2) > maxX(z2)) x2 = sx * maxX(z2);
+        const lim = Math.max(0, maxX(z2) - (opts.railInset ?? 0));
+        if (Math.abs(x2) > lim) x2 = sx * lim;
+        if (opts.avoid && opts.avoid.some((a) => Math.hypot(x2 - a.x, z2 - a.z) < (opts.avoidR ?? 0))) continue;
         if (valid(x2, z2, opts.sep)) {
           const s = { x: x2, y: surfaceAt(x2, z2), z: z2, yaw };
           spots.push(s);
@@ -160,7 +169,7 @@ export function buildDeckLayout(h: HullInfo): DeckLayout {
     for (const side of [1, -1]) {
       // At the rail, just aft of the barrel (beside the port), facing outboard.
       const z = g.z - g.r - 0.3;
-      const s = place(railX(z, side), z, side > 0 ? PORT : STBD, { inboardOnly: true, zRange: 0.6 });
+      const s = place(railX(z, side, GUN_INSET), z, side > 0 ? PORT : STBD, { inboardOnly: true, zRange: 0.6, railInset: GUN_INSET });
       if (s) pair.push(s);
     }
     pairs.push(pair);
@@ -184,14 +193,14 @@ export function buildDeckLayout(h: HullInfo): DeckLayout {
     if (s) fishing.push(s);
   }
 
-  // ── Repair: near the hull sides, mid/aft, facing outboard ──
+  // ── Repair: near the hull sides, mid/aft, facing outboard, clear of the gun crews (REPAIR_GUN_CLEAR) ──
   const repair: DeckSpot[] = [];
   const nRepair = Math.max(2, Math.ceil(h.capacity / 2));
   const repT = [0.36, 0.46, 0.28, 0.54, 0.41, 0.32, 0.5, 0.24, 0.58];
   for (let k = 0, tries = 0; repair.length < nRepair && tries < 40; tries++, k++) {
     const side = k % 2 === 0 ? -1 : 1;
     const z = zAt(repT[Math.floor(k / 2) % repT.length] + Math.floor(k / 18) * 0.02);
-    const s = place(railX(z, side), z, side > 0 ? PORT : STBD, { inboardOnly: true, zRange: 0.9 });
+    const s = place(railX(z, side), z, side > 0 ? PORT : STBD, { inboardOnly: true, zRange: 1.2, avoid: cannons, avoidR: REPAIR_GUN_CLEAR });
     if (s) repair.push(s);
   }
 
@@ -199,7 +208,7 @@ export function buildDeckLayout(h: HullInfo): DeckLayout {
   const bail: DeckSpot[] = [];
   const nBail = Math.max(1, Math.ceil(h.capacity / 3));
   const mid = zAt(0.47);
-  const bailZ = [0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0];
+  const bailZ = [0, -1.5, 1.5, -3.0, 3.0, -4.5, 4.5];
   for (let k = 0, tries = 0; bail.length < nBail && tries < 28; tries++, k++) {
     const side = k % 2 === 0 ? 1 : -1;
     const x = side * Math.min(0.75, maxX(mid) * 0.5);

@@ -4,10 +4,10 @@
 
 import {
   CARGO_VALUE, FACTIONS, FLOOD, HUNGER, MERCHANT_SELL_MULT, HARBOR_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR,
-  SHIP_CLASSES, SINK, type FactionMods,
+  SHIP_CLASSES, SINK, SAIL_DAMAGE, LIST, HOLE_PLACEMENT, STATION_SPOTS, type FactionMods,
 } from '../balance.js';
 import {
-  CARGO_KINDS, SHIP_CLASS_ORDER, type Cargo, type CargoKind, type FactionId, type Hole, type PlayerProfile,
+  CARGO_KINDS, SHIP_CLASS_ORDER, type Cargo, type CargoKind, type FactionId, type Hole, type HullSide, type PlayerProfile,
   type SailLevel, type ShipClassId,
 } from '../types.js';
 
@@ -33,6 +33,53 @@ export function pointInHull(px: number, pz: number, sx: number, sz: number, head
   return (along * along) / (a * a) + (across * across) / (b * b) <= 1;
 }
 
+/** v4: a world point in ship-local metres: `along` (+ toward the bow) and `port` (+ toward port, − starboard). */
+export function shipLocal(px: number, pz: number, sx: number, sz: number, heading: number): { along: number; port: number } {
+  const dx = px - sx, dz = pz - sz;
+  const f = forwardVec(heading), p = portVec(heading);
+  return { along: dx * f.x + dz * f.z, port: dx * p.x + dz * p.z };
+}
+
+/**
+ * v4: where a cannonball hit opens a hole. `impactX/Z` = world hit point, `ballY` = ball height at impact (m),
+ * `freeboard` ≈ hull side height above water (m); `rand01` = a 0..1 random number used when the ball is level with
+ * the keel line (exactly amidships across). Returns hole placement fields (id/severity are the caller's).
+ */
+export function holeFromImpact(
+  impactX: number, impactZ: number, ballY: number,
+  ship: { x: number; z: number; heading: number; length: number }, freeboard: number, rand01: number,
+): Pick<Hole, 'side' | 'along' | 'height'> {
+  const loc = shipLocal(impactX, impactZ, ship.x, ship.z, ship.heading);
+  const side: HullSide = loc.port > 1e-6 ? 'port' : loc.port < -1e-6 ? 'starboard' : rand01 < 0.5 ? 'port' : 'starboard';
+  const lim = 0.5 - HOLE_PLACEMENT.endMargin;
+  const along = Math.max(-lim, Math.min(lim, loc.along / ship.length));
+  const h = freeboard > 0 ? ballY / freeboard : 0.5;
+  const height = Math.max(HOLE_PLACEMENT.heightMin, Math.min(HOLE_PLACEMENT.heightMax, h));
+  return { side, along, height };
+}
+
+/**
+ * v4: roll angle (radians) the hull lists to. Positive = heeled DOWN TO PORT (matches client body.rotation.z sign:
+ * the renderer negates if its convention differs — documented in TASKS-v4-ships.md). Leans toward the side with more
+ * hole severity, scaled by how much water is aboard. 0 with no water.
+ */
+export function listAngle(holes: readonly Pick<Hole, 'side' | 'severity'>[], waterLevel: number): number {
+  let port = 0, stbd = 0;
+  for (const h of holes) { if (h.side === 'port') port += h.severity; else stbd += h.severity; }
+  const total = port + stbd;
+  const w = clamp01(waterLevel);
+  if (total <= 1e-6) return 0;
+  return ((port - stbd) / total) * LIST.maxRad * w;
+}
+
+/** v4: hull side height above the waterline (m) at midships — SAME formula as client ships.ts buildShipGeometry. */
+export function hullFreeboard(length: number): number { return 0.75 + length * 0.045; }
+
+/** v4: number of physical spots for a station on a ship class (spec §5.1). */
+export function stationSpots(shipClass: ShipClassId, station: 'helm' | 'cannons' | 'repair' | 'bail' | 'fishing'): number {
+  return STATION_SPOTS[shipClass][station];
+}
+
 // ───────── Modifiers ─────────
 export function factionMods(faction: FactionId | 'npc'): FactionMods {
   return faction === 'npc' ? NPC_MODS : FACTIONS[faction];
@@ -49,10 +96,13 @@ export function hungerPenalty(hunger: number): HungerTier {
 /** Effective max speed after sail, flooding, hull damage and hunger. */
 export function effectiveMaxSpeed(opts: {
   shipClass: ShipClassId; faction: FactionId | 'npc'; sail: SailLevel; waterLevel: number; hullFrac: number; hunger: number;
+  /** v4: torn sails 0..1 (default 0). */
+  sailDamage?: number;
 }): number {
   const s = SHIP_CLASSES[opts.shipClass];
   let v = s.maxSpeed * factionMods(opts.faction).speed * SAIL_SPEED_FACTOR[opts.sail];
   v *= 1 - (1 - FLOOD.speedAtFull) * clamp01(opts.waterLevel);
+  v *= 1 - (1 - SAIL_DAMAGE.speedAtFull) * clamp01(opts.sailDamage ?? 0);
   if (opts.hullFrac < FLOOD.lowHullThreshold) v *= FLOOD.lowHullSpeedFactor;
   v *= hungerPenalty(opts.hunger).speed;
   return v;

@@ -7,6 +7,7 @@ import { SERVER } from '../config.js';
 import { clamp, rand, round, type Rng } from '../util.js';
 import type { ServerShip } from './ship.js';
 import { GAMEPLAY } from './tuning.js';
+import { rackActive } from './rack.js';
 
 export interface Projectile {
   id: number;
@@ -21,7 +22,9 @@ export interface Projectile {
   firedBy: string | null;
 }
 
-export type FireResult = 'fired' | 'reloading' | 'out_of_ammo' | 'sinking' | 'disabled';
+/** v4 Phase C: 'rack_empty' = AMMO_RACK on and the ready rack can't fill this volley while the magazine still has
+ *  rounds (server-internal; surfaced to the player as a rate-limited error, never an out_of_ammo event). */
+export type FireResult = 'fired' | 'reloading' | 'out_of_ammo' | 'sinking' | 'disabled' | 'rack_empty';
 
 export interface FireOptions {
   /** Player who fired (gunnery XP). */
@@ -39,9 +42,13 @@ export function fireBattery(ship: ServerShip, side: FireSide, aimPitch: number |
   if (ship.reload[side] > 0) return { result: 'reloading', balls: 0 };
   const cls = SHIP_CLASSES[ship.shipClass];
   const guns = side === 'bow' ? cls.bowGuns : cls.gunsPerSide;
-  const balls = ship.isNpc ? guns : Math.min(guns, ship.ammo);
+  const rack = rackActive(ship);
+  const balls = ship.isNpc ? guns : Math.min(guns, ship.ammo + (rack ? ship.rack : 0));
   if (balls <= 0) return { result: 'out_of_ammo', balls: 0 };
-  if (!ship.isNpc) ship.ammo -= balls;
+  if (rack) {
+    if (ship.rack < balls) return { result: 'rack_empty', balls: 0 };
+    ship.rack -= balls;
+  } else if (!ship.isNpc) ship.ammo -= balls;
 
   const mods = factionMods(ship.faction);
   const hunger = ship.isNpc ? hungerPenalty(0) : hungerPenalty(ship.hunger);
