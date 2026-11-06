@@ -13,7 +13,8 @@ it('switches to a closer sailing view and restores tactical framing', () => {
     for (let i = 0; i < 120; i++) rig.follow(target, 1 / 60, 0);
     expect(camera.position.distanceTo(rig.focus)).toBeLessThan(wide * 0.6);
     rig.toggleView();
-    for (let i = 0; i < 120; i++) rig.follow(target, 1 / 60, 0);
+    // The overview is heavily damped (0.6 s boom + position): give it 8 s to settle back.
+    for (let i = 0; i < 480; i++) rig.follow(target, 1 / 60, 0);
     expect(camera.position.distanceTo(rig.focus)).toBeCloseTo(wide, 1);
   } finally { vi.unstubAllGlobals(); }
 });

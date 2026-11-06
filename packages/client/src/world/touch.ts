@@ -202,15 +202,15 @@ export class TouchControls {
     const obLabel = tl ? `${esc(tl.main)}${tl.sub ? `<small>${esc(tl.sub)}</small>` : ''}` : '';
     const primaryLabel = onboard ? obLabel : ctx.aboard ? 'JUMP<small>OVERBOARD</small>' : 'CLIMB<small>ABOARD</small>';
     const primaryDim = onboard ? !!tl?.dim : ctx.aboard ? !ctx.canJump : !ctx.canClimb;
-    const sig = `${ctx.alive}|${ctx.aboard}|${ctx.phase}|${stickOn}|${ctx.canClimb}|${ctx.canJump}|${ctx.canReturn}|${onboard}|${walk}|${primaryLabel}|${primaryDim}|${ob?.available}`;
+    const sig = `${ctx.alive}|${ctx.aboard}|${ctx.phase}|${stickOn}|${ctx.canClimb}|${ctx.canJump}|${ctx.canReturn}|${onboard}|${walk}|${primaryLabel}|${primaryDim}|${ob?.available}|${this.input.camera?.label() ?? ''}`;
     if (sig !== this.lastSig) {
       this.lastSig = sig;
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
       this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
       this.viewBtn.classList.toggle('hidden', !ctx.aboard);
-      this.viewBtn.classList.toggle('dim', !ob?.available);
-      this.viewBtn.textContent = onboard ? 'SEA VIEW' : 'DECK';
+      this.viewBtn.classList.toggle('dim', !this.input.camera && !ob?.available);
+      this.viewBtn.textContent = this.input.camera ? `VIEW: ${this.input.camera.label().toUpperCase()}` : onboard ? 'SEA VIEW' : 'DECK';
       for (const k of ['port', 'bow', 'starboard', 'sailUp', 'sailDown'] as BtnKind[]) this.btns.get(k)!.classList.toggle('hidden', overboard);
       this.sailLevel.style.display = overboard ? 'none' : '';
       const prim = this.btns.get('primary')!;
@@ -251,7 +251,7 @@ export class TouchControls {
       case 'sailDown': this.input.sailStep(-1); break;
       case 'primary': this.input.primaryAction(); break;
       case 'return': this.input.returnToShip(); break;
-      case 'view': this.input.onboard?.toggle(); break;
+      case 'view': if (this.input.camera) this.input.camera.cycle(); else this.input.onboard?.toggle(); break;
     }
     this.refresh();
   }

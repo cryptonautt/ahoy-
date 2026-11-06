@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
 import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR } from './camera';
+import { CAMERA_STATES, nextCameraState, type CameraState } from './camera-states';
 import { Effects } from './effects';
 import { EntityManager } from './entities';
 import { HarborLayer, LobbyShip } from './harbors';
@@ -77,14 +78,27 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const deckRig = new DeckCameraRig(host, () => store.mode === 'sea' && ob.view === 'onboard');
   const ob = new OnBoardController(store, net, entities, deckRig, () => rig.forwardXZ());
   setOnboardApi(ob);
+  // Camera states (camera-states.ts): C / touch VIEW cycles Overview → Close → On deck → Overview. On deck is the
+  // on-board DeckCameraRig (V still toggles it directly); the other two are CameraRig states. The render camera blends.
+  const cameraState = (): CameraState => ob.view === 'onboard' ? 'deck' : rig.state;
+  const cycleCamera = (): void => {
+    if (store.mode !== 'sea' || store.snapshot?.you?.swimmer) return;
+    const cur = cameraState(), next = nextCameraState(cur, ob.available);
+    if (next === cur) return;
+    if (cur === 'deck') ob.toggle();
+    if (next === 'deck') ob.toggle();
+    else rig.setState(next);
+    if (cameraState() === next) store.toast(`Camera: ${CAMERA_STATES[next].label}`, 'info');
+  };
   window.addEventListener('keydown', e => {
     const el = document.activeElement;
-    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || store.mode !== 'sea' || store.snapshot?.you?.swimmer || ob.view !== 'external') return;
+    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
-    rig.toggleView();
+    cycleCamera();
   });
   const input = new SailingInput(store, net, () => rig.forwardXZ());
   input.onboard = ob;
+  input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()].label };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
 
@@ -207,7 +221,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       camera.position.lerpVectors(extCam.position, deckRig.position, w);
       camera.quaternion.slerpQuaternions(extCam.quaternion, deckRig.quaternion, w);
     }
-    const fov = FOV + (ONBOARD_FOV - FOV) * w;
+    // External FOV comes from the camera state (overview 80 deg, close 60 deg; damped), on deck ONBOARD_FOV (52 deg).
+    const extFov = store.mode === 'sea' ? rig.fov : FOV;
+    const fov = extFov + (ONBOARD_FOV - extFov) * w;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
     const far = FAR + (ONBOARD_FAR - FAR) * w;
     if (camera.fov !== fov || camera.near !== near || camera.far !== far) {

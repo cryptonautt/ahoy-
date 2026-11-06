@@ -73,6 +73,8 @@ export class SailingInput {
   private wasOverboard = false;
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
+  /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
+  camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
 
   /** `cameraForward` = horizontal camera look direction (unit XZ), for camera-relative swimming. */

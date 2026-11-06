@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { hullFreeboard, wrapAngle, type DeckLayout } from '@ahoy/shared';
 import { CHARACTER_HEIGHT } from './characters';
 import { waveHeight } from './waves';
+import { CAMERA_STATES, damp, deckBoom, shipBoom, type CameraState } from './camera-states';
 
 export interface FollowTarget { x: number; z: number; heading: number; length: number }
 
@@ -16,6 +17,11 @@ const PITCH_MAX = 1.3;
 const SWIM_DIST = 48;
 const SWIM_MIN = 18;
 const SWIM_MAX = 280;
+/** Lobby / swimmer framing FOV (deg) and position damping (s). The ship views take theirs from CAMERA_STATES. */
+const FREE_FOV = 55;
+const FREE_DAMPING = 0.12;
+/** Wheel / pinch can trim a ship view's distance within this factor of the state's own distance. */
+const ZOOM_TRIM = 1.6;
 
 /** Closest external chase distance (m) for a hull length: 10 m on skiff/brig, ~14 m on a Sovereign (was 8 + 0.9 L). */
 export function chaseMinDist(length: number): number { return Math.max(10, 6 + Math.max(8, length) * 0.2); }
@@ -47,17 +53,30 @@ export class CameraRig {
   private shipDistTarget = -1;
   private shipPitch = 0.3;
   private swimDistTarget = SWIM_DIST;
-  private closeView = false;
+  /** External camera state (the on-deck state is DeckCameraRig's, selected in world/index.ts). */
+  private extState: Exclude<CameraState, 'deck'> = 'overview';
+  /** Damped camera position (the boom's ideal point is `desired`). */
+  private pos = new THREE.Vector3();
+  private fovNow = FREE_FOV;
 
-  /** Alternate between a close stern view and the tactical chase camera. */
-  toggleView(): void {
-    this.closeView = !this.closeView;
+  /** Current external state: 'overview' (wide) or 'gameplay' (close). */
+  get state(): Exclude<CameraState, 'deck'> { return this.extState; }
+  /** Field of view (deg) for the external views, damped toward the current state's FOV. */
+  get fov(): number { return this.fovNow; }
+
+  /** Switch between the zoomed-out overview and the zoomed-in gameplay view (smooth; resets distance, pitch and orbit). */
+  setState(s: Exclude<CameraState, 'deck'>): void {
+    this.extState = s;
     if (this.mode !== 'ship' || this.distLen < 0) return;
-    this.distTarget = this.closeView ? 8 + this.distLen * 0.95 : this.distLen * 2.3 + 22;
-    this.pitch = this.closeView ? 0.28 : 0.3;
+    const b = shipBoom(s, this.distLen);
+    this.distTarget = b.dist;
+    this.pitch = b.pitch;
     this.yawOffset = 0;
     this.clampDist();
   }
+
+  /** Alternate between the overview and the gameplay view (kept for callers of the old close/tactical toggle). */
+  toggleView(): void { this.setState(this.extState === 'overview' ? 'gameplay' : 'overview'); }
 
   constructor(private camera: THREE.PerspectiveCamera, private host: HTMLElement, private interactive: () => boolean) {
     window.addEventListener('pointerdown', this.onDown);
@@ -128,20 +147,31 @@ export class CameraRig {
       this.distTarget = Math.max(SWIM_MIN, Math.min(SWIM_MAX, this.distTarget));
       return;
     }
-    const L = Math.max(8, this.distLen);
-    this.distTarget = Math.max(this.closeView ? 7 + L * 0.85 : 8 + L * 0.9, Math.min(260, this.distTarget));
+    const base = shipBoom(this.extState, this.distLen).dist;
+    this.distTarget = Math.max(Math.max(chaseMinDist(this.distLen), base / ZOOM_TRIM), Math.min(base * ZOOM_TRIM, this.distTarget));
   }
 
-  private place(t: number): void {
+  /**
+   * Put the camera on the boom. The position is damped toward the boom point with the state's damping time (ship views),
+   * so turns and state switches glide; the look target stays tight so the ship (or swimmer) remains the focus.
+   */
+  private place(dt: number, t: number, snap: boolean): void {
     const cp = Math.cos(this.pitch);
     this.desired.set(
       this.target.x + Math.sin(this.yaw) * cp * this.dist,
       this.target.y + Math.sin(this.pitch) * this.dist,
       this.target.z + Math.cos(this.yaw) * cp * this.dist,
     );
-    const floor = waveHeight(this.desired.x, this.desired.z, t) + (this.mode === 'swimmer' ? 1.4 : 2.2);
-    if (this.desired.y < floor) this.desired.y = floor;
-    this.camera.position.copy(this.desired);
+    const ship = this.mode === 'ship';
+    const tau = ship ? CAMERA_STATES[this.extState].damping : FREE_DAMPING;
+    if (snap) this.pos.copy(this.desired);
+    else this.pos.lerp(this.desired, this.dragging ? damp(dt, 0.05) : damp(dt, tau));
+    // Never below the waves (applied after damping so a lagging camera can't dip into the sea either).
+    const floor = waveHeight(this.pos.x, this.pos.z, t) + (this.mode === 'swimmer' ? 1.4 : 2.2);
+    if (this.pos.y < floor) this.pos.y = floor;
+    const fov = ship ? CAMERA_STATES[this.extState].fov : FREE_FOV;
+    this.fovNow = snap ? fov : this.fovNow + (fov - this.fovNow) * damp(dt, Math.max(0.15, tau));
+    this.camera.position.copy(this.pos);
     this.camera.lookAt(this.target);
   }
 
@@ -159,7 +189,9 @@ export class CameraRig {
     if (p.length !== this.distLen) {
       // New ship size: reset to a sensible default framing.
       this.distLen = p.length;
-      this.distTarget = this.closeView ? 8 + p.length * 0.95 : p.length * 2.3 + 22;
+      const b = shipBoom(this.extState, p.length);
+      this.distTarget = b.dist;
+      this.pitch = b.pitch;
       this.clampDist();
       if (this.snap) this.dist = this.distTarget;
     }
@@ -169,22 +201,26 @@ export class CameraRig {
     const tyFar = 2.5 + p.length * 0.12, tyNear = hullFreeboard(p.length) + 1.3;
     const tx = p.x, ty = tyFar + (tyNear - tyFar) * close * close * (3 - 2 * close), tz = p.z;
     const desiredYaw = p.heading + Math.PI + this.yawOffset;
-    if (this.snap) {
+    const snap = this.snap;
+    if (snap) {
       this.target.set(tx, ty, tz);
       this.yaw = desiredYaw;
       this.dist = this.distTarget;
-      this.pitch = this.closeView ? 0.28 : 0.3;
+      this.pitch = shipBoom(this.extState, p.length).pitch;
       this.yawOffset = 0;
       this.snap = false;
     } else {
+      // Per-state damping: the boom swings behind the ship and changes length with the state's time constant
+      // (overview slow and gradual, gameplay moderate). The look target follows tightly.
+      const tau = CAMERA_STATES[this.extState].damping;
       const kt = 1 - Math.exp(-dt * 9);
       this.target.x += (tx - this.target.x) * kt;
       this.target.y += (ty - this.target.y) * kt;
       this.target.z += (tz - this.target.z) * kt;
-      this.yaw += wrapAngle(desiredYaw - this.yaw) * (1 - Math.exp(-dt * (this.dragging ? 14 : 3)));
-      this.dist += (this.distTarget - this.dist) * (1 - Math.exp(-dt * 6));
+      this.yaw += wrapAngle(desiredYaw - this.yaw) * (this.dragging ? damp(dt, 0.07) : damp(dt, tau));
+      this.dist += (this.distTarget - this.dist) * damp(dt, tau);
     }
-    this.place(t);
+    this.place(dt, t, snap);
   }
 
   /**
@@ -205,7 +241,8 @@ export class CameraRig {
     }
     const ty = p.y + 1.6;
     const desiredYaw = this.freeBase + this.yawOffset;
-    if (this.snap) {
+    const snap = this.snap;
+    if (snap) {
       this.target.set(p.x, ty, p.z);
       this.yaw = desiredYaw;
       this.dist = this.distTarget;
@@ -221,13 +258,13 @@ export class CameraRig {
       // Climbing / on an enemy deck: look down a little more so the hull and bulwarks don't block the view.
       if (minPitch !== undefined && this.pitch < minPitch && !this.dragging) this.pitch += (minPitch - this.pitch) * (1 - Math.exp(-dt * 2));
     }
-    this.place(t);
+    this.place(dt, t, snap);
   }
 
   /** Hold position looking at the last target (e.g. own ship gone but still at sea), slowly drifting. */
   idle(dt: number, t: number): void {
     this.yaw += dt * 0.04;
-    this.place(t);
+    this.place(dt, t, false);
   }
 
   /**
@@ -242,7 +279,8 @@ export class CameraRig {
     const ty = 3 + length * 0.18;
     const d = length * 2.4 + 30;
     const swayYaw = centerYaw === undefined ? null : centerYaw + Math.sin(t * 0.045) * 0.95;
-    if (this.snap) {
+    const snap = this.snap;
+    if (snap) {
       this.target.set(cx, ty, cz);
       this.dist = d;
       this.yaw = swayYaw ?? 0.6;
@@ -256,7 +294,7 @@ export class CameraRig {
     this.target.y = ty;
     this.dist += (d - this.dist) * (1 - Math.exp(-dt * 2));
     this.pitch = 0.2 + Math.sin(t * 0.07) * 0.05;
-    this.place(t);
+    this.place(dt, t, snap);
   }
 
   /**
@@ -270,7 +308,8 @@ export class CameraRig {
     const d = 9 + length * 0.17;
     const yaw = centerYaw + Math.sin(t * 0.05) * 0.26;
     const pitch = 0.16 + Math.sin(t * 0.07) * 0.03;
-    if (this.snap) {
+    const snap = this.snap;
+    if (snap) {
       this.target.set(s.x, s.y, s.z);
       this.dist = d;
       this.yaw = yaw;
@@ -285,7 +324,7 @@ export class CameraRig {
     this.target.z += (s.z - this.target.z) * k;
     this.dist += (d - this.dist) * k;
     this.pitch += (pitch - this.pitch) * k;
-    this.place(t);
+    this.place(dt, t, snap);
   }
 
   /** Point on the water the camera is focused on (drives the ocean patch center). */
@@ -296,7 +335,8 @@ export class CameraRig {
 
 /** Eye height above the feet (m): the 1.2× readability figure is ≈2.1 m tall; eyes sit at ~92 %. */
 export const EYE_H = CHARACTER_HEIGHT * 0.92;
-export const ONBOARD_FOV = 68;
+/** On-deck detailed view FOV (deg): spec 50-55. */
+export const ONBOARD_FOV = CAMERA_STATES.deck.fov;
 export const ONBOARD_NEAR = 0.08;
 /** Far plane on board (sky dome r = 1000, interest radius 650 m): keeps depth precision with the 0.08 near plane. */
 export const ONBOARD_FAR = 3000;
@@ -356,6 +396,7 @@ export class DeckCameraRig {
   readonly position = new THREE.Vector3();
   readonly quaternion = new THREE.Quaternion();
   private eye = new THREE.Vector3();
+  private eyeSmooth = new THREE.Vector3();
   private qa = new THREE.Quaternion();
   private qb = new THREE.Quaternion();
   private eu = new THREE.Euler();
@@ -373,10 +414,12 @@ export class DeckCameraRig {
 
   /** Fresh entry into on-board view: look along `yaw` (ship-local), default boom for this hull. */
   enter(yaw: number, length: number): void {
+    // On-deck state: 2.5 m behind and 1.5 m above the eye pivot (spring arm ~2.9 m, looking ~31 deg down at the deck).
+    const db = deckBoom();
     this.yaw = wrapAngle(yaw);
-    this.pitch = 0.12;
+    this.pitch = db.pitch;
     this.maxBoom = Math.min(4, 0.3 * length);
-    this.boomTarget = this.boom = this.arm = Math.min(2.4, 0.22 * length);
+    this.boomTarget = this.boom = this.arm = Math.min(db.boom, this.maxBoom);
     this.fresh = true;
     this.pointers.clear();
   }
@@ -485,7 +528,7 @@ export class DeckCameraRig {
 
   /** Compute this frame's on-board camera pose into `position` / `quaternion`. */
   update(f: DeckFrame, dt: number): void {
-    const k = this.fresh ? 1 : 1 - Math.exp(-dt * 8);
+    const k = this.fresh ? 1 : damp(dt, CAMERA_STATES.deck.damping);
     this.boom += (this.boomTarget - this.boom) * k;
     // Spring arm: shorten (instantly) until the eye is allowed; lengthen back smoothly.
     const search = (ok: (f: DeckFrame, p: THREE.Vector3) => boolean): number => {
@@ -500,7 +543,14 @@ export class DeckCameraRig {
     if (len < Math.min(this.boom, PREFER_IN_HULL) - 1e-3) len = Math.max(len, search((ff, pp) => this.allowedOut(ff, pp)));
     this.arm = len < this.arm || this.fresh ? len : this.arm + (len - this.arm) * (1 - Math.exp(-dt * 5));
     this.eyeAt(f, this.arm, this.eye);
-    f.deck.localToWorld(this.position.copy(this.eye));
+    // 0.1 s damping in deck-local space (ship motion itself is never lagged) smooths walking and station moves. A damped
+    // point that would leave the allowed volume falls back to the exact, clipping-safe eye.
+    if (this.fresh) this.eyeSmooth.copy(this.eye);
+    else {
+      this.eyeSmooth.lerp(this.eye, damp(dt, CAMERA_STATES.deck.damping));
+      if (!this.allowed(f, this.eyeSmooth) && !this.allowedOut(f, this.eyeSmooth)) this.eyeSmooth.copy(this.eye);
+    }
+    f.deck.localToWorld(this.position.copy(this.eyeSmooth));
 
     const m = f.motion, ws = SWAY_WAVES[f.sway] ?? 0.3, wl = SWAY_LIST[f.sway] ?? 0.7;
     const tp = m.pitch * ws + m.floodPitch * wl;
