@@ -7,8 +7,9 @@
 import * as THREE from 'three';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
-import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR } from './camera';
-import { CAMERA_STATES, nextCameraState, type CameraState } from './camera-states';
+import { SHIP_CLASSES } from '@ahoy/shared';
+import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR, type CameraObstacle } from './camera';
+import { CAMERA_STATES, nextCameraState, shipStateFor, swimStateFor, type CameraState } from './camera-states';
 import { Effects } from './effects';
 import { EntityManager } from './entities';
 import { HarborLayer, LobbyShip } from './harbors';
@@ -80,9 +81,18 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   setOnboardApi(ob);
   // Camera states (camera-states.ts): C / touch VIEW cycles Overview → Close → On deck → Overview. On deck is the
   // on-board DeckCameraRig (V still toggles it directly); the other two are CameraRig states. The render camera blends.
-  const cameraState = (): CameraState => ob.view === 'onboard' ? 'deck' : rig.state;
+  // Swimming: the same three states at character scale, all in CameraRig (there 'deck' is the Character view). One
+  // shared state carries over: deck → jump → Character → climb back → deck (if available, else Close).
+  const swimmingNow = (): boolean => !!store.snapshot?.you?.swimmer;
+  const cameraState = (): CameraState => swimmingNow() ? rig.swimState : ob.view === 'onboard' ? 'deck' : rig.state;
   const cycleCamera = (): void => {
-    if (store.mode !== 'sea' || store.snapshot?.you?.swimmer) return;
+    if (store.mode !== 'sea') return;
+    if (swimmingNow()) {
+      const next = nextCameraState(rig.swimState, true);
+      rig.setSwimState(next);
+      store.toast(`Camera: ${CAMERA_STATES[next].swimLabel}`, 'info');
+      return;
+    }
     const cur = cameraState(), next = nextCameraState(cur, ob.available);
     if (next === cur) return;
     if (cur === 'deck') ob.toggle();
@@ -96,11 +106,32 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     cycleCamera();
   });
-  const input = new SailingInput(store, net, () => rig.forwardXZ());
+  // Swimming is camera-relative in the rig's (latched) input frame, so travel alignment can't spiral (camera.ts).
+  const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
-  input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()].label };
+  input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
+  // Shared camera state across ship ⇄ water: the last on-ship state, the swim edge, and a pending "back on deck".
+  let shipCamState: CameraState = 'overview';
+  let wasSwimming = false;
+  let deckReturnUntil = 0;
+  const obstacles: CameraObstacle[] = [];
+  const MERCHANT_HULL = { length: 22, beam: 8 };
+  /** Hulls within 60 m of the swimmer (interpolated ship poses; merchants from the snapshot). */
+  const nearHulls = (x: number, z: number): CameraObstacle[] => {
+    obstacles.length = 0;
+    const snap = store.snapshot;
+    for (const s of snap?.ships ?? []) {
+      const p = entities.shipPose(s.id) ?? s;
+      const c = SHIP_CLASSES[s.shipClass];
+      if (c && Math.hypot(p.x - x, p.z - z) < 60) obstacles.push({ x: p.x, z: p.z, heading: p.heading, length: c.length, beam: c.beam });
+    }
+    for (const m of snap?.merchants ?? []) {
+      if (Math.hypot(m.x - x, m.z - z) < 60) obstacles.push({ x: m.x, z: m.z, heading: m.heading, ...MERCHANT_HULL });
+    }
+    return obstacles;
+  };
 
   let width = 1, height = 1;
   let scaleFov = -1;
@@ -176,13 +207,33 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      const blendBefore = blend;
       ob.preUpdate(dt, now);
       entities.ownOnboard = ob.view === 'onboard';
       entities.update(store, now, t, dt, rig.focus);
       const swimmer = store.snapshot?.you?.swimmer ? entities.ownSwimmerPose() : null;
       const own = entities.ownPose();
-      if (swimmer) rig.followSwimmer(swimmer, dt, t, own ? own.heading + Math.PI : undefined, swimmer.phase === 'swimming' ? undefined : 0.55);
-      else if (own) rig.follow(own, dt, t);
+      const swimming = swimmingNow();
+      if (swimming && !wasSwimming) {
+        // Into the water: the matching swim state (on deck → Character). From the on-deck view, start the swimming
+        // camera at the deck camera so it glides (the render camera also blends out of the frozen deck pose).
+        rig.setSwimState(swimStateFor(shipCamState));
+        if (blendBefore > 0) rig.seedFrom(camera.position);
+        deckReturnUntil = 0;
+      } else if (!swimming && wasSwimming) {
+        // Back aboard: the state you had; Character → on deck once it is available (else Close).
+        // (The deck needs a moment to become available after the climb: show Close meanwhile, for up to 4 s.)
+        const s = shipStateFor(rig.swimState, true);
+        rig.setState(shipStateFor(s, false) as Exclude<CameraState, 'deck'>);
+        deckReturnUntil = s === 'deck' ? t + 4 : 0;
+      }
+      wasSwimming = swimming;
+      if (deckReturnUntil > 0 && !swimming && ob.view === 'external' && ob.available) { ob.toggle(); deckReturnUntil = 0; }
+      else if (deckReturnUntil > 0 && t > deckReturnUntil) deckReturnUntil = 0;
+      if (swimmer) {
+        rig.followSwimmer(swimmer, dt, t, own ? own.heading + Math.PI : undefined, swimmer.phase === 'swimming' ? undefined : 0.55,
+          { steering: input.swimSteering, obstacles: nearHulls(swimmer.x, swimmer.z) });
+      } else if (own) rig.follow(own, dt, t);
       else rig.idle(dt, t);
     } else {
       ob.preUpdate(dt, now);
@@ -208,7 +259,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
         deckPose = true;
       }
     }
-    blend = deckPose ? Math.max(0, Math.min(1, blend + (ob.view === 'onboard' ? dt : -dt) / BLEND_SEC)) : 0;
+    // Leaving the deck without a deck pose (jumped overboard: your figure is gone): blend out from the last deck pose.
+    const fadeOut = !deckPose && store.mode === 'sea' && ob.view === 'external' && blend > 0;
+    blend = deckPose || fadeOut ? Math.max(0, Math.min(1, blend + (ob.view === 'onboard' ? dt : -dt) / BLEND_SEC)) : 0;
     const w = blend * blend * (3 - 2 * blend);
     entities.ownHidden = ob.view === 'onboard' && w > 0.5 && deckRig.firstPerson;
     if (w <= 0) {
@@ -221,7 +274,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       camera.position.lerpVectors(extCam.position, deckRig.position, w);
       camera.quaternion.slerpQuaternions(extCam.quaternion, deckRig.quaternion, w);
     }
+    if (store.mode === 'sea' && !swimmingNow() && !rig.swimming) shipCamState = cameraState();
     // External FOV comes from the camera state (overview 80 deg, close 60 deg; damped), on deck ONBOARD_FOV (52 deg).
+    // Swimming: the swim state's FOV (80 / 60 / 52 deg), also through rig.fov.
     const extFov = store.mode === 'sea' ? rig.fov : FOV;
     const fov = extFov + (ONBOARD_FOV - extFov) * w;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);

@@ -1,27 +1,64 @@
-// Third-person chase camera (smooth follow behind the player's ship, drag orbit, wheel / pinch zoom), a
-// wide free-orbit follow for your swimmer/boarder, and the slow lobby orbit. Pointer input is read on window so it still
-// works when the UI layer covers the canvas, but only for gestures that start on the world (not on UI widgets or the
-// touch controls). One pointer orbits; two world pointers pinch-zoom (a finger held on the touch stick never counts).
+// Third-person chase camera (smooth follow behind the player's ship, drag orbit, wheel / pinch zoom), the swimming
+// camera (the three camera states at character scale, docs/CAMERA-STATES.md "Swimming") and the slow lobby orbit.
+// Pointer input is read on window so it still works when the UI layer covers the canvas, but only for gestures that
+// start on the world (not on UI widgets or the touch controls). One pointer orbits; two world pointers pinch-zoom (a
+// finger held on the touch stick never counts).
 // v4 Phase C: the external chase zoom reaches ~10-14 m (crew readable) and lowers its look target toward the deck as it
 // closes in; `DeckCameraRig` (below) is the on-board camera (docs/v4-onboard-design.md section 1).
 import * as THREE from 'three';
 import { hullFreeboard, wrapAngle, type DeckLayout } from '@ahoy/shared';
 import { CHARACTER_HEIGHT } from './characters';
+import { halfWidth } from './ships';
 import { waveHeight } from './waves';
-import { CAMERA_STATES, damp, deckBoom, shipBoom, type CameraState } from './camera-states';
+import { CAMERA_STATES, damp, deckBoom, shipBoom, swimBoom, type CameraState } from './camera-states';
 
 export interface FollowTarget { x: number; z: number; heading: number; length: number }
 
+/** A hull the swimming camera must stay out of (world pose, heading 0 = bow toward +Z). */
+export interface CameraObstacle { x: number; z: number; heading: number; length: number; beam: number }
+
+/** What the swimming camera needs besides the swimmer pose. */
+export interface SwimCameraEnv {
+  /** Swim input (keys or stick) is held this frame: the camera-relative input frame stays latched (no yaw spiral). */
+  steering?: boolean;
+  /** Nearby hulls (ships, merchants) to keep the camera out of. */
+  obstacles?: readonly CameraObstacle[];
+}
+
+export type SwimPhase = 'swimming' | 'climbing' | 'boarding';
+
 const PITCH_MIN = 0.06;
 const PITCH_MAX = 1.3;
-const SWIM_DIST = 48;
-const SWIM_MIN = 18;
-const SWIM_MAX = 280;
-/** Lobby / swimmer framing FOV (deg) and position damping (s). The ship views take theirs from CAMERA_STATES. */
+/** Lobby framing FOV (deg) and position damping (s). The ship and swim views take theirs from CAMERA_STATES. */
 const FREE_FOV = 55;
 const FREE_DAMPING = 0.12;
-/** Wheel / pinch can trim a ship view's distance within this factor of the state's own distance. */
+/** Wheel / pinch can trim a ship or swim view's distance within this factor of the state's own distance. */
 const ZOOM_TRIM = 1.6;
+
+// ── Swimming camera ──
+/** Head pivot above the swimmer's reported position (m): the head just above the water; a climber's / boarder's chest. */
+const SWIM_PIVOT_H: Record<SwimPhase, number> = { swimming: 0.5, climbing: 1.2, boarding: 1.5 };
+/** Pivot easing: horizontal tight (follows the swimmer), vertical slow so wave heave doesn't bob the camera. */
+const PIVOT_XZ_TAU = 0.06;
+const PIVOT_Y_TAU = 0.45;
+/** Boom length / pitch ease on state switches and water entry (s); the state's own damping still applies on top. */
+const SWIM_TRANSITION_TAU = 0.35;
+/** Camera stays this far above the local wave surface (m): more than the 0.5 m near plane. */
+const SWIM_WATER_CLEAR = 0.65;
+/** Auto-align behind the direction of travel: smoothed velocity time constant, minimum speed, rate, limits. */
+const VEL_TAU = 0.3;
+const ALIGN_MIN_SPEED = 0.6;
+const ALIGN_TAU = 1.1;
+const ALIGN_MAX_RATE = 1.0; // rad/s
+/** No alignment for travel within this angle of the camera's facing (rad) … */
+const ALIGN_DEAD = 0.04;
+/** … or mostly toward the camera (swimming back toward it shouldn't whip the camera round). */
+const ALIGN_BACK = 2.2;
+/** After a drag orbit ends, wait this long (s) before aligning again. */
+const ALIGN_AFTER_DRAG = 0.8;
+/** Hull clearance (m) and the shortest spring arm (m) before the camera is pushed out of the hull instead. */
+const HULL_CLEAR = 0.5;
+const HULL_MIN_ARM = 1.2;
 
 /** Closest external chase distance (m) for a hull length: 10 m on skiff/brig, ~14 m on a Sovereign (was 8 + 0.9 L). */
 export function chaseMinDist(length: number): number { return Math.max(10, 6 + Math.max(8, length) * 0.2); }
@@ -33,6 +70,46 @@ export function isWorldTarget(host: HTMLElement, t: EventTarget | null): boolean
   if (!(t instanceof Element)) return false;
   if (host.contains(t)) return true;
   return t === document.body || t === document.documentElement || t.id === 'ui' || t.id === 'tutorial';
+}
+
+/** Hull volume top (world y above sea level) at ship-local z: deck sheer + bulwark/rail, plus the stern castle. */
+function hullTopAt(o: CameraObstacle, lz: number): number {
+  const L = o.length, fb = hullFreeboard(L), t = Math.max(0, Math.min(1, lz / L + 0.5));
+  const deck = fb + 0.35 * fb * Math.pow(1 - t, 3) + 0.5 * fb * Math.pow(t, 3);
+  return deck + 0.9 + (L >= 14 && t < 0.24 ? Math.max(1, fb * 0.6) : 0);
+}
+
+/** Ship-local (lx, lz) of a world point (inverse of rotation.y = heading; same convention as swimmers.ts). */
+function toLocal(o: CameraObstacle, x: number, z: number): { lx: number; lz: number } {
+  const dx = x - o.x, dz = z - o.z, c = Math.cos(o.heading), s = Math.sin(o.heading);
+  return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+}
+
+/** Is the world point inside a hull's (clearance-expanded) volume? */
+export function insideHull(o: CameraObstacle, p: { x: number; y: number; z: number }, clear = HULL_CLEAR): boolean {
+  const { lx, lz } = toLocal(o, p.x, p.z);
+  if (Math.abs(lz) > o.length / 2 + clear) return false;
+  const hb = (o.beam / 2) * halfWidth(Math.max(0, Math.min(1, lz / o.length + 0.5)));
+  if (Math.abs(lx) > hb + clear) return false;
+  return p.y < hullTopAt(o, lz) + clear;
+}
+
+/** Smallest move that takes `p` out of the hull: sideways (toward the pivot's side), past the bow/stern, or over it. */
+function pushOutOfHull(o: CameraObstacle, p: THREE.Vector3, pivot: THREE.Vector3): void {
+  const { lx, lz } = toLocal(o, p.x, p.z);
+  const pv = toLocal(o, pivot.x, pivot.z);
+  const hb = (o.beam / 2) * halfWidth(Math.max(0, Math.min(1, lz / o.length + 0.5)));
+  const side = (Math.abs(pv.lx) > 0.05 ? Math.sign(pv.lx) : Math.sign(lx)) || 1;
+  const end = (Math.abs(pv.lz) > o.length / 2 ? Math.sign(pv.lz) : Math.sign(lz)) || 1;
+  const nx = side * (hb + HULL_CLEAR + 0.01), nz = end * (o.length / 2 + HULL_CLEAR + 0.01);
+  const up = hullTopAt(o, lz) + HULL_CLEAR + 0.01 - p.y;
+  const dSide = Math.abs(nx - lx), dEnd = Math.abs(nz - lz);
+  if (up <= dSide && up <= dEnd) { p.y += up; return; }
+  const c = Math.cos(o.heading), s = Math.sin(o.heading);
+  const qx = dSide <= dEnd ? nx : lx, qz = dSide <= dEnd ? lz : nz;
+  // Back to world: inverse of (lx, lz) = R(-heading)·(dx, dz).
+  p.x = o.x + qx * c + qz * s;
+  p.z = o.z - qx * s + qz * c;
 }
 
 export class CameraRig {
@@ -49,19 +126,36 @@ export class CameraRig {
   private desired = new THREE.Vector3();
   private dir = new THREE.Vector3();
   private mode: 'ship' | 'swimmer' | 'lobby' = 'lobby';
-  private freeBase = 0;
   private shipDistTarget = -1;
   private shipPitch = 0.3;
-  private swimDistTarget = SWIM_DIST;
+  private shipStateAtLeave: Exclude<CameraState, 'deck'> = 'overview';
   /** External camera state (the on-deck state is DeckCameraRig's, selected in world/index.ts). */
   private extState: Exclude<CameraState, 'deck'> = 'overview';
   /** Damped camera position (the boom's ideal point is `desired`). */
   private pos = new THREE.Vector3();
   private fovNow = FREE_FOV;
 
-  /** Current external state: 'overview' (wide) or 'gameplay' (close). */
+  // Swimming: state, boom goals, latched input frame, smoothed velocity.
+  private swimSt: CameraState = 'overview';
+  /** Boom yaw goal while swimming (drag orbit and travel alignment move it; `yaw` eases toward it). */
+  private swimYaw = 0;
+  /** Look-down pitch goal while swimming (the state's pitch, or where the player dragged it). */
+  private swimPitch = swimBoom('overview').pitch;
+  /** Boom yaw of the camera-relative swim input frame: latched while swim input is held (see inputForwardXZ). */
+  private inputYaw = 0;
+  private vel = { x: 0, z: 0 };
+  private lastSwim: { x: number; z: number } | null = null;
+  private sinceDrag = 99;
+  private seeded = false;
+  private seg = new THREE.Vector3();
+
+  /** Current external (ship) state: 'overview' (wide) or 'gameplay' (close). */
   get state(): Exclude<CameraState, 'deck'> { return this.extState; }
-  /** Field of view (deg) for the external views, damped toward the current state's FOV. */
+  /** Swimming state: 'overview', 'gameplay' (Close) or 'deck' (the close Character view). */
+  get swimState(): CameraState { return this.swimSt; }
+  /** Is the rig following your swimmer / boarder? */
+  get swimming(): boolean { return this.mode === 'swimmer'; }
+  /** Field of view (deg) for the external and swimming views, damped toward the current state's FOV. */
   get fov(): number { return this.fovNow; }
 
   /** Switch between the zoomed-out overview and the zoomed-in gameplay view (smooth; resets distance, pitch and orbit). */
@@ -73,6 +167,15 @@ export class CameraRig {
     this.pitch = b.pitch;
     this.yawOffset = 0;
     this.clampDist();
+  }
+
+  /** Set the swimming state (applied now while swimming, else on the next water entry). Boom and pitch ease over. */
+  setSwimState(s: CameraState): void {
+    this.swimSt = s;
+    if (this.mode !== 'swimmer') return;
+    const b = swimBoom(s);
+    this.distTarget = b.dist;
+    this.swimPitch = b.pitch;
   }
 
   /** Alternate between the overview and the gameplay view (kept for callers of the old close/tactical toggle). */
@@ -90,11 +193,31 @@ export class CameraRig {
   /** Next update jumps straight to the desired framing (mode switch / new ship). */
   resetNext(): void { this.snap = true; }
 
-  /** Horizontal camera forward (unit, world XZ) — for camera-relative swimming. */
+  /**
+   * Water entry from the on-deck view: start the swimming camera where the render camera is (the deck camera), so the
+   * switch is a glide instead of a cut: the boom starts from that point (yaw, length, pitch seen from the swimmer) and
+   * eases to the state's boom. Call on the entry frame, before followSwimmer.
+   */
+  seedFrom(position: THREE.Vector3): void {
+    this.pos.copy(position);
+    this.seeded = true;
+  }
+
+  /** Horizontal camera forward (unit, world XZ) of the rendered external camera. */
   forwardXZ(): { x: number; z: number } {
     this.camera.getWorldDirection(this.dir);
     const l = Math.hypot(this.dir.x, this.dir.z) || 1;
     return { x: this.dir.x / l, z: this.dir.z / l };
+  }
+
+  /**
+   * Forward (unit, world XZ) of the camera-relative swim input frame. While swimming it is the boom's facing, but it is
+   * latched while swim input is held, so the camera turning behind the direction of travel never rotates the input
+   * (which would turn the swimmer, turn the camera again and spiral). Dragging the view updates it. Elsewhere = forwardXZ.
+   */
+  inputForwardXZ(): { x: number; z: number } {
+    if (this.mode !== 'swimmer') return this.forwardXZ();
+    return { x: -Math.sin(this.inputYaw), z: -Math.cos(this.inputYaw) };
   }
 
   get dragging(): boolean { return this.pointers.size > 0; }
@@ -126,9 +249,20 @@ export class CameraRig {
       this.pinchDist = d;
       return;
     }
+    this.orbitBy(dx, dy);
+  };
+
+  /** Drag orbit by a pointer delta (px). */
+  orbitBy(dx: number, dy: number): void {
+    if (this.mode === 'swimmer') {
+      this.swimYaw = wrapAngle(this.swimYaw - dx * 0.006);
+      this.swimPitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.swimPitch + dy * 0.004));
+      this.sinceDrag = 0;
+      return;
+    }
     this.yawOffset = wrapAngle(this.yawOffset - dx * 0.006);
     this.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.pitch + dy * 0.004));
-  };
+  }
 
   private onUp = (e: PointerEvent): void => {
     this.pointers.delete(e.pointerId);
@@ -143,46 +277,81 @@ export class CameraRig {
   };
 
   private clampDist(): void {
-    if (this.mode === 'swimmer') {
-      this.distTarget = Math.max(SWIM_MIN, Math.min(SWIM_MAX, this.distTarget));
-      return;
-    }
-    const base = shipBoom(this.extState, this.distLen).dist;
-    this.distTarget = Math.max(Math.max(chaseMinDist(this.distLen), base / ZOOM_TRIM), Math.min(base * ZOOM_TRIM, this.distTarget));
+    const base = this.mode === 'swimmer' ? swimBoom(this.swimSt).dist : shipBoom(this.extState, this.distLen).dist;
+    const lo = this.mode === 'swimmer' ? base / ZOOM_TRIM : Math.max(chaseMinDist(this.distLen), base / ZOOM_TRIM);
+    this.distTarget = Math.max(lo, Math.min(base * ZOOM_TRIM, this.distTarget));
   }
 
   /**
-   * Put the camera on the boom. The position is damped toward the boom point with the state's damping time (ship views),
-   * so turns and state switches glide; the look target stays tight so the ship (or swimmer) remains the focus.
+   * Put the camera on the boom. The position is damped toward the boom point with the state's damping time (ship and
+   * swim views), so turns and state switches glide; the look target stays tight so the ship (or swimmer) remains the
+   * focus. Swimming: the damped point is then kept out of nearby hulls and above the local waves.
    */
-  private place(dt: number, t: number, snap: boolean): void {
+  private place(dt: number, t: number, snap: boolean, obstacles?: readonly CameraObstacle[]): void {
     const cp = Math.cos(this.pitch);
     this.desired.set(
       this.target.x + Math.sin(this.yaw) * cp * this.dist,
       this.target.y + Math.sin(this.pitch) * this.dist,
       this.target.z + Math.cos(this.yaw) * cp * this.dist,
     );
-    const ship = this.mode === 'ship';
-    const tau = ship ? CAMERA_STATES[this.extState].damping : FREE_DAMPING;
+    const ship = this.mode === 'ship', swim = this.mode === 'swimmer';
+    const spec = ship ? CAMERA_STATES[this.extState] : swim ? CAMERA_STATES[this.swimSt] : null;
+    const tau = spec ? spec.damping : FREE_DAMPING;
     if (snap) this.pos.copy(this.desired);
     else this.pos.lerp(this.desired, this.dragging ? damp(dt, 0.05) : damp(dt, tau));
-    // Never below the waves (applied after damping so a lagging camera can't dip into the sea either).
-    const floor = waveHeight(this.pos.x, this.pos.z, t) + (this.mode === 'swimmer' ? 1.4 : 2.2);
-    if (this.pos.y < floor) this.pos.y = floor;
-    const fov = ship ? CAMERA_STATES[this.extState].fov : FREE_FOV;
-    this.fovNow = snap ? fov : this.fovNow + (fov - this.fovNow) * damp(dt, Math.max(0.15, tau));
+    if (swim) {
+      if (obstacles?.length) this.keepOutOfHulls(obstacles);
+      // Above the local wave surface, sampled at the camera and halfway back to the swimmer (crests between them).
+      this.seg.lerpVectors(this.pos, this.target, 0.5);
+      const floor = Math.max(waveHeight(this.pos.x, this.pos.z, t), waveHeight(this.seg.x, this.seg.z, t)) + SWIM_WATER_CLEAR;
+      if (this.pos.y < floor) this.pos.y = floor;
+    } else {
+      // Never below the waves (applied after damping so a lagging camera can't dip into the sea either).
+      const floor = waveHeight(this.pos.x, this.pos.z, t) + 2.2;
+      if (this.pos.y < floor) this.pos.y = floor;
+    }
+    const fov = spec ? spec.fov : FREE_FOV;
+    this.fovNow = snap ? fov : this.fovNow + (fov - this.fovNow) * damp(dt, Math.max(0.15, swim ? SWIM_TRANSITION_TAU : tau));
     this.camera.position.copy(this.pos);
     this.camera.lookAt(this.target);
+  }
+
+  /**
+   * Spring arm against hulls: if the damped camera point is inside a hull, pull it in along the boom to the farthest
+   * clear point; if that would leave the arm shorter than HULL_MIN_ARM (swimmer pressed against / climbing the hull),
+   * push the point out of the hull instead (sideways, past the end, or over the bulwark, whichever is the least move).
+   */
+  private keepOutOfHulls(obstacles: readonly CameraObstacle[]): void {
+    const hit = (p: { x: number; y: number; z: number }) => obstacles.find(o => insideHull(o, p));
+    if (!hit(this.pos)) return;
+    const len = this.pos.distanceTo(this.target);
+    for (let i = 1; i <= 12; i++) {
+      const s = 1 - i / 12;
+      if (s * len < HULL_MIN_ARM) break;
+      this.seg.lerpVectors(this.target, this.pos, s);
+      if (!hit(this.seg)) { this.pos.copy(this.seg); return; }
+    }
+    for (let k = 0; k < 3; k++) {
+      const o = hit(this.pos);
+      if (!o) return;
+      pushOutOfHull(o, this.pos, this.target);
+    }
   }
 
   /** Chase the player's ship. */
   follow(p: FollowTarget, dt: number, t: number): void {
     if (this.mode === 'swimmer') {
-      // Back aboard: restore the ship zoom and swing back behind the ship.
-      this.swimDistTarget = this.distTarget;
+      // Back aboard: restore the ship zoom (if the ship state is the one we left with) and swing back behind the ship.
       this.mode = 'ship';
-      if (this.shipDistTarget > 0) this.distTarget = this.shipDistTarget;
-      this.pitch = this.shipPitch;
+      if (this.shipDistTarget > 0 && this.extState === this.shipStateAtLeave) {
+        this.distTarget = this.shipDistTarget;
+        this.pitch = this.shipPitch;
+      } else if (this.distLen > 0) {
+        const b = shipBoom(this.extState, this.distLen);
+        this.distTarget = b.dist;
+        this.pitch = b.pitch;
+        this.clampDist();
+      }
       this.yawOffset = 0;
     }
     this.mode = 'ship';
@@ -224,41 +393,87 @@ export class CameraRig {
   }
 
   /**
-   * Follow your swimmer/boarder: automatic wide surroundings view, and yaw changes only with the player's orbit. (Auto-aligning behind
-   * the swimmer's heading would feed back into camera-relative swim input and spiral.)
+   * Follow your swimmer / boarder in the current swim state (docs/CAMERA-STATES.md "Swimming"): the state's offset in
+   * metres behind / above the head pivot, its FOV and damping. The boom swings slowly behind the direction of travel
+   * (smoothed velocity, dead zones, rate-limited, never while dragging); the swim input frame stays latched while
+   * swimming input is held, so that alignment can't feed back into camera-relative input. `minPitch` (climbing /
+   * boarding) looks down a little more so the hull and bulwarks don't block the view.
    */
-  followSwimmer(p: { x: number; y: number; z: number }, dt: number, t: number, initialYaw?: number, minPitch?: number): void {
+  followSwimmer(
+    p: { x: number; y: number; z: number; phase?: SwimPhase }, dt: number, t: number,
+    initialYaw?: number, minPitch?: number, env: SwimCameraEnv = {},
+  ): void {
+    const phase = p.phase ?? 'swimming';
     if (this.mode !== 'swimmer') {
-      if (this.mode === 'ship') { this.shipDistTarget = this.distTarget; this.shipPitch = this.pitch; }
-      // Coming from the ship view: keep the current look direction. Fresh (e.g. reconnect while overboard): look the
-      // way the home ship faces, if known.
-      if (this.mode !== 'ship' && initialYaw !== undefined) { this.yaw = initialYaw; this.yawOffset = 0; }
+      if (this.mode === 'ship') {
+        this.shipDistTarget = this.distTarget; this.shipPitch = this.pitch; this.shipStateAtLeave = this.extState;
+        // Keep the current look direction (boom yaw incl. any drag orbit).
+        this.yaw = wrapAngle(this.yaw);
+      } else if (!this.seeded && initialYaw !== undefined) {
+        // Fresh (e.g. reconnect while overboard): look the way the home ship faces, if known.
+        this.yaw = initialYaw;
+      }
       this.mode = 'swimmer';
-      this.freeBase = this.yaw - this.yawOffset;
-      this.distTarget = Math.max(SWIM_DIST, this.swimDistTarget, this.dist + 12);
-      this.pitch = Math.max(0.58, this.pitch);
-      this.clampDist();
+      if (this.seeded && !this.snap) {
+        // Seeded from the deck camera: the boom starts exactly at it, looking at the swimmer's pivot.
+        this.target.set(p.x, p.y + SWIM_PIVOT_H[phase], p.z);
+        const dx = this.pos.x - this.target.x, dy = this.pos.y - this.target.y, dz = this.pos.z - this.target.z;
+        this.dist = Math.max(0.5, Math.hypot(dx, dy, dz));
+        this.yaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : this.yaw;
+        this.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Math.asin(Math.max(-1, Math.min(1, dy / this.dist)))));
+      }
+      this.seeded = false;
+      this.yawOffset = 0;
+      this.swimYaw = this.inputYaw = this.yaw;
+      const b = swimBoom(this.swimSt);
+      this.distTarget = b.dist;
+      this.swimPitch = b.pitch;
+      this.vel.x = this.vel.z = 0;
+      this.lastSwim = null;
+      this.sinceDrag = 99;
     }
-    const ty = p.y + 1.6;
-    const desiredYaw = this.freeBase + this.yawOffset;
+    const dragging = this.dragging;
+    this.sinceDrag = dragging ? 0 : this.sinceDrag + dt;
+    // Smoothed horizontal velocity of the swimmer (from its interpolated position).
+    if (this.lastSwim && dt > 0) {
+      const vx = (p.x - this.lastSwim.x) / dt, vz = (p.z - this.lastSwim.z) / dt;
+      if (Math.hypot(vx, vz) < 30) { const k = damp(dt, VEL_TAU); this.vel.x += (vx - this.vel.x) * k; this.vel.z += (vz - this.vel.z) * k; }
+    }
+    this.lastSwim = { x: p.x, z: p.z };
+    // Swing behind the direction of travel: only while really moving, not right after a drag, not when the travel is
+    // already (nearly) away from the camera or mostly toward it. Rate-limited and slow.
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    if (phase === 'swimming' && !dragging && this.sinceDrag > ALIGN_AFTER_DRAG && speed > ALIGN_MIN_SPEED) {
+      const rel = wrapAngle(Math.atan2(this.vel.x, this.vel.z) + Math.PI - this.swimYaw);
+      if (Math.abs(rel) > ALIGN_DEAD && Math.abs(rel) < ALIGN_BACK) {
+        const k = damp(dt, ALIGN_TAU) * Math.min(1, (speed - ALIGN_MIN_SPEED) / 1.2);
+        const cap = ALIGN_MAX_RATE * dt;
+        this.swimYaw = wrapAngle(this.swimYaw + Math.max(-cap, Math.min(cap, rel * k)));
+      }
+    }
+    // Input frame: follows the boom while no swim input is held (or while the player drags the view), else latched.
+    if (!env.steering || dragging) this.inputYaw = this.swimYaw;
+
+    const pivotY = p.y + SWIM_PIVOT_H[phase];
+    const pitchGoal = Math.max(this.swimPitch, minPitch ?? -Infinity);
+    const tauBoom = Math.max(SWIM_TRANSITION_TAU, CAMERA_STATES[this.swimSt].damping);
     const snap = this.snap;
     if (snap) {
-      this.target.set(p.x, ty, p.z);
-      this.yaw = desiredYaw;
+      this.target.set(p.x, pivotY, p.z);
+      this.yaw = this.swimYaw;
       this.dist = this.distTarget;
-      this.pitch = 0.58;
+      this.pitch = pitchGoal;
       this.snap = false;
     } else {
-      const kt = 1 - Math.exp(-dt * 7);
-      this.target.x += (p.x - this.target.x) * kt;
-      this.target.y += (ty - this.target.y) * kt;
-      this.target.z += (p.z - this.target.z) * kt;
-      this.yaw += wrapAngle(desiredYaw - this.yaw) * (1 - Math.exp(-dt * 14));
-      this.dist += (this.distTarget - this.dist) * (1 - Math.exp(-dt * 4));
-      // Climbing / on an enemy deck: look down a little more so the hull and bulwarks don't block the view.
-      if (minPitch !== undefined && this.pitch < minPitch && !this.dragging) this.pitch += (minPitch - this.pitch) * (1 - Math.exp(-dt * 2));
+      const kxz = damp(dt, PIVOT_XZ_TAU);
+      this.target.x += (p.x - this.target.x) * kxz;
+      this.target.z += (p.z - this.target.z) * kxz;
+      this.target.y += (pivotY - this.target.y) * damp(dt, PIVOT_Y_TAU);
+      this.yaw += wrapAngle(this.swimYaw - this.yaw) * damp(dt, dragging ? 0.05 : 0.12);
+      this.dist += (this.distTarget - this.dist) * damp(dt, tauBoom);
+      this.pitch += (pitchGoal - this.pitch) * damp(dt, dragging ? 0.05 : tauBoom);
     }
-    this.place(dt, t, snap);
+    this.place(dt, t, snap, env.obstacles);
   }
 
   /** Hold position looking at the last target (e.g. own ship gone but still at sea), slowly drifting. */
@@ -275,7 +490,6 @@ export class CameraRig {
     if (subject) { this.showcase(subject, length, dt, t, centerYaw ?? 0); return; }
     this.mode = 'lobby';
     this.shipDistTarget = -1;
-    this.swimDistTarget = SWIM_DIST;
     const ty = 3 + length * 0.18;
     const d = length * 2.4 + 30;
     const swayYaw = centerYaw === undefined ? null : centerYaw + Math.sin(t * 0.045) * 0.95;
@@ -304,7 +518,6 @@ export class CameraRig {
   private showcase(s: { x: number; y: number; z: number }, length: number, dt: number, t: number, centerYaw: number): void {
     this.mode = 'lobby';
     this.shipDistTarget = -1;
-    this.swimDistTarget = SWIM_DIST;
     const d = 9 + length * 0.17;
     const yaw = centerYaw + Math.sin(t * 0.05) * 0.26;
     const pitch = 0.16 + Math.sin(t * 0.07) * 0.03;
