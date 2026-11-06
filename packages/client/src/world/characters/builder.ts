@@ -2,6 +2,7 @@
 // flat vertex color and tagged with a single bone, then merged into one non-indexed BufferGeometry
 // (position / normal / color / skinIndex / skinWeight). Flat face normals give the faceted low-poly look.
 import * as THREE from 'three';
+import { CHARACTER_SURFACES, surfaceOf, type CharacterSurface } from './materials';
 
 const primCache = new Map<string, Float32Array>();
 
@@ -32,11 +33,13 @@ export class MeshBuilder {
   private pos: number[] = [];
   private col: number[] = [];
   private bone: number[] = [];
+  private surfaces: number[] = [];
+  private surface: CharacterSurface = 'cloth';
   /** Current paint & bone (set before adding pieces). */
   color = new THREE.Color(1, 1, 1);
   boneIndex = 0;
 
-  paint(c: THREE.Color, bone = this.boneIndex): this { this.color.copy(c); this.boneIndex = bone; return this; }
+  paint(c: THREE.Color, bone = this.boneIndex): this { this.color.copy(c); this.surface = surfaceOf(c); this.boneIndex = bone; return this; }
   onBone(bone: number): this { this.boneIndex = bone; return this; }
 
   /** Append raw non-indexed positions transformed by `m`. */
@@ -46,6 +49,7 @@ export class MeshBuilder {
       _v.set(src[i], src[i + 1], src[i + 2]).applyMatrix4(m);
       this.pos.push(_v.x, _v.y, _v.z);
       this.col.push(r, g, b);
+      this.surfaces.push(...CHARACTER_SURFACES[this.surface]);
       this.bone.push(this.boneIndex);
     }
   }
@@ -75,6 +79,7 @@ export class MeshBuilder {
       const z = src[i + 2] * (top ? d1 : d0) + (top ? z1 : z0);
       this.pos.push(x, top ? y1 : y0, z);
       this.col.push(r, g, b);
+      this.surfaces.push(...CHARACTER_SURFACES[this.surface]);
       this.bone.push(this.boneIndex);
     }
     return this;
@@ -115,6 +120,7 @@ export class MeshBuilder {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('characterSurface', new THREE.Float32BufferAttribute(this.surfaces, 3));
     if (skinned) {
       const n = this.bone.length;
       const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);

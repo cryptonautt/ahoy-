@@ -6,6 +6,8 @@ import type { Quality, Store } from '../state/store';
 export interface QualityPreset {
   /** Upper bound for renderer pixel ratio. */
   pixelRatio: number;
+  /** Local sunlight shadow resolution; zero disables the extra render pass. */
+  shadowSize: number;
   /** Ocean grid segments per side (one draw call; vertex count ~ segments²). */
   oceanSegments: number;
   /** Ocean fragment extras: sun glint + crest foam. */
@@ -21,9 +23,9 @@ export interface QualityPreset {
 }
 
 export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
-  low: { pixelRatio: 1, oceanSegments: 72, oceanDetail: false, particles: 900, glowParticles: 260, emitScale: 0.4, labelDist: 0.65, maxLabels: 10 },
-  medium: { pixelRatio: 1.5, oceanSegments: 110, oceanDetail: true, particles: 1900, glowParticles: 560, emitScale: 0.7, labelDist: 0.85, maxLabels: 22 },
-  high: { pixelRatio: 2, oceanSegments: 150, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
+  low: { shadowSize: 0, pixelRatio: 1, oceanSegments: 72, oceanDetail: false, particles: 900, glowParticles: 260, emitScale: 0.4, labelDist: 0.65, maxLabels: 10 },
+  medium: { shadowSize: 1024, pixelRatio: 1.5, oceanSegments: 110, oceanDetail: true, particles: 1900, glowParticles: 560, emitScale: 0.7, labelDist: 0.85, maxLabels: 22 },
+  high: { shadowSize: 2048, pixelRatio: 2, oceanSegments: 150, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
 };
 
 const ORDER: Quality[] = ['low', 'medium', 'high'];

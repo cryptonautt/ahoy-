@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FACTIONS, SHIP_CLASSES, type FactionId, type ShipClassId } from '@ahoy/shared';
 import { PALETTE } from './palette';
-import { additiveSprite, glowTexture } from './textures';
+import { additiveSprite, glowTexture, surfaceMaps, surfaceUVs, woodMaterial } from './textures';
 import { waveHeight } from './waves';
 import { MaterialFader } from './fade';
 import { buildDeckLayout, type CastleBox, type DeckLayout, type HullInfo } from './deck';
@@ -58,6 +58,7 @@ interface ShipGeometry {
   cfg: HullConfig;
   hull: THREE.BufferGeometry;   // groups: 0 wood, 1 paint band, 2 deck
   spars: THREE.BufferGeometry;  // masts, yards, bowsprit
+  rigging: THREE.BufferGeometry;
   guns: THREE.BufferGeometry | null;
   sails: SailSpec[];
   jib: THREE.BufferGeometry | null;
@@ -96,7 +97,7 @@ function deckSurface(length: number, fb: number, localZ: number): number {
 
 function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t: number) => number): THREE.BufferGeometry {
   const L = cfg.length, B = cfg.beam;
-  const NS = 12;
+  const NS = 24;
   const band = Math.min(0.55, freeboard * 0.32);
   type P = [number, number, number];
   const rings: P[][] = [];
@@ -156,10 +157,10 @@ function buildHull(cfg: HullConfig, freeboard: number, draft: number, deckY: (t:
   });
   geo.setAttribute('position', new THREE.BufferAttribute(all, 3));
   geo.computeVertexNormals();
-  return geo;
+  return surfaceUVs(geo);
 }
 
-function cylinderBetween(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, seg = 6): THREE.BufferGeometry {
+function cylinderBetween(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, seg = 10): THREE.BufferGeometry {
   const len = a.distanceTo(b);
   const g = new THREE.CylinderGeometry(r1, r0, len, seg, 1);
   const dir = new THREE.Vector3().subVectors(b, a).normalize();
@@ -172,7 +173,7 @@ function cylinderBetween(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: num
 
 /** Square sail: top edge at y=0 (the yard), hanging to y=-h, billowing toward +Z. */
 function sailGeometry(w: number, h: number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(w, h, 4, 4);
+  const g = new THREE.PlaneGeometry(w, h, 12, 10);
   g.translate(0, -h / 2, 0);
   const p = g.getAttribute('position') as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
@@ -241,6 +242,7 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   const hull = buildHull(cfg, freeboard, draft, deckY);
 
   const spars: THREE.BufferGeometry[] = [];
+  const rigging: THREE.BufferGeometry[] = [];
   const sails: SailSpec[] = [];
   const layout = MAST_LAYOUT[cfg.masts];
   const mainH = 3.2 + L * 0.72;
@@ -260,6 +262,10 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
     const h = mainH * layout.h[mi];
     const top = base + h;
     masts.push({ z, base, top });
+    // Shrouds brace each mast; shared merged geometry adds one draw call per ship.
+    for (const side of [-1, 1]) for (const offset of [-0.55, 0.55]) {
+      rigging.push(cylinderBetween(new THREE.Vector3(side * B * 0.38, base + 0.12, z + offset), new THREE.Vector3(0, top - h * 0.15, z), 0.022, 0.022, 4));
+    }
     spars.push(cylinderBetween(new THREE.Vector3(0, base, z), new THREE.Vector3(0, top, z), mastR, mastR * 0.55));
     if (top > mastTop) { mastTop = top; flagPos = new THREE.Vector3(0, top, z); }
     if (mi === 0) { foreTop = new THREE.Vector3(0, base + h * 0.82, z); foreBase = new THREE.Vector3(0, base + 1.2, z); }
@@ -293,6 +299,7 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
     const top = foreTop.clone().lerp(foreBase, 0.05);
     const low = new THREE.Vector3(0, foreBase.y + 0.6, (foreBase.z + L / 2) * 0.5 + L * 0.02);
     jg.setAttribute('position', new THREE.Float32BufferAttribute([tip.x, tip.y, tip.z, top.x, top.y, top.z, low.x, low.y, low.z], 3));
+    jg.setAttribute('uv', new THREE.Float32BufferAttribute([1, 0, 0, 1, 0, 0], 2));
     jg.computeVertexNormals();
     jib = jg;
   }
@@ -311,7 +318,7 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
       const y = deckY(t) - Math.min(0.55, freeboard * 0.32) * 0.5 - 0.05;
       gunInfo.push({ z, inboard: w - 0.3, r: gr });
       for (const side of [1, -1]) {
-        parts.push(cylinderBetween(new THREE.Vector3(side * (w - 0.3), y, z), new THREE.Vector3(side * (w + gl * 0.5), y, z), gr, gr * 0.85, 6));
+        parts.push(cylinderBetween(new THREE.Vector3(side * (w - 0.3), y, z), new THREE.Vector3(side * (w + gl * 0.5), y, z), gr, gr * 0.85, 12));
       }
     }
     for (let i = 0; i < cfg.bowGuns; i++) {
@@ -319,12 +326,14 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
       const y = deckY(0.9) + 0.15;
       const z = L * 0.36;
       bowInfo.push({ x, z0: z - gl * 0.5, z1: z + gl * 0.6, r: gr });
-      parts.push(cylinderBetween(new THREE.Vector3(x, y, z - gl * 0.5), new THREE.Vector3(x, y, z + gl * 0.6), gr, gr * 0.85, 6));
+      parts.push(cylinderBetween(new THREE.Vector3(x, y, z - gl * 0.5), new THREE.Vector3(x, y, z + gl * 0.6), gr, gr * 0.85, 12));
     }
     guns = mergeGeometries(parts.map((p) => p.toNonIndexed()));
     parts.forEach((p) => p.dispose());
   }
 
+  const ropeGeo = mergeGeometries(rigging.map((p) => p.toNonIndexed()));
+  rigging.forEach((p) => p.dispose());
   const sparGeo = mergeGeometries(spars.map((p) => p.toNonIndexed()));
   spars.forEach((p) => p.dispose());
   const fw = 1.3 + L * 0.05;
@@ -348,7 +357,7 @@ function buildShipGeometry(cfg: HullConfig): ShipGeometry {
   const { wheel, steps } = fittingsGeometry(wr, wheelLift, deckLayout, castle, deckAt);
 
   return {
-    cfg, hull, spars: sparGeo, guns, sails, jib, flagGeo, flagPos, freeboard, draft, mastTop, mainSail, masts, wheel, steps, helm, layout: deckLayout,
+    cfg, hull, spars: sparGeo, rigging: ropeGeo, guns, sails, jib, flagGeo, flagPos, freeboard, draft, mastTop, mainSail, masts, wheel, steps, helm, layout: deckLayout,
   };
 }
 
@@ -375,6 +384,7 @@ interface LookMaterials {
 }
 
 const matCache = new Map<string, LookMaterials>();
+const ropeMaterial = new THREE.MeshStandardMaterial({ color: '#85725a', roughness: 1 });
 const lambert = (color: THREE.ColorRepresentation, extra: THREE.MeshLambertMaterialParameters = {}) =>
   new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 
@@ -407,20 +417,20 @@ function lookMaterials(l: ShipLook): LookMaterials {
       sail = new THREE.Color(PALETTE.canvas); band = new THREE.Color('#7a2e22'); flag = new THREE.Color(PALETTE.canvas);
   }
   const m: LookMaterials = {
-    hull: [lambert(hullWood, { side: THREE.DoubleSide }), lambert(band, { side: THREE.DoubleSide }), lambert(PALETTE.woodLight, { side: THREE.DoubleSide })],
-    spar: lambert(PALETTE.woodDark),
-    metal: lambert(PALETTE.metal),
+    hull: [woodMaterial(hullWood), woodMaterial(band), woodMaterial('#c4a578')],
+    spar: woodMaterial('#79604a'),
+    metal: new THREE.MeshStandardMaterial({ color: '#565b5c', metalness: 0.72, roughness: 0.38 }),
     // A touch of self-illumination keeps backlit (sun-behind) sails readable, like light through canvas.
-    sail: new THREE.MeshLambertMaterial({ color: sail, emissive: sailEmissive.add(sail.clone().multiplyScalar(0.18)), side: THREE.DoubleSide }),
-    flag: new THREE.MeshLambertMaterial({ color: flag, side: THREE.DoubleSide, emissive: flag.clone().multiplyScalar(0.15) }),
+    sail: new THREE.MeshStandardMaterial({ color: sail, ...surfaceMaps('canvas'), roughness: 0.96, bumpScale: 0.018, emissive: sailEmissive.add(sail.clone().multiplyScalar(0.18)), side: THREE.DoubleSide }),
+    flag: new THREE.MeshStandardMaterial({ color: flag, ...surfaceMaps('canvas'), roughness: 0.94, bumpScale: 0.01, side: THREE.DoubleSide, emissive: flag.clone().multiplyScalar(0.15) }),
   };
   matCache.set(key, m);
   return m;
 }
 
-let goldMat: THREE.MeshLambertMaterial | null = null;
-export function goldMaterial(): THREE.MeshLambertMaterial {
-  if (!goldMat) goldMat = new THREE.MeshLambertMaterial({ color: PALETTE.gold, emissive: new THREE.Color(PALETTE.gold).multiplyScalar(0.45), flatShading: true });
+let goldMat: THREE.MeshStandardMaterial | null = null;
+export function goldMaterial(): THREE.MeshStandardMaterial {
+  if (!goldMat) goldMat = new THREE.MeshStandardMaterial({ color: PALETTE.gold, metalness: 0.72, roughness: 0.3, emissive: new THREE.Color(PALETTE.gold).multiplyScalar(0.12) });
   return goldMat;
 }
 
@@ -481,6 +491,7 @@ export class ShipVisual {
 
     this.body.add(new THREE.Mesh(g.hull, m.hull));
     this.body.add(new THREE.Mesh(g.spars, m.spar));
+    this.body.add(new THREE.Mesh(g.rigging, ropeMaterial));
     if (g.guns) this.body.add(new THREE.Mesh(g.guns, m.metal));
     for (const s of g.sails) {
       const mesh = new THREE.Mesh(s.geo, m.sail);
@@ -498,6 +509,7 @@ export class ShipVisual {
     if (g.steps) this.body.add(new THREE.Mesh(g.steps, m.hull[2]));
 
     if (look.kind === 'merchant') this.addMerchantDressing(g);
+    this.body.traverse((object) => { if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true; } });
     this.root.add(this.body);
     this.deck.name = 'deck-crew';
     this.root.add(this.deck);

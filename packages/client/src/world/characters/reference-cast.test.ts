@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { REFERENCE_CAST, REFERENCE_IDS, REFERENCE_VARIANTS, referenceDims, referenceFor, referenceSpec } from './reference-cast';
+import * as THREE from 'three';
+import { buildReferenceBody } from './reference-body';
+import { PROP_IDS, propGeometry } from './props';
+import { CharMaterial, ownCharacterMaterial } from './materials';
 
 describe('referenceFor', () => {
   it('gives only the own captain the player-captain model', () => {
@@ -37,5 +41,50 @@ describe('referenceFor', () => {
     expect(REFERENCE_CAST).toHaveLength(10);
     expect(REFERENCE_VARIANTS.map((v) => v.id)).toEqual(['smuggler-runner']);
     expect(REFERENCE_IDS).toHaveLength(11);
+  });
+});
+
+describe('merged character surface shading', () => {
+  it.each(['low', 'medium', 'high'] as const)('keeps complete, finite surface attributes for %s bodies and hand props', (quality) => {
+    for (const id of REFERENCE_IDS) {
+      const geometry = buildReferenceBody(id, quality);
+      const surface = geometry.getAttribute('characterSurface');
+      expect(surface.count).toBe(geometry.getAttribute('position').count);
+      expect(surface.itemSize).toBe(3);
+      expect(Array.from(surface.array).every(Number.isFinite)).toBe(true);
+      // Every dressed pirate has both dielectric fabric/skin and metallic fittings.
+      const metalness = Array.from({ length: surface.count }, (_, i) => surface.getY(i));
+      expect(metalness.some(v => v > 0.7)).toBe(true);
+      expect(metalness.some(v => v === 0)).toBe(true);
+      geometry.dispose();
+    }
+    for (const id of PROP_IDS) {
+      const geometry = propGeometry(id, quality);
+      const surface = geometry.getAttribute('characterSurface');
+      expect(surface.count).toBe(geometry.getAttribute('position').count);
+      expect(Array.from(surface.array).every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  it('preserves the surface shader and independent uniforms when a figure clones its material to fade', () => {
+    const original = ownCharacterMaterial();
+    const clone = original.clone();
+    expect(clone).toBeInstanceOf(CharMaterial);
+    expect(clone.rim.equals(original.rim)).toBe(true);
+    expect(clone.rim).not.toBe(original.rim);
+    expect(clone.selfLit).not.toBe(original.selfLit);
+    expect(clone.selfLit.value).toBe(original.selfLit.value);
+    const shader = {
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+      uniforms: {},
+    } as Parameters<CharMaterial['onBeforeCompile']>[0];
+    clone.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.vertexShader).toContain('vCharacterSurface = characterSurface');
+    expect(shader.fragmentShader).toContain('metalnessFactor = vCharacterSurface.y');
+    expect(shader.uniforms.uSelfLit).toBe(clone.selfLit);
+    clone.selfLit.value = 0;
+    expect(original.selfLit.value).toBeGreaterThan(0);
+    clone.dispose();
   });
 });

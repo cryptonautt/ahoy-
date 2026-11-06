@@ -20,7 +20,10 @@ export type Pose =
   | 'idle' | 'helm' | 'cannons' | 'repair' | 'bail' | 'fishing'   // on deck
   | 'tread' | 'swim' | 'climb' | 'board' | 'work'                  // overboard / boarding
   | 'trade' | 'wave'                                                // merchants, lobby
-  | 'walk';                                                         // deck crew moving between stations (walk-in-place; caller moves root)
+  | 'walk'                                                          // deck crew moving between stations (walk-in-place; caller moves root)
+  | 'run'                                                           // running on deck (in place; caller moves root at RUN_SPEED)
+  | 'attack' | 'hurt' | 'cheer' | 'haul'                            // boarding fights / sabotage, hit reaction, victory, sail mending
+  | 'defeated';                                                     // knocked out, floating face-up (water pose like 'tread')
 
 export interface CharacterOptions {
   /** Named art-reference model, or custom to retain the original wardrobe kit. */

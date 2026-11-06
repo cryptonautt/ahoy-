@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import type { Quality } from '../../state/store';
 import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
+import { surfaceColor } from './materials';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -23,6 +24,9 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
   const wood = col(PALETTE.woodLight), woodDark = col(PALETTE.woodDark), metal = col('#4a4d54'), steel = col('#c9cdd4');
   // Brass fittings, as on the reference sheets' blades, tankards and tools.
   const brass = col('#c39a3e'), leather = col('#4a2f1e'), rope = col('#c2a26a');
+  for (const c of [metal, steel, brass]) surfaceColor(c, 'metal');
+  for (const c of [wood, woodDark]) surfaceColor(c, 'wood');
+  surfaceColor(leather, 'leather');
   switch (id) {
     case 'hammer':
       m.paint(wood).between(0, 0, -0.05, 0, 0, 0.33, 0.035, 0.035);
@@ -86,6 +90,11 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       break;
     case 'line':
       m.paint(col('#efe9d8')).box(0.012, 1, 0.012, 0, -0.5, 0);
+      break;
+    case 'rope':
+      // Hauling line through the grip (+Z = up toward the yard): long enough that sliding it along its axis
+      // (the pose hands it from hand to hand) never shows an end.
+      m.paint(rope).between(0, 0, -1.6, 0, 0, 2.6, 0.032, 0.032);
       break;
   }
   g = m.build(false);

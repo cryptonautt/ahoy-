@@ -1,9 +1,13 @@
 // Procedural poses (K2). Each pose writes a PoseState: hips placement, spine/chest/head angles, and for every limb
 // either FK angles or an IK target (wrist / ankle, in character-root space) with a pole hint for the elbow / knee.
 // Conventions: root space = feet at y = 0 on deck, facing +Z, character's left = +X.
-//   tread / swim — root y = 0 is the water surface (the figure hangs below it).
+//   tread / swim / defeated — root y = 0 is the water surface (the figure hangs / floats in it).
 //   climb        — the figure faces the hull, whose face is ~0.3 m ahead (+Z); feet at y = 0.
+//   walk / run   — in place; the caller moves the root at WALK_SPEED / RUN_SPEED (layout.ts) so planted feet don't skate.
 // Positive x-rotation of spine/head = lean / look forward-down; negative x-rotation of an upper arm = raise forward.
+//
+// Every clip is EXACTLY periodic in T with period POSE_LOOP[pose] (every oscillation is a whole number of cycles per
+// loop), so exported GLB loops are seamless. Irregular-looking motion comes from co-prime cycle counts within a loop.
 import * as THREE from 'three';
 import type { CharacterRole } from '@ahoy/shared';
 import type { Pose } from './index';
@@ -44,24 +48,48 @@ export interface PoseCtx {
   d: BuildDims; T: number; variant: number; role: CharacterRole;
   /** Reference-cast character id (docs/character-references), when the figure is one: drives signature stances & gear. */
   ref?: string;
+  /** This figure's animation rate (T advances `rate`× wall time). Gaits shorten their stride by it so planted feet
+   *  match a root moving at the nominal WALK_SPEED / RUN_SPEED. Default 1. */
+  rate?: number;
 }
 
 // ───────── helpers ─────────
 const ss = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
 const win = (u: number, a: number, b: number) => ss((u - a) / (b - a));
+/** 0 → 1 over [a, a+r], 1 → 0 over [b-r, b]. */
+const bump = (u: number, a: number, b: number, r: number) => win(u, a, a + r) * (1 - win(u, b - r, b));
 const frac = (x: number) => x - Math.floor(x);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const TAU = Math.PI * 2;
 
-/** Interpolate keyframes [u, ...values] (u ascending in 0..1, looping) with smoothstep easing. */
-function keys(u: number, k: readonly (readonly number[])[], out: number[]): number[] {
+/**
+ * Looping monotone cubic through keyframes [u, ...values] (u ascending in [0, 1)). Unlike `keys`, motion flows through
+ * a key unless it is a hold (equal neighbour) or a turning point, where the slope is zero, so it never overshoots.
+ */
+function spline(u: number, k: readonly (readonly number[])[], out: number[]): number[] {
   const n = k.length;
   let i = n - 1;
   for (let j = 0; j < n; j++) if (k[j][0] <= u) i = j;
-  const a = k[i], b = k[(i + 1) % n];
-  const ua = a[0], ub = i + 1 < n ? b[0] : 1 + k[0][0];
-  const t = ss((u - ua) / Math.max(1e-4, ub - ua));
-  for (let v = 1; v < a.length; v++) out[v - 1] = a[v] + (b[v] - a[v]) * t;
+  const i0 = (i - 1 + n) % n, i2 = (i + 1) % n, i3 = (i + 2) % n;
+  const t1 = k[i][0];
+  const t0 = k[i0][0] - (i0 >= i ? 1 : 0);
+  const t2 = k[i2][0] + (i2 <= i ? 1 : 0);
+  const t3 = k[i3][0] + (i3 <= i ? 1 : 0);
+  const uu = u < t1 ? u + 1 : u;
+  const h = Math.max(1e-4, t2 - t1), s = (uu - t1) / h;
+  const s2 = s * s, s3 = s2 * s;
+  const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+  for (let v = 1; v < k[i].length; v++) {
+    const p0 = k[i0][v], p1 = k[i][v], p2 = k[i2][v], p3 = k[i3][v];
+    out[v - 1] = h00 * p1 + h10 * h * slope(p0, p1, p2, t1 - t0, h) + h01 * p2 + h11 * h * slope(p1, p2, p3, h, t3 - t2);
+  }
   return out;
+}
+function slope(a: number, b: number, c: number, hab: number, hbc: number): number {
+  const d1 = (b - a) / Math.max(1e-4, hab), d2 = (c - b) / Math.max(1e-4, hbc);
+  if (d1 * d2 <= 0) return 0;
+  const m = (d1 + d2) / 2, lim = 3 * Math.min(Math.abs(d1), Math.abs(d2));
+  return Math.max(-lim, Math.min(lim, m));
 }
 const KV: number[] = new Array(16).fill(0);
 
@@ -89,93 +117,139 @@ function pitchDir(P: PoseState, a: number, x = 0): void {
   P.propDir.set(x, Math.sin(a), Math.cos(a)).normalize();
   P.propUp.set(0, Math.cos(a), -Math.sin(a));
 }
+/** Blade direction from yaw (0 = +Z, + toward +X) and pitch (+ up); up = the blade's back edge, perpendicular. */
+function aimDir(dir: THREE.Vector3, up: THREE.Vector3, yaw: number, pitch: number): void {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  dir.set(sy * cp, sp, cy * cp);
+  up.set(-sy * sp, cp, -cy * sp);
+}
+
+/** Reference ids that carry twin blades / a harpoon (board, attack, cheer). */
+function weaponOf(ref: string | undefined): { main: PropId; twin: boolean; harpoon: boolean } {
+  if (ref === 'tide-reaver-boarder' || ref === 'smuggler-runner') return { main: 'cutlass', twin: true, harpoon: false };
+  if (ref === 'stormcaller-saboteur') return { main: 'dagger', twin: true, harpoon: false };
+  if (ref === 'saltborn-marauder') return { main: 'harpoon', twin: false, harpoon: true };
+  return { main: 'cutlass', twin: false, harpoon: false };
+}
 
 // ───────── poses ─────────
+
+/** Loop length (T units) of every clip. All periodic terms of a pose complete whole cycles in it. */
+export const POSE_LOOP: Record<Pose, number> = {
+  idle: 12, helm: 12, cannons: 6.5, repair: 4, bail: 3.3, fishing: 11, trade: 12, wave: 4,
+  tread: 12, swim: 3, climb: 2.4, board: 12, work: 5, walk: 1.1,
+  run: 0.68, attack: 3, hurt: 2.4, defeated: 6, cheer: 3, haul: 2.4,
+};
+
+/** Calm breathing (4 s cycle in the 12 s idle loop): quicker inhale, slower exhale. Range ≈ −1..1. */
+const breath = (w: number) => Math.sin(3 * w + 0.45 * Math.sin(3 * w));
 
 function idle(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const w = Math.sin(T * 0.45), br = Math.sin(T * 1.7);
-  P.hipsPos.x = 0.03 * w;
-  P.hipsPos.y = Y.hips - 0.015 - 0.012 * Math.abs(w);
-  P.hips.z = -0.035 * w; P.spine.z = 0.05 * w;
-  P.chest.x = -0.02 * br;
-  P.head.set(0.04 * Math.sin(T * 0.31) - 0.01 * br, 0.45 * Math.sin(T * 0.23) * Math.sin(T * 0.11 + 1), -0.03 * w);
-  P.legL.target.set(d.hw + 0.03, Y.ankle, 0.04);
-  P.legR.target.set(-d.hw - 0.03, Y.ankle, -0.03);
-  if (c.ref && referenceIdle(P, c)) return;
+  const w = (TAU * T) / POSE_LOOP.idle, u = frac(T / POSE_LOOP.idle);
+  const b = breath(w);
+  // Weight shift: sits on one leg for a while, then the other (tanh plateaus, uneven by the 3rd harmonic).
+  const x = Math.sin(w + 0.3) + 0.3 * Math.sin(3 * w + 0.8);
+  const ws = Math.tanh(2.4 * x) / Math.tanh(2.4);
+  P.hipsPos.set(0.032 * ws, Y.hips - 0.022 - 0.012 * Math.abs(ws) + 0.003 * b, 0.004 * Math.sin(2 * w));
+  P.hips.set(0.01, -0.04 * ws, 0.045 * ws);
+  P.spine.set(0.012 * b, 0.02 * ws, -0.055 * ws);
+  P.chest.set(-0.028 * b, 0.01 * Math.sin(5 * w + 1), -0.012 * ws);
+  // Look-arounds: over the left shoulder, a glance down-right, up at the rigging; small saccades in between.
+  const lookY = 0.55 * bump(u, 0.08, 0.26, 0.035) - 0.42 * bump(u, 0.46, 0.58, 0.03) + 0.18 * bump(u, 0.72, 0.88, 0.04);
+  const lookX = -0.04 * bump(u, 0.08, 0.26, 0.035) + 0.12 * bump(u, 0.46, 0.58, 0.03) - 0.2 * bump(u, 0.72, 0.88, 0.04);
+  P.chest.y += 0.22 * lookY; P.spine.y += 0.1 * lookY;
+  P.head.set(
+    0.03 + lookX + 0.012 * Math.sin(7 * w + 2) - 0.012 * b,
+    0.68 * lookY + 0.03 * Math.sin(5 * w + 0.5) + 0.02 * Math.sin(11 * w + 1),
+    -0.8 * (P.hips.z + P.spine.z + P.chest.z) + 0.02 * Math.sin(2 * w + 1),
+  );
+  // Feet planted; the unweighted knee relaxes (its hip drops), pole slightly inward.
+  P.legL.target.set(d.hw + 0.03, Y.ankle, 0.04); P.legL.pole.set(0.15 - 0.1 * Math.max(0, -ws), 0, 1);
+  P.legR.target.set(-d.hw - 0.03, Y.ankle, -0.03); P.legR.pole.set(-0.15 + 0.1 * Math.max(0, ws), 0, 1);
+  if (c.ref && referenceIdle(P, c, w, b)) return;
   const v = c.role === 'captain' ? 1 + (c.variant % 2) : c.variant % 3;
   if (v === 1) handsOnHips(P, d);
   else if (v === 2) {
     for (const [a, s] of P.arms) {
-      a.ik = true; a.target.set(s * 0.07, Y.hips + 0.12, -(d.wd + 0.11)); a.pole.set(s, -0.4, -0.25);
+      a.ik = true; a.target.set(s * 0.07, Y.hips + 0.12 + 0.006 * b, -(d.wd + 0.11)); a.pole.set(s, -0.4, -0.25);
     }
-  } else {
-    P.armL.upper.set(0.05 + 0.03 * br, 0, 0.12 + 0.02 * br);
-    P.armR.upper.set(0.05 + 0.03 * br, 0, -0.12 - 0.02 * br);
+  } else settledArms(P, w, b, ws);
+}
+
+/** Relaxed hanging arms that breathe and swing a touch with the weight shift. */
+function settledArms(P: PoseState, w: number, b: number, ws: number): void {
+  for (const [a, s] of P.arms) {
+    a.ik = false;
+    a.upper.set(0.06 + 0.02 * Math.sin(2 * w + (s > 0 ? 0 : 1.3)) + 0.01 * b, 0, s * (0.12 + 0.012 * b) + 0.02 * ws);
+    a.elbow = -0.22 - 0.05 * Math.sin(w + (s > 0 ? 0.4 : 2)) - 0.015 * b;
+    a.hand.set(0.12, s * 0.15, s * 0.05);
   }
 }
 
-/** Hold a blade / weapon low and ready in one hand (side +1 = left). */
-function holdLow(P: PoseState, side: 1 | -1, id: PropId, spread: number, T: number): void {
+/** Hold a blade / weapon low and ready in one hand (side +1 = left). `b` = breath (−1..1). */
+function holdLow(P: PoseState, side: 1 | -1, id: PropId, spread: number, b: number): void {
   const a = side > 0 ? P.armL : P.armR;
-  a.ik = false; a.upper.set(-0.12 + 0.02 * Math.sin(T * 1.3), 0, side * spread); a.elbow = -0.55; a.hand.set(0, 0, 0);
+  a.ik = false; a.upper.set(-0.12 + 0.02 * b, 0, side * spread); a.elbow = -0.55; a.hand.set(0, 0, 0);
   if (side > 0) { P.propL = id; P.propLDir.set(0.3, -0.45, 0.84).normalize(); P.propLUp.set(0, 0.88, 0.47); }
   else { P.propR = id; P.propDir.set(-0.3, -0.45, 0.84).normalize(); P.propUp.set(0, 0.88, 0.47); }
 }
 
 /**
  * Signature idle stances from the reference sheets (docs/character-references/*.png). Returns false when the reference
- * has no special stance (falls back to the generic idle variants).
+ * has no special stance (falls back to the generic idle variants). `w` = idle loop phase, `b` = breath.
  */
-function referenceIdle(P: PoseState, c: PoseCtx): boolean {
-  const { d, T } = c;
-  const br = Math.sin(T * 1.7);
+function referenceIdle(P: PoseState, c: PoseCtx, w: number, b: number): boolean {
+  const { d } = c;
   switch (c.ref) {
     case 'player-captain': // hand on hip, saber held point-down
-      P.armL.ik = true; P.armL.target.set(d.ww + 0.11, Y.hips + 0.1, 0); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
-      P.armR.upper.set(-0.05 + 0.02 * br, 0, -0.16); P.armR.elbow = -0.3;
+      P.armL.ik = true; P.armL.target.set(d.ww + 0.11, Y.hips + 0.1 + 0.004 * b, 0); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
+      P.armR.upper.set(-0.05 + 0.02 * b, 0, -0.16); P.armR.elbow = -0.3;
       P.propR = 'cutlass'; P.propDir.set(-0.05, -0.88, 0.47).normalize(); P.propUp.set(0, 0.47, 0.88);
       return true;
     case 'tide-reaver-boarder': // twin cutlasses, wide stance
       P.legL.target.x += 0.06; P.legR.target.x -= 0.06; P.hipsPos.y -= 0.03;
-      holdLow(P, 1, 'cutlass', 0.3, T); holdLow(P, -1, 'cutlass', 0.3, T);
+      holdLow(P, 1, 'cutlass', 0.3, b); holdLow(P, -1, 'cutlass', 0.3, b);
       return true;
     case 'stormcaller-saboteur': // twin daggers, low and coiled
       P.hipsPos.y -= 0.06; P.spine.x = 0.12; P.head.x -= 0.1;
-      holdLow(P, 1, 'dagger', 0.22, T); holdLow(P, -1, 'dagger', 0.22, T);
+      holdLow(P, 1, 'dagger', 0.22, b); holdLow(P, -1, 'dagger', 0.22, b);
       return true;
     case 'saltborn-marauder': // leaning on the harpoon
-      P.armR.ik = true; P.armR.target.set(-d.sh - 0.08, 1.12 + 0.01 * br, 0.14); P.armR.pole.set(-1, -0.7, -0.3);
+      P.armR.ik = true; P.armR.target.set(-d.sh - 0.08, 1.12 + 0.01 * b, 0.14); P.armR.pole.set(-1, -0.7, -0.3);
       P.propR = 'harpoon'; P.propDir.set(-0.02, 1, 0.05).normalize(); P.propUp.set(0, 0, 1);
       P.spine.z = -0.04; P.head.x += 0.06;
+      settledArms(P, w, b, 0); P.armR.ik = true;
       return true;
     case 'shipwright-repair-master': { // arms crossed over the apron
       const z = d.td + 0.13;
-      P.armL.ik = true; P.armL.target.set(-0.12, Y.chest - 0.02 + 0.006 * br, z); P.armL.pole.set(1, -0.7, 0.1); P.armL.hand.set(0, 0, -0.9);
-      P.armR.ik = true; P.armR.target.set(0.12, Y.chest + 0.03 + 0.006 * br, z + 0.04); P.armR.pole.set(-1, -0.7, 0.1); P.armR.hand.set(0, 0, 0.9);
+      P.armL.ik = true; P.armL.target.set(-0.12, Y.chest - 0.02 + 0.008 * b, z); P.armL.pole.set(1, -0.7, 0.1); P.armL.hand.set(0, 0, -0.9);
+      P.armR.ik = true; P.armR.target.set(0.12, Y.chest + 0.03 + 0.008 * b, z + 0.04); P.armR.pole.set(-1, -0.7, 0.1); P.armR.hand.set(0, 0, 0.9);
       return true;
     }
     case 'merchant-captain': { // the friendly open-handed welcome
-      const g = Math.sin(T * 0.6);
-      P.armL.ik = true; P.armL.target.set(d.ww + 0.11, Y.hips + 0.1, 0.02); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
+      const g = Math.sin(w) * 0.7 + 0.3 * Math.sin(3 * w + 1);
+      P.armL.ik = true; P.armL.target.set(d.ww + 0.11, Y.hips + 0.1 + 0.004 * b, 0.02); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
       P.armR.ik = true; P.armR.target.set(-0.48 - 0.04 * g, 1.28 + 0.05 * g, 0.28); P.armR.pole.set(-1, -0.8, -0.3); P.armR.hand.set(-0.5, 0, -0.6);
       P.head.x -= 0.08;
       return true;
     }
     case 'harbor-quartermaster': // checking the manifest on her clipboard
-      P.armL.ik = true; P.armL.target.set(0.1, 1.14, 0.3); P.armL.pole.set(1, -0.8, -0.2);
-      P.armR.ik = true; P.armR.target.set(-0.04 + 0.04 * Math.sin(T * 2.1), 1.2, 0.33); P.armR.pole.set(-1, -0.8, -0.2);
+      P.armL.ik = true; P.armL.target.set(0.1, 1.14 + 0.004 * b, 0.3); P.armL.pole.set(1, -0.8, -0.2);
+      P.armR.ik = true; P.armR.target.set(-0.04 + 0.04 * Math.sin(4 * w), 1.2 + 0.01 * Math.sin(8 * w), 0.33); P.armR.pole.set(-1, -0.8, -0.2);
       P.propL = 'ledger'; P.propLDir.set(0, 0.5, 0.8).normalize(); P.propLUp.set(0, 0.8, -0.5).normalize();
-      P.head.x += 0.18;
+      // Reads the page: head stays down except for the look-arounds.
+      P.head.x += 0.18; P.head.y *= 0.5;
       return true;
     case 'fisher-deckhand': // hand on the rope coil over her shoulder
-      P.armL.ik = true; P.armL.target.set(0.2, 1.5, 0.1); P.armL.pole.set(1, -0.6, 0.2); P.armL.hand.set(-0.4, 0, 0);
+      P.armL.ik = true; P.armL.target.set(0.2, 1.5 + 0.008 * b, 0.1); P.armL.pole.set(1, -0.6, 0.2); P.armL.hand.set(-0.4, 0, 0);
+      settledArms(P, w, b, 0); P.armL.ik = true;
       return true;
     case 'tavern-guide': // tankard raised, other hand open
-      P.armR.ik = true; P.armR.target.set(-0.16, 1.24 + 0.02 * br, 0.3); P.armR.pole.set(-1, -0.8, -0.2);
+      P.armR.ik = true; P.armR.target.set(-0.16, 1.24 + 0.02 * b, 0.3); P.armR.pole.set(-1, -0.8, -0.2);
       P.propR = 'tankard'; P.propDir.set(0, 0, 1); P.propUp.set(0, 1, 0);
-      P.armL.ik = true; P.armL.target.set(0.44, 1.2 + 0.03 * Math.sin(T * 0.7), 0.26); P.armL.pole.set(1, -0.8, -0.3); P.armL.hand.set(-0.5, 0, 0.6);
+      P.armL.ik = true; P.armL.target.set(0.44, 1.2 + 0.03 * Math.sin(2 * w), 0.26); P.armL.pole.set(1, -0.8, -0.3); P.armL.hand.set(-0.5, 0, 0.6);
       return true;
   }
   return false;
@@ -187,13 +261,20 @@ export const HELM_WHEEL = { center: new THREE.Vector3(0, 1.25, 0.6), radius: 0.4
 function helm(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const turn = 0.42 * Math.sin(T * 0.5) + 0.12 * Math.sin(T * 1.37);
+  const w = (TAU * T) / POSE_LOOP.helm, u = frac(T / POSE_LOOP.helm);
+  // Long slow corrections plus a quicker counter-steer; the body leans into the turn and settles on the outside leg.
+  const turn = 0.42 * Math.sin(w) + 0.12 * Math.sin(3 * w + 0.6) + 0.04 * Math.sin(7 * w + 2);
+  const lean = 0.42 * Math.cos(w) + 0.36 * Math.cos(3 * w + 0.6); // turn rate: the body leads the wheel
   P.legL.target.set(d.hw + 0.1, Y.ankle, 0.08);
   P.legR.target.set(-d.hw - 0.1, Y.ankle, -0.06);
-  P.hipsPos.set(-0.03 * turn, Y.hips - 0.03, 0);
-  P.spine.set(0.05, 0.14 * turn, 0.03 * turn);
-  P.chest.set(0.04, 0.06 * turn, 0);
-  P.head.set(-0.06, 0.12 * turn + 0.3 * Math.sin(T * 0.21), 0);
+  P.hipsPos.set(-0.03 * turn - 0.012 * lean, Y.hips - 0.03 + 0.003 * breath(w), 0);
+  P.hips.set(0, 0.04 * turn, 0.02 * turn);
+  P.spine.set(0.05, 0.12 * turn + 0.03 * lean, 0.03 * turn);
+  P.chest.set(0.04 - 0.02 * breath(w), 0.06 * turn, 0);
+  // Eyes on the horizon; a glance up at the sails, and one over the shoulder.
+  const look = 0.4 * bump(u, 0.3, 0.42, 0.03) - 0.5 * bump(u, 0.66, 0.76, 0.03);
+  const up = bump(u, 0.3, 0.42, 0.03);
+  P.head.set(-0.06 - 0.3 * up, 0.12 * turn + look + 0.03 * Math.sin(5 * w), 0);
   const C = HELM_WHEEL.center, r = HELM_WHEEL.radius;
   for (const [a, s] of P.arms) {
     const phi = (s > 0 ? 0.62 : Math.PI - 0.62) + turn;
@@ -204,26 +285,32 @@ function helm(P: PoseState, c: PoseCtx): void {
   }
 }
 
+// [u, hipsY, hipsZ, spineX, Lx, Ly, Lz, Rx, Ry, Rz, headX, headY]
+const CANNON_KEYS = [
+  [0.0, 0.66, 0.0, 0.8, 0.13, 0.62, 0.52, -0.13, 0.62, 0.52, 0.2, 0],
+  [0.11, 0.74, 0.0, 0.55, 0.12, 0.78, 0.6, -0.12, 0.78, 0.6, 0.0, 0],
+  [0.2, 0.74, 0.04, 0.5, 0.12, 0.76, 0.7, -0.12, 0.76, 0.7, 0.0, 0],
+  [0.28, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
+  [0.62, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
+  [0.7, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
+  [0.78, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
+  [0.82, 0.86, -0.1, -0.08, 0.26, 1.2, 0.26, -0.3, 0.95, -0.12, -0.05, 0.55],
+  [0.9, 0.86, -0.08, 0.0, 0.2, 1.05, 0.2, -0.25, 0.9, -0.05, 0.0, 0.3],
+] as const;
+
 function cannons(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const u = frac(T / 6.5);
-  // [u, hipsY, hipsZ, spineX, Lx, Ly, Lz, Rx, Ry, Rz, headX, headY]
-  const k = keys(u, [
-    [0.0, 0.66, 0.0, 0.8, 0.13, 0.62, 0.52, -0.13, 0.62, 0.52, 0.2, 0],
-    [0.11, 0.74, 0.0, 0.55, 0.12, 0.78, 0.6, -0.12, 0.78, 0.6, 0.0, 0],
-    [0.2, 0.74, 0.04, 0.5, 0.12, 0.76, 0.7, -0.12, 0.76, 0.7, 0.0, 0],
-    [0.28, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
-    [0.62, 0.84, 0.0, 0.25, 0.12, 0.98, 0.5, -0.12, 0.92, 0.12, 0.0, 0],
-    [0.7, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
-    [0.78, 0.76, 0.02, 0.5, 0.22, 0.74, 0.5, -0.22, 0.74, 0.5, -0.15, 0],
-    [0.82, 0.86, -0.1, -0.08, 0.26, 1.2, 0.26, -0.3, 0.95, -0.12, -0.05, 0.55],
-    [0.9, 0.86, -0.08, 0.0, 0.2, 1.05, 0.2, -0.25, 0.9, -0.05, 0.0, 0.3],
-  ], KV);
+  const u = frac(T / POSE_LOOP.cannons);
+  const k = spline(u, CANNON_KEYS, KV);
+  // Ramming: two strokes, each a slow push and a quicker draw back.
   let thrust = 0;
-  if (u > 0.3 && u < 0.6) thrust = 0.24 * (0.5 - 0.5 * Math.cos(((u - 0.3) / 0.3) * TAU * 2));
-  P.hipsPos.set(0, k[0], k[1] + thrust * 0.25);
-  P.hips.x = k[2] * 0.3; P.spine.x = k[2] * 0.7;
+  if (u > 0.3 && u < 0.6) { const r = frac((u - 0.3) / 0.15); thrust = 0.24 * (r < 0.62 ? ss(r / 0.62) : 1 - ss((r - 0.62) / 0.38)); }
+  // Recoil flinch when the gun fires (u ≈ 0.8): lean back and turn the head away.
+  const flinch = bump(u, 0.79, 0.9, 0.025);
+  P.hipsPos.set(0, k[0] + 0.01 * flinch, k[1] + thrust * 0.25 - 0.04 * flinch);
+  P.hips.x = k[2] * 0.3; P.spine.x = k[2] * 0.7 - 0.08 * flinch;
+  P.chest.x = thrust * 0.15;
   P.head.set(k[9] - k[2] * 0.5, k[10], 0);
   P.armL.ik = P.armR.ik = true;
   P.armL.target.set(k[3], k[4], k[5] + thrust); P.armL.pole.set(0.8, -1, -0.3);
@@ -239,48 +326,63 @@ function cannons(P: PoseState, c: PoseCtx): void {
   }
 }
 
+/** Strike heights for the five hammer blows of one repair loop (not all the same). */
+const REPAIR_LIFT = [1, 0.85, 1, 0.7, 0.95] as const;
+
 function repair(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  P.hipsPos.set(0, 0.57, 0.0);
-  P.hips.x = 0.12; P.spine.x = 0.3;
-  P.head.set(0.15, 0, 0);
+  const L = POSE_LOOP.repair, w = (TAU * T) / L;
+  const n = (T / L) * 5, s = frac(n), lift = REPAIR_LIFT[Math.floor(frac(T / L) * 5) % 5];
+  // Raise (eased), brief anticipation at the top, a fast accelerating strike, a small rebound, then rest on the nail.
+  const strikeU = 0.62;
+  let up: number;
+  if (s < 0.48) up = ss(s / 0.48);
+  else if (s < strikeU) up = 1 + 0.06 * Math.sin(((s - 0.48) / (strikeU - 0.48)) * Math.PI);
+  else if (s < 0.69) { const f = (s - strikeU) / 0.07; up = 1 - f * f; }
+  else up = 0.08 * Math.sin(Math.min(1, (s - 0.69) / 0.16) * Math.PI);
+  up *= lift;
+  const impact = s > 0.68 ? Math.exp(-(s - 0.68) * 30) : 0;
+  P.hipsPos.set(0, 0.57 - 0.008 * impact, 0.0);
+  P.hips.x = 0.12; P.spine.x = 0.3 + 0.04 * up - 0.03 * impact; P.chest.x = 0.03 * up;
+  P.spine.y = -0.06 * up;
+  P.head.set(0.15 + 0.05 * impact - 0.03 * up, 0.04 * Math.sin(w), 0);
   // Kneel on the right knee: thigh near vertical so the knee rests on the deck (joint ≈ leg thickness above y = 0),
   // shin rising back to a raised ankle, toes tucked under with the toe tips on the deck.
   P.legL.target.set(d.hw + 0.04, Y.ankle, 0.34); P.legL.pole.set(0.2, 0.2, 1);
   P.legR.target.set(-d.hw - 0.02, 0.22, -0.33); P.legR.pole.set(-0.1, -0.6, 1); P.legR.pitch = 0.9;
-  const s = frac(T * 1.25);
-  const strikeU = 0.62;
-  // Raise slowly, strike fast, rebound.
-  const up = s < strikeU ? ss(s / 0.45) : 1 - ss((s - strikeU) / 0.08);
   const hamA = 0.85 + up * 1.55;
   P.armR.ik = true;
   P.armR.target.set(-0.13 - up * 0.2, 0.72 + up * 0.55, 0.5 - up * 0.38);
   P.armR.pole.set(-1, -0.6, -0.2);
   P.armL.ik = true;
-  P.armL.target.set(0.06, 0.78 + 0.02 * Math.sin(T * 0.7), 0.56);
+  P.armL.target.set(0.06, 0.78 + 0.02 * Math.sin(w) - 0.006 * impact, 0.56);
   P.armL.pole.set(1, -0.8, -0.3);
   P.armL.hand.set(-0.6, 0, 0);
   P.propR = 'hammer';
   pitchDir(P, hamA, 0.1);
 }
 
+// [u, hipsY, spineX, Rx, Ry, Rz, Lx, Ly, Lz, tilt]
+const BAIL_KEYS = [
+  [0.0, 0.7, 0.95, -0.12, 0.56, 0.48, 0.12, 0.4, 0.56, 0.9],
+  [0.16, 0.7, 0.95, -0.12, 0.56, 0.48, 0.12, 0.4, 0.56, 0.0],
+  [0.4, 0.92, 0.12, -0.14, 1.12, 0.32, 0.12, 0.92, 0.4, 0.0],
+  [0.55, 0.95, -0.06, -0.08, 1.55, 0.5, 0.12, 1.32, 0.56, 2.1],
+  [0.68, 0.95, -0.06, -0.08, 1.55, 0.5, 0.12, 1.32, 0.56, 2.1],
+  [0.86, 0.8, 0.5, -0.12, 0.9, 0.5, 0.18, 0.9, 0.4, 1.2],
+] as const;
+
 function bail(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const u = frac(T / 3.3);
-  // [u, hipsY, spineX, Rx, Ry, Rz, Lx, Ly, Lz, tilt]
-  const k = keys(u, [
-    [0.0, 0.7, 0.95, -0.12, 0.56, 0.48, 0.12, 0.4, 0.56, 0.9],
-    [0.16, 0.7, 0.95, -0.12, 0.56, 0.48, 0.12, 0.4, 0.56, 0.0],
-    [0.4, 0.92, 0.12, -0.14, 1.12, 0.32, 0.12, 0.92, 0.4, 0.0],
-    [0.55, 0.95, -0.06, -0.08, 1.55, 0.5, 0.12, 1.32, 0.56, 2.1],
-    [0.68, 0.95, -0.06, -0.08, 1.55, 0.5, 0.12, 1.32, 0.56, 2.1],
-    [0.86, 0.8, 0.5, -0.12, 0.9, 0.5, 0.18, 0.9, 0.4, 1.2],
-  ], KV);
-  P.hipsPos.set(0, k[0], -0.04);
-  P.hips.x = k[1] * 0.3; P.spine.x = k[1] * 0.7;
-  P.head.set(-k[1] * 0.45, 0.12 * Math.sin(T * 0.4), 0);
+  const u = frac(T / POSE_LOOP.bail), w = TAU * u;
+  const k = spline(u, BAIL_KEYS, KV);
+  // A heave of effort while the full bucket comes up (u 0.16..0.4): knees drive, chest lifts.
+  const heave = bump(u, 0.16, 0.45, 0.1);
+  P.hipsPos.set(0, k[0], -0.04 - 0.02 * heave);
+  P.hips.x = k[1] * 0.3; P.spine.x = k[1] * 0.7; P.chest.x = -0.06 * heave;
+  P.head.set(-k[1] * 0.45, 0.12 * Math.sin(w), 0);
   P.legL.target.set(d.hw + 0.12, Y.ankle, 0.14); P.legR.target.set(-d.hw - 0.12, Y.ankle, -0.1);
   P.legL.pole.set(0.35, 0, 1); P.legR.pole.set(-0.35, 0, 1);
   P.armR.ik = true; P.armR.target.set(k[2], k[3], k[4]); P.armR.pole.set(-1, -0.7, -0.3);
@@ -294,18 +396,20 @@ function bail(P: PoseState, c: PoseCtx): void {
 function fishing(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const u = frac(T / 11);
+  const L = POSE_LOOP.fishing, u = frac(T / L), w = TAU * u;
   P.legL.target.set(d.hw + 0.05, Y.ankle, 0.12); P.legR.target.set(-d.hw - 0.05, Y.ankle, -0.08);
-  let pitch: number, ry: number, rz: number, lineLen: number;
+  let pitch: number, ry: number, rz: number, lineLen: number, effort = 0;
   if (u < 0.12) {
-    // Cast: swing back over the shoulder, then whip forward.
-    const back = win(u, 0.0, 0.06), fwd = win(u, 0.065, 0.11);
+    // Cast: swing back over the shoulder (slow), a beat at the top, then whip forward (fast).
+    const back = win(u, 0.0, 0.055), fwd = win(u, 0.068, 0.1);
     pitch = 0.55 + back * 1.35 - fwd * 1.55;
     ry = 1.05 + back * 0.3 - fwd * 0.2; rz = 0.3 - back * 0.15 + fwd * 0.1;
     lineLen = fwd;
+    effort = back - fwd;
   } else if (u < 0.72) {
-    const bite = Math.max(0, Math.sin(T * 0.9) * Math.sin(T * 2.3)) ** 6;
-    pitch = 0.38 + 0.02 * Math.sin(T * 1.9) - 0.12 * bite;
+    // Waiting: the tip bobs with the swell; an occasional nibble twitches it.
+    const bite = Math.max(0, Math.sin(2 * w + 0.4) * Math.sin(5 * w)) ** 6;
+    pitch = 0.38 + 0.02 * Math.sin(3 * w) - 0.12 * bite;
     ry = 1.05; rz = 0.32;
     lineLen = 1;
   } else {
@@ -314,15 +418,16 @@ function fishing(P: PoseState, c: PoseCtx): void {
     ry = 1.05 + 0.05 * r; rz = 0.3;
     lineLen = 1 - r * 0.85;
   }
-  P.hipsPos.set(0, Y.hips - 0.02, 0);
-  P.spine.set(0.04, 0.12, 0); P.head.set(0.12, 0.05, 0);
+  P.hipsPos.set(0, Y.hips - 0.02 + 0.003 * Math.sin(4 * w), -0.02 * effort);
+  P.spine.set(0.04 - 0.08 * effort, 0.12 + 0.15 * effort, 0); P.head.set(0.12 - 0.1 * effort, 0.05 + 0.05 * Math.sin(w), 0);
+  P.chest.x = -0.015 * Math.sin(4 * w);
   P.armR.ik = true; P.armR.target.set(-0.13, ry, rz); P.armR.pole.set(-1, -0.6, -0.3);
   P.propR = 'rod';
   pitchDir(P, pitch, 0.08);
   // Left hand: forward on the rod while waiting, cranking the reel while reeling.
   P.armL.ik = true; P.armL.pole.set(1, -0.7, -0.3);
   if (u >= 0.72) {
-    const a = T * 9;
+    const a = 16 * w;
     P.armL.target.set(-0.06 + Math.cos(a) * 0.05, ry - 0.12 + Math.sin(a) * 0.05, rz + 0.08);
   } else {
     P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.4);
@@ -331,57 +436,64 @@ function fishing(P: PoseState, c: PoseCtx): void {
   if (lineLen > 0.02) {
     P.line = 1;
     const dist = 1.5 + 3.5 * lineLen;
-    P.lineEnd.set(0.4 + 0.2 * Math.sin(T * 0.3), -1.6, rz + dist);
+    P.lineEnd.set(0.4 + 0.2 * Math.sin(w), -1.6, rz + dist);
   }
 }
 
 function trade(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const w = Math.sin(T * 0.5);
-  P.hipsPos.x = 0.02 * w; P.hips.z = -0.02 * w; P.spine.z = 0.03 * w;
-  P.head.set(0.06 * Math.sin(T * 2.3) * Math.max(0, Math.sin(T * 0.6)), 0.18 * Math.sin(T * 0.7), 0.05 * Math.sin(T * 0.45));
-  const g = (ph: number, out: THREE.Vector3, s: number) => {
-    const a = T * 1.6 + ph;
-    out.set(s * (0.3 + 0.1 * Math.sin(a)), 1.2 + 0.14 * Math.sin(a * 0.5 + 1) ** 2, 0.36 + 0.08 * Math.cos(a));
-  };
-  P.armR.ik = true; g(0, P.armR.target, -1); P.armR.pole.set(-1, -0.8, -0.4); P.armR.hand.set(-0.4, 0, -0.5);
+  const w = (TAU * T) / POSE_LOOP.trade;
+  const sw = Math.sin(w + 0.4);
+  P.hipsPos.x = 0.02 * sw; P.hips.z = -0.02 * sw; P.spine.z = 0.03 * sw;
+  P.chest.x = -0.02 * breath(w);
+  // Nods while talking; turns to the customer and back.
+  P.head.set(0.06 * Math.sin(16 * w) * Math.max(0, Math.sin(3 * w)), 0.18 * Math.sin(2 * w + 0.5), 0.05 * Math.sin(w + 1));
+  const a = 3 * w;
+  P.armR.ik = true; P.armR.target.set(-(0.3 + 0.1 * Math.sin(a)), 1.2 + 0.14 * Math.sin(a * 0.5 + 1) ** 2, 0.36 + 0.08 * Math.cos(a));
+  P.armR.pole.set(-1, -0.8, -0.4); P.armR.hand.set(-0.4, 0, -0.5);
   if (c.role === 'merchant') {
     P.armL.ik = true; P.armL.target.set(0.12, 1.13, 0.3); P.armL.pole.set(1, -0.8, -0.2);
     P.propL = 'ledger';
     P.propLDir.set(0, 0.5, 0.8).normalize();
     P.propLUp.set(0, 0.8, -0.5).normalize();
   } else {
-    P.armL.ik = true; g(2.2, P.armL.target, 1); P.armL.pole.set(1, -0.8, -0.4); P.armL.hand.set(-0.4, 0, 0.5);
+    const b = a + 2.2;
+    P.armL.ik = true; P.armL.target.set(0.3 + 0.1 * Math.sin(b), 1.2 + 0.14 * Math.sin(b * 0.5 + 1) ** 2, 0.36 + 0.08 * Math.cos(b));
+    P.armL.pole.set(1, -0.8, -0.4); P.armL.hand.set(-0.4, 0, 0.5);
   }
 }
 
 function wave(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  const w = (TAU * T) / POSE_LOOP.wave;
   P.legL.target.set(d.hw + 0.04, Y.ankle, 0.03); P.legR.target.set(-d.hw - 0.03, Y.ankle, -0.02);
   P.hipsPos.x = -0.03; P.hips.z = 0.03; P.spine.z = -0.07;
-  P.head.set(-0.05, 0.1 * Math.sin(T * 0.8), 0.08);
-  const sw = Math.sin(T * 8.5);
-  P.armR.ik = true; P.armR.target.set(-0.5 - 0.13 * sw, 1.96, 0.1); P.armR.pole.set(-1, -0.45, 0.1);
-  P.armR.hand.set(0, 0, -0.35 * sw);
+  P.head.set(-0.05, 0.1 * Math.sin(w), 0.08);
+  // Five waves per loop; the forearm leads, the hand trails it.
+  const sw = Math.sin(5 * w), lag = Math.sin(5 * w - 0.7);
+  P.armR.ik = true; P.armR.target.set(-0.5 - 0.13 * sw, 1.96 - 0.02 * Math.abs(sw), 0.1); P.armR.pole.set(-1, -0.45, 0.1);
+  P.armR.hand.set(0, 0, -0.4 * lag);
+  P.chest.z = -0.02 * sw;
   P.armL.ik = true; P.armL.target.set(d.ww + 0.11, Y.hips + 0.1, 0); P.armL.pole.set(1, -0.15, -0.45); P.armL.hand.set(0, 0, 0.35);
 }
 
 function tread(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  P.hipsPos.set(0, -0.44 + 0.05 * Math.sin(T * 2.2), 0);
+  const w = (TAU * T) / POSE_LOOP.tread;
+  P.hipsPos.set(0, -0.44 + 0.05 * Math.sin(4 * w), 0);
   P.hips.x = 0.1; P.spine.x = 0.04;
-  P.head.set(-0.12, 0.55 * Math.sin(T * 0.4), 0);
-  const sc = Math.sin(T * 3.2);
+  P.head.set(-0.12, 0.55 * Math.sin(w), 0);
+  const sc = Math.sin(6 * w);
   for (const [a, s] of P.arms) {
     a.ik = true; a.target.set(s * (0.52 + 0.05 * sc), -0.02, 0.16 + s * 0.13 * sc); a.pole.set(s * 0.4, -1, -0.5);
     a.hand.set(0, 0, s * 0.3 * sc);
   }
   for (const [l, s] of P.legs) {
     const ph = s > 0 ? 0 : Math.PI;
-    const a = T * 2.6 + ph;
+    const a = 5 * w + ph;
     l.target.set(s * (d.hw + 0.12), -0.44 - 0.62 + 0.07 * Math.sin(a), 0.05 + 0.16 * Math.cos(a));
     l.pole.set(s * 0.5, 0, 1); l.pitch = null;
   }
@@ -390,24 +502,24 @@ function tread(P: PoseState, c: PoseCtx): void {
 function swim(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const a = T * 4.2;
+  const w = (TAU * T) / POSE_LOOP.swim, a = 2 * w;
   P.hipsPos.set(0, -0.12, -0.5);
   P.hips.set(1.36, 0.32 * Math.sin(a), 0);
   P.spine.set(0.06, 0, 0);
-  const breathe = Math.max(0, Math.sin(a * 0.5)) ** 4;
+  const breathe = Math.max(0, Math.sin(w)) ** 4;
   P.head.set(-1.0 + 0.2 * breathe, 0.9 * breathe, 0);
   for (const [am, s] of P.arms) {
     const ph = s > 0 ? 0 : Math.PI;
     am.ik = false;
     const phi = Math.PI + a + ph;
     const m = ((phi % TAU) + TAU) % TAU;
-    am.upper.set(phi, 0, s * 0.18);
+    am.upper.set(m, 0, s * 0.18);   // wrapped (same rotation) so the state itself is periodic
     am.elbow = m < Math.PI ? -1.1 * Math.sin(m) : -0.15;
   }
   for (const [l, s] of P.legs) {
     const ph = s > 0 ? 0 : Math.PI;
     l.ik = false;
-    const k = Math.sin(T * 8 + ph);
+    const k = Math.sin(4 * w + ph);
     l.thigh.set(0.32 * k, 0, s * 0.06);
     l.knee = 0.25 + 0.2 * Math.max(0, -k);
     l.pitch = null;
@@ -417,7 +529,7 @@ function swim(P: PoseState, c: PoseCtx): void {
 function climb(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const cy = T * 2.6, s = Math.sin(cy);
+  const cy = (TAU * T) / POSE_LOOP.climb, s = Math.sin(cy);
   P.hipsPos.set(0, Y.hips - 0.12 + 0.05 * Math.abs(s), -0.1);
   P.hips.x = -0.05; P.spine.x = 0.16;
   P.head.set(-0.4, 0.15 * s, 0);
@@ -431,24 +543,25 @@ function climb(P: PoseState, c: PoseCtx): void {
 function board(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  P.hipsPos.set(0.03 * Math.sin(T * 1.1), 0.8 + 0.022 * Math.sin(T * 2.6), -0.03);
+  const w = (TAU * T) / POSE_LOOP.board;
+  P.hipsPos.set(0.03 * Math.sin(2 * w), 0.8 + 0.022 * Math.sin(5 * w), -0.03);
   P.hips.x = 0.08; P.spine.x = 0.2; P.chest.x = 0.04;
-  P.head.set(-0.22, 0.6 * Math.sin(T * 0.6), 0);
+  P.head.set(-0.22, 0.6 * Math.sin(w), 0);
   P.legL.target.set(d.hw + 0.13, Y.ankle, 0.15); P.legL.pole.set(0.35, 0, 1);
   P.legR.target.set(-d.hw - 0.13, Y.ankle, -0.14); P.legR.pole.set(-0.35, 0, 1);
-  const bob = 0.03 * Math.sin(T * 2.6);
+  const bob = 0.03 * Math.sin(5 * w);
   P.armR.ik = true; P.armR.target.set(-0.24, 1.12 + bob, 0.36); P.armR.pole.set(-1, -0.6, -0.4);
   P.armL.ik = true; P.armL.target.set(0.22, 1.2 + bob, 0.3); P.armL.pole.set(1, -0.6, -0.4);
   P.propR = 'cutlass';
   P.propDir.set(0.12, 0.62, 0.78).normalize();
   P.propUp.set(0, 0.78, -0.62);
-  if (c.ref === 'tide-reaver-boarder' || c.ref === 'stormcaller-saboteur') {
+  const wpn = weaponOf(c.ref);
+  if (wpn.twin) {
     // Twin blades (reference gear): mirror the guard hand.
-    const id: PropId = c.ref === 'tide-reaver-boarder' ? 'cutlass' : 'dagger';
-    P.propR = id; P.propL = id;
+    P.propR = wpn.main; P.propL = wpn.main;
     P.propLDir.set(-0.12, 0.62, 0.78).normalize();
     P.propLUp.set(0, 0.78, -0.62);
-  } else if (c.ref === 'saltborn-marauder') {
+  } else if (wpn.harpoon) {
     // Harpoon levelled two-handed.
     P.propR = 'harpoon';
     P.armR.target.set(-0.16, 1.0 + bob, 0.12);
@@ -460,12 +573,13 @@ function board(P: PoseState, c: PoseCtx): void {
 function work(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  const L = POSE_LOOP.work, w = (TAU * T) / L;
   P.hipsPos.set(0, 0.56, -0.12);
   P.hips.x = 0.3; P.spine.x = 0.6;
-  P.head.set(-0.35, 0.1 * Math.sin(T * 0.5), 0);
+  P.head.set(-0.35, 0.1 * Math.sin(w), 0);
   P.legL.target.set(d.hw + 0.1, Y.ankle, 0.12); P.legL.pole.set(0.45, 0, 1);
   P.legR.target.set(-d.hw - 0.1, Y.ankle, 0.08); P.legR.pole.set(-0.45, 0, 1);
-  const s = frac(T * 1.6);
+  const s = frac((T / L) * 8);
   const up = s < 0.6 ? ss(s / 0.5) : 1 - ss((s - 0.6) / 0.09);
   P.armR.ik = true; P.armR.target.set(-0.13, 0.44 + up * 0.36, 0.52 - up * 0.2); P.armR.pole.set(-1, -0.6, -0.2);
   P.armL.ik = true; P.armL.target.set(0.11, 0.42, 0.54); P.armL.pole.set(1, -0.6, -0.2);
@@ -473,39 +587,316 @@ function work(P: PoseState, c: PoseCtx): void {
   pitchDir(P, 0.35 + up * 1.4, 0.05);
 }
 
-/** Walk cycle (period in seconds at rate 1, stride half-amplitude in meters). Root motion is the caller's job. */
+// ───────── gaits (walk, run) ─────────
+
+/** Walk cycle (period in seconds at rate 1, stride half-amplitude in meters). Root motion is the caller's job:
+ *  ground speed 4·amp/period (layout.ts WALK_SPEED). */
 export const WALK = { period: 1.1, amp: 0.25 };
+/** Run cycle, same convention: 4·amp/period ≈ 3.15 m/s (v4 DECK.walkSpeed × DECK.runMult). */
+export const RUN = { period: 0.68, amp: 0.5355 };
+/** Ground speed (m/s) matching the 'run' pose's planted feet at rate 1. */
+export const RUN_SPEED = (4 * RUN.amp) / RUN.period;
+
+/** Foot rocker contact points relative to the ankle (on the boot sole: heel and toe ball) and the sole's rest height. */
+const HEEL_Y = -0.09, HEEL_Z = -0.1, TOE_Y = -0.09, TOE_Z = 0.18, SOLE = 0.01;
+/** Ankle (y, z) for a foot pitched by p (+ = toes down) that rests on its contact (oy, oz) at ground z = gz. */
+function rock(out: THREE.Vector3, gz: number, oy: number, oz: number, p: number): void {
+  const cp = Math.cos(p), sp = Math.sin(p);
+  out.y = SOLE - (oy * cp - oz * sp);
+  out.z = gz - (oy * sp + oz * cp);
+}
+const _a = new THREE.Vector3(), _b = new THREE.Vector3();
+
+interface Gait {
+  /** Stance fraction (foot strike at u = 0, toe-off at u = duty). */ duty: number;
+  /** Heel rocker ends / heel rise starts (fractions of the cycle). */ heel: number; flat: number;
+  /** Foot pitch at heel strike (toes up, < 0) and toe-off (> 0). */ pHS: number; pTO: number;
+  /** Ground z of the heel contact at foot strike. */ z0: number;
+  /** Swing: peak lift above the straight line, where it peaks (0..1), toe-off launch slope (× stride). */ lift: number; liftAt: number; launch: number;
+}
+const WALK_GAIT: Gait = { duty: 0.62, heel: 0.11, flat: 0.38, pHS: -0.32, pTO: 0.6, z0: 0.2, lift: 0.1, liftAt: 0.33, launch: 0.5 };
+const RUN_GAIT: Gait = { duty: 0.33, heel: 0.05, flat: 0.15, pHS: -0.14, pTO: 0.75, z0: 0.22, lift: 0.3, liftAt: 0.36, launch: 0.75 };
+
+/**
+ * One foot of a gait at cycle phase u. D = ground distance per cycle (stance moves the planted foot back at exactly
+ * D per cycle). Stance: heel rocker → flat → heel rise about the toe ball; swing: eased Hermite arc to the next strike.
+ */
+function gaitFoot(l: LegSpec, x: number, u: number, D: number, g: Gait): void {
+  let p: number;
+  if (u < g.duty) {
+    const gz = g.z0 - D * u;
+    if (u < g.heel) { const f = 1 - u / g.heel; p = g.pHS * f * f; rock(_a, gz, HEEL_Y, HEEL_Z, p); }
+    else if (u < g.flat) { p = 0; rock(_a, gz, HEEL_Y, HEEL_Z, 0); }
+    else { const f = (u - g.flat) / (g.duty - g.flat); p = g.pTO * f * f; rock(_a, gz + TOE_Z - HEEL_Z, TOE_Y, TOE_Z, p); }
+  } else {
+    const s = (u - g.duty) / (1 - g.duty);
+    rock(_a, g.z0 - D * g.duty + TOE_Z - HEEL_Z, TOE_Y, TOE_Z, g.pTO);   // toe-off
+    rock(_b, g.z0, HEEL_Y, HEEL_Z, g.pHS);                               // next foot strike
+    const s2 = s * s, s3 = s2 * s, m0 = -D * (1 - g.duty) * g.launch;
+    const z = (2 * s3 - 3 * s2 + 1) * _a.z + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * _b.z;
+    const e = Math.log(0.5) / Math.log(g.liftAt);
+    const y = lerp(_a.y, _b.y, s) + g.lift * Math.sin(Math.PI * s ** e);
+    _a.y = y; _a.z = z;
+    p = lerp(g.pTO, g.pHS, ss(s / 0.85));
+  }
+  l.ik = true;
+  l.target.set(x, _a.y, _a.z);
+  l.pitch = p;
+}
 
 function walk(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const ph = (T / WALK.period) * TAU;
-  const s = Math.sin(ph), s2 = Math.cos(2 * ph);
-  P.hipsPos.set(0.02 * s, Y.hips - 0.045 + 0.022 * s2, 0.02);
-  P.hips.set(0.04, 0.09 * s, -0.025 * s);
-  P.spine.set(0.03, -0.12 * s, 0.02 * s);
-  P.chest.x = 0.02;
-  P.head.set(-0.02, 0.06 * s + 0.15 * Math.sin(T * 0.37), 0);
+  const D = (4 * WALK.amp) / (c.rate ?? 1);
+  const uL = frac(T / WALK.period), w = TAU * uL;
   for (const [l, side] of P.legs) {
-    const p = side > 0 ? ph : ph + Math.PI;
-    const z = WALK.amp * Math.sin(p);
-    const lift = Math.max(0, Math.cos(p));
-    l.target.set(side * (d.hw + 0.01), Y.ankle + 0.13 * lift * lift, z + 0.03);
-    l.pole.set(side * 0.1, 0, 1);
-    l.pitch = -0.25 * lift * Math.sin(p);
+    gaitFoot(l, side * (d.hw + 0.005), side > 0 ? uL : frac(uL + 0.5), D, WALK_GAIT);
+    l.pole.set(side * 0.08, 0, 1);
   }
+  // Pelvis: highest over the straight stance leg (mid-stance, u ≈ 0.3 / 0.8), lowest in double support; sways over
+  // the stance foot; the swing side drops; the forward leg's hip rotates forward.
+  const hy = -0.09 * Math.cos(w);
+  P.hipsPos.set(0.022 * Math.cos(w - TAU * 0.3), Y.hips - 0.038 + 0.017 * Math.cos(2 * (w - TAU * 0.3)), 0.0);
+  P.hips.set(0.05 + 0.012 * Math.cos(2 * (w - TAU * 0.05)), hy, 0.04 * Math.sin(w));
+  // Shoulders counter-rotate; the spine undoes the pelvic drop so the chest stays level.
+  const sy = 0.07 * Math.cos(w - 0.15);
+  P.spine.set(0.02, (sy - hy) * 0.6, -0.032 * Math.sin(w));
+  P.chest.set(0.02, (sy - hy) * 0.4, -0.01 * Math.sin(w));
+  // Head stabilised: cancels the shoulder yaw and the bob-driven nod, eyes level.
+  P.head.set(-0.03 - 0.012 * Math.cos(2 * (w - TAU * 0.3)), -0.85 * sy, 0.0);
+  // Arms swing opposite the legs from the shoulder; the forearm trails the upper arm.
   for (const [a, side] of P.arms) {
-    const p = side > 0 ? ph : ph + Math.PI;
+    const ph = side > 0 ? w : w + Math.PI;
+    const fwd = -Math.cos(ph - 0.25);           // +1 = this arm fully forward
+    const fwdLag = -Math.cos(ph - 0.25 - 0.55);
     a.ik = false;
-    a.upper.set(0.38 * Math.sin(p), 0, side * 0.1);
-    a.elbow = -0.3 + 0.22 * Math.sin(p);
+    a.upper.set(-0.37 * fwd + 0.02, 0, side * (0.12 + 0.025 * Math.max(0, fwd)));
+    a.elbow = -0.24 - 0.2 * (0.5 + 0.5 * fwdLag);
+    a.hand.set(0.1 + 0.08 * fwdLag, side * 0.12, 0);
   }
+}
+
+function run(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const D = (4 * RUN.amp) / (c.rate ?? 1);
+  const uL = frac(T / RUN.period), w = TAU * uL;
+  for (const [l, side] of P.legs) {
+    gaitFoot(l, side * (d.hw - 0.005), side > 0 ? uL : frac(uL + 0.5), D, RUN_GAIT);
+    l.pole.set(side * 0.06, 0, 1);
+  }
+  // Lowest at mid-stance (the leg absorbs), highest in the flight phase between steps.
+  const mid = TAU * 0.16;
+  P.hipsPos.set(0.012 * Math.cos(w - mid), Y.hips - 0.075 - 0.03 * Math.cos(2 * (w - mid)), 0.03);
+  const hy = -0.12 * Math.cos(w);
+  P.hips.set(0.14, hy, 0.03 * Math.sin(w));
+  const sy = 0.16 * Math.cos(w - 0.2);
+  P.spine.set(0.08 + 0.02 * Math.cos(2 * (w - mid)), (sy - hy) * 0.6, -0.025 * Math.sin(w));
+  P.chest.set(0.03, (sy - hy) * 0.4, -0.01 * Math.sin(w));
+  P.head.set(-0.2 - 0.03 * Math.cos(2 * (w - mid)), -0.8 * sy, 0);
+  // Arms bent, pumping from the shoulder: the hand swings from beside the hip up to chest height near the midline,
+  // the elbow staying back and down (IK keeps the hand path tidy whatever the torso twist).
+  for (const [a, side] of P.arms) {
+    const ph = side > 0 ? w : w + Math.PI;
+    const fwd = -Math.cos(ph - 0.2), f = 0.5 + 0.5 * fwd, arc = 1 - fwd * fwd;
+    a.ik = true;
+    a.target.set(side * lerp(d.sh + 0.02, 0.17, f), lerp(Y.hips + 0.02, Y.chest + 0.02, f) + 0.05 * arc - 0.075, lerp(-0.16, 0.3, f) + 0.03);
+    a.pole.set(side * 0.35, -0.45, -1);
+    a.hand.set(0.25, 0, -side * 0.15);
+  }
+}
+
+// ───────── new gameplay clips ─────────
+
+// Cutlass combo: forehand diagonal, backhand, lunge thrust (u = fraction of the 3 s loop).
+// [u, hx, hy, hz, bladeYaw, bladePitch, torsoYaw, hipsZ, hipsDrop, spineX, headY]
+const ATTACK_KEYS = [
+  [0.0, -0.44, 1.78, -0.02, -0.4, 1.9, -0.42, -0.03, 0.0, 0.0, 0.2],     // forehand windup, blade over the right shoulder
+  [0.08, -0.46, 1.84, -0.05, -0.45, 2.05, -0.48, -0.04, 0.0, -0.04, 0.22],
+  [0.135, 0.1, 1.08, 0.5, 0.75, -0.45, 0.32, 0.07, 0.05, 0.22, 0.0],     // cut lands low-left
+  [0.2, 0.2, 0.98, 0.38, 0.95, -0.7, 0.4, 0.06, 0.05, 0.25, -0.05],      // follow-through
+  [0.33, 0.28, 1.58, 0.28, 1.5, 0.55, 0.38, 0.0, 0.01, 0.05, -0.1],      // backhand windup high left
+  [0.45, -0.46, 1.22, 0.42, -1.05, -0.12, -0.38, 0.06, 0.04, 0.18, 0.12], // backhand cut
+  [0.52, -0.5, 1.15, 0.3, -1.2, -0.3, -0.42, 0.04, 0.04, 0.16, 0.14],
+  [0.64, -0.24, 1.14, 0.0, -0.05, 0.12, -0.3, -0.06, 0.02, 0.0, 0.08],   // chamber the thrust, weight back
+  [0.74, -0.1, 1.26, 0.7, 0.02, 0.02, 0.32, 0.15, 0.08, 0.3, -0.04],     // lunge
+  [0.82, -0.1, 1.26, 0.68, 0.02, 0.05, 0.3, 0.15, 0.08, 0.3, -0.04],
+  [0.92, -0.36, 1.6, 0.12, -0.3, 1.4, -0.3, 0.0, 0.02, 0.05, 0.15],      // recover into the next windup
+] as const;
+
+/** Harpoon jab heights (wrist y) for the three jabs of one attack loop. */
+const JAB_H = [1.12, 1.3, 0.98] as const;
+
+function attack(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const u = frac(T / POSE_LOOP.attack), w = TAU * u;
+  const k = spline(u, ATTACK_KEYS, KV);
+  const wpn = weaponOf(c.ref);
+  // Fencing stance: right foot forward, left back; the pelvis follows the torso part-way.
+  P.legR.target.set(-d.hw - 0.06, Y.ankle, 0.24); P.legR.pole.set(-0.3, 0, 1);
+  P.legL.target.set(d.hw + 0.1, Y.ankle, -0.2); P.legL.pole.set(0.5, 0, 1); P.legL.pitch = 0;
+  P.hipsPos.set(-0.02, Y.hips - 0.07 - k[8], 0.02 + k[7]);
+  P.hips.set(0.06 + 0.3 * k[9] * 0.4, 0.22 + 0.35 * k[6], 0);
+  P.spine.set(0.05 + k[9] * 0.6, 0.45 * k[6], 0);
+  P.chest.set(k[9] * 0.2, 0.25 * k[6], 0);
+  // Eyes stay on the opponent: undo most of the body's yaw.
+  P.head.set(-0.08 - k[9] * 0.5, -0.22 - 1.05 * k[6] + k[10] * 0.2, 0);
+  if (wpn.harpoon) {
+    // Two-handed harpoon jabs at three heights.
+    const j = frac(u * 3), jab = j < 0.25 ? ss(j / 0.25) : 1 - ss((j - 0.25) / 0.6);
+    const h = JAB_H[Math.floor(u * 3) % 3];
+    P.armR.ik = true; P.armR.target.set(-0.2, h, 0.05 + 0.42 * jab); P.armR.pole.set(-1, -0.6, -0.4);
+    P.propR = 'harpoon'; P.propDir.set(0.1, 0.12 - 0.08 * jab, 0.98).normalize(); P.propUp.set(0, 1, -0.1);
+    P.armL.ik = true; P.armL.target.copy(P.armR.target).addScaledVector(P.propDir, 0.5); P.armL.pole.set(1, -0.6, -0.4);
+    P.hipsPos.z = 0.02 + 0.1 * jab; P.spine.x = 0.08 + 0.15 * jab;
+    return;
+  }
+  P.armR.ik = true; P.armR.target.set(k[0], k[1], k[2]); P.armR.pole.set(-1, -0.5, -0.5);
+  P.armR.hand.set(0, 0, 0);
+  P.propR = wpn.main;
+  aimDir(P.propDir, P.propUp, k[3], k[4]);
+  if (wpn.twin) {
+    // Off-hand blade: guard high, then a short stab on the lunge.
+    const stab = bump(u, 0.66, 0.9, 0.06);
+    P.armL.ik = true; P.armL.target.set(0.26 - 0.1 * stab, 1.36 + 0.03 * Math.sin(w), 0.22 + 0.25 * stab); P.armL.pole.set(1, -0.6, -0.4);
+    P.propL = wpn.main; aimDir(P.propLDir, P.propLUp, -0.25 + 0.2 * stab, 0.75 - 0.6 * stab);
+  } else {
+    // Free arm thrown back for balance, opposite the blade.
+    P.armL.ik = false;
+    P.armL.upper.set(0.25 + 0.35 * k[6], 0, 0.75 - 0.3 * k[6]); P.armL.elbow = -0.6 - 0.2 * k[6]; P.armL.hand.set(0.2, 0, 0.3);
+  }
+}
+
+function hurt(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const u = frac(T / POSE_LOOP.hurt), w = TAU * u;
+  // Doubled over, clutching the side, swaying on unsteady legs; a stagger step back and a step to recover.
+  const sway = Math.sin(w), heave = Math.sin(2 * w + 0.5);
+  P.hipsPos.set(0.035 * sway, Y.hips - 0.1 - 0.015 * heave, -0.05 + 0.025 * Math.sin(w + 1));
+  P.hips.set(0.18, 0.08 * Math.sin(w + 0.7), 0.05 * sway);
+  P.spine.set(0.45 + 0.06 * heave, -0.12, -0.07 * Math.sin(w + 0.4));
+  P.chest.set(0.18 + 0.04 * heave, -0.05, -0.02 * sway);
+  P.head.set(0.25 + 0.08 * Math.sin(w + 2), 0.22 * Math.sin(w + 0.5), 0.16 * Math.sin(w + 1.2));
+  // Feet: the left planted, the right lifts, steps back, then forward again (only moves while off the deck).
+  P.legL.target.set(d.hw + 0.06, Y.ankle, 0.08); P.legL.pole.set(0.3, 0, 1);
+  const back = win(u, 0.14, 0.3), fwd = win(u, 0.6, 0.76);
+  const stepZ = -0.02 - 0.16 * back + 0.16 * fwd;
+  const lift = 0.07 * (Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.14) / 0.16))) + Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.6) / 0.16))));
+  P.legR.target.set(-d.hw - 0.08, Y.ankle + lift, stepZ); P.legR.pole.set(-0.3, 0, 1);
+  P.legR.pitch = 0.25 * lift / 0.07 * (back < 1 ? 1 : -0.6);
+  // Left hand presses the right side of the belly; the right arm hangs out for balance.
+  P.armL.ik = true; P.armL.target.set(-0.04, Y.spine - 0.02 + 0.015 * heave, d.wd + d.belly + 0.13); P.armL.pole.set(1, -0.4, -0.6);
+  P.armL.hand.set(0.4, 0, -0.6);
+  P.armR.ik = false;
+  P.armR.upper.set(-0.2 + 0.12 * sway, 0, -0.42 - 0.1 * Math.sin(w + 1)); P.armR.elbow = -0.55 - 0.15 * Math.sin(w + 2); P.armR.hand.set(0.3, 0, -0.2);
+}
+
+function defeated(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const w = (TAU * T) / POSE_LOOP.defeated;
+  // Knocked out, floating limp (root y = 0 = water): body hanging nearly upright, head lolled back face-up at the
+  // surface, arms spread out on the water, legs dangling; it only bobs and drifts round on the swell (no swimming).
+  // Keeping the pelvis upright and deep means a coat skirt hangs straight down in the water and the deck-clearance
+  // swing in figure.ts can't flip it up through the surface.
+  const swell = Math.sin(w), roll = Math.sin(w + 1.3);
+  P.hipsPos.set(0.02 * roll, -0.56 + 0.035 * swell, 0.04);
+  P.hips.set(-0.26 + 0.03 * Math.sin(w + 0.6), 0.14 * Math.sin(w + 0.4), 0.05 * roll);
+  P.spine.set(-0.12, 0, -0.03 * roll);
+  P.chest.set(-0.1 - 0.02 * Math.sin(2 * w), 0, -0.02 * roll);
+  P.head.set(-0.5 + 0.05 * swell, 0.28 + 0.05 * Math.sin(w + 2), 0.3 + 0.06 * roll);
+  for (const [a, s] of P.arms) {
+    a.ik = false;
+    const drift = Math.sin(w + (s > 0 ? 0 : 2.1));
+    a.upper.set(-0.15 - 0.08 * drift, 0, s * (1.3 + 0.06 * drift)); a.elbow = -0.35 - 0.12 * drift; a.hand.set(0.25, 0, s * 0.2);
+  }
+  for (const [l, s] of P.legs) {
+    l.ik = false;
+    const drift = Math.sin(w + (s > 0 ? 0.8 : 2.6));
+    l.thigh.set(-0.28 - 0.06 * drift, 0, s * (0.12 + 0.03 * drift)); l.knee = 0.45 + 0.1 * drift; l.pitch = null;
+  }
+}
+
+function cheer(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const u = frac(T / POSE_LOOP.cheer), w = TAU * u;
+  // Four fist pumps per loop, hopping on every other one; head thrown back, shouting.
+  const beat = frac(u * 4);
+  const pump = beat < 0.2 ? ss(beat / 0.2) : 1 - ss((beat - 0.2) / 0.8);
+  const hb = frac(u * 2);                                    // hop beat (two hops per loop)
+  const crouch = bump(hb < 0.1 ? hb + 1 : hb, 0.72, 1.08, 0.12);
+  const air = hb < 0.32 ? Math.sin(Math.PI * Math.max(0, hb - 0.04) / 0.28) * (hb > 0.04 ? 1 : 0) : 0;
+  const hop = 0.07 * air;
+  P.hipsPos.set(0, Y.hips - 0.02 - 0.07 * crouch + hop, 0.01);
+  P.hips.set(0.04 * crouch, 0, 0);
+  P.spine.set(-0.06 + 0.08 * crouch, 0.05 * Math.sin(w), 0);
+  P.chest.set(-0.08 - 0.04 * pump, 0, 0);
+  P.head.set(-0.28 - 0.06 * pump, 0.12 * Math.sin(2 * w + 0.6), 0.04 * Math.sin(w));
+  for (const [l, s] of P.legs) {
+    l.target.set(s * (d.hw + 0.07), Y.ankle + hop * 0.9, s > 0 ? 0.05 : -0.02);
+    l.pole.set(s * 0.3, 0, 1); l.pitch = 0.25 * air;
+  }
+  // Right fist punches up on every beat; the left alternates between a raised V and a pump.
+  P.armR.ik = true; P.armR.target.set(-0.34, 1.86 + 0.26 * pump + hop, 0.12 + 0.04 * pump); P.armR.pole.set(-1, -0.3, -0.4);
+  P.armR.hand.set(-0.2, 0, 0);
+  const lp = frac(u * 4 + 0.5), lpump = lp < 0.2 ? ss(lp / 0.2) : 1 - ss((lp - 0.2) / 0.8);
+  P.armL.ik = true; P.armL.target.set(0.4 + 0.05 * lpump, 1.8 + 0.24 * lpump + hop, 0.14); P.armL.pole.set(1, -0.3, -0.4);
+  P.armL.hand.set(-0.2, 0, 0);
+  const wpn = weaponOf(c.ref);
+  if (c.ref && c.ref !== 'merchant-captain' && c.ref !== 'harbor-quartermaster' && c.ref !== 'tavern-guide' && c.ref !== 'fisher-deckhand' && c.ref !== 'shipwright-repair-master') {
+    // Fighters brandish their weapon overhead.
+    P.propR = wpn.main;
+    P.propDir.set(-0.15, 1, 0.25 - 0.2 * pump).normalize(); P.propUp.set(0, 0, -1);
+    if (wpn.twin) { P.propL = wpn.main; P.propLDir.set(0.15, 1, 0.25 - 0.2 * lpump).normalize(); P.propLUp.set(0, 0, -1); }
+    if (wpn.harpoon) { P.propDir.set(-0.1, 1, 0.1).normalize(); }
+  }
+}
+
+/** Hauling line: where it runs past the hands (x, z at y = 1.5) and its lean (dz per dy, toward the yard). */
+const ROPE = { x: 0, z: 0.36, y: 1.5, lean: 0.22 };
+
+function haul(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c;
+  stand(P, d);
+  const u = frac(T / POSE_LOOP.haul), w = TAU * u;
+  // Hand over hand: each hand pulls for half the loop while the other reaches up to grip higher.
+  // `pull` 0 → 1 over a hand's pull (fast start, braking at the bottom); the free hand rises and regrips.
+  const half = frac(u * 2), first = u < 0.5;
+  const pull = half < 0.82 ? ss(half / 0.82) : 1;
+  const reach = half < 0.75 ? ss(half / 0.75) : 1;
+  const top = 1.84, bottom = 1.1;
+  const yPull = lerp(top, bottom, pull), yReach = lerp(bottom, top, reach);
+  const along = (y: number) => ROPE.z + (y - ROPE.y) * ROPE.lean;
+  const off = 0.035;
+  const pullA = first ? P.armR : P.armL, reachA = first ? P.armL : P.armR, ps = first ? -1 : 1;
+  pullA.ik = true; pullA.target.set(ROPE.x + ps * off, yPull, along(yPull)); pullA.pole.set(ps, -0.7, -0.3); pullA.hand.set(-0.3, 0, 0);
+  reachA.ik = true; reachA.target.set(ROPE.x - ps * off, yReach, along(yReach) + 0.05 * Math.sin(Math.PI * reach)); reachA.pole.set(-ps, -0.7, -0.3);
+  reachA.hand.set(-0.3, 0, 0);
+  // Body: sits back into each pull, chest lifts as the arms come down; feet planted wide, one ahead.
+  const effort = Math.sin(Math.PI * Math.min(1, half / 0.85));
+  P.hipsPos.set(0.02 * Math.sin(w), Y.hips - 0.05 - 0.05 * effort, -0.06 - 0.04 * effort);
+  P.hips.set(-0.02 - 0.06 * effort, 0.1 * Math.sin(w), 0);
+  P.spine.set(-0.06 - 0.06 * effort, 0.06 * Math.sin(w), 0);
+  P.chest.set(-0.05 + 0.05 * effort, 0, 0);
+  P.head.set(-0.3 + 0.05 * effort, 0.05 * Math.sin(w + 1), 0);
+  P.legL.target.set(d.hw + 0.06, Y.ankle, 0.2); P.legL.pole.set(0.3, 0, 1);
+  P.legR.target.set(-d.hw - 0.06, Y.ankle, -0.14); P.legR.pole.set(-0.3, 0, 1);
+  // The rope rides in the pulling hand (it moves down with it; sliding it along its own axis is invisible).
+  if (first) { P.propR = 'rope'; P.propDir.set(0, 1, ROPE.lean).normalize(); P.propUp.set(0, 0, -1); }
+  else { P.propL = 'rope'; P.propLDir.set(0, 1, ROPE.lean).normalize(); P.propLUp.set(0, 0, -1); }
 }
 
 export const POSES: Record<Pose, (P: PoseState, c: PoseCtx) => void> = {
   walk,
   idle, helm, cannons, repair, bail, fishing, trade, wave, tread, swim, climb, board, work,
+  run, attack, hurt, defeated, cheer, haul,
 };
+
+/** Poses whose root y = 0 is the water surface (not the deck). */
+export const WATER_POSES: readonly Pose[] = ['tread', 'swim', 'defeated'];
 
 /** Arm & leg segment lengths for the IK solver. */
 export const LIMBS = { upper: LEN.upperArm, fore: LEN.foreArm, thigh: LEN.thigh, shin: LEN.shin };

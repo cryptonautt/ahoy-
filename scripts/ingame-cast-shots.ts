@@ -22,7 +22,9 @@ import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WebSocket as WS } from 'ws';
 
-const GAME_PORT = 8831, VITE_PORT = 5431, CDP_PORT = 9331;
+// AHOY_SHOTS_PORT_BASE=N moves all three ports (game N, Vite N+1, CDP N+2) so parallel runs do not collide.
+const PORT_BASE = Number(process.env.AHOY_SHOTS_PORT_BASE) || 0;
+const GAME_PORT = PORT_BASE || 8831, VITE_PORT = PORT_BASE ? PORT_BASE + 1 : 5431, CDP_PORT = PORT_BASE ? PORT_BASE + 2 : 9331;
 
 if (process.argv.includes('--fixture-server')) {
   assert(process.env.PORT === String(GAME_PORT) && process.env.AHOY_CAST_FIXTURE === '1', 'Fixture child only');
@@ -240,7 +242,8 @@ async function main() {
     child(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort'], process.env, join(root, 'packages/client'));
     child(process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
       '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--remote-debugging-address=127.0.0.1',
-      '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check', '--in-process-gpu',
+      ...(process.argv.includes('--hardware') ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--in-process-gpu']),
+      '--no-first-run', '--no-default-browser-check',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
       `--user-data-dir=${join(out, 'chrome')}`, 'about:blank',
     ]);
@@ -258,7 +261,7 @@ async function main() {
       await page.call('Runtime.enable'); await page.call('Network.enable'); await page.call('Page.enable');
       await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
       await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ahoyNoAutoQuality=true;localStorage.setItem('ahoy.name','Cast_${cls}');localStorage.setItem('ahoy.settings',JSON.stringify({quality:'${quality}',muted:true,tutorialPromptDismissed:true}));` });
-      await page.call('Page.navigate', { url: `http://127.0.0.1:${VITE_PORT}/?server=ws://localhost:${GAME_PORT}&autoquality=0` });
+      await page.call('Page.navigate', { url: `http://127.0.0.1:${VITE_PORT}/?server=ws://localhost:${GAME_PORT}&autoquality=0&debugShaders` });
       await page.click('Pledge', i % 4); await page.click('Join ');
       await until(async () => !!page.faction, `${cls}: faction acknowledged`);
       await page.evaluate(measureJs()); // install hooks
@@ -278,10 +281,29 @@ async function main() {
       await delay(2500);
       await page.shot(`deck-${cls}`);
       const close = await page.evaluate(measureJs());
-      report[cls] = { lobby, sea, close };
+      const timing = await page.evaluate(`new Promise(resolve => {
+        const frames = []; let previous = performance.now(); const start = previous;
+        function tick(now) { frames.push(now - previous); previous = now;
+          if (now - start >= 2000) { frames.sort((a,b) => a-b); resolve({frames:frames.length, elapsedMs:now-start, fps:frames.length*1000/(now-start), p95FrameMs:frames[Math.floor(frames.length*.95)]}); }
+          else requestAnimationFrame(tick);
+        } requestAnimationFrame(tick);
+      })`);
+      console.log(`  ${quality} ${process.argv.includes('--hardware') ? 'default-GPU' : 'software-rendered'} frame timing: ${JSON.stringify(timing)}`);
+      report[cls] = { lobby, sea, close, quality, timing };
+      if (process.argv.includes('--graphics')) {
+        await page.call('Page.navigate', { url: `http://127.0.0.1:${VITE_PORT}/?cast=1&debugShaders` });
+        await until(async () => !!await page.evaluate(`document.querySelector('#cast-select')`), 'cast viewer');
+        await delay(2500);
+        await page.shot('cast-materials');
+        await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await delay(1000);
+        await page.shot('cast-mobile');
+        assert(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), 'Cast mobile overflow');
+      }
       writeFileSync(join(out, 'placement.json'), JSON.stringify(report, null, 1));
     }
-    console.log(errors.length ? `Console errors: ${errors.length}` : 'No console errors');
+    assert.equal(errors.length, 0, errors.join('\n'));
+    console.log('No console errors');
   } catch (e) { console.error('FAIL ingame-cast-shots:', e); process.exitCode = 1; }
   finally {
     writeFileSync(join(out, 'placement.json'), JSON.stringify(report, null, 1));

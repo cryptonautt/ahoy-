@@ -35,6 +35,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const canvas = renderer.domElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none;';
   host.appendChild(canvas);
@@ -45,6 +46,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   camera.position.set(0, 30, 60);
 
   const sky = new Sky(scene);
+  sky.createEnvironment(renderer, scene);
   const ocean = new Ocean(scene);
   const harbors = new HarborLayer(scene);
   const lobbyShip = new LobbyShip(scene);
@@ -73,6 +75,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   quality.onChange((p) => {
     preset = p;
+    renderer.shadowMap.enabled = p.shadowSize > 0;
+    sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
@@ -86,9 +90,19 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') fx.push(e, performance.now(), entities.delayMs);
   });
 
+  // ── post-processing hook (game-aa) ──
+  // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
+  // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
+  void import('./post').then(({ installPostFx }) => installPostFx({
+    renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
+  }));
+  // ── end post-processing hook (game-aa) ──
+
   const start = performance.now();
   let last = start;
   let lastMode: Mode | null = null;
+  const shadowConfigured = new WeakSet<THREE.Object3D>();
+  let nextShadowScan = 0;
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
@@ -124,6 +138,20 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
 
     ocean.update(t, rig.focus.x, rig.focus.z);
+    sky.followFocus(rig.focus.x, rig.focus.z);
+    // Register newly spawned ships and crew at a bounded frequency.
+    if (t >= nextShadowScan) {
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object)) return;
+        shadowConfigured.add(object);
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        if (materials.some(m => m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)) {
+          object.castShadow = materials.every(m => !m.transparent);
+          object.receiveShadow = true;
+        }
+      });
+      nextShadowScan = t + 0.5;
+    }
     sky.update(t, camera);
     fx.update(now, dt);
     renderer.render(scene, camera);

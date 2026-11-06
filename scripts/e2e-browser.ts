@@ -119,8 +119,8 @@ async function main() {
     child(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', '5196', '--strictPort'], process.env, join(root, 'packages/client'));
     child(process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
       '--headless=new', '--remote-debugging-port=9296', '--remote-debugging-address=127.0.0.1',
-      '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
-      '--in-process-gpu', // Software GPU in the browser process avoids Windows child-GPU permission failures.
+      ...(process.argv.includes('--hardware') ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--in-process-gpu']),
+      '--no-first-run', '--no-default-browser-check',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
       `--user-data-dir=${join(artifacts, 'chrome')}`, 'about:blank',
     ]);
