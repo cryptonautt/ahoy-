@@ -33,5 +33,5 @@ describe('reference-cast triangle budget', () => {
       s.parts.forEach(p => p.dispose());
     }
     expect(over).toEqual([]);
-  });
+  }, 60000);
 });

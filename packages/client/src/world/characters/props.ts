@@ -13,6 +13,28 @@ export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer',
 export const ROD_TIP = 2.2;
 export const RAMMER_HEAD = 1.15;
 
+/**
+ * How a hand holds each prop, in the prop's local frame. figure.ts turns the holding hand so its grip channel
+ * (reference-hands.ts GRIP.axis) runs along `axis`. `sign` 1: the channel's +end (thumb / index side) must point along
+ * +axis (blades and tools come out of the top of the fist); 0: either end (shafts, rope). `body`, when set: the
+ * direction from the handle to the prop's bulk, which must lie beyond the curled fingers (the hand's palm normal N),
+ * so the hand also rolls about the handle (mug beside the fingers, bucket below the bail, book past the edge).
+ * Props without an entry (ball, line) aren't gripped.
+ */
+export interface PropGrip { readonly axis: THREE.Vector3; readonly sign: 0 | 1; readonly body?: THREE.Vector3 }
+const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1), NEG_Y = new THREE.Vector3(0, -1, 0);
+export const PROP_GRIP: Readonly<Partial<Record<PropId, PropGrip>>> = {
+  cutlass: { axis: AZ, sign: 1 }, dagger: { axis: AZ, sign: 1 }, hammer: { axis: AZ, sign: 1 }, rod: { axis: AZ, sign: 1 },
+  rammer: { axis: AZ, sign: 0 }, harpoon: { axis: AZ, sign: 0 }, rope: { axis: AZ, sign: 0 },
+  tankard: { axis: AY, sign: 0, body: AZ },
+  bucket: { axis: AX, sign: 0, body: NEG_Y },
+  ledger: { axis: AX, sign: 0, body: AZ },
+};
+/** Tankard: handle bar (grip) to mug centre. The handle is a real loop standing off the mug so fingers fit through. */
+export const TANKARD_OFFSET = 0.13;
+/** Ledger: grip on its near edge; the book extends this far beyond it (+Z). */
+export const LEDGER_EDGE = 0.05;
+
 const cache = new Map<string, THREE.BufferGeometry>();
 
 export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry {
@@ -56,12 +78,15 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
     case 'ball':
       m.paint(col('#26272c')).ball(0.11, lo ? 0 : 1, 0, 0, 0);
       break;
-    case 'ledger':
-      m.paint(col('#5a2f1e')).box(0.3, 0.025, 0.22, 0, -0.012, 0);
-      m.paint(col('#f3ead2')).box(0.135, 0.02, 0.2, -0.07, 0.008, 0, 0, 0, -0.12);
-      m.paint(col('#f3ead2')).box(0.135, 0.02, 0.2, 0.07, 0.008, 0, 0, 0, 0.12);
-      if (!lo) m.paint(col(PALETTE.gold)).box(0.012, 0.03, 0.22, 0, 0.0, 0);
+    case 'ledger': {
+      // Held by its near (bottom) edge: the book starts LEDGER_EDGE past the grip and extends 0.22 along +Z.
+      const z = LEDGER_EDGE + 0.11;
+      m.paint(col('#5a2f1e')).box(0.3, 0.025, 0.22, 0, -0.012, z);
+      m.paint(col('#f3ead2')).box(0.135, 0.02, 0.2, -0.07, 0.008, z, 0, 0, -0.12);
+      m.paint(col('#f3ead2')).box(0.135, 0.02, 0.2, 0.07, 0.008, z, 0, 0, 0.12);
+      if (!lo) m.paint(col(PALETTE.gold)).box(0.012, 0.03, 0.22, 0, 0.0, z);
       break;
+    }
     case 'cutlass':
       m.paint(leather).between(0, 0, -0.07, 0, 0, 0.06, 0.035, 0.035);
       m.paint(brass).box(0.12, 0.03, 0.03, 0, 0, 0.07);
@@ -82,12 +107,16 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       m.paint(steel).between(0, 0.0, 1.3, 0, 0.09, 1.2, 0.012, 0.02);
       m.paint(steel).between(0, 0.0, 1.3, 0, -0.09, 1.2, 0.012, 0.02);
       break;
-    case 'tankard':
-      m.paint(col('#8a6a3a')).cyl(0.075, 0.08, 0.17, lo ? 6 : 8, 0, 0.02, 0.09, { flatFront: false });
-      if (!lo) for (const y of [-0.04, 0.08]) m.paint(brass).cyl(0.083, 0.083, 0.02, 8, 0, y, 0.09, { open: true, flatFront: false });
-      m.paint(col('#f2ead8')).cyl(0.07, 0.07, 0.02, lo ? 6 : 8, 0, 0.11, 0.09, { flatFront: false });
-      m.paint(brass).box(0.025, 0.11, 0.03, 0, 0.02, 0.005);
+    case 'tankard': {
+      // Mug TANKARD_OFFSET beyond the grip; the handle is a D loop (grip bar + two arms) the fingers pass through.
+      const z = TANKARD_OFFSET;
+      m.paint(col('#8a6a3a')).cyl(0.075, 0.08, 0.17, lo ? 6 : 8, 0, 0.02, z, { flatFront: false });
+      if (!lo) for (const y of [-0.04, 0.08]) m.paint(brass).cyl(0.083, 0.083, 0.02, 8, 0, y, z, { open: true, flatFront: false });
+      m.paint(col('#f2ead8')).cyl(0.07, 0.07, 0.02, lo ? 6 : 8, 0, 0.11, z, { flatFront: false });
+      m.paint(brass).box(0.022, 0.15, 0.022, 0, 0.015, -0.005);
+      for (const y of [-0.055, 0.085]) m.paint(brass).box(0.022, 0.022, z - 0.07, 0, y, (z - 0.07) / 2 - 0.005);
       break;
+    }
     case 'line':
       m.paint(col('#efe9d8')).box(0.012, 1, 0.012, 0, -0.5, 0);
       break;

@@ -8,7 +8,8 @@ import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { LIMBS, POSES, PoseState, type PoseCtx } from './poses';
-import { ROD_TIP, propGeometry, type PropId } from './props';
+import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
+import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
 import { referenceDims, referenceSpec } from './reference-cast';
 
@@ -40,6 +41,17 @@ const _q2 = new THREE.Quaternion();
 const _one = new THREE.Vector3(1, 1, 1);
 const _down = new THREE.Vector3(0, -1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+// Grip fitting (fitGrips): the hands' grip channel axis and palm normal in each hand bone's frame (left mirrors x).
+const CH_R = GRIP.axis.clone(), CH_L = CH_R.clone().setX(-CH_R.x);
+const PALM_R = handFrame().N, PALM_L = PALM_R.clone().setX(-PALM_R.x);
+const _gChest = new THREE.Quaternion(), _gFa = new THREE.Quaternion(), _gHand = new THREE.Quaternion();
+const _gProp = new THREE.Quaternion(), _gRot = new THREE.Quaternion();
+const _gAxis = new THREE.Vector3(), _gC = new THREE.Vector3(), _gN = new THREE.Vector3(), _gB = new THREE.Vector3();
+const _gR = new THREE.Vector3(), _gL = new THREE.Vector3(), _gDir = new THREE.Vector3(), _gTarget = new THREE.Vector3();
+const _gM = new THREE.Matrix4(), _gM2 = new THREE.Matrix4();
+/** Cannonball centre above the midpoint of the two grips (it rests on the fists). */
+const BALL_LIFT = 0.08;
 
 const ss = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
 
@@ -248,6 +260,7 @@ export class CharacterFigure implements Character {
       q[fa].setFromAxisAngle(X_AXIS, elbow);
       q[hd].setFromEuler(a.hand);
     }
+    this.fitGrips(wChest);
     for (const side of SIDES) {
       const l = side > 0 ? P.legL : P.legR;
       const th = side > 0 ? B.thL : B.thR, sh = side > 0 ? B.shL : B.shR, ft = side > 0 ? B.ftL : B.ftR;
@@ -267,6 +280,93 @@ export class CharacterFigure implements Character {
         q[ft].multiplyQuaternions(_q, _q2);
       }
     }
+  }
+
+  /**
+   * Turn each holding hand so its grip channel runs along the held prop's handle (props.ts PROP_GRIP) instead of
+   * letting the handle cut through the fingers. With `twoHand`, the left wrist also slides so the left grip lands on
+   * the right-hand prop's shaft, then turns along it. Works on the target pose (q = this.tq), like the IK.
+   */
+  private fitGrips(wChest: THREE.Matrix4): void {
+    const P = this.P, q = this.tq;
+    _gChest.setFromRotationMatrix(wChest);
+    if (P.propR === 'ball') {
+      // Two fists cradle the shot from below and the sides: turn each palm toward the ball centre.
+      this.gripAt(-1, wChest, _gR); this.gripAt(1, wChest, _gL);
+      _gTarget.addVectors(_gR, _gL).multiplyScalar(0.5); _gTarget.y += BALL_LIFT;
+      for (const side of SIDES) this.palmToward(side, side > 0 ? _gL : _gR, _gTarget);
+      return;
+    }
+    if (P.propR) this.fitHand(-1, P.propR, P.propDir, P.propUp);
+    if (P.twoHand && P.propR && P.armL.ik && PROP_GRIP[P.propR]) {
+      _gDir.copy(P.propDir).normalize();
+      this.gripAt(-1, wChest, _gR);
+      for (let it = 0; it < 3; it++) {
+        this.fitHand(1, P.propR, P.propDir, P.propUp);
+        this.gripAt(1, wChest, _gL);
+        // Move the wrist by the left grip's offset from the shaft line (sliding along the shaft toward the shoulder
+        // when the pose's grip is out of reach), re-solve the arm.
+        let along = _gB.subVectors(_gL, _gR).dot(_gDir);
+        _gN.copy(this.rest[B.uaL]).applyMatrix4(wChest);
+        const t0 = _gB.subVectors(_gN, _gR).dot(_gDir), h2 = _gB.lengthSq() - t0 * t0;
+        const reach = (LIMBS.upper + LIMBS.fore) * 0.97 + LEN.grip * 0.5;
+        if (h2 < reach * reach) { const w = Math.sqrt(reach * reach - h2); along = Math.max(t0 - w, Math.min(t0 + w, along)); }
+        else along = t0;
+        _gB.copy(_gR).addScaledVector(_gDir, along).sub(_gL);
+        _gTarget.setFromMatrixPosition(_gM).add(_gB);   // from where the wrist actually is (IK may have clamped)
+        const elbow = solveTwoBone(wChest, this.rest[B.uaL], LIMBS.upper, LIMBS.fore, _gTarget, P.armL.pole, 1, q[B.uaL]);
+        q[B.faL].setFromAxisAngle(X_AXIS, elbow);
+        q[B.hdL].setFromEuler(P.armL.hand);
+      }
+      this.fitHand(1, P.propR, P.propDir, P.propUp);
+    } else if (P.propL) this.fitHand(1, P.propL, P.propLDir, P.propLUp);
+  }
+
+  /** Rotate one hand (side +1 = left) onto prop `id` held along dir/up (root space); see props.ts PROP_GRIP. */
+  private fitHand(side: 1 | -1, id: PropId, dir: THREE.Vector3, up: THREE.Vector3): void {
+    const g = PROP_GRIP[id];
+    if (!g) return;
+    const q = this.tq;
+    const ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    orient(_gProp, dir, up);
+    _gAxis.copy(g.axis).applyQuaternion(_gProp);
+    _gFa.copy(_gChest).multiply(q[ua]).multiply(q[fa]);
+    _gHand.copy(_gFa).multiply(q[hd]);
+    _gC.copy(side > 0 ? CH_L : CH_R).applyQuaternion(_gHand);
+    if (g.sign === 0 && _gC.dot(_gAxis) < 0) _gAxis.negate();
+    // Smallest turn that lays the channel along the handle (keeps the pose's own wrist roll as far as possible) ...
+    _gRot.setFromUnitVectors(_gC, _gAxis);
+    _gHand.premultiply(_gRot);
+    if (g.body) {
+      // ... then roll about the handle so the prop's bulk sits beyond the fingers, not through them.
+      _gB.copy(g.body).applyQuaternion(_gProp);
+      _gN.copy(side > 0 ? PALM_L : PALM_R).applyQuaternion(_gHand);
+      _gB.addScaledVector(_gAxis, -_gB.dot(_gAxis));
+      _gN.addScaledVector(_gAxis, -_gN.dot(_gAxis));
+      const ang = Math.atan2(_gC.crossVectors(_gN, _gB).dot(_gAxis), _gN.dot(_gB));
+      _gRot.setFromAxisAngle(_gAxis, ang);
+      _gHand.premultiply(_gRot);
+    }
+    q[hd].copy(_gFa.invert()).multiply(_gHand);
+  }
+
+  /** Smallest turn of a hand that points its palm (N) from its grip point `from` toward `to`. */
+  private palmToward(side: 1 | -1, from: THREE.Vector3, to: THREE.Vector3): void {
+    const q = this.tq, ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    _gFa.copy(_gChest).multiply(q[ua]).multiply(q[fa]);
+    _gHand.copy(_gFa).multiply(q[hd]);
+    _gN.copy(side > 0 ? PALM_L : PALM_R).applyQuaternion(_gHand);
+    _gB.subVectors(to, from).normalize();
+    _gRot.setFromUnitVectors(_gN, _gB);
+    _gHand.premultiply(_gRot);
+    q[hd].copy(_gFa.invert()).multiply(_gHand);
+  }
+
+  /** Root-space grip point of a hand in the TARGET pose (side +1 = left). */
+  private gripAt(side: 1 | -1, wChest: THREE.Matrix4, out: THREE.Vector3): THREE.Vector3 {
+    const q = this.tq, ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    _gM.copy(wChest).multiply(this.local(ua, q[ua], _gM2)).multiply(this.local(fa, q[fa], _gM2)).multiply(this.local(hd, q[hd], _gM2));
+    return out.copy(GRIP.point).applyMatrix4(_gM);
   }
 
   /**
@@ -338,7 +438,7 @@ export class CharacterFigure implements Character {
       if (P.propR === 'ball') {
         const gripL = this.grip(B.hdL, _v2);
         m.position.addVectors(gripR, gripL).multiplyScalar(0.5);
-        m.position.y += 0.02;
+        m.position.y += BALL_LIFT;
         m.quaternion.identity();
       } else {
         m.position.copy(gripR);

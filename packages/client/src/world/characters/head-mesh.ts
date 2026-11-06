@@ -123,7 +123,10 @@ export class HeadSurface {
     let zg = .11, t = 0, dx = 0, dy = 0, dz = 1;
     for (let k = 0; k < 8; k++) {
       const vx = x - O.x, vy = y - O.y, vz = zg - O.z, L = Math.hypot(vx, vy, vz);
-      dx = vx / L; dy = vy / L; dz = vz / L; t = this.ray(dx, dy, dz); zg = O.z + t * dz;
+      dx = vx / L; dy = vy / L; dz = vz / L; t = this.ray(dx, dy, dz);
+      const zn = O.z + t * dz, done = Math.abs(zn - zg) < 1e-6;
+      zg = zn;
+      if (done) break;
     }
     return { x: O.x + t * dx, y: O.y + t * dy, z: zg + this.w(dz) * this.dz(x, y) + dz * this.radial(x, y, zg, dz), dz };
   }
@@ -226,7 +229,8 @@ export function headMesh(surf: HeadSurface): T.BufferGeometry {
   const v = (th: number, ph: number) => {
     const dx = Math.cos(ph) * Math.sin(th), dy = Math.sin(ph), dz = Math.cos(ph) * Math.cos(th), a = apex * sstep(.6, Math.PI / 2, ph);
     const ex = dy * Math.cos(a) + dz * Math.sin(a), ez = -dy * Math.sin(a) + dz * Math.cos(a);
-    pos.push(...surf.vertex(dx, ex, ez)); pos0.push(...surf.vertex(dx, ex, ez, false));
+    const q = surf.vertex(dx, ex, ez, false);
+    pos0.push(...q); pos.push(q[0], q[1], ez > .05 ? surf.carve(q[0], q[1], q[2]) : q[2]);
   };
   v(0, -Math.PI / 2);
   for (let j = 1; j < m; j++) for (const th of thetas) v(th, phis[j]);

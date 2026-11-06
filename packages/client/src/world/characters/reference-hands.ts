@@ -194,6 +194,13 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
 
   // ── Fingers.
   const chains = FINGERS.map(fingerChain);
+  // Full gauntlet glove (gunner sheet): a stiff riveted knuckle plate across the back of the knuckles.
+  if (glove?.full && !lo) {
+    const kp = FINGERS.map(f => V(f.k, f.lk - 0.004, palmN(f.lk) - PALM.td - 0.0035));
+    const ends = [kp[0].clone().add(V(0.008, -0.002, 0.002)), ...kp, kp[3].clone().add(V(-0.007, -0.003, 0.002))];
+    const shp = ends.map((_, i) => ellipse(0.0105 - (i === 0 || i === ends.length - 1 ? 0.004 : 0), 0.0042));
+    add(loft(ringsAlong(ends.map(M), mdir(V(0, 1, 0)), shp, mx), hi ? 8 : 6, 0, 0), '#3b2a1e', 'leather');
+  }
   if (lo) {
     // Mitten: one curled slab through the middle two fingers' chain, wide enough to cover all four.
     const a = chains[1], b = chains[2];
@@ -232,7 +239,7 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
           const c0 = lerp(dip, tip, 0.42 + 0.5 * u);
           const ang = (t - 0.5) * 1.5;
           return M(c0.clone().addScaledVector(V(1, 0, 0), Math.sin(ang) * rr * 0.7)
-            .addScaledVector(dorsal, (Math.cos(ang) * rr * 0.86 * wv * (0.95 - 0.2 * u)) + 0.0007));
+            .addScaledVector(dorsal, (Math.cos(ang) * rr * 0.86 * wv * (0.95 - 0.2 * u)) + 0.0012));
         }, mdir(dorsal));
         add(nail, nailColor(skin), 'skin');
       }
@@ -268,7 +275,7 @@ export function buildHand(r: RefCtx, side: number, x: number, wrist: number, han
       const side2 = new T.Vector3().crossVectors(along, dorsal).normalize();
       const nail = patch(2, 2, (u, t) => {
         const c0 = tl(tip0, ttip, 0.4 + 0.5 * u), ang = (t - 0.5) * 1.5;
-        return M(c0.clone().addScaledVector(side2, Math.sin(ang) * tr * 0.72).addScaledVector(dorsal, Math.cos(ang) * tr * 0.82 + 0.0007));
+        return M(c0.clone().addScaledVector(side2, Math.sin(ang) * tr * 0.72).addScaledVector(dorsal, Math.cos(ang) * tr * 0.9 + 0.0015));
       }, mdir(dorsal));
       add(nail, nailColor(skin), 'skin');
     }

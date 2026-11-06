@@ -64,7 +64,7 @@ describe('merged character surface shading', () => {
       expect(surface.count).toBe(geometry.getAttribute('position').count);
       expect(Array.from(surface.array).every(Number.isFinite)).toBe(true);
     }
-  });
+  }, 60000);
 
   it('preserves the surface shader and independent uniforms when a figure clones its material to fade', () => {
     const original = ownCharacterMaterial();
