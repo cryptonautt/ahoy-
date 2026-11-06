@@ -1,4 +1,5 @@
-// Decorative near-surface schools. One draw call, shader tail animation, no server traffic.
+// Nearby fish leap fully out of the sea, dive beneath it, and leave expanding splash rings.
+// Two instanced draw calls, shader tail animation, no server traffic.
 import * as THREE from 'three';
 import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, type HarborPublic } from '@ahoy/shared';
 import { WAVE_GLSL, waveScaleUniform } from './waves';
@@ -28,6 +29,23 @@ function fishGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/** Complete breach arc: start submerged, rise nose-first, dive nose-first, then stay underwater. */
+export function fishLeap(t: number, index: number): { height: number; pitch: number; splashAge: number } {
+  const duration = 2.6, period = 8.5;
+  const cycle = ((t + index * 1.71) % period + period) % period;
+  const size = 1.4 + (index % 5) * 0.18;
+  const depth = -1.3 * size;
+  const peak = 4.5 + (index % 4) * 0.6;
+  const u = cycle / duration;
+  const height = cycle <= duration ? depth + 4 * (peak - depth) * u * (1 - u) : depth;
+  const pitch = cycle <= duration ? -Math.atan2(4 * (peak - depth) * (1 - 2 * u) / duration, 7) : 0;
+  const crossing = (1 - Math.sqrt(1 + depth / (peak - depth))) / 2;
+  const exitTime = crossing * duration, entryTime = (1 - crossing) * duration;
+  const sinceExit = cycle - exitTime, sinceEntry = cycle - entryTime;
+  const splashAge = sinceEntry >= 0 && sinceEntry < 0.85 ? sinceEntry : sinceExit >= 0 && sinceExit < 0.6 ? sinceExit : -1;
+  return { height, pitch, splashAge };
+}
+
 interface School { x: number; z: number; born: number }
 const DEFAULT_HARBORS = FACTION_IDS.map(f => ({ ...HARBOR_POSITIONS[f], radius: HARBOR_RADIUS }));
 
@@ -37,6 +55,8 @@ export class Fish {
   private readonly transform = new THREE.Object3D();
   private readonly material: THREE.ShaderMaterial;
   private count = 64;
+  readonly splashes: THREE.InstancedMesh;
+  private readonly splashLife = new THREE.InstancedBufferAttribute(new Float32Array(80), 1).setUsage(THREE.DynamicDrawUsage);
   private readonly jumps = new THREE.InstancedBufferAttribute(new Float32Array(80), 1).setUsage(THREE.DynamicDrawUsage);
 
   constructor(scene: THREE.Scene) {
@@ -63,13 +83,13 @@ export class Fish {
           p.x += sin(uTime * 9.0 + iPhase + p.z * 3.0) * tail * 0.24;
           vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
           vec3 water = waveDisplace(wp.xz, uTime) * uWaveScale;
-          // The opaque ocean cannot reveal submerged geometry: flatten tinted silhouettes
-          // onto its surface, then restore the full body during a breach. Depth testing
-          // remains enabled so hulls and docks correctly hide the fish.
-          wp.y = water.y + 0.09 + max(0.0, wp.y + iJump);
+          // Full 3D bodies pass below the opaque sea on re-entry; no surface clamping.
+          wp.y += water.y + iJump;
           wp.xz += water.xz;
-          float airborne = smoothstep(0.0, 0.45, iJump);
-          vColor = mix(vec3(0.045, 0.28, 0.32), color, 0.25 + airborne * 0.75);
+          vec3 silver = vec3(0.82, 0.96, 1.0);
+          vec3 gold = vec3(1.0, 0.65, 0.16);
+          vec3 tint = mix(silver, gold, step(0.5, fract(iPhase * 0.37)));
+          vColor = mix(color, tint, 0.62);
           vec4 mvPosition = viewMatrix * wp;
           gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
@@ -93,6 +113,47 @@ export class Fish {
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     scene.add(this.mesh);
+    const ring = new THREE.RingGeometry(0.72, 1, 24);
+    ring.rotateX(-Math.PI / 2);
+    ring.setAttribute('iLife', this.splashLife);
+    const splashMaterial = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
+      vertexShader: `
+        uniform float uTime;
+        uniform float uWaveScale;
+        attribute float iLife;
+        varying float vAlpha;
+        #include <fog_pars_vertex>
+        ${WAVE_GLSL}
+        void main() {
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vec3 water = waveDisplace(wp.xz, uTime) * uWaveScale;
+          wp.xyz += water + vec3(0.0, 0.14, 0.0);
+          vAlpha = (1.0 - iLife) * 0.9;
+          vec4 mvPosition = viewMatrix * wp;
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }
+      `,
+      fragmentShader: `
+        varying float vAlpha;
+        #include <fog_pars_fragment>
+        void main() {
+          gl_FragColor = vec4(0.85, 0.97, 1.0, vAlpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }
+      `,
+    });
+    splashMaterial.uniforms.uWaveScale = waveScaleUniform;
+    this.splashes = new THREE.InstancedMesh(ring, splashMaterial, 80);
+    this.splashes.name = 'Fish splash rings';
+    this.splashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.splashes.frustumCulled = false;
+    this.splashes.count = 0;
+    scene.add(this.splashes);
   }
 
   setCount(count: number): void { this.count = Math.max(0, Math.min(80, Math.floor(count))); }
@@ -100,13 +161,14 @@ export class Fish {
   update(t: number, focus: { x: number; z: number }, harbors: readonly HarborPublic[]): void {
     this.material.uniforms.uTime.value = t;
     const islands = harbors.length ? harbors : DEFAULT_HARBORS;
-    let visible = 0;
+    let visible = 0, splashCount = 0;
+    (this.splashes.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
     for (let i = 0; i < this.count; i++) {
       const group = Math.floor(i / 8), member = i % 8;
       let school = this.schools[group];
       if (!school || Math.hypot(school.x - focus.x, school.z - focus.z) > 145) {
         const angle = group * 2.39996 + Math.floor(t / 20) * 0.7;
-        school = this.schools[group] = { x: focus.x + Math.sin(angle) * (22 + group * 9), z: focus.z + Math.cos(angle) * (22 + group * 9), born: t };
+        school = this.schools[group] = { x: focus.x + Math.sin(angle) * (14 + group * 4), z: focus.z + Math.cos(angle) * (14 + group * 4), born: t };
       }
       const angle = t * (0.12 + group * 0.006) + group * 1.8;
       const radius = 7 + member * 0.65;
@@ -117,17 +179,33 @@ export class Fish {
         const length = Math.hypot(h.x, h.z) || 1;
         return Math.hypot(x - h.x - h.x / length * (h.radius + 30), z - h.z - h.z / length * (h.radius + 30)) < 32;
       })) continue;
-      const cycle = (t + i * 1.73) % 24;
-      const jump = cycle < 1.1 ? Math.sin(cycle / 1.1 * Math.PI) * 2.2 : 0;
-      const scale = (0.65 + (i % 5) * 0.13) * Math.min(1, Math.max(0, (t - school.born) / 2));
-      this.transform.position.set(x, -0.4, z);
-      this.transform.rotation.set(jump > 0 ? -Math.cos(cycle / 1.1 * Math.PI) * 0.65 : 0, Math.atan2(Math.cos(angle), -Math.sin(angle)), 0);
+      const leap = fishLeap(t, i);
+      const fade = Math.min(1, Math.max(0, (t - school.born) / 1.2));
+      const scale = (1.4 + (i % 5) * 0.18) * fade;
+      this.transform.position.set(x, 0, z);
+      this.transform.rotation.set(leap.pitch, Math.atan2(Math.cos(angle), -Math.sin(angle)), 0);
       this.transform.scale.setScalar(scale);
       this.transform.updateMatrix();
       this.mesh.setMatrixAt(visible, this.transform.matrix);
-      this.jumps.setX(visible, jump);
+      this.jumps.setX(visible, leap.height);
       visible++;
+      if (leap.splashAge >= 0 && fade > 0.5) {
+        const age = leap.splashAge / 0.85;
+        const splashAngle = (t - leap.splashAge) * (0.12 + group * 0.006) + group * 1.8;
+        this.transform.position.set(
+          school.x + Math.sin(splashAngle) * radius + Math.cos(group) * (member % 3) * 1.9, 0,
+          school.z + Math.cos(splashAngle) * radius + Math.sin(group) * (member % 3) * 1.9,
+        );
+        this.transform.rotation.set(0, 0, 0);
+        this.transform.scale.setScalar(0.5 + age * 3.8);
+        this.transform.updateMatrix();
+        this.splashes.setMatrixAt(splashCount, this.transform.matrix);
+        this.splashLife.setX(splashCount++, age);
+      }
     }
+    this.splashes.count = splashCount;
+    this.splashes.instanceMatrix.needsUpdate = true;
+    this.splashLife.needsUpdate = true;
     this.mesh.count = visible;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.jumps.needsUpdate = true;
@@ -135,5 +213,6 @@ export class Fish {
 
   dispose(): void {
     this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.material.dispose(); this.mesh.dispose();
+    this.splashes.removeFromParent(); this.splashes.geometry.dispose(); (this.splashes.material as THREE.Material).dispose(); this.splashes.dispose();
   }
 }

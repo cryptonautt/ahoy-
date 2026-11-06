@@ -135,7 +135,7 @@ async function main() {
       await page.call('Runtime.enable'); await page.call('Network.enable'); await page.call('Page.enable');
       await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
       await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('ahoy.name','BrowserCaptain${i + 1}'); localStorage.setItem('ahoy.settings',JSON.stringify({quality:'low',muted:true,tutorialPromptDismissed:true}));` });
-      await page.call('Page.navigate', { url: 'http://127.0.0.1:5196/?server=ws://localhost:8796' });
+      await page.call('Page.navigate', { url: 'http://127.0.0.1:5196/?server=ws://localhost:8796&debugShaders=1' });
       await page.click('Pledge', i); await page.click('Join ');
       await until(async () => !!page.faction, 'faction acknowledged');
       await page.click('Launch');
@@ -150,6 +150,13 @@ async function main() {
       await until(async () => await pages[i].evaluate(`Array.from(document.querySelectorAll('#world div')).some(e => e.textContent === ${JSON.stringify(name)} && e.children.length === 0 && e.getClientRects().length > 0 && getComputedStyle(e.parentElement).display !== 'none' && Number(getComputedStyle(e.parentElement).opacity) > 0.02)`), `visible opponent label ${name}`);
       console.log(`PASS captain ${i + 1}: renders visible opponent label ${name}`);
     }
+    await pages[0].call('Input.dispatchKeyEvent', {type:'keyDown', key:'f', code:'KeyF', windowsVirtualKeyCode:70});
+    await pages[0].call('Input.dispatchKeyEvent', {type:'keyUp', key:'f', code:'KeyF', windowsVirtualKeyCode:70});
+    await until(async () => pages[0].snapshot?.you?.swimmer?.phase === 'swimming', 'jump enters swimming');
+    await delay(1800); // allow the automatic zoom-out and a fish breach to render
+    const swimShot = await pages[0].call('Page.captureScreenshot', {format:'png'});
+    writeFileSync(join(artifacts, 'swimming.png'), Buffer.from(swimShot.data, 'base64'));
+    console.log('PASS F jumps overboard and renders swimming surroundings');
     assert.equal(errors.length, 0, errors.join('\n'));
     console.log('PASS two-page multiplayer browser smoke; no console errors');
   } catch (error) { console.error('FAIL browser e2e:', error); process.exitCode = 1; }

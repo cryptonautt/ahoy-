@@ -158,10 +158,10 @@ export class World {
   }
 
   /** Try to fire a battery; emits cannon_fired / out_of_ammo events. `byPlayerId` = the human who fired (XP). */
-  fire(ship: ServerShip, side: FireSide, aimPitch: number | undefined, byPlayerId?: string | null): FireResult {
+  fire(ship: ServerShip, side: FireSide, aimPitch: number | undefined, byPlayerId?: string | null, aimYaw?: number): FireResult {
     const disabled = effectiveModifiersFromSabotage(ship.sabotage, ship.id).disabledBatteries.includes(side);
     const { result } = fireBattery(ship, side, aimPitch, this.rng, () => this.nextProjectileId++, this.projectiles, {
-      byPlayerId: byPlayerId ?? null, disabled, reloadMult: this.reloadMultiplier(ship, byPlayerId),
+      byPlayerId: byPlayerId ?? null, disabled, aimYaw, reloadMult: this.reloadMultiplier(ship, byPlayerId),
     });
     if (result === 'fired') this.emit({ e: 'cannon_fired', shipId: ship.id, side, x: ship.x, z: ship.z });
     else if (result === 'out_of_ammo' && ship.outOfAmmoTimer <= 0) {
@@ -314,7 +314,7 @@ export class World {
     this.separate(ships);
 
     // Hired gunners scan after motion so their firing solution uses current positions.
-    for (const s of ships) for (const shot of crewShots(s, ships)) this.fire(s, shot.side, shot.pitch);
+    for (const s of ships) for (const shot of crewShots(s, ships, this.offPost)) this.fire(s, shot.side, shot.pitch, null, shot.yaw);
 
     // 4. Projectiles (ships, then swimmers in the water).
     const targets = swimmerTargets(this);

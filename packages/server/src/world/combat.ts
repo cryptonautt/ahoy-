@@ -26,6 +26,9 @@ export interface Projectile {
  *  rounds (server-internal; surfaced to the player as a rate-limited error, never an out_of_ammo event). */
 export type FireResult = 'fired' | 'reloading' | 'out_of_ammo' | 'sinking' | 'disabled' | 'rack_empty';
 
+/** NPC-served swivel mounts cover their side and the stern without turning the ship. */
+export const NPC_GUN_TRAVERSE = 110 * Math.PI / 180;
+
 export interface FireOptions {
   /** Player who fired (gunnery XP). */
   byPlayerId?: string | null;
@@ -33,6 +36,8 @@ export interface FireOptions {
   reloadMult?: number;
   /** Battery disabled by sabotage. */
   disabled?: boolean;
+  /** Server-controlled traverse relative to the battery heading; manual fire defaults to straight ahead. */
+  aimYaw?: number;
 }
 
 /** Fire one battery. Spawns projectiles into `out`. Caller emits events based on the result. */
@@ -66,7 +71,7 @@ export function fireBattery(ship: ServerShip, side: FireSide, aimPitch: number |
 
   for (let i = 0; i < balls; i++) {
     const t = balls === 1 ? 0 : i / (balls - 1) - 0.5; // -0.5..0.5
-    const yaw = rand(rng, -CANNON.spreadRad, CANNON.spreadRad);
+    const yaw = rand(rng, -CANNON.spreadRad, CANNON.spreadRad) - clamp(opts.aimYaw ?? 0, -NPC_GUN_TRAVERSE, NPC_GUN_TRAVERSE);
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const dx = dirBase.x * c - dirBase.z * s, dz = dirBase.x * s + dirBase.z * c;
     out.push({

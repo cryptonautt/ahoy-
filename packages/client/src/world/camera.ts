@@ -1,5 +1,5 @@
-// Third-person chase camera (smooth follow behind the player's ship, drag orbit, wheel / pinch zoom), a closer
-// free-orbit follow for your swimmer/boarder, and the slow lobby orbit. Pointer input is read on window so it still
+// Third-person chase camera (smooth follow behind the player's ship, drag orbit, wheel / pinch zoom), a
+// wide free-orbit follow for your swimmer/boarder, and the slow lobby orbit. Pointer input is read on window so it still
 // works when the UI layer covers the canvas, but only for gestures that start on the world (not on UI widgets or the
 // touch controls). One pointer orbits; two world pointers pinch-zoom (a finger held on the touch stick never counts).
 // v4 Phase C: the external chase zoom reaches ~10-14 m (crew readable) and lowers its look target toward the deck as it
@@ -13,9 +13,9 @@ export interface FollowTarget { x: number; z: number; heading: number; length: n
 
 const PITCH_MIN = 0.06;
 const PITCH_MAX = 1.3;
-const SWIM_DIST = 13;
-const SWIM_MIN = 5;
-const SWIM_MAX = 90;
+const SWIM_DIST = 48;
+const SWIM_MIN = 18;
+const SWIM_MAX = 280;
 
 /** Closest external chase distance (m) for a hull length: 10 m on skiff/brig, ~14 m on a Sovereign (was 8 + 0.9 L). */
 export function chaseMinDist(length: number): number { return Math.max(10, 6 + Math.max(8, length) * 0.2); }
@@ -45,6 +45,7 @@ export class CameraRig {
   private mode: 'ship' | 'swimmer' | 'lobby' = 'lobby';
   private freeBase = 0;
   private shipDistTarget = -1;
+  private shipPitch = 0.3;
   private swimDistTarget = SWIM_DIST;
   private closeView = false;
 
@@ -151,6 +152,7 @@ export class CameraRig {
       this.swimDistTarget = this.distTarget;
       this.mode = 'ship';
       if (this.shipDistTarget > 0) this.distTarget = this.shipDistTarget;
+      this.pitch = this.shipPitch;
       this.yawOffset = 0;
     }
     this.mode = 'ship';
@@ -186,18 +188,19 @@ export class CameraRig {
   }
 
   /**
-   * Follow your swimmer/boarder: closer zoom, and yaw changes only with the player's orbit. (Auto-aligning behind
+   * Follow your swimmer/boarder: automatic wide surroundings view, and yaw changes only with the player's orbit. (Auto-aligning behind
    * the swimmer's heading would feed back into camera-relative swim input and spiral.)
    */
   followSwimmer(p: { x: number; y: number; z: number }, dt: number, t: number, initialYaw?: number, minPitch?: number): void {
     if (this.mode !== 'swimmer') {
-      if (this.mode === 'ship') this.shipDistTarget = this.distTarget;
+      if (this.mode === 'ship') { this.shipDistTarget = this.distTarget; this.shipPitch = this.pitch; }
       // Coming from the ship view: keep the current look direction. Fresh (e.g. reconnect while overboard): look the
       // way the home ship faces, if known.
       if (this.mode !== 'ship' && initialYaw !== undefined) { this.yaw = initialYaw; this.yawOffset = 0; }
       this.mode = 'swimmer';
       this.freeBase = this.yaw - this.yawOffset;
-      this.distTarget = this.swimDistTarget;
+      this.distTarget = Math.max(SWIM_DIST, this.swimDistTarget, this.dist + 12);
+      this.pitch = Math.max(0.58, this.pitch);
       this.clampDist();
     }
     const ty = p.y + 1.6;
@@ -206,7 +209,7 @@ export class CameraRig {
       this.target.set(p.x, ty, p.z);
       this.yaw = desiredYaw;
       this.dist = this.distTarget;
-      this.pitch = 0.32;
+      this.pitch = 0.58;
       this.snap = false;
     } else {
       const kt = 1 - Math.exp(-dt * 7);
