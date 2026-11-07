@@ -21,6 +21,7 @@ import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
 import { PALETTE } from './palette';
 import { SwimmerLayer, type ShipRef } from './swimmers';
+import { SharkAttackLayer } from './shark-attack';
 
 const SNAP_DIST = 60; // m — larger jumps between snapshots are teleports (spawn / relocation), not motion
 const MAX_PROJECTILES = 256;
@@ -88,6 +89,8 @@ export class EntityManager implements EffectsLookup {
   private wrecks = new Map<string, PropEntity<WreckVisual, WreckPublic>>();
   private zones = new Map<string, PropEntity<ExtractionVisual, ExtractionPublic>>();
   private swimmers: SwimmerLayer;
+  /** Spec §1: sharks hunting swimmers who stayed overboard too long. */
+  private sharks: SharkAttackLayer;
   private balls: THREE.InstancedMesh;
   private prevIdx = new IndexCache();
   private m4 = new THREE.Matrix4();
@@ -124,6 +127,7 @@ export class EntityManager implements EffectsLookup {
     this.balls.frustumCulled = false;
     scene.add(this.balls);
     this.swimmers = new SwimmerLayer(scene, labels);
+    this.sharks = new SharkAttackLayer(scene);
   }
 
   /** Current smoothed snapshot interval (ms) — also used to delay event effects. */
@@ -208,6 +212,7 @@ export class EntityManager implements EffectsLookup {
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
     });
+    this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt);
     this.fresh = false;
   }
 
@@ -562,6 +567,7 @@ export class EntityManager implements EffectsLookup {
     for (const [, e] of this.zones) e.vis.dispose();
     this.zones.clear();
     this.swimmers.clear();
+    this.sharks.clear();
     this.balls.count = 0;
     this.ownShipId = null;
     this.labels.clear();

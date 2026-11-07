@@ -1,4 +1,4 @@
-import { isShipDesign, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
+import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
 // Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
@@ -113,6 +113,7 @@ export class Store {
       case 'voyage_end':
         this.mode = 'lobby';
         this.lastVoyage = msg.result;
+        if (msg.result.outcome === 'extracted') this.toast(extractionToast(msg.result), 'good');
         this.profile = msg.profile;
         this.snapshot = this.prevSnapshot = null;
         break;
@@ -149,4 +150,11 @@ export class Store {
   }
 
   private emit() { for (const l of this.listeners) l(); }
+}
+
+/** Spec §2: say clearly what an extraction banked and how much of it came from the ship-size bonus. */
+export function extractionToast(r: VoyageResult): string {
+  const base = `Voyage complete: +${r.goldBanked} gold banked`;
+  if (!r.bonusGold || !r.shipClass || !r.rewardMult || r.rewardMult <= 1) return base;
+  return `${base} (incl. +${r.bonusGold} ${SHIP_CLASSES[r.shipClass].displayName} bonus ×${r.rewardMult})`;
 }

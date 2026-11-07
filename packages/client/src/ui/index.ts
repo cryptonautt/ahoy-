@@ -18,6 +18,7 @@ import { SettingsPanel } from './settings';
 import { TradeWindow } from './trade';
 import { WarEndedModal } from './war';
 import { Wardrobe } from './wardrobe';
+import { SabotageUI } from './sabotage';
 
 /** Handle returned by createUI (v4 Phase C): bind the on-board API explicitly, open the cargo panel ("F: Open hold"). */
 export interface UIHandle {
@@ -58,6 +59,8 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
   root.append(lobby.el, hud.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
+  const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
+  sabotage.mount(root);
 
   let lastMode: string | null = null;
   const render = () => {
@@ -84,9 +87,11 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     wardrobe.update(); // also watches a pending save echo after the wardrobe was closed
     if (mode === 'lobby') {
       lobby.update();
+      sabotage.update(); // hides the banner / meter after a voyage ends
     } else {
       hud.update();
       boarding.update();
+      sabotage.update();
       npc.update();
       skills.update();
       chat.update();
@@ -138,6 +143,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     }
     if (e.repeat || modal.isOpen || settings.isOpen || warModal.isOpen || wardrobe.isOpen) return;
     if (store.mode !== 'sea') return;
+    if (sabotage.hotkey(e)) return;
 
     if (e.key === 'Enter') {
       e.preventDefault();

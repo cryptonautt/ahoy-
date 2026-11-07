@@ -242,6 +242,10 @@ export const CARGO_VALUE: Record<CargoKind, number> = { fish: 4, materials: 10, 
 /** Merchants pay better than harbors (GDD §8.3). Harbor sale multiplier applied on extraction. */
 export const MERCHANT_SELL_MULT = 1.25;
 export const HARBOR_SELL_MULT = 1.0;
+/** Spec §2 (fight mechanics): bigger ships bank more gold. Multiplies the extraction payout's gold (purse + cargo sold),
+ *  never materials. Applied once, at banking time, so purse sources (sales, chests, bounties) never compound.
+ *  The Light Skiff stays at exactly 1. */
+export const SHIP_REWARD_MULT: Record<ShipClassId, number> = { light_skiff: 1, coastal_cutter: 1.15, storm_brig: 1.3, iron_frigate: 1.5, sovereign: 1.75 };
 /** Materials are banked as materials on extraction (for crafting), not sold. */
 export const MERCHANT_PRICES: Record<MerchantItem, { price: number; amount: number; stock: number }> = {
   ammo:       { price: 3,  amount: 1, stock: 60 },   // price per round

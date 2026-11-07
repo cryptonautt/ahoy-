@@ -2,7 +2,7 @@
 // A swimmer stays a crew member of their home ship (ship.crew unchanged, player.shipId unchanged); while overboard
 // their station does no work. Swimmers live in World.swimmers (plain data, keyed by playerId).
 import {
-  BOARDING, PROGRESSION, REPUTATION, SHIP_CLASSES, WORLD_SIZE,
+  BOARDING, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
   type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook,
@@ -28,9 +28,20 @@ export interface Swimmer {
   pendingDamage: number;
   /** While dead: seconds until respawn aboard the home ship. */
   respawnIn: number;
+  /** Spec §1: seconds spent in the 'swimming' phase this trip overboard (paused while climbing or on an enemy deck;
+   *  the record is deleted once back aboard, which resets it). Drives the shark (rules/shark.ts). */
+  overboardSec: number;
+  /** Per-swim shark seed (0..1): where the fin starts circling. */
+  sharkSeed: number;
+  /** Bites the shark has already landed in its current attack. */
+  sharkBites: number;
+  /** What hurt the swimmer last (death cause reporting). */
+  lastHit: 'shark' | 'other' | null;
+  /** Spec §3: gold stolen with SABOTAGE, carried home (into the purse) like carried cargo; dropped in a chest on death. */
+  carriedGold: number;
 }
 
-export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean };
+export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean; overboardSec: number };
 
 const isAllied = (ship: ServerShip, faction: FactionId) => !ship.isNpc && ship.faction === faction && !ship.sinking;
 const isEnemy = (ship: ServerShip, s: BoarderState) => ship.id !== s.homeShipId && ship.faction !== s.faction && !ship.sinking;
@@ -64,6 +75,11 @@ function nearestInReach(world: World, pos: Vec2, filter: (s: ServerShip) => bool
   return best;
 }
 
+/** The enemy hull within climbing reach of a swimmer, if any (used by climb and the spec §3 heist). */
+export function enemyInReach(world: World, sw: Swimmer): ServerShip | null {
+  return nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+}
+
 export function canClimb(world: World, sw: Swimmer): boolean {
   return sw.state.phase === 'swimming' && !!nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
 }
@@ -78,7 +94,7 @@ export function jumpOverboard(world: World, ship: ServerShip, me: CrewMember): s
   const b = createBoarder(me.playerId, ship.faction, ship.id, pos);
   const state = stepBoarder(b, 0, { kind: 'jump' }).state;
   clampToWorld(state);
-  world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0 });
+  world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0, carriedGold: 0, ...freshShark(world) });
   // Station is irrelevant while overboard; if they held the helm it is now empty (rudder centers, sail stays).
   if (me.station === 'helm') { me.station = 'cannons'; ship.steer = 0; }
   world.emit({ e: 'jumped', playerId: me.playerId, shipId: ship.id, x: round(state.x), z: round(state.z) });
@@ -140,11 +156,11 @@ export function removeSwimmer(world: World, playerId: string, dropLoot: boolean)
   const sw = world.swimmers.get(playerId);
   if (!sw) return;
   world.swimmers.delete(playerId);
-  if (dropLoot && sw.state.phase !== 'dead') dropChest(world, sw.state.x, sw.state.z, sw.state.carried);
+  if (dropLoot && sw.state.phase !== 'dead') dropChest(world, sw.state.x, sw.state.z, sw.state.carried, sw.carriedGold);
 }
 
-function dropChest(world: World, x: number, z: number, cargo: Record<CargoKind, number>): void {
-  const value = cargoValue(cargo);
+function dropChest(world: World, x: number, z: number, cargo: Record<CargoKind, number>, gold = 0): void {
+  const value = cargoValue(cargo) + Math.max(0, Math.floor(gold));
   if (value <= 0) return;
   const chest = createChest(randId('c_', 4), x, z, value);
   world.chests.push(chest);
@@ -160,6 +176,7 @@ function tryReturnAboard(world: World, sw: Swimmer, ship: ServerShip): boolean {
     const res = stepBoarder(s, 0, { kind: 'return' }, { home: rawPublic(ship) });
     if (res.state.phase !== 'returned') return false;
     deposit(ship, res.returnedCargo); // overflow beyond hold capacity is lost
+    ship.purse += sw.carriedGold; sw.carriedGold = 0;
     world.swimmers.delete(s.playerId);
     world.emit({ e: 'returned_aboard', playerId: s.playerId, shipId: ship.id });
     return true;
@@ -167,6 +184,7 @@ function tryReturnAboard(world: World, sw: Swimmer, ship: ServerShip): boolean {
   // Allied (non-home) ship: deposit what fits, keep the rest carried.
   const left = deposit(ship, s.carried);
   sw.state = { ...s, carried: left };
+  ship.purse += sw.carriedGold; sw.carriedGold = 0;
   const isCaptain = home?.captainId === s.playerId;
   const free = ship.crew.length + ship.npcCrew < ship.crewCapacity;
   if (!home || isCaptain || !free || ship.captainDisconnectedAt !== null || !world.gameplay) return false;
@@ -190,6 +208,29 @@ function deposit(ship: ServerShip, cargo: Record<CargoKind, number>): Record<Car
     left[k] = n - addCargo(ship.cargo, k, n, cap);
   }
   return left;
+}
+
+/** Shark fields for a new trip overboard. */
+export function freshShark(world: World): Pick<Swimmer, 'overboardSec' | 'sharkSeed' | 'sharkBites' | 'lastHit'> {
+  return { overboardSec: 0, sharkSeed: round(world.rng(), 4), sharkBites: 0, lastHit: null };
+}
+
+/** Spec §1: advance a swimming swimmer's overboard clock; warn, then queue shark bites (applied as damage next tick). */
+function stepShark(world: World, sw: Swimmer, dt: number): void {
+  const before = sw.overboardSec;
+  sw.overboardSec = before + dt;
+  const s = sw.state;
+  if (before < SHARK.warnSec && sw.overboardSec >= SHARK.warnSec) {
+    world.emit({ e: 'shark_warning', playerId: s.playerId, x: round(s.x), z: round(s.z) });
+  }
+  if (sw.overboardSec < SHARK.attackSec) return;
+  const due = sharkBitesBy(sw.overboardSec - SHARK.attackSec);
+  while (sw.sharkBites < due) {
+    sw.sharkBites++;
+    sw.pendingDamage += SHARK.biteDamage;
+    sw.lastHit = 'shark';
+    world.emit({ e: 'shark_bite', playerId: s.playerId, x: round(s.x), z: round(s.z), damage: SHARK.biteDamage });
+  }
 }
 
 // ───────── Simulation ─────────
@@ -237,8 +278,9 @@ export function stepSwimmers(world: World, dt: number): void {
     clampToWorld(sw.state);
 
     if (sw.state.phase === 'dead') {
-      dropChest(world, sw.state.x, sw.state.z, res.droppedCargo);
-      world.emit({ e: 'swimmer_died', playerId: pid, x: round(sw.state.x), z: round(sw.state.z) });
+      dropChest(world, sw.state.x, sw.state.z, res.droppedCargo, sw.carriedGold);
+      sw.carriedGold = 0;
+      world.emit({ e: 'swimmer_died', playerId: pid, x: round(sw.state.x), z: round(sw.state.z), ...(sw.lastHit === 'shark' ? { cause: 'shark' as const } : {}) });
       sw.respawnIn = GAMEPLAY.swimmerRespawnSec;
       sw.action = null; sw.returning = false; sw.dir = { x: 0, z: 0 };
       continue;
@@ -248,6 +290,7 @@ export function stepSwimmers(world: World, dt: number): void {
     }
     if (sw.state.phase === 'swimming') {
       sw.action = null;
+      stepShark(world, sw, dt);
       if (sw.returning) {
         const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
         if (ally && tryReturnAboard(world, sw, ally)) continue;
@@ -297,7 +340,13 @@ export function swimmerPublic(sw: Swimmer, name = sw.name, look = defaultLook(sw
     phase: s.phase === 'climbing' || s.phase === 'boarding' ? s.phase : 'swimming',
     hp: round(Math.max(0, s.hp), 1), maxHp: BOARDING.maxHp, targetShipId: s.targetShipId, homeShipId: s.homeShipId,
     climbRemainingSec: s.phase === 'climbing' ? round(Math.max(0, s.climbRemainingSec), 2) : 0,
+    ...sharkField(sw),
   };
+}
+
+function sharkField(sw: Swimmer): { shark?: SwimmerPublic['shark'] } {
+  const shark = sw.state.phase === 'boarding' ? null : sharkFor(sw.overboardSec, sw.sharkSeed);
+  return shark ? { shark: { stage: shark.stage, sec: round(shark.sec, 2), seed: shark.seed } } : {};
 }
 
 /** Private swimmer view for YouState. A dead swimmer awaiting respawn is reported as phase 'swimming' with hp 0. */
@@ -308,6 +357,7 @@ export function swimmerView(world: World, sw: Swimmer): SwimmerView {
     actionKey: sw.state.actionKey,
     actionProgressSec: round(sw.state.actionProgressSec, 2),
     canClimb: canClimb(world, sw),
+    overboardSec: round(sw.overboardSec, 2),
   };
 }
 
@@ -334,6 +384,7 @@ function captureShip(world: World, sw: Swimmer, target: ServerShip): void {
   target.steer = 0; target.sail = 0; target.sabotage = [];
   target.lastAttackerId = null; target.lastAttackerPlayerId = null; target.lastAttackedAt = 0;
   deposit(target, s.carried);
+  target.purse += sw.carriedGold; sw.carriedGold = 0;
   world.swimmers.delete(s.playerId);
   world.gameplay.transferCrew(s.playerId, target.id);
   world.emit({ e:'returned_aboard', playerId:s.playerId, shipId:target.id });

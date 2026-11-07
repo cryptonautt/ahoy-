@@ -9,6 +9,7 @@ import type {
   DeckPos,
 } from './types.js';
 import type { BoardingAction } from './rules/boarding.js';
+import type { HeistZone } from './rules/heist.js';
 import type { WarSummary } from './rules/war.js';
 
 export const PROTOCOL_VERSION = 2;
@@ -64,6 +65,11 @@ export type ClientMessage =
   | { t: 'board_action'; action: BoardingAction | null }
   /** While swimming or boarding: head back to your home ship (or any allied ship you reach). */
   | { t: 'return_to_ship' }
+  /** Spec §3: while swimming within reach of an eligible enemy hull, start the SABOTAGE timing mini-game. */
+  | { t: 'heist_start' }
+  /** Spec §3: stop the SABOTAGE pointer. `elapsedMs` is the client's time since the attempt began (as shown); the
+   *  server only accepts it within HEIST.maxLagMs below its own clock. */
+  | { t: 'heist_stop'; elapsedMs: number | null }
   /** At sea: trade with a merchant you are within MERCHANT_TRADE_RADIUS of (GDD §8.3). */
   | { t: 'trade'; merchantId: string; op: 'buy'; item: MerchantItem; qty: number }
   | { t: 'trade'; merchantId: string; op: 'sell'; item: CargoKind; qty: number }
@@ -106,7 +112,15 @@ export type GameEvent =
   | { e: 'sabotage_cleared'; shipId: string; effectId: string }
   | { e: 'cargo_stolen'; fromShipId: string; byPlayerId: string; kind: CargoKind; amount: number }
   | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
-  | { e: 'swimmer_died'; playerId: string; x: number; z: number }
+  | { e: 'swimmer_died'; playerId: string; x: number; z: number; cause?: 'shark' }
+  /** Spec §1: a shark fin is circling this swimmer (sent once per swim when the warning starts). */
+  | { e: 'shark_warning'; playerId: string; x: number; z: number }
+  /** Spec §1: a shark bite landed on this swimmer. */
+  | { e: 'shark_bite'; playerId: string; x: number; z: number; damage: number }
+  /** Spec §3: a SABOTAGE attempt by a swimmer was judged. On success, what was stolen (carried until back aboard). */
+  | { e: 'heist_result'; playerId: string; shipId: string; ok: boolean; zone: HeistZone; pointer: number; stolen?: Partial<Record<CargoKind, number>>; gold?: number; value?: number; reason?: 'timeout' | 'cancelled' }
+  /** Spec §3: a failed SABOTAGE attempt alerted this ship's crew. */
+  | { e: 'heist_alert'; shipId: string; byPlayerId: string; x: number; z: number }
   | { e: 'returned_aboard'; playerId: string; shipId: string }
   | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number }
   /** v4 (spec §5.1): set_station / assign_npc refused or capped because every spot of that station is taken. `playerId` = who asked (the captain for assign_npc). */
@@ -141,7 +155,19 @@ export interface YouState {
   nearMerchantId: string | null;
   inExtractZone: boolean;
   /** Present while you are overboard (swimming / climbing / boarding an enemy). */
-  swimmer: (SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean }) | null;
+  swimmer: (SwimmerPublic & {
+    carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean;
+    /** Spec §1: seconds spent swimming this trip overboard (drives the shark timeline; see rules/shark.ts). */
+    overboardSec?: number;
+    /** Spec §3: stolen gold carried back to your ship (banked into its purse on return, dropped as a chest on death). */
+    carriedGold?: number;
+    /** Spec §3: the enemy ship you could SABOTAGE right now (show the button only when set). */
+    heistTarget?: { shipId: string; shipClass: ShipClassId; difficulty: string } | null;
+    /** Spec §3: why the nearest enemy hull can't be sabotaged right now (e.g. a retry countdown), if any. */
+    heistBlocked?: string | null;
+    /** Spec §3: your running SABOTAGE attempt: the meter and the server's elapsed time when this snapshot was built. */
+    heist?: { shipId: string; periodSec: number; zoneCenter: number; zoneWidth: number; phase0: number; elapsedMs: number; difficulty: string } | null;
+  }) | null;
   /** Latest inspection of an enemy ship you boarded (GDD §6.2). */
   inspected: InspectResult | null;
   /** v4 Phase C: your body on the deck. null while overboard (absent from older servers). */

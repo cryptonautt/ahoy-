@@ -58,6 +58,8 @@ export class VoyagePersistence {
     for (const [id, swimmer] of data.swimmers ?? []) if (game.players.get(id)?.shipId) {
       // Resume positions and loot, but never resume a held action or movement intent.
       swimmer.dir = { x: 0, z: 0 }; swimmer.action = null; swimmer.returning = false;
+      // Saves from before the shark (spec §1) lack these fields.
+      swimmer.overboardSec ??= 0; swimmer.sharkSeed ??= 0.5; swimmer.sharkBites ??= 0; swimmer.lastHit ??= null; swimmer.carriedGold ??= 0;
       swimmer.state.actionKey = null; swimmer.state.actionProgressSec = 0;
       world.swimmers.set(id, swimmer);
     }
