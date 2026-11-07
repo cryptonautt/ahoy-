@@ -45,6 +45,7 @@ export class TradeWindow {
     for (const item of BUY_ITEMS) {
       const p = MERCHANT_PRICES[item];
       const row = this.makeRow(() => this.buy(item), 'Buy');
+      row.el.dataset.item = item;
       row.el.prepend(h('div', 'trade-item', null,
         h('span', 'trade-item-name', null, MERCHANT_ITEM_LABEL[item]?.label ?? item),
         h('span', 'trade-price', null, `${p.price}g each`)));

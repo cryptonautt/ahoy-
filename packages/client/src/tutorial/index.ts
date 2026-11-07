@@ -1,54 +1,256 @@
-// Store-observed guide; never sends sailing/combat/trade intents or binds game keys.
-// UI seam: TradeWindow's existing accessible dialog exposes open/closed state;
-// successful purchases are server trade_result messages mirrored as good toasts.
-import type { GameEvent } from '@ahoy/shared';
+// First-voyage guide: a step-by-step coach that highlights the exact button to press next.
+// Store-observed: it never sends sailing / combat / trade intents or binds game keys; the player presses the real
+// buttons. Each step names its target(s) (touch and keyboard variants), and a pulsing ring + "TAP" / key badge is drawn
+// over them on this layer (#tutorial, z 20, pointer-events none except the card), above the HUD and the touch controls.
+// The card places itself where it covers no highlighted button, no touch control and no open panel.
+// New players get it automatically in the lobby; anyone can restart it from How to play (event `ahoy:guide-start`).
+import { EXTRACTION, FISHING, type GameEvent, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
-import type { Store } from '../state/store';
+import type { Snapshot, Store } from '../state/store';
 import './tutorial.css';
 
-const STEPS = [
-  ['faction', 'Choose your colours', 'Pledge to a faction in the lobby, then confirm Join. Your faction stays with you for this war.'],
-  ['launch', 'Take the helm', 'Launch your Light Skiff. Keep some banked gold for supplies; NPC sailors are optional.'],
-  ['sail', 'Catch the wind', 'At the helm, press W to raise sail. S lowers it. Watch your sail setting and speed change.'],
-  ['steer', 'Make a gentle turn', 'Hold A or D while sailing. Watch your bow turn, then release. Use the helm station (1) if you left it.'],
-  ['fire', 'Try a broadside', 'Press Q or E to fire port or starboard. Aim into open water, away from other ships. Each cannonball uses ammo.'],
-  ['fish', 'Catch your first fish', 'Lower sail with S and slow down first. Press 5 for fishing and wait for a catch. Food stores fill before fish go into cargo.'],
-  ['merchant', 'Find a friendly merchant', 'Return to helm (1). Look for white sails and gold merchant marks on the minimap. Sail close; trade opens automatically, or toggle it with T.'],
-  ['supplies', 'Buy provisions', 'In trade, buy food or ammo. If your purse is empty, sell cargo first; a wreck can supply trade goods. A full magazine needs no refill.'],
-  ['hunger', 'Keep an eye on the crew', 'Watch hunger and food in your HUD for a few seconds. Food is eaten automatically as hunger rises. A hungry crew sails and works more slowly.'],
-  ['overboard', 'Optional: take a swim', 'Only try this near an NPC smuggler. Stop your ship, then press F to jump. Swimmers have little health and lose health in the water. You can head home instead.'],
-  ['board', 'Optional: climb an NPC hull', 'Swim close to an NPC smuggler. Press F when climbing is available and wait to get aboard. Avoid player ships during your first lesson.'],
-  ['steal', 'Optional: take a small haul', 'Use the boarding panel to steal available cargo from the NPC. Wait for loot to appear in your carried hold. You must bring it back to keep it.'],
-  ['return', 'Back aboard', 'Press R to return to your ship. Stay close: water exposure and cannon fire can kill swimmers. Wait until you are aboard again.'],
-  ['extract', 'Bring it home', 'Sail into your own faction harbour. Lower sail with S, slow down, then press X to extract. Only extracted cargo is safely banked.'],
-] as const;
-type Status = 'active' | 'paused' | 'skipped' | 'done';
-interface Progress { step: number; status: Status; pendingDone: boolean }
-const SAFETY = 'Beginner tip: this is the shared ocean, not a protected training area. Avoid fights, carry a small haul and bank it early. Repair holes and bail water before chasing more loot.';
+export const GUIDE_START_EVENT = 'ahoy:guide-start';
+
+type You = NonNullable<Snapshot['you']>;
+interface Ctx { store: Store; you: You | null; ship: ShipPublic | null; touch: boolean; sea: boolean }
+interface Flags { fired: boolean; caught: boolean; bought: boolean }
+interface Target { sel: string; label?: string; all?: boolean }
+interface Step {
+  id: string;
+  where: 'lobby' | 'sea';
+  title: string;
+  /** Instruction (trusted static markup: <b>, <kbd>). */
+  text: (c: Ctx) => string;
+  targets?: (c: Ctx) => Target[];
+  /** Action step: finished when this turns true. Without it the step is informational (Next button). */
+  done?: (c: Ctx, f: Flags) => boolean;
+  /** Label of the Next button (info steps; action steps that may take long offer one too). null = none right now. */
+  next?: string | ((c: Ctx) => string | null);
+}
+
+const tap = (c: Ctx) => (c.touch ? 'Tap' : 'Click');
+const kbd = (k: string) => `<kbd>${k}</kbd>`;
+const station = (st: string, key: string, c: Ctx): Target => ({ sel: `.station[data-station="${st}"]`, label: c.touch ? 'TAP' : key });
+const touchBtn = (kind: string): Target => ({ sel: `.ahoy-touch [data-kind="${kind}"]`, label: 'TAP' });
+const sailKey = (c: Ctx, up: boolean): Target => (c.touch ? touchBtn(up ? 'sailUp' : 'sailDown') : { sel: '[data-ctl="sail"]', label: up ? 'W' : 'S' });
+
+function isVisible(el: Element): boolean {
+  if (!(el instanceof HTMLElement) || !el.isConnected || el.closest('[hidden]')) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return false;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) return false;
+    // Scrolled out of a scrolling / clipping panel (e.g. the lower faction cards in a short lobby sheet).
+    if (e !== el && (cs.overflowY !== 'visible' || cs.overflowX !== 'visible')) {
+      const p = e.getBoundingClientRect();
+      if (cx < p.left || cx > p.right || cy < p.top || cy > p.bottom) return false;
+    }
+  }
+  return true;
+}
+const visibleSel = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel)).some(isVisible);
+const modalOpen = () => visibleSel('.modal-backdrop:not([hidden]) .modal-card');
+const mapNeedsOpening = () => visibleSel('.tool-map') && !visibleSel('.map-panel.is-open');
+const cargoNeedsOpening = () => visibleSel('.hud-compact .dock-cargo') && !visibleSel('.hud-panel[data-panel="cargo"].is-open');
+
+let headingRef: number | null = null;
+function turned(ship: ShipPublic): boolean {
+  headingRef ??= ship.heading;
+  const d = Math.atan2(Math.sin(ship.heading - headingRef), Math.cos(ship.heading - headingRef));
+  return Math.abs(d) > 0.35;
+}
+
+export const STEPS: Step[] = [
+  {
+    id: 'welcome', where: 'lobby', title: 'Welcome aboard, captain!',
+    text: () => 'This guide takes you through your first voyage one step at a time. <b>The glowing button is always what to press next</b> — follow it and you can’t get lost.',
+    next: 'Let’s go',
+  },
+  {
+    id: 'faction', where: 'lobby', title: 'Choose your faction',
+    text: (c) => modalOpen() ? `${tap(c)} the glowing button to confirm. Your faction is yours for this whole war.`
+      : visibleSel('.btn-faction') ? `Three factions fight for the sea. Read what each is good at, then ${tap(c).toLowerCase()} <b>Pledge</b> on the one you like.`
+      : `First, pick the colours you sail under. ${tap(c)} <b>Choose faction</b>.`,
+    targets: () => modalOpen() ? [{ sel: '.modal-card .ui-btn.is-primary' }]
+      : visibleSel('.btn-faction') ? [{ sel: '.btn-faction', all: true }]
+      : [{ sel: '.lobby-cta-btn' }],
+    done: (c) => !!c.store.profile?.faction,
+  },
+  {
+    id: 'launch', where: 'lobby', title: 'Launch your ship',
+    text: (c) => `Your first ship is the <b>Light Skiff</b>: small and quick. ${tap(c)} <b>Launch</b> to set sail.`,
+    targets: () => [{ sel: '.lobby-cta-btn' }],
+    done: (c) => c.sea && !!c.you,
+  },
+  {
+    id: 'hud', where: 'sea', title: 'You’re at sea!',
+    text: (c) => c.touch
+      ? 'Top-left is your ship: the <b>green bar is hull health</b>, the dark bar fills with water when you’re holed. Tap it any time for details.'
+      : 'Your ship panel shows <b>hull health</b> (green) and the water inside (blue). Keep both in check.',
+    targets: () => [{ sel: '.hud-compact .hud-status' }, { sel: '.hud-roomy .ship-panel' }],
+    next: 'Next',
+  },
+  {
+    id: 'sail', where: 'sea', title: 'Raise the sail',
+    text: (c) => c.touch
+      ? 'Sails make you move. Tap <b>+</b> to raise the sail — each tap adds speed (up to 3).'
+      : `Sails make you move. Press ${kbd('W')} to raise the sail — each press adds speed (up to 3).`,
+    targets: (c) => [sailKey(c, true)],
+    done: (c) => !!c.ship && c.ship.sail > 0 && Math.abs(c.ship.speed) > 0.5,
+  },
+  {
+    id: 'steer', where: 'sea', title: 'Steer the ship',
+    text: (c) => c.touch
+      ? 'Drag the <b>wheel stick</b> left or right to turn. Let go to sail straight.'
+      : `Hold ${kbd('A')} or ${kbd('D')} to turn. Let go to sail straight.`,
+    targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="stick"]', label: 'DRAG' }] : []),
+    done: (c) => !!c.ship && turned(c.ship),
+  },
+  {
+    id: 'fire', where: 'sea', title: 'Fire your cannons',
+    text: (c) => c.touch
+      ? 'Your guns shoot sideways. Tap <b>PORT</b> (left side) or <b>STBD</b> (right side) to fire. Aim at open water for now.'
+      : `Your guns shoot sideways. Press ${kbd('Q')} (left side) or ${kbd('E')} (right side) to fire. ${kbd('Space')} fires the bow gun.`,
+    targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="port"]', label: 'TAP' }, { sel: '.ahoy-touch [data-tc="starboard"]', label: 'TAP' }]
+      : [{ sel: '.btn-fire[data-side="port"]', label: 'Q' }, { sel: '.btn-fire[data-side="starboard"]', label: 'E' }]),
+    done: (_c, f) => f.fired,
+  },
+  {
+    id: 'autofire', where: 'sea', title: 'Auto-fire',
+    text: (c) => `When <b>AUTO is ON</b>, your NPC sailors fire at enemies in range by themselves. ${c.touch ? 'Tap it' : `Press ${kbd('G')}`} to switch it off or on. Leave it on for now.`,
+    targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="autoFire"]', label: 'AUTO' }] : [{ sel: '.hud-autofire', label: 'G' }]),
+    next: 'Got it',
+  },
+  {
+    id: 'slow', where: 'sea', title: 'Slow down',
+    text: (c) => c.touch
+      ? 'Fishing only works when the ship is slow. Tap <b>−</b> until the sail is down (SAIL 0).'
+      : `Fishing only works when the ship is slow. Press ${kbd('S')} until the sail is down.`,
+    targets: (c) => [sailKey(c, false)],
+    done: (c) => !!c.ship && c.ship.sail === 0 && Math.abs(c.ship.speed) < FISHING.maxSpeed,
+  },
+  {
+    id: 'fish', where: 'sea', title: 'Catch a fish',
+    text: (c) => (c.you?.station === 'fishing'
+      ? 'Your line is out! Keep the ship slow and <b>wait for a bite</b>. Fish feed your crew and can be sold.'
+      : `The buttons along the bottom are <b>crew stations</b> — where you work on the ship. ${tap(c)} the <b>hook</b> to go fishing.`),
+    targets: (c) => (c.you?.station === 'fishing' ? [] : [station('fishing', '5', c)]),
+    done: (_c, f) => f.caught,
+    next: 'Skip this step',
+  },
+  {
+    id: 'helm', where: 'sea', title: 'Back to the wheel',
+    text: (c) => `You can only steer from the helm. ${tap(c)} the <b>wheel</b> station to take it again.`,
+    targets: (c) => [station('helm', '1', c)],
+    done: (c) => c.you?.station === 'helm',
+  },
+  {
+    id: 'map', where: 'sea', title: 'Read the map',
+    text: (c) => (mapNeedsOpening()
+      ? `${tap(c)} <b>MAP</b> to see the sea around you.`
+      : 'You are the <b>white arrow</b>. <b>Gold coins</b> are merchants, the circle in your colour is your harbour, and <b>dashed teal circles</b> are extraction points.'),
+    targets: () => (mapNeedsOpening() ? [{ sel: '.tool-map' }] : [{ sel: '.map-panel' }]),
+    next: () => (mapNeedsOpening() ? null : 'Got it'),
+  },
+  {
+    id: 'cargo', where: 'sea', title: 'Your cargo hold',
+    text: (c) => (cargoNeedsOpening()
+      ? `${tap(c)} <b>CARGO</b> to look in your hold.`
+      : 'Everything you collect goes here. <b>Bank now</b> is the gold you get if you make it home — if you sink, most of it is lost.'),
+    targets: () => (cargoNeedsOpening() ? [{ sel: '.dock-cargo' }] : [{ sel: '.cargo-panel' }]),
+    next: () => (cargoNeedsOpening() ? null : 'Got it'),
+  },
+  {
+    id: 'repairs', where: 'sea', title: 'Keep her afloat',
+    text: (c) => `Cannonballs make holes and water comes in. Use <b>REPAIRS</b>${c.touch ? '' : ` (${kbd('H')})`}, or work the <b>hammer</b> (repair) and <b>bucket</b> (bail) stations.`,
+    targets: (c) => [{ sel: '.hud-compact .dock-repairs' }, { sel: '.hud-roomy .hud-repairs' }, station('repair', '3', c), station('bail', '4', c)],
+    next: 'Got it',
+  },
+  {
+    id: 'merchant', where: 'sea', title: 'Visit a merchant',
+    text: (c) => (c.you?.nearMerchantId
+      ? `You’re next to a merchant. ${c.touch ? 'The trade window opens by itself.' : `Press ${kbd('T')} if the trade window is closed.`}`
+      : 'Raise the sail and steer toward a <b>gold coin</b> on the map (a ship with white sails). The trade window opens when you get close.'),
+    targets: (c) => (mapNeedsOpening() ? [{ sel: '.tool-map' }] : c.ship && c.ship.sail === 0 ? [sailKey(c, true)] : []),
+    done: () => visibleSel('.trade[role="dialog"]:not([hidden])'),
+    next: 'Skip this step',
+  },
+  {
+    id: 'buy', where: 'sea', title: 'Buy food',
+    text: (c) => `A hungry crew sails and works slowly. ${tap(c)} <b>Buy</b> next to <b>Food</b>. (No gold yet? Sell some cargo on the Sell tab, or skip.)`,
+    targets: () => [{ sel: '.trade [data-item="food"] .trade-act' }],
+    done: (_c, f) => f.bought,
+    next: 'Skip this step',
+  },
+  {
+    id: 'extract', where: 'sea', title: 'Bring your loot home',
+    text: (c) => {
+      if (!c.you?.inExtractZone) return 'Loot only counts once it’s banked. Sail to <b>your harbour</b> (your colour on the map) or a <b>teal extraction circle</b>.';
+      if (c.ship && Math.abs(c.ship.speed) >= EXTRACTION.maxSpeed) return c.touch ? 'Safe waters! Tap <b>−</b> to lower the sail and slow down.' : `Safe waters! Press ${kbd('S')} to slow down.`;
+      return `${tap(c)} <b>Extract</b>${c.touch ? '' : ` (${kbd('X')})`} to bank everything you carry.`;
+    },
+    targets: (c) => {
+      if (!c.you?.inExtractZone) return mapNeedsOpening() ? [{ sel: '.tool-map' }] : c.ship && c.ship.sail === 0 ? [sailKey(c, true)] : [];
+      if (c.ship && Math.abs(c.ship.speed) >= EXTRACTION.maxSpeed) return [sailKey(c, false)];
+      return [{ sel: '.btn-extract', label: c.touch ? 'TAP' : 'X' }];
+    },
+    done: (c) => !c.sea && c.store.lastVoyage?.outcome === 'extracted',
+  },
+  {
+    id: 'finish', where: 'lobby', title: 'Haul banked — well sailed!',
+    text: () => 'That’s the whole loop: <b>sail out, collect loot, bring it home</b>. Spend gold in the <b>Shipyard</b> on bigger ships. You can replay this guide from <b>How to play</b>.',
+    next: 'Finish',
+  },
+];
+
+type Status = 'active' | 'skipped' | 'done';
+interface Progress { step: string; status: Status; pendingDone: boolean }
+const STORAGE = 'ahoy.tutorial.v2';
+/** Things the card should not cover besides the highlighted buttons: controls first, then open panels. */
+const CONTROLS = ['.ahoy-touch .tc', '.station-bar', '.action-col', '.hud-dock', '.hud-tools', '.lobby-top', '.lobby-dock', '.lobby-modes',
+  '.lobby-tile', '.lobby-cta', '.hud-context-actions', '.modal-backdrop:not([hidden]) .modal-card'];
+const PANELS = ['.trade:not([hidden])', '.hud-panel.is-open', '.lobby-sheet', '.popover:not([hidden])', '.boarding:not([hidden])'];
+const TOP_BARS = ['.hud-dock', '.hud-tools', '.lobby-top'];
 
 export function createTutorial(root: HTMLElement, store: Store, net: Connection): void {
   root.classList.add('ahoy-guide');
-  let identity: string | null = null, progress: Progress | null = null, renderKey = '', disposed = false;
-  let baselineHeading: number | null = null, baselineHunger: number | null = null, hungerAt = 0;
-  let observedShip: string | null = null, bought = false, caught = false, fired = false, stolen = false;
-  let lastVoyage = store.lastVoyage, sendAt = -Infinity;
-  let seenToasts = new Set(store.toasts);
-  const key = () => `ahoy.tutorial.v1:${identity}`;
+  let identity: string | null = null, progress: Progress | null = null, disposed = false;
+  let flags: Flags = { fired: false, caught: false, bought: false };
+  let seenToasts = new Set(store.toasts), sendAt = -Infinity, cardKey = '', timer = 0;
+  let currentTargets: Target[] = [];
+  const rings: HTMLElement[] = [];
+
+  const card = document.createElement('section');
+  card.className = 'guide-card';
+  card.tabIndex = -1;
+  card.setAttribute('aria-label', 'Voyage guide');
+  card.innerHTML = '<div class="guide-top"><span class="guide-count"></span><button class="guide-skip" data-action="skip" type="button">Skip tutorial</button></div>'
+    + '<div class="guide-bar"><i></i></div><h2 aria-live="polite"></h2><p class="guide-text"></p><div class="guide-actions"></div>';
+  const countEl = card.querySelector<HTMLElement>('.guide-count')!, barEl = card.querySelector<HTMLElement>('.guide-bar i')!;
+  const titleEl = card.querySelector('h2')!, textEl = card.querySelector<HTMLElement>('.guide-text')!;
+  const actionsEl = card.querySelector<HTMLElement>('.guide-actions')!;
+  card.hidden = true;
+  root.append(card);
+
+  const key = () => `${STORAGE}:${identity}`;
   function save() { if (identity && progress) try { localStorage.setItem(key(), JSON.stringify(progress)); } catch { /* private mode */ } }
-  function resetEvidence() {
-    baselineHeading = null; baselineHunger = null; hungerAt = 0;
-    bought = caught = fired = stolen = false; seenToasts = new Set(store.toasts);
-  }
+  function resetFlags() { flags = { fired: false, caught: false, bought: false }; headingRef = null; seenToasts = new Set(store.toasts); }
+  function stepIndex(): number { return Math.max(0, STEPS.findIndex((s) => s.id === progress?.step)); }
+
   function load() {
-    identity = store.playerId; progress = null; observedShip = null; sendAt = -Infinity; resetEvidence();
-    lastVoyage = store.lastVoyage;
+    identity = store.playerId; progress = null; resetFlags();
     try {
-      const value = JSON.parse(localStorage.getItem(key()) ?? 'null') as Progress | null;
-      if (value && Number.isInteger(value.step) && value.step >= 0 && value.step < STEPS.length && ['active', 'paused', 'skipped', 'done'].includes(value.status)) {
-        progress = { step: value.step, status: value.status === 'active' ? 'paused' : value.status, pendingDone: value.pendingDone === true };
-      }
+      const v = JSON.parse(localStorage.getItem(key()) ?? 'null') as Progress | null;
+      if (v && STEPS.some((s) => s.id === v.step) && ['active', 'skipped', 'done'].includes(v.status)) progress = { step: v.step, status: v.status, pendingDone: v.pendingDone === true };
     } catch { /* invalid or unavailable storage */ }
-    renderKey = '';
+    // A brand-new captain starts at the welcome card automatically.
+    if (!progress && store.profile && !store.profile.tutorialDone && !store.settings.tutorialPromptDismissed) {
+      progress = { step: 'welcome', status: 'active', pendingDone: false };
+      save();
+    }
+    cardKey = '';
   }
   function reportDone() {
     if (!progress?.pendingDone) return;
@@ -56,119 +258,213 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     if (store.status === 'connected' && performance.now() - sendAt > 2000) { sendAt = performance.now(); net.send({ t: 'tutorial_done' }); }
   }
   function end(status: 'skipped' | 'done') {
-    progress = { step: progress?.step ?? 0, status, pendingDone: true }; save();
-    store.updateSettings({ tutorialPromptDismissed: true }); reportDone(); render();
+    progress = { step: progress?.step ?? 'welcome', status, pendingDone: true }; save();
+    store.updateSettings({ tutorialPromptDismissed: true }); reportDone(); update();
   }
   function advance() {
     if (!progress) return;
-    if (progress.step === STEPS.length - 1) { end('done'); return; }
-    progress.step++; resetEvidence(); save();
+    const i = stepIndex();
+    if (i >= STEPS.length - 1) { end('done'); return; }
+    progress.step = STEPS[i + 1].id; resetFlags(); save(); cardKey = '';
   }
+  function start() {
+    progress = { step: 'welcome', status: 'active', pendingDone: progress?.pendingDone ?? false };
+    resetFlags(); save(); cardKey = ''; update();
+  }
+
+  function ctx(): Ctx {
+    const sea = store.mode === 'sea';
+    const you = sea ? store.snapshot?.you ?? null : null;
+    const ship = you ? store.snapshot?.ships.find((s) => s.id === you.shipId) ?? null : null;
+    return { store, you, ship, touch: document.documentElement.dataset.touchControls === 'on', sea };
+  }
+
+  /** What to show right now: the step itself, or a detour (voyage ended, overboard, reconnecting). */
+  function view(c: Ctx, step: Step): { title: string; text: string; targets: Target[]; next: string | null } {
+    if (store.status !== 'connected') return { title: step.title, text: 'Connection lost — reconnecting. Your progress is saved.', targets: [], next: null };
+    if (step.where === 'sea' && !c.sea) {
+      return { title: 'Set sail again', text: `Your voyage ended, but the lesson isn’t over. ${tap(c)} <b>Launch</b> to carry on.`, targets: [{ sel: '.lobby-cta-btn' }], next: null };
+    }
+    if (step.where === 'sea' && c.you?.swimmer) {
+      return {
+        title: 'Man overboard!',
+        text: c.touch ? 'You’re in the water. Tap <b>BACK</b> to swim to your ship.' : `You’re in the water. Press ${kbd('R')} to swim back to your ship.`,
+        targets: c.touch ? [{ sel: '.ahoy-touch [data-tc="return"]', label: 'TAP' }] : [], next: null,
+      };
+    }
+    const next = typeof step.next === 'function' ? step.next(c) : step.next ?? null;
+    return { title: step.title, text: step.text(c), targets: step.targets?.(c) ?? [], next };
+  }
+
   function observe() {
-    if (disposed || !store.playerId || !store.profile) { root.replaceChildren(); renderKey = ''; return; }
+    if (disposed) return;
+    if (!store.playerId || !store.profile) { hide(); return; }
     if (identity !== store.playerId) load();
     reportDone();
-    const you = store.snapshot?.you, ship = store.snapshot?.ships.find(s => s.id === you?.shipId);
-    const nextShip = you?.shipId ?? null;
-    if (nextShip && nextShip !== observedShip) { observedShip = nextShip; resetEvidence(); }
-    const active = progress?.status === 'active';
-    if (active && progress) {
-      for (const toast of store.toasts) if (!seenToasts.has(toast) && toast.kind === 'good' && /^Bought \d+ (food|ammo)\b/i.test(toast.text)) bought = true;
+    if (progress?.status === 'active') {
+      for (const t of store.toasts) if (!seenToasts.has(t) && t.kind === 'good' && /^Bought \d+ (food|ammo)\b/i.test(t.text)) flags.bought = true;
       seenToasts = new Set(store.toasts);
-      const step = STEPS[progress.step][0];
-      let complete = false;
-      if (step === 'faction') complete = !!store.profile.faction;
-      if (step === 'launch') complete = store.mode === 'sea' && !!you;
-      if (step === 'sail') complete = !!ship && ship.sail > 0 && ship.speed > 0.5;
-      if (step === 'steer' && ship && you?.station === 'helm') {
-        baselineHeading ??= ship.heading;
-        complete = ship.sail > 0 && Math.abs(Math.atan2(Math.sin(ship.heading - baselineHeading), Math.cos(ship.heading - baselineHeading))) > 0.12;
+      // Move past every step that is already satisfied (e.g. a faction chosen before the guide started).
+      for (let guard = 0; guard < 4 && progress?.status === 'active'; guard++) {
+        const step = STEPS[stepIndex()];
+        if (!step.done || !step.done(ctx(), flags)) break;
+        advance();
       }
-      if (step === 'fire') complete = fired;
-      if (step === 'fish') complete = caught && you?.station === 'fishing';
-      if (step === 'merchant') complete = !!you?.nearMerchantId && !!document.querySelector('.trade[role="dialog"]:not([hidden])');
-      if (step === 'supplies') complete = bought;
-      if (step === 'hunger' && you && store.snapshot) {
-        if (baselineHunger === null) { baselineHunger = you.ship.hunger; hungerAt = store.snapshot.serverTime; }
-        complete = store.snapshot.serverTime - hungerAt >= 4000 && Math.abs(you.ship.hunger - baselineHunger) >= 0.1;
-      }
-      if (step === 'overboard') complete = !!you?.swimmer && you.swimmer.hp > 0;
-      if (step === 'board') complete = you?.swimmer?.phase === 'boarding' && store.snapshot?.ships.some(s => s.id === you.swimmer?.targetShipId && s.isNpc) === true;
-      if (step === 'steal') complete = stolen;
-      if (step === 'return') complete = !!you && !you.swimmer;
-      if (step === 'extract') complete = store.lastVoyage !== lastVoyage && store.lastVoyage?.outcome === 'extracted';
-      if (complete) advance();
     }
-    lastVoyage = store.lastVoyage;
-    render();
+    update();
   }
-  function onEvent(event: GameEvent) {
+
+  function onEvent(e: GameEvent) {
     if (progress?.status !== 'active') return;
-    const step = STEPS[progress.step][0], you = store.snapshot?.you;
-    if (step === 'fire' && event.e === 'cannon_fired' && event.shipId === you?.shipId && event.side !== 'bow') fired = true;
-    if (step === 'fish' && event.e === 'fish_caught' && event.shipId === you?.shipId && you.station === 'fishing') caught = true;
-    if (step === 'steal' && event.e === 'cargo_stolen' && event.byPlayerId === store.playerId && event.amount > 0 && store.snapshot?.ships.some(s => s.id === event.fromShipId && s.isNpc)) stolen = true;
-    // Store emits its regular notification after all events in a snapshot.
+    const you = store.snapshot?.you;
+    if (e.e === 'cannon_fired' && e.shipId === you?.shipId) flags.fired = true;
+    if (e.e === 'fish_caught' && e.shipId === you?.shipId) flags.caught = true;
   }
-  function render() {
-    if (!store.profile || !identity) return;
-    const offer = !progress && store.mode === 'lobby' && !store.profile.tutorialDone && !store.settings.tutorialPromptDismissed;
-    const active = progress?.status === 'active';
-    const state = offer ? 'offer' : active ? `step:${progress!.step}` : progress ? progress.status : 'hidden';
-    const currentKey = `${identity}:${state}:${store.mode}`;
-    if (currentKey !== renderKey) {
+
+  function hide() {
+    card.hidden = true;
+    for (const r of rings) r.hidden = true;
+    if (timer) { clearTimeout(timer); timer = 0; }
+  }
+
+  /** Re-render the card when its content changes; the rings follow their targets ~8×/s (frame()). */
+  function update() {
+    if (!progress || progress.status !== 'active' || !store.profile) { hide(); return; }
+    const c = ctx(), i = stepIndex(), step = STEPS[i], v = view(c, step);
+    const k = `${step.id}|${v.title}|${v.text}|${v.next}`;
+    if (k !== cardKey) {
+      cardKey = k;
       const focused = root.contains(document.activeElement);
-      renderKey = currentKey; root.replaceChildren();
-      if (state === 'hidden') return;
-      if (!offer && !active) {
-        const button = document.createElement('button'); button.className = 'guide-resume'; button.dataset.action = 'resume';
-        button.textContent = progress?.status === 'done' ? 'Replay voyage guide' : 'Resume voyage guide'; root.append(button);
-      } else {
-        const card = document.createElement('section'); card.className = 'guide-card'; card.tabIndex = -1;
-        card.setAttribute('aria-label', 'First voyage guide');
-        const index = progress?.step ?? 0, step = STEPS[index];
-        const heading = offer ? 'Your first voyage' : step[1];
-        const text = offer ? 'Learn the ropes at your own pace. This guide watches your voyage; you stay in control. Pause whenever you like.' : step[2];
-        card.innerHTML = `<div class="guide-eyebrow">CAPTAIN'S LOG <span>${offer ? 'WELCOME ABOARD' : `${index + 1} / ${STEPS.length}`}</span></div><h2 aria-live="polite">${heading}</h2><p class="guide-instruction">${text}</p><p class="guide-live" aria-live="off"></p><details class="guide-safety" ${offer ? 'open' : ''}><summary>Before you set sail</summary><p>${SAFETY}</p></details><div class="guide-actions"></div>`;
-        const actions = card.querySelector('.guide-actions')!;
-        const button = (label: string, action: string, primary = false) => { const b = document.createElement('button'); b.textContent = label; b.dataset.action = action; if (primary) b.className = 'guide-primary'; actions.append(b); };
-        if (offer) button('Start guide', 'start', true);
-        else {
-          button('Pause', 'pause');
-          if (index >= 9 && index <= 11) button('Head home instead', 'optional', true);
-        }
-        button('Skip guide', 'skip'); root.append(card);
+      countEl.textContent = step.id === 'welcome' ? 'FIRST VOYAGE GUIDE' : `STEP ${i} OF ${STEPS.length - 1}`;
+      barEl.style.width = `${Math.round((i / (STEPS.length - 1)) * 100)}%`;
+      titleEl.textContent = v.title;
+      textEl.innerHTML = v.text;
+      actionsEl.replaceChildren();
+      if (v.next) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.action = 'next';
+        b.textContent = v.next;
+        b.className = step.done ? 'guide-secondary' : 'guide-primary';
+        actionsEl.append(b);
       }
-      if (focused) (root.querySelector<HTMLElement>('.guide-card, .guide-resume'))?.focus({ preventScroll: true });
+      actionsEl.hidden = !v.next;
+      card.hidden = false;
+      card.dataset.step = step.id;
+      if (focused) card.focus({ preventScroll: true });
     }
-    const live = root.querySelector('.guide-live');
-    if (live) {
-      const you = store.snapshot?.you;
-      live.textContent = store.status !== 'connected' ? 'Connection lost. Progress is saved; reconnect to continue.'
-        : progress && progress.step > 1 && store.mode !== 'sea' ? 'Launch another skiff to continue this lesson, or pause the guide.'
-        : progress && STEPS[progress.step][0] === 'hunger' && you ? `Hunger ${Math.round(you.ship.hunger)} / 100 | Food ${you.ship.food}`
-        : progress && STEPS[progress.step][0] === 'extract' && you ? (you.inExtractZone ? 'Extraction zone reached. Lower sail and slow down before X.' : 'Your own harbour matches your faction colour on the map.')
-        : 'Progress follows your voyage. Focus this card and press Esc to skip.';
-    }
+    const changed = currentTargets.length !== v.targets.length || currentTargets.some((t, n) => t.sel !== v.targets[n].sel);
+    currentTargets = v.targets;
+    // A new step / new target: draw the rings and place the card now, not on the next tick.
+    if (changed && timer) { clearTimeout(timer); timer = 0; }
+    if (!timer) timer = window.setTimeout(frame, 0);
   }
+
+  function frame() {
+    timer = 0;
+    if (!progress || progress.status !== 'active' || card.hidden) return;
+    const modal = document.querySelector('.modal-backdrop:not([hidden])');
+    const els: { el: HTMLElement; label?: string }[] = [];
+    for (const t of currentTargets) {
+      const found = Array.from(document.querySelectorAll<HTMLElement>(t.sel)).filter((el) => isVisible(el) && (!modal || modal.contains(el)));
+      for (const el of t.all ? found : found.slice(0, 1)) els.push({ el, label: t.label });
+    }
+    while (rings.length < els.length) {
+      const r = document.createElement('div');
+      r.className = 'guide-ring';
+      r.innerHTML = '<span class="guide-tag"></span>';
+      root.append(r);
+      rings.push(r);
+    }
+    const touch = document.documentElement.dataset.touchControls === 'on';
+    const boxes: DOMRect[] = [];
+    rings.forEach((r, n) => {
+      const t = els[n];
+      if (!t) { r.hidden = true; return; }
+      const b = t.el.getBoundingClientRect();
+      boxes.push(b);
+      const pad = 6;
+      r.hidden = false;
+      r.style.left = `${Math.round(b.left - pad)}px`;
+      r.style.top = `${Math.round(b.top - pad)}px`;
+      r.style.width = `${Math.round(b.width + pad * 2)}px`;
+      r.style.height = `${Math.round(b.height + pad * 2)}px`;
+      const round = parseFloat(getComputedStyle(t.el).borderTopLeftRadius) >= Math.min(b.width, b.height) / 2 - 1;
+      r.style.borderRadius = round ? '50%' : '12px';
+      const tag = r.firstElementChild as HTMLElement;
+      const label = t.label ?? (touch ? 'TAP' : 'CLICK');
+      if (tag.textContent !== label) tag.textContent = label;
+      r.classList.toggle('tag-below', b.top < 46);
+    });
+    placeCard(boxes);
+    timer = window.setTimeout(frame, 120);
+  }
+
+  /** Put the card where it covers no highlighted button, control or open panel. Tries a few widths and spots and keeps
+   *  its place while that place stays clear, so it never jumps under a finger. Covering a highlighted button costs 100×,
+   *  a control (touch buttons, stations, top bars, the lobby's main button) 10×, an open panel 1× (per px²). */
+  let placeKey = '', placedAt = 0;
+  function placeCard(targets: DOMRect[]) {
+    const W = innerWidth, H = innerHeight;
+    const controls: DOMRect[] = [], panels: DOMRect[] = [];
+    for (const sel of CONTROLS) for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) if (isVisible(el)) controls.push(el.getBoundingClientRect());
+    for (const sel of PANELS) for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) if (isVisible(el)) panels.push(el.getBoundingClientRect());
+    let topClear = 10;
+    for (const sel of TOP_BARS) for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) if (isVisible(el)) topClear = Math.max(topClear, el.getBoundingClientRect().bottom + 8);
+    const area = (x: number, y: number, w: number, h: number, r: DOMRect) =>
+      Math.max(0, Math.min(x + w, r.right + 6) - Math.max(x, r.left - 6)) * Math.max(0, Math.min(y + h, r.bottom + 6) - Math.max(y, r.top - 6));
+    const score = (x: number, y: number, w: number, h: number) => (y < 0 || y + h > H ? 1e12 : 0)
+      + targets.reduce((n, r) => n + area(x, y, w, h, r) * 100, 0)
+      + controls.reduce((n, r) => n + area(x, y, w, h, r) * 10, 0)
+      + panels.reduce((n, r) => n + area(x, y, w, h, r), 0);
+    const cur = card.getBoundingClientRect();
+    const now = performance.now();
+    const key = `${cardKey}|${W}x${H}`;
+    // Stay put while the current spot is clear (or after a recent move), unless the step / screen changed.
+    if (placeKey === key && (score(cur.left, cur.top, cur.width, cur.height) === 0 || now - placedAt < 1500)) return;
+    let best: { x: number; y: number; w: number; s: number } | null = null;
+    for (const w of [Math.min(380, W - 20), Math.min(320, W - 20), Math.min(270, W - 20)]) {
+      if (card.style.width !== `${w}px`) card.style.width = `${w}px`;
+      const h = card.offsetHeight;
+      const cx = (W - w) / 2;
+      const spots: [number, number][] = [
+        [cx, topClear], [cx, topClear + (H - topClear - h) * 0.3], [cx, (H - h) / 2], [10, topClear], [W - w - 10, topClear],
+        [10, (H - h) / 2], [W - w - 10, (H - h) / 2], [cx, H - h - 10],
+      ];
+      for (const [x, y] of spots) {
+        const sc = score(x, y, w, h);
+        if (!best || sc < best.s) best = { x, y, w, s: sc };
+        if (sc === 0) break;
+      }
+      if (best && best.s === 0) break;
+    }
+    if (!best) return;
+    card.style.width = `${best.w}px`;
+    card.style.left = `${Math.round(best.x)}px`;
+    card.style.top = `${Math.round(Math.max(0, Math.min(H - card.offsetHeight, best.y)))}px`;
+    placeKey = key;
+    placedAt = now;
+  }
+
   function click(event: MouseEvent) {
     const action = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')?.dataset.action;
     if (!action) return;
     if (action === 'skip') { end('skipped'); return; }
-    if (action === 'pause' && progress) { progress.status = 'paused'; save(); render(); return; }
-    if (action === 'optional' && progress) { progress.step = store.snapshot?.you?.swimmer ? 12 : 13; resetEvidence(); save(); render(); return; }
-    if (action === 'start' || action === 'resume') {
-      progress = { step: progress?.status === 'done' ? 0 : progress?.step ?? 0, status: 'active', pendingDone: progress?.pendingDone ?? false };
-      resetEvidence(); lastVoyage = store.lastVoyage; save(); observe(); root.querySelector<HTMLElement>('.guide-card')?.focus({ preventScroll: true });
-    }
+    if (action === 'next') { advance(); observe(); }
   }
   function escape(event: KeyboardEvent) {
     // Scoped to the guide, preserving Esc in chat, trade and settings elsewhere.
-    if (event.key === 'Escape' && root.contains(document.activeElement) && root.querySelector('.guide-card')) { event.preventDefault(); event.stopPropagation(); end('skipped'); }
+    if (event.key === 'Escape' && root.contains(document.activeElement) && !card.hidden) { event.preventDefault(); event.stopPropagation(); end('skipped'); }
   }
+  const onStart = () => start();
   root.addEventListener('click', click); root.addEventListener('keydown', escape);
+  window.addEventListener(GUIDE_START_EVENT, onStart);
   const unsubscribe = store.subscribe(observe), unsubscribeEvents = store.onEvent(onEvent);
   observe();
-  function dispose() { disposed = true; unsubscribe(); unsubscribeEvents(); root.removeEventListener('click', click); root.removeEventListener('keydown', escape); root.replaceChildren(); }
+  function dispose() {
+    disposed = true; unsubscribe(); unsubscribeEvents(); hide();
+    root.removeEventListener('click', click); root.removeEventListener('keydown', escape);
+    window.removeEventListener(GUIDE_START_EVENT, onStart); root.replaceChildren();
+  }
   if (import.meta.hot) import.meta.hot.dispose(dispose);
 }
