@@ -2,6 +2,7 @@ import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from 
 // Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
+import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
 
 /** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
 export type Snapshot = Required<SnapshotMessage>;
@@ -20,11 +21,24 @@ export interface Settings {
   tutorialPromptDismissed: boolean;
   /** v4 Phase C: on-board camera ship motion (waves x1 / x0.3 / x0; list keeps at least x0.5). */
   cameraSway: 'full' | 'reduced' | 'off';
+  /** Player-placed touch controls (Settings → Button layout), per orientation; empty = default spots. */
+  touchLayout: TouchLayoutPrefs;
+  /** Touch control size multiplier (0.75..1.3). */
+  touchScale: number;
+  /** Touch control opacity (0.4..1). */
+  touchOpacity: number;
 }
 const SETTINGS_KEY = 'ahoy.settings';
-const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced' };
+const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
+  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def };
 function loadSettings(): Settings {
-  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
+  try {
+    const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
+    s.touchLayout = sanitizeTouchLayout(s.touchLayout);
+    s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
+    s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);
+    return s;
+  } catch { return { ...DEFAULT_SETTINGS }; }
 }
 export type LobbyInfo = Extract<ServerMessage, { t: 'lobby' }>;
 export type ChatLine = { channel: string; from: string; text: string; at: number };
@@ -65,6 +79,9 @@ export class Store {
     this.emit();
   }
   previewShip(shipClass: ShipClassId) { this.previewShipClass = shipClass; this.emit(); }
+  /** Touch-layout editor open (transient, not saved): world/touch.ts shows every control and lets the player drag them. */
+  touchEditing = false;
+  setTouchEditing(on: boolean) { if (this.touchEditing !== on) { this.touchEditing = on; this.emit(); } }
   toasts: { text: string; kind: 'info' | 'error' | 'good'; at: number }[] = [];
 
   private listeners = new Set<Listener>();

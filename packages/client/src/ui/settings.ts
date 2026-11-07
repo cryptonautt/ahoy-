@@ -1,8 +1,17 @@
-// Settings dialog (gear button in the lobby header and the in-game corner): quality, volume/mute, touch controls.
+// Settings dialog (gear button in the lobby header and the in-game corner): quality, volume/mute, touch controls and
+// their button layout (Customize opens world/touch.ts's drag editor through store.setTouchEditing).
 // Writes go through store.updateSettings; world/ and audio/ read store.settings.
 import type { Quality, Settings, Store } from '../state/store';
-import { button, h, html, setText, toggleClass } from './dom';
+import { button, h, html, setDisabled, setText, toggleClass } from './dom';
 import { ICONS } from './content';
+import { isDefaultTouch } from '../world/touch-layout';
+
+/** Same rule as world/touch.ts: touch controls show when 'on', or 'auto' on a coarse-pointer screen. */
+function touchActive(mode: Settings['touchControls']): boolean {
+  if (mode === 'on') return true;
+  if (mode === 'off') return false;
+  try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; }
+}
 
 type Seg<T extends string> = { el: HTMLElement; btns: Map<T, HTMLButtonElement> };
 
@@ -36,6 +45,9 @@ export class SettingsPanel {
   private muteIcon = h('span', 'set-mute-icon');
   private muteLabel = h('span', null, null, 'Mute');
   private lastMuted: boolean | null = null;
+  private layoutBtn: HTMLButtonElement;
+  private layoutReset: HTMLButtonElement;
+  private layoutHint = h('span', 'set-hint');
   /** Called when the dialog opens/closes (index.ts uses it to block hotkeys). */
   onToggle: (open: boolean) => void = () => {};
 
@@ -57,6 +69,14 @@ export class SettingsPanel {
     this.muteBtn = button(h('span', 'set-mute-inner', null, this.muteIcon, this.muteLabel), 'ui-btn is-sm set-mute',
       () => store.updateSettings({ muted: !store.settings.muted }), { 'aria-pressed': 'false' });
 
+    this.layoutBtn = button('Customize', 'btn btn-small set-layout', () => {
+      if (!touchActive(store.settings.touchControls)) return;
+      this.setOpen(false);
+      store.setTouchEditing(true);
+    });
+    this.layoutReset = button('Reset', 'btn btn-small set-layout-reset', () =>
+      store.updateSettings({ touchLayout: {}, touchScale: 1, touchOpacity: 1 }));
+
     const close = button(h('span', 'ui-ico', null, html(ICONS.close)), 'ui-icon-btn set-close', () => this.setOpen(false), { 'aria-label': 'Close settings', title: 'Close (Esc)' });
     const row = (label: string, hint: string, ...ctl: Node[]) =>
       h('div', 'set-row', null,
@@ -68,7 +88,10 @@ export class SettingsPanel {
       h('div', 'set-body ui-panel-body', null,
         row('Graphics quality', 'Lower it if the sea feels choppy on this device', this.quality.el),
         row('Volume', 'Master volume for sea, wind and cannons', h('div', 'set-vol', null, this.volume, this.volumeVal), this.muteBtn),
-        row('Touch controls', 'Auto shows them on touch screens', this.touch.el)),
+        row('Touch controls', 'Auto shows them on touch screens', this.touch.el),
+        h('div', 'set-row', null,
+          h('div', 'set-label', null, h('span', null, null, 'Button layout'), this.layoutHint),
+          h('div', 'set-ctl', null, this.layoutBtn, this.layoutReset))),
       h('div', 'set-foot muted small', null, 'Saved on this device. ', h('kbd', null, null, 'Esc'), ' close'));
 
     this.el = h('div', 'settings-backdrop interactive', null, card);
@@ -93,6 +116,13 @@ export class SettingsPanel {
     const st = this.store.settings;
     syncSeg(this.quality, st.quality);
     syncSeg(this.touch, st.touchControls);
+    const active = touchActive(st.touchControls);
+    const custom = !isDefaultTouch(st.touchLayout, st.touchScale, st.touchOpacity);
+    setDisabled(this.layoutBtn, !active);
+    setDisabled(this.layoutReset, !custom);
+    setText(this.layoutHint, active
+      ? (custom ? 'Your own layout is in use — move, resize or fade the buttons' : 'Move, resize or fade the on-screen buttons to suit your thumbs')
+      : 'Turn touch controls on to move the on-screen buttons');
     const pct = Math.round(Math.max(0, Math.min(1, st.volume)) * 100);
     if (document.activeElement !== this.volume && this.volume.value !== String(pct)) this.volume.value = String(pct);
     setText(this.volumeVal, st.muted ? 'muted' : `${pct}%`);

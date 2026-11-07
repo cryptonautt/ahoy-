@@ -203,9 +203,31 @@ html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open {
 }
 .ahoy-ui .hud-compact .hud-panel.is-open .panel-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; }
 .ahoy-ui .hud-compact .hud-panel.is-open .panel-head { flex: none; }
-html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open { padding: 0 5px 5px; }
-html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open > .panel-head { display: flex; margin: 0 -5px 5px; }
-html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open { width: min(var(--sheet-w), calc(var(--vvh, 100vh) - var(--sheet-t) - var(--sheet-b) - 56px)); }
+/* The MAP sheet is a compact map (about a third of the short screen side, 150–240 px) with a small ✕ badge on its
+ * corner instead of a header row, so it never fills the screen; still bounded by the room above the controls. */
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open {
+  padding: 5px; overflow: visible; clip-path: none;
+  width: min(var(--sheet-w), calc(var(--vvh, 100vh) - var(--sheet-t) - var(--sheet-b)), clamp(150px, 32vmin, 240px));
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open > .panel-head {
+  display: block; position: absolute; top: -6px; right: -6px; z-index: 1; padding: 0; margin: 0; border: 0; background: none; min-height: 0;
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open > .panel-head .panel-title { display: none; }
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open .panel-close {
+  display: inline-flex; margin: 0; width: 44px; height: 44px; min-width: 44px; padding: 0; border: 0; background: none; clip-path: none;
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open .panel-close::before {
+  content: ''; position: absolute; inset: 8px; z-index: -1; clip-path: none; border-radius: 50%;
+  background: rgba(7, 18, 30, 0.92); border: 1px solid var(--surf-line, rgba(236, 201, 110, 0.6));
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open .panel-close > * { position: relative; width: 14px; height: 14px; }
+/* Landscape: the compact map fits under the top dock row (the status chip stays visible), above the stick zone. */
+@media (orientation: landscape) {
+  html[data-touch-controls="on"] .ahoy-ui .hud-compact .map-panel.is-open {
+    top: calc(var(--hud-t) + var(--dock-h) + var(--gap, 8px));
+    width: min(var(--sheet-w), calc(var(--vvh, 100vh) - var(--hud-t) - var(--dock-h) - var(--gap, 8px) - var(--sheet-b)), clamp(150px, 32vmin, 240px));
+  }
+}
 .ahoy-ui .hud-compact .map-panel .minimap-canvas { flex: none; }
 .ahoy-ui .hud-compact .minimap-legend { display: none; }
 .ahoy-ui .hud-compact .hud-keys { top: calc(var(--hud-t) + var(--dock-h) + var(--gap, 8px)); right: calc(var(--hud-r) + 166px); }
