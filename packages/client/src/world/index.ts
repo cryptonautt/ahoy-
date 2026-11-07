@@ -233,7 +233,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (camera.fov !== scaleFov) setFxScale();
 
     ocean.update(t, rig.focus.x, rig.focus.z);
-    fish.update(t, rig.focus, store.harbors);
+    fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
     if (t >= nextShadowScan) {

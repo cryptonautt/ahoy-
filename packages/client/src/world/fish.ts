@@ -1,9 +1,14 @@
-// Nearby fish leap fully out of the sea, dive beneath it, and leave expanding splash rings.
-// Three instanced draw calls: orange fish, sharks and splash rings. No server traffic.
+// Ambient marine life renderer: orange fish schools, sharks and dolphin pods as instanced meshes with a speed-driven
+// vertex swim shader, plus one pooled splash/ripple/wake mesh. Behaviour lives in marine-sim.ts. No server traffic.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, type HarborPublic } from '@ahoy/shared';
-import { WAVE_GLSL, waveScaleUniform } from './waves';
+import { WAVE_GLSL, waveHeight, waveScaleUniform } from './waves';
+import { dolphinGeometry } from './marine-geometry';
+import {
+  CAPS, DESPAWN_R, MarineSim, SPECIES, renderDepth, shipLength,
+  type Disturbance, type MarineEvent, type SimShip, type Species,
+} from './marine-sim';
 
 /** Rounded, closed fish anatomy with smooth normals, volumetric fins and raised facial detail. */
 export type SeaFishKind = 'orange' | 'shark';
@@ -148,169 +153,245 @@ export function fishGeometry(kind: SeaFishKind = 'orange'): THREE.BufferGeometry
   return geometry;
 }
 
-/** Complete breach arc: start submerged, rise nose-first, dive nose-first, then stay underwater. */
-export function fishLeap(t: number, index: number): { height: number; pitch: number; splashAge: number } {
-  const duration = 2.6, period = 8.5;
-  const cycle = ((t + index * 1.71) % period + period) % period;
-  const size = 1.4 + (index % 5) * 0.18;
-  const depth = -1.3 * size;
-  const peak = 4.5 + (index % 4) * 0.6;
-  const u = cycle / duration;
-  const height = cycle <= duration ? depth + 4 * (peak - depth) * u * (1 - u) : depth;
-  const pitch = cycle <= duration ? -Math.atan2(4 * (peak - depth) * (1 - 2 * u) / duration, 7) : 0;
-  const crossing = (1 - Math.sqrt(1 + depth / (peak - depth))) / 2;
-  const exitTime = crossing * duration, entryTime = (1 - crossing) * duration;
-  const sinceExit = cycle - exitTime, sinceEntry = cycle - entryTime;
-  const splashAge = sinceEntry >= 0 && sinceEntry < 0.85 ? sinceEntry : sinceExit >= 0 && sinceExit < 0.6 ? sinceExit : -1;
-  return { height, pitch, splashAge };
+// ───────── renderer: maps MarineSim agents onto pooled instance slots (4 draw calls in total) ─────────
+
+interface SwimLayer {
+  mesh: THREE.InstancedMesh;
+  /** Per instance: tail phase (rad), tail amplitude scale, height offset (m), turn bend. */
+  swim: THREE.InstancedBufferAttribute;
+  /** Per instance: 1 = ride the wave surface (height is relative), 0 = absolute height (airborne leap). */
+  wave: THREE.InstancedBufferAttribute;
 }
 
-interface School { x: number; z: number; born: number }
+/** Swim-shader tuning per species: tail pivot / length in model units, body wave number and lateral amplitude. */
+const SWIM_DEFINES: Record<Species, Record<string, string | number>> = {
+  fish: { FISH_ORANGE: 1, MARINE_PIVOT: '0.05', MARINE_LEN: '1.4', MARINE_K: '2.8', MARINE_AMP: '0.24' },
+  shark: { MARINE_PIVOT: '0.25', MARINE_LEN: '2.1', MARINE_K: '1.9', MARINE_AMP: '0.3' },
+  dolphin: { DOLPHIN: 1, MARINE_PIVOT: '0.15', MARINE_LEN: '1.45', MARINE_K: '1.6', MARINE_AMP: '0.2' },
+};
+
+function swimMaterial(species: Species, time: { value: number }): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, flatShading: species === 'fish', side: THREE.DoubleSide, envMapIntensity: 0.8,
+    roughness: species === 'fish' ? 0.42 : species === 'shark' ? 0.3 : 0.34,
+    metalness: species === 'fish' ? 0.06 : species === 'shark' ? 0.28 : 0.12,
+  });
+  material.defines = { ...material.defines, ...SWIM_DEFINES[species] };
+  // Retain Three's full PBR lighting, normal shading and sky reflections; only the vertex stage is extended.
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uTime = time;
+    shader.uniforms.uWaveScale = waveScaleUniform;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `
+      #include <common>
+      attribute float aSkin;
+      attribute vec4 iSwim;
+      attribute float iWave;
+      uniform float uTime;
+      uniform float uWaveScale;
+      varying vec2 vFishUV;
+      varying float vFishSkin;
+      ${WAVE_GLSL}
+    `);
+    // Body wave travelling nose to tail (phase integrated on the CPU from speed), plus a turn bend.
+    // Fish and sharks undulate side to side; dolphins beat their flukes up and down.
+    shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `
+      #include <beginnormal_vertex>
+      float mTail = clamp((MARINE_PIVOT - position.z) / MARINE_LEN, 0.0, 1.0);
+      float mArg = iSwim.x + position.z * MARINE_K;
+      float mAmp = MARINE_AMP * iSwim.y;
+      float mWave = sin(mArg) * mTail * mTail * mAmp;
+      float mDTail = (mTail > 0.0 && mTail < 1.0) ? -1.0 / MARINE_LEN : 0.0;
+      float mSlope = mAmp * (MARINE_K * cos(mArg) * mTail * mTail + sin(mArg) * 2.0 * mTail * mDTail);
+      #ifdef DOLPHIN
+        objectNormal.z -= mSlope * objectNormal.y;
+      #else
+        objectNormal.z -= mSlope * objectNormal.x;
+      #endif
+      objectNormal.z -= 2.0 * iSwim.w * position.z * objectNormal.x;
+    `);
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vFishUV = uv;
+      vFishSkin = aSkin;
+      #ifdef DOLPHIN
+        transformed.y += mWave;
+      #else
+        transformed.x += mWave;
+      #endif
+      transformed.x += iSwim.w * position.z * position.z;
+      mat4 fishMatrix = modelMatrix * instanceMatrix;
+      vec4 fishWorld = fishMatrix * vec4(transformed, 1.0);
+      vec3 waterOffset = waveDisplace(fishWorld.xz, uTime) * uWaveScale * iWave;
+      waterOffset.y += iSwim.z;
+      // Instances have uniform scale; convert world offsets back into the local model.
+      mat3 basis = mat3(fishMatrix);
+      transformed += transpose(basis) * waterOffset / max(dot(basis[0], basis[0]), 0.000001);
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+      #include <common>
+      varying vec2 vFishUV;
+      varying float vFishSkin;
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      // Small staggered scale rims (sharks only), filtered away before they shimmer at distance.
+      vec2 grid = vFishUV * vec2(34.0, 16.0);
+      grid.x += mod(floor(grid.y), 2.0) * 0.5;
+      vec2 tile = fract(grid) - 0.5;
+      float footprint = max(fwidth(grid.x), fwidth(grid.y));
+      float scaleEdge = 1.0 - smoothstep(0.04, 0.11 + footprint, abs(length(tile * vec2(1.0, 1.25)) - 0.43));
+      float scaleDetail = (1.0 - smoothstep(0.3, 1.2, footprint)) * vFishSkin;
+      #ifdef FISH_ORANGE
+        scaleDetail = 0.0;
+      #endif
+      diffuseColor.rgb *= 1.0 - scaleEdge * scaleDetail * 0.12;
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.23 + scaleEdge * 0.13, scaleDetail);
+    `);
+  };
+  material.customProgramCacheKey = () => 'marine-swim-v3-' + species;
+  return material;
+}
+
+function swimLayer(scene: THREE.Scene, species: Species, geometry: THREE.BufferGeometry, time: { value: number }, name: string): SwimLayer {
+  const cap = CAPS[species];
+  const swim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const wave = new THREE.InstancedBufferAttribute(new Float32Array(cap).fill(1), 1).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('iSwim', swim);
+  geometry.setAttribute('iWave', wave);
+  const mesh = new THREE.InstancedMesh(geometry, swimMaterial(species, time), cap);
+  mesh.name = name;
+  // Animated bodies receive ship shadows; their standard depth pass would cast an undeformed silhouette.
+  mesh.userData.skipAutoShadow = true;
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  scene.add(mesh);
+  return { mesh, swim, wave };
+}
+
+/** Splash / ripple pool: one instanced draw for exit and entry splashes (ring + spray crown), fin wakes and ripples. */
+const SPLASH_MAX = 128;
+interface SplashSlot { x: number; z: number; age: number; life: number; size: number; grow: number; crown: number; alpha: number }
+function splashGeometry(): THREE.BufferGeometry {
+  const ring = new THREE.RingGeometry(0.72, 1, 28, 1).toNonIndexed();
+  ring.rotateX(-Math.PI / 2);
+  ring.setAttribute('aCrown', new THREE.BufferAttribute(new Float32Array(ring.getAttribute('position').count), 1));
+  const crown = new THREE.CylinderGeometry(0.62, 0.42, 1, 22, 1, true).toNonIndexed();
+  crown.translate(0, 0.5, 0);
+  crown.setAttribute('aCrown', new THREE.BufferAttribute(new Float32Array(crown.getAttribute('position').count).fill(1), 1));
+  crown.deleteAttribute('normal'); ring.deleteAttribute('normal');
+  const g = mergeGeometries([ring, crown], false)!;
+  ring.dispose(); crown.dispose();
+  return g;
+}
+
+/** `?marine=N` multiplies marine life density (debugging / screenshots). */
+function debugDensity(): number {
+  try {
+    const v = Number(new URLSearchParams(location.search).get('marine'));
+    return Number.isFinite(v) && v > 0 ? Math.min(v, 8) : 1;
+  } catch { return 1; }
+}
+
+interface ShipLike { id: string; x: number; z: number; heading: number; speed: number; shipClass: string; sinking?: boolean }
+interface SnapshotLike {
+  ships?: readonly ShipLike[];
+  swimmers?: readonly { x: number; z: number }[];
+  projectiles?: readonly { x: number; y: number; z: number }[];
+}
+export type ShipPoseLookup = (id: string) => { x: number; z: number; heading: number } | null;
+
 const DEFAULT_HARBORS = FACTION_IDS.map(f => ({ ...HARBOR_POSITIONS[f], radius: HARBOR_RADIUS }));
 
+/**
+ * Ambient marine life: fish schools, sharks and dolphin pods near the camera focus, driven by MarineSim. Client-only.
+ * Draw calls: fish, sharks, dolphins, splashes (4).
+ */
 export class Fish {
   readonly mesh: THREE.InstancedMesh;
   readonly sharks: THREE.InstancedMesh;
-  private readonly schools: School[] = [];
-  private readonly transform = new THREE.Object3D();
-  private readonly material: THREE.MeshStandardMaterial;
-  private readonly time = { value: 0 };
-  private count = 64;
-  private readonly phases = new THREE.InstancedBufferAttribute(new Float32Array(80),1).setUsage(THREE.DynamicDrawUsage);
-  private readonly sharkPhases = new THREE.InstancedBufferAttribute(new Float32Array(80),1).setUsage(THREE.DynamicDrawUsage);
-  private readonly sharkJumps = new THREE.InstancedBufferAttribute(new Float32Array(80),1).setUsage(THREE.DynamicDrawUsage);
+  readonly dolphins: THREE.InstancedMesh;
   readonly splashes: THREE.InstancedMesh;
-  private readonly splashLife = new THREE.InstancedBufferAttribute(new Float32Array(80), 1).setUsage(THREE.DynamicDrawUsage);
-  private readonly jumps = new THREE.InstancedBufferAttribute(new Float32Array(80), 1).setUsage(THREE.DynamicDrawUsage);
+  readonly sim = new MarineSim();
+  /** World clock in seconds (wall time, shared by all players). Injectable for tests. */
+  clock: () => number = () => Date.now() / 1000 - 1_700_000_000;
+  private readonly layers: Record<Species, SwimLayer>;
+  private readonly transform = new THREE.Object3D();
+  private readonly time = { value: 0 };
+  private readonly splashAttr = new THREE.InstancedBufferAttribute(new Float32Array(SPLASH_MAX * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  private readonly splashPool: SplashSlot[] = [];
+  private splashNext = 0;
+  private lastT = NaN;
+  private readonly debug = debugDensity();
+  private readonly shipBuf: SimShip[] = [];
+  private readonly disturbBuf: Disturbance[] = [];
 
   constructor(scene: THREE.Scene) {
-    const geometry = fishGeometry();
-    geometry.setAttribute('iJump', this.jumps);
-    geometry.setAttribute('iPhase', this.phases);
-    this.material = new THREE.MeshStandardMaterial({
-      vertexColors: true, flatShading: true, roughness: 0.42, metalness: 0.06, envMapIntensity: 0.8,
-      side: THREE.DoubleSide,
-    });
-    this.material.defines = { ...this.material.defines, FISH_ORANGE: 1 };
-    // Retain Three's full PBR lighting, normal shading and sky reflections.
-    this.material.onBeforeCompile = shader => {
-      shader.uniforms.uTime = this.time;
-      shader.uniforms.uWaveScale = waveScaleUniform;
-      shader.vertexShader = shader.vertexShader.replace('#include <common>', `
-        #include <common>
-        attribute float aSkin;
-        attribute float iJump;
-        attribute float iPhase;
-        uniform float uTime;
-        uniform float uWaveScale;
-        varying vec2 vFishUV;
-        varying float vFishSkin;
-        varying float vFishVariant;
-        ${WAVE_GLSL}
-      `);
-      shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `
-        #include <beginnormal_vertex>
-        float tailWeight = clamp((-position.z + 0.05) / 1.4, 0.0, 1.0);
-        float tailPhase = uTime * 8.0 + iPhase + position.z * 2.8;
-        float weightDerivative = tailWeight > 0.0 && tailWeight < 1.0 ? -2.0 * tailWeight / 1.4 : 0.0;
-        float bendDerivative = 0.24 * (2.8 * cos(tailPhase) * tailWeight * tailWeight + sin(tailPhase) * weightDerivative);
-        objectNormal.z -= bendDerivative * objectNormal.x;
-      `);
-      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        vFishUV = uv;
-        vFishSkin = aSkin;
-        vFishVariant = fract(iPhase * 0.37);
-        float tail = clamp((-position.z + 0.05) / 1.4, 0.0, 1.0);
-        transformed.x += sin(uTime * 8.0 + iPhase + position.z * 2.8) * tail * tail * 0.24;
-        mat4 fishMatrix = modelMatrix * instanceMatrix;
-        vec4 fishWorld = fishMatrix * vec4(transformed, 1.0);
-        vec3 waterOffset = waveDisplace(fishWorld.xz, uTime) * uWaveScale;
-        waterOffset.y += iJump;
-        // Instances have uniform scale; convert world wave motion back into the local model.
-        mat3 basis = mat3(fishMatrix);
-        transformed += transpose(basis) * waterOffset / max(dot(basis[0], basis[0]), 0.000001);
-      `);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
-        #include <common>
-        varying vec2 vFishUV;
-        varying float vFishSkin;
-        varying float vFishVariant;
-      `);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-        #include <color_fragment>
-        // Small staggered scale rims, filtered away before they shimmer at distance.
-        vec2 grid = vFishUV * vec2(34.0, 16.0);
-        grid.x += mod(floor(grid.y), 2.0) * 0.5;
-        vec2 tile = fract(grid) - 0.5;
-        float footprint = max(fwidth(grid.x), fwidth(grid.y));
-        float scaleEdge = 1.0 - smoothstep(0.04, 0.11 + footprint, abs(length(tile * vec2(1.0, 1.25)) - 0.43));
-        float scaleDetail = (1.0 - smoothstep(0.3, 1.2, footprint)) * vFishSkin;
-        #ifdef FISH_ORANGE
-          scaleDetail = 0.0;
-        #endif
-        diffuseColor.rgb *= 1.0 - scaleEdge * scaleDetail * 0.12;
-
-      `);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
-        #include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.23 + scaleEdge * 0.13, scaleDetail);
-      `);
+    this.transform.rotation.order = 'YXZ';
+    this.layers = {
+      fish: swimLayer(scene, 'fish', fishGeometry('orange'), this.time, 'Sea fish schools'),
+      shark: swimLayer(scene, 'shark', fishGeometry('shark'), this.time, 'Three-dimensional sharks'),
+      dolphin: swimLayer(scene, 'dolphin', dolphinGeometry(), this.time, 'Dolphin pods'),
     };
-    this.material.customProgramCacheKey = () => 'reference-orange-fish-v2';
-    this.mesh = new THREE.InstancedMesh(geometry, this.material, 80);
-    this.mesh.name = 'Sea fish schools';
-    // Animated fish receive ship shadows; their standard depth pass would cast an undeformed silhouette.
-    this.mesh.userData.skipAutoShadow = true;
-    this.mesh.receiveShadow = true;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    scene.add(this.mesh);
-    const sharkGeometry = fishGeometry('shark');
-    sharkGeometry.setAttribute('iJump',this.sharkJumps);
-    sharkGeometry.setAttribute('iPhase',this.sharkPhases);
-    const sharkMaterial = this.material.clone();
-    sharkMaterial.flatShading = false;
-    sharkMaterial.defines = { ...sharkMaterial.defines };
-    delete sharkMaterial.defines.FISH_ORANGE;
-    sharkMaterial.roughness = 0.3; sharkMaterial.metalness = 0.28;
-    sharkMaterial.onBeforeCompile = this.material.onBeforeCompile;
-    sharkMaterial.customProgramCacheKey = () => 'reference-shark-v2';
-    this.sharks = new THREE.InstancedMesh(sharkGeometry,sharkMaterial,10);
-    this.sharks.name = 'Three-dimensional sharks';
-    this.sharks.userData.skipAutoShadow = true; this.sharks.receiveShadow = true;
-    this.sharks.frustumCulled = false; this.sharks.count = 0;
-    this.sharks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(this.sharks);
-    const ring = new THREE.RingGeometry(0.72, 1, 24);
-    ring.rotateX(-Math.PI / 2);
-    ring.setAttribute('iLife', this.splashLife);
+    this.mesh = this.layers.fish.mesh;
+    this.sharks = this.layers.shark.mesh;
+    this.dolphins = this.layers.dolphin.mesh;
+    const geometry = splashGeometry();
+    geometry.setAttribute('iSplash', this.splashAttr);
     const splashMaterial = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
-      vertexShader: `
+      vertexShader: /* glsl */ `
         uniform float uTime;
         uniform float uWaveScale;
-        attribute float iLife;
+        attribute float aCrown;
+        attribute vec3 iSplash; // life 0..1, crown height (m), alpha
         varying float vAlpha;
+        varying float vCrown;
+        varying float vR;
+        varying vec2 vUv;
         #include <fog_pars_vertex>
         ${WAVE_GLSL}
         void main() {
-          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vec3 water = waveDisplace(wp.xz, uTime) * uWaveScale;
-          wp.xyz += water + vec3(0.0, 0.14, 0.0);
-          vAlpha = (1.0 - iLife) * 0.9;
+          vec3 p = position;
+          float life = iSplash.x;
+          if (aCrown > 0.5) {
+            // Spray sheet thrown up and falling back, flaring outwards as it goes.
+            p.y *= iSplash.y * 4.0 * life * (1.0 - life) * 1.35;
+            p.xz *= 1.0 + p.y * 0.25;
+          }
+          vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+          wp.xyz += waveDisplace(wp.xz, uTime) * uWaveScale + vec3(0.0, 0.06, 0.0);
+          vAlpha = iSplash.z * (1.0 - life) * (aCrown > 0.5 ? step(0.001, iSplash.y) : 1.0);
+          vCrown = aCrown;
+          vR = length(position.xz);
+          vUv = uv;
           vec4 mvPosition = viewMatrix * wp;
           gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }
       `,
-      fragmentShader: `
+      fragmentShader: /* glsl */ `
         varying float vAlpha;
+        varying float vCrown;
+        varying float vR;
+        varying vec2 vUv;
         #include <fog_pars_fragment>
         void main() {
-          gl_FragColor = vec4(0.85, 0.97, 1.0, vAlpha);
+          float a = vAlpha;
+          if (vCrown > 0.5) {
+            float streak = step(0.42, fract(sin(floor(vUv.x * 26.0) * 91.7) * 4375.5));
+            a *= streak * (1.0 - vUv.y * 0.7) * 0.85;
+          } else {
+            a *= 1.0 - abs(vR - 0.86) / 0.14;
+          }
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(0.88, 0.96, 1.0, a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
@@ -318,81 +399,125 @@ export class Fish {
       `,
     });
     splashMaterial.uniforms.uWaveScale = waveScaleUniform;
-    this.splashes = new THREE.InstancedMesh(ring, splashMaterial, 80);
-    this.splashes.name = 'Fish splash rings';
+    this.splashes = new THREE.InstancedMesh(geometry, splashMaterial, SPLASH_MAX);
+    this.splashes.name = 'Marine splashes and ripples';
+    this.splashes.userData.skipAutoShadow = true;
     this.splashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.splashes.frustumCulled = false;
     this.splashes.count = 0;
     scene.add(this.splashes);
+    this.setCount(80);
+    try { if (this.debug !== 1) (window as unknown as { __ahoyMarine?: Fish }).__ahoyMarine = this; } catch { /* no window */ }
   }
 
-  setCount(count: number): void { this.count = Math.max(0, Math.min(80, Math.floor(count))); }
+  /** Graphics budget (index.ts passes 24 / 48 / 80 by quality): scales population density. */
+  setCount(count: number): void {
+    this.sim.density = Math.max(0, Math.min(80, Math.floor(count))) / 80 * this.debug;
+  }
 
-  update(t: number, focus: { x: number; z: number }, harbors: readonly HarborPublic[]): void {
+  stats(): { drawCalls: number; fish: number; sharks: number; dolphins: number; splashes: number; groups: number } {
+    return { drawCalls: 4, fish: this.mesh.count, sharks: this.sharks.count, dolphins: this.dolphins.count, splashes: this.splashes.count, groups: this.sim.groups.size };
+  }
+
+  update(t: number, focus: { x: number; z: number }, harbors: readonly HarborPublic[], snapshot?: SnapshotLike | null, poseOf?: ShipPoseLookup): void {
+    const dt = Number.isFinite(this.lastT) ? Math.min(0.1, Math.max(0, t - this.lastT)) : 0;
+    this.lastT = t;
     this.time.value = t;
-    const islands = harbors.length ? harbors : DEFAULT_HARBORS;
-    let visible = 0, sharkCount = 0, splashCount = 0;
     (this.splashes.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
-    for (let i = 0; i < this.count; i++) {
-      const group = Math.floor(i / 8), member = i % 8;
-      let school = this.schools[group];
-      if (!school || Math.hypot(school.x - focus.x, school.z - focus.z) > 145) {
-        const angle = group * 2.39996 + Math.floor(t / 20) * 0.7;
-        school = this.schools[group] = { x: focus.x + Math.sin(angle) * (14 + group * 4), z: focus.z + Math.cos(angle) * (14 + group * 4), born: t };
-      }
-      const angle = t * (0.12 + group * 0.006) + group * 1.8;
-      const radius = 7 + member * 0.65;
-      const x = school.x + Math.sin(angle) * radius + Math.cos(group) * (member % 3) * 1.9;
-      const z = school.z + Math.cos(angle) * radius + Math.sin(group) * (member % 3) * 1.9;
-      // Match the actual lighthouse island offset in HarborVisual, rather than excluding safe harbor water.
-      if (islands.some(h => {
-        const length = Math.hypot(h.x, h.z) || 1;
-        return Math.hypot(x - h.x - h.x / length * (h.radius + 30), z - h.z - h.z / length * (h.radius + 30)) < 32;
-      })) continue;
-      const leap = fishLeap(t, i);
-      const fade = Math.min(1, Math.max(0, (t - school.born) / 1.2));
-      const scale = (1.4 + (i % 5) * 0.18) * fade;
-      this.transform.position.set(x, 0, z);
-      this.transform.rotation.set(leap.pitch, Math.atan2(Math.cos(angle), -Math.sin(angle)), 0);
-      this.transform.scale.setScalar(scale);
-      this.transform.updateMatrix();
-      if (i % 8 === 0) {
-        this.sharks.setMatrixAt(sharkCount,this.transform.matrix);
-        this.sharkJumps.setX(sharkCount,leap.height); this.sharkPhases.setX(sharkCount,i*2.39996);
-        sharkCount++;
-      } else {
-        this.mesh.setMatrixAt(visible,this.transform.matrix);
-        this.jumps.setX(visible,leap.height); this.phases.setX(visible,i*2.39996);
-        visible++;
-      }
-      if (leap.splashAge >= 0 && fade > 0.5) {
-        const age = leap.splashAge / 0.85;
-        const splashAngle = (t - leap.splashAge) * (0.12 + group * 0.006) + group * 1.8;
-        this.transform.position.set(
-          school.x + Math.sin(splashAngle) * radius + Math.cos(group) * (member % 3) * 1.9, 0,
-          school.z + Math.cos(splashAngle) * radius + Math.sin(group) * (member % 3) * 1.9,
-        );
-        this.transform.rotation.set(0, 0, 0);
-        this.transform.scale.setScalar(0.5 + age * 3.8);
-        this.transform.updateMatrix();
-        this.splashes.setMatrixAt(splashCount, this.transform.matrix);
-        this.splashLife.setX(splashCount++, age);
+    const wt = this.clock();
+    // Match the actual lighthouse island offset in HarborVisual, rather than excluding safe harbor water.
+    const islands = (harbors.length ? harbors : DEFAULT_HARBORS).map(h => {
+      const length = Math.hypot(h.x, h.z) || 1;
+      return { x: h.x + h.x / length * (h.radius + 30), z: h.z + h.z / length * (h.radius + 30), r: 32 };
+    });
+    const ships = this.shipBuf; ships.length = 0;
+    for (const s of snapshot?.ships ?? []) {
+      const p = poseOf?.(s.id) ?? s;
+      if (Math.hypot(p.x - focus.x, p.z - focus.z) > DESPAWN_R + 80) continue;
+      ships.push({ id: s.id, x: p.x, z: p.z, heading: p.heading, speed: s.speed, length: shipLength(s.shipClass), sinking: s.sinking });
+    }
+    const dist = this.disturbBuf; dist.length = 0;
+    for (const s of snapshot?.swimmers ?? []) dist.push({ x: s.x, z: s.z, radius: 9 });
+    for (const p of snapshot?.projectiles ?? []) if (p.y < 4) dist.push({ x: p.x, z: p.z, radius: 12 });
+    this.sim.update(dt, wt, focus, { ships, disturbances: dist, islands, surface: (x, z) => waveHeight(x, z, t) });
+    for (const e of this.sim.events) this.onEvent(e);
+    this.writeAnimals();
+    this.writeSplashes(dt);
+  }
+
+  private onEvent(e: MarineEvent): void {
+    const big = e.species === 'dolphin';
+    switch (e.kind) {
+      case 'exit': this.splash(e.x, e.z, 0.7, big ? 0.75 * e.size : 0.4 * e.size, 2.4, big ? 1.1 * e.size : 0.45 * e.size, 0.95); break;
+      case 'entry': this.splash(e.x, e.z, 0.95, big ? 0.85 * e.size : 0.45 * e.size, 2.8, big ? 1.5 * e.size : 0.55 * e.size, 1); break;
+      case 'ripple': this.splash(e.x, e.z, 1.7, 0.35 * e.size, 2.2, 0, 0.38); break;
+      case 'wake': this.splash(e.x, e.z, 1.3, 0.3 * e.size, 2.0, 0.1 * e.size, 0.5); break;
+      default: break;
+    }
+  }
+
+  private splash(x: number, z: number, life: number, size: number, grow: number, crown: number, alpha: number): void {
+    const slot: SplashSlot = { x, z, age: 0, life, size, grow, crown, alpha };
+    if (this.splashPool.length < SPLASH_MAX) this.splashPool.push(slot);
+    else { this.splashPool[this.splashNext] = slot; this.splashNext = (this.splashNext + 1) % SPLASH_MAX; }
+  }
+
+  private writeAnimals(): void {
+    const n: Record<Species, number> = { fish: 0, shark: 0, dolphin: 0 };
+    const tr = this.transform;
+    for (const a of this.sim.animals()) {
+      if (a.hidden || a.fade <= 0) continue;
+      const layer = this.layers[a.species], i = n[a.species];
+      if (i >= CAPS[a.species]) continue;
+      const { y, follow } = renderDepth(a);
+      tr.position.set(a.x, 0, a.z);
+      tr.rotation.set(a.pitch, a.heading, a.roll);
+      tr.scale.setScalar(a.scale * (0.55 + 0.45 * a.fade));
+      tr.updateMatrix();
+      layer.mesh.setMatrixAt(i, tr.matrix);
+      layer.swim.setXYZW(i, a.phase, a.amp, y, a.bend);
+      layer.wave.setX(i, follow);
+      n[a.species] = i + 1;
+    }
+    for (const s of SPECIES) {
+      const l = this.layers[s];
+      l.mesh.count = n[s];
+      l.mesh.instanceMatrix.needsUpdate = true; l.swim.needsUpdate = true; l.wave.needsUpdate = true;
+    }
+  }
+
+  private writeSplashes(dt: number): void {
+    const tr = this.transform;
+    let k = 0;
+    for (let i = this.splashPool.length - 1; i >= 0; i--) {
+      const s = this.splashPool[i];
+      s.age += dt;
+      if (s.age >= s.life) {
+        this.splashPool[i] = this.splashPool[this.splashPool.length - 1]; this.splashPool.pop();
+        this.splashNext = 0;
+        continue;
       }
     }
-    this.splashes.count = splashCount;
+    for (const s of this.splashPool) {
+      const life = s.age / s.life;
+      const r = s.size * (1 + s.grow * (1 - (1 - life) * (1 - life)));
+      tr.position.set(s.x, 0, s.z);
+      tr.rotation.set(0, 0, 0);
+      tr.scale.set(r, 1, r);
+      tr.updateMatrix();
+      this.splashes.setMatrixAt(k, tr.matrix);
+      this.splashAttr.setXYZ(k++, life, s.crown, s.alpha);
+    }
+    this.splashes.count = k;
     this.splashes.instanceMatrix.needsUpdate = true;
-    this.splashLife.needsUpdate = true;
-    this.sharks.count = sharkCount;
-    this.sharks.instanceMatrix.needsUpdate = true; this.sharkJumps.needsUpdate = true; this.sharkPhases.needsUpdate = true;
-    this.phases.needsUpdate = true;
-    this.mesh.count = visible;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.jumps.needsUpdate = true;
+    this.splashAttr.needsUpdate = true;
   }
 
   dispose(): void {
-    this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.material.dispose(); this.mesh.dispose();
-    this.sharks.removeFromParent(); this.sharks.geometry.dispose(); (this.sharks.material as THREE.Material).dispose(); this.sharks.dispose();
+    for (const s of SPECIES) {
+      const m = this.layers[s].mesh;
+      m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose();
+    }
     this.splashes.removeFromParent(); this.splashes.geometry.dispose(); (this.splashes.material as THREE.Material).dispose(); this.splashes.dispose();
   }
 }
