@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Game } from '../packages/server/src/game.ts';
-import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, PROTOCOL_VERSION, DECK, deckLayoutFor, spotsFor, claimTolFor } from '../packages/shared/src/index.ts';
+import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, LOBBY, NPC_CREW, PROTOCOL_VERSION, DECK, deckLayoutFor, spotsFor, claimTolFor } from '../packages/shared/src/index.ts';
 
 let fakeNow = 1_800_000_000_000;
 let seed = 42;
@@ -27,7 +27,7 @@ const ok = (label: string) => console.log('PASS', label);
 const a = client('Alice'); a.send({ t: 'choose_faction', faction: 'tide_reavers' });
 const b = client('Bob'); b.send({ t: 'choose_faction', faction: 'ember_fleet' });
 const c = client('Cara'); c.send({ t: 'choose_faction', faction: 'tide_reavers' });
-assert.equal(a.last('welcome').profile.gold, 100);
+assert.equal(a.last('welcome').profile.gold, LOBBY.startingGold);
 assert(a.last('lobby'), 'lobby sent right after welcome');
 a.send({ t: 'choose_faction', faction: 'saltborn' });
 assert.match(a.last('error').message, /already/i); ok('faction once per war');
@@ -276,9 +276,9 @@ raider.send({ t: 'launch', shipClass: 'light_skiff', npcCrew: 1 });
 defender.send({ t: 'launch', shipClass: 'light_skiff', npcCrew: 0 });
 const R = W.ships.get(raider.last('voyage_start').shipId)!;
 const V = W.ships.get(defender.last('voyage_start').shipId)!;
-R.x = 0; R.z = 0; R.heading = 0; R.sail = 0;
+R.x = 0; R.z = 0; R.heading = 0; R.sail = 0; R.autoFire = false; // assignment checks below: keep crew gunnery from borrowing the bailer
 V.x = 9; V.z = 0; V.heading = 0; V.sail = 0; V.cargo.trade_goods = 5;
-assert.equal(R.npcCrew, 1); assert.equal(raider.last('profile').profile.gold, 85);
+assert.equal(R.npcCrew, 1); assert.equal(raider.last('profile').profile.gold, LOBBY.startingGold - NPC_CREW.hireCost);
 for (const station of ['cannons', 'repair', 'bail', 'fishing']) raider.send({ t: 'assign_npc', station, count: 0 });
 raider.send({ t: 'assign_npc', station: 'bail', count: 1 }); steps(0.2);
 assert.equal(raider.last('snapshot').you.ship.npcAssignments.bail, 1); ok('v2 NPC hire/charge/assignment');
