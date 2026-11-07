@@ -54,18 +54,18 @@ export class SettingsPanel {
     this.volume.addEventListener('change', () => this.volume.blur());
     this.volume.addEventListener('pointerup', () => this.volume.blur());
     this.volume.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.volume.blur(); });
-    this.muteBtn = button(h('span', 'set-mute-inner', null, this.muteIcon, this.muteLabel), 'btn btn-small set-mute',
+    this.muteBtn = button(h('span', 'set-mute-inner', null, this.muteIcon, this.muteLabel), 'ui-btn is-sm set-mute',
       () => store.updateSettings({ muted: !store.settings.muted }), { 'aria-pressed': 'false' });
 
-    const close = button(html(ICONS.close), 'icon-btn', () => this.setOpen(false), { 'aria-label': 'Close settings', title: 'Close (Esc)' });
+    const close = button(h('span', 'ui-ico', null, html(ICONS.close)), 'ui-icon-btn set-close', () => this.setOpen(false), { 'aria-label': 'Close settings', title: 'Close (Esc)' });
     const row = (label: string, hint: string, ...ctl: Node[]) =>
       h('div', 'set-row', null,
         h('div', 'set-label', null, h('span', null, null, label), h('span', 'set-hint', null, hint)),
         h('div', 'set-ctl', null, ...ctl));
 
-    const card = h('div', 'settings-card panel', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
-      h('div', 'panel-head', null, h('span', 'panel-title', null, html(ICONS.gear), ' Settings'), close),
-      h('div', 'set-body', null,
+    const card = h('div', 'settings-card ui-panel', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
+      h('div', 'ui-panel-head', null, h('span', 'ui-ico', null, html(ICONS.gear)), h('span', 'ui-panel-title', null, 'Settings'), close),
+      h('div', 'set-body ui-panel-body', null,
         row('Graphics quality', 'Lower it if the sea feels choppy on this device', this.quality.el),
         row('Volume', 'Master volume for sea, wind and cannons', h('div', 'set-vol', null, this.volume, this.volumeVal), this.muteBtn),
         row('Touch controls', 'Auto shows them on touch screens', this.touch.el)),

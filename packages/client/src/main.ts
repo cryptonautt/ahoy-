@@ -7,6 +7,7 @@ import { createAudio } from './audio/index';
 import { createTutorial } from './tutorial/index';
 import { startPlatform } from './platform/viewport';
 import './ui/styles.css';
+import './ui/theme.css';
 import './ui/responsive-lobby.css';
 import './ui/responsive-hud.css';
 

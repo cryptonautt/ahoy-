@@ -35,8 +35,8 @@ export class Modal {
         'div',
         'modal-actions',
         null,
-        button(opts.cancelLabel ?? 'Cancel', 'btn btn-ghost', () => this.close()),
-        button(opts.confirmLabel, opts.danger ? 'btn btn-danger' : 'btn btn-primary', () => {
+        button(opts.cancelLabel ?? 'Cancel', 'ui-btn', () => this.close()),
+        button(opts.confirmLabel, opts.danger ? 'ui-btn is-danger' : 'ui-btn is-primary', () => {
           const fn = this.current?.onConfirm;
           this.close();
           fn?.();

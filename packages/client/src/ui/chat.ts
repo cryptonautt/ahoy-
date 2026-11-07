@@ -3,6 +3,8 @@
 // placed in the HUD toolbar by hud.ts) with an unread count; tapping it opens a sheet (.chat.sheet) whose input sits
 // above the on-screen keyboard (responsive-hud.css, --kb-inset). The sheet stays open after sending and closes on
 // the toggle, the ✕ button, Esc, or when the input loses focus to the game.
+// Keyboard screens: closed, the box is one small chat button plus the latest line (.chat-mini); Enter or the button
+// opens the log and the input (.chat.open).
 import { MAX_CHAT_LEN } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { ChatLine, Store } from '../state/store';
@@ -30,6 +32,9 @@ export class Chat {
   private unread = 0;
   private unreadEl = h('span', 'chat-unread');
   private touch: boolean | null = null;
+  /** Keyboard screens: the latest line next to the small chat button while the box is closed. */
+  private lastLine = h('span', 'chat-last');
+  private lastAt = 0;
 
   constructor(private store: Store, private net: Connection) {
     for (const l of store.chat) this.rendered.add(l);
@@ -70,17 +75,20 @@ export class Chat {
     // Taps on the sheet's own buttons keep the input focused (and the keyboard up).
     const keepFocus = (b: HTMLElement) => b.addEventListener('pointerdown', (e) => { if (this.sheet) e.preventDefault(); });
     keepFocus(this.chanBtn);
-    const closeBtn = button(html(ICONS.close), 'icon-btn chat-close', () => { this.setSheet(false); this.input.blur(); },
+    const closeBtn = button(html(ICONS.close), 'ui-icon-btn is-sm chat-close', () => { this.setSheet(false); this.input.blur(); },
       { 'aria-label': 'Close chat', title: 'Close chat' });
     keepFocus(closeBtn);
 
-    this.toggleBtn = button(h('span', 'tool-inner', null, html(ICONS.chat), h('span', 'tool-label', null, 'Chat')),
-      'tool-btn tool-chat chat-toggle', () => this.toggleSheet(), { title: 'Chat', 'aria-label': 'Chat', 'aria-expanded': 'false' });
-    this.toggleBtn.append(this.unreadEl);
+    this.toggleBtn = button(h('span', 'ui-ico', null, html(ICONS.chat)),
+      'ui-icon-btn hud-dock-btn tool-chat chat-toggle', () => this.toggleSheet(), { title: 'Chat', 'aria-label': 'Chat', 'aria-expanded': 'false' });
+    this.toggleBtn.append(h('span', 'ui-lbl', null, 'Chat'), this.unreadEl);
     // pointerdown would blur the input before the click toggles the sheet: keep focus, let the click decide.
     this.toggleBtn.addEventListener('pointerdown', (e) => e.preventDefault());
 
-    this.el = h('div', 'chat', null, this.log, h('div', 'chat-bar interactive', null, this.chanBtn, this.input, closeBtn), this.toggleBtn);
+    const miniBtn = button(h('span', 'ui-ico', null, html(ICONS.chat)), 'ui-icon-btn chat-mini-btn', () => this.input.focus(),
+      { 'aria-label': 'Chat (Enter)', title: 'Chat (Enter)' });
+    const mini = h('div', 'chat-mini interactive', null, miniBtn, this.lastLine);
+    this.el = h('div', 'chat', null, this.log, h('div', 'chat-bar interactive', null, this.chanBtn, this.input, closeBtn), mini, this.toggleBtn);
   }
 
   focus(): void { this.input.focus(); }
@@ -133,6 +141,10 @@ export class Chat {
       this.log.append(el);
       this.lines.push({ el, at: l.at });
       while (this.lines.length > MAX_LINES) this.lines.shift()!.el.remove();
+      this.lastLine.replaceChildren(
+        h('span', `chat-tag chan-${l.channel}`, null, `[${l.channel}]`), h('span', 'chat-from', null, `${l.from}:`), h('span', 'chat-text', null, ` ${l.text}`));
+      this.lastAt = l.at;
+      toggleClass(this.lastLine, 'stale', false);
       if (this.sheet) this.log.scrollTop = this.log.scrollHeight;
       else if (touch) setText(this.unreadEl, String(Math.min(99, ++this.unread)));
     }
@@ -142,5 +154,6 @@ export class Chat {
   tick(): void {
     const now = Date.now();
     for (const l of this.lines) toggleClass(l.el, 'stale', now - l.at > FADE_MS);
+    toggleClass(this.lastLine, 'stale', !this.lastAt || now - this.lastAt > FADE_MS);
   }
 }

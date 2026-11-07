@@ -75,7 +75,7 @@ export class AccountPanel {
     this.tabReg = button('Register', 'tab', () => this.setTab('register'));
     this.tabLogin = button('Log in', 'tab', () => this.setTab('login'));
 
-    this.regSubmit = button('Create account', 'btn btn-primary btn-small', () => {}, { type: 'submit' });
+    this.regSubmit = button('Create account', 'ui-btn is-primary', () => {}, { type: 'submit' });
     this.regForm = h('form', 'acct-form', { novalidate: true },
       field('Username', this.regUser),
       field('Password', this.regPass),
@@ -86,7 +86,7 @@ export class AccountPanel {
       h('div', 'acct-actions', null, this.regSubmit));
     this.regForm.addEventListener('submit', (e) => { e.preventDefault(); this.register(); });
 
-    this.loginSubmit = button('Log in', 'btn btn-primary btn-small', () => {}, { type: 'submit' });
+    this.loginSubmit = button('Log in', 'ui-btn is-primary', () => {}, { type: 'submit' });
     this.loginForm = h('form', 'acct-form', { novalidate: true },
       field('Username', this.loginUser),
       field('Password', this.loginPass),
@@ -108,7 +108,7 @@ export class AccountPanel {
     this.userView = h('div', 'acct-user', null,
       h('div', 'acct-signed', null, html(ICONS.user), h('span', null, null, 'Signed in as '), this.accountName),
       h('p', 'muted small', null, 'Your progress is saved to your account. Log in with it on any device.'),
-      h('div', 'acct-actions', null, button('Log out', 'btn btn-small btn-ghost acct-logout', () => this.confirmLogout())));
+      h('div', 'acct-actions', null, button('Log out', 'ui-btn is-sm acct-logout', () => this.confirmLogout())));
 
     this.el = h('section', 'card account-section', null,
       h('h3', 'card-title', null, 'Account'),

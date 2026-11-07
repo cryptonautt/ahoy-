@@ -299,51 +299,30 @@ html, body {
   background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
-.ahoy-ui .station {
-  appearance: none; position: relative; cursor: pointer;
-  width: 78px; padding: 6px 4px 5px;
-  border: 1px solid rgba(201, 162, 74, 0.3); border-radius: 7px;
-  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.2));
-  color: var(--text); font-family: var(--ui-font);
-  transition: background 0.12s, border-color 0.12s;
-}
-.ahoy-ui .station:hover { border-color: var(--brass); }
+.ahoy-ui .station { position: relative; width: 78px; } /* look: theme .ui-btn (responsive-hud.css sizes it) */
 .ahoy-ui .station-inner { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .ahoy-ui .station .icon { width: 24px; height: 24px; color: var(--brass-hi); }
 .ahoy-ui .station-label { font-size: 0.8rem; font-weight: 600; }
 .ahoy-ui .station-key { position: absolute; top: 3px; left: 4px; font-size: 0.66rem; }
 .ahoy-ui .station-count { position: absolute; top: 3px; right: 5px; font-size: 0.7rem; font-weight: 700; color: var(--foam); }
-.ahoy-ui .station.active {
-  background: linear-gradient(var(--brass-hi), var(--brass));
-  border-color: #fff3c4; color: var(--ink);
-  box-shadow: 0 0 12px rgba(236, 201, 110, 0.55);
-}
-.ahoy-ui .station.active .icon { color: var(--ink); }
-.ahoy-ui .station.active .station-count { color: var(--ink); }
-.ahoy-ui .station.urgent:not(.active) { animation: pulse-red 1.1s ease-in-out infinite; }
-.ahoy-ui .station.full:not(.active) { opacity: 0.55; filter: grayscale(0.75); border-style: dashed; }
-.ahoy-ui .station.full:not(.active) .station-count { color: var(--bad); }
+.ahoy-ui .station.is-active .icon { color: var(--accent); }
+.ahoy-ui .station.urgent:not(.is-active) { --b-line: var(--bad); animation: pulse-bright 1.1s ease-in-out infinite; }
+.ahoy-ui .station.full:not(.is-active) { opacity: 0.55; filter: grayscale(0.75); }
+.ahoy-ui .station.full:not(.is-active) .station-count { color: var(--bad); }
+@keyframes pulse-bright { 50% { filter: brightness(1.45); } }
 .ahoy-ui .station-hint {
   font-size: 0.82rem; color: var(--parchment);
   background: rgba(6, 17, 29, 0.7); padding: 2px 10px; border-radius: 10px;
   text-shadow: 0 1px 2px #000; pointer-events: none; max-width: 420px; text-align: center;
 }
 .ahoy-ui .action-col { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 190px; }
-.ahoy-ui .btn-extract {
-  padding: 0.7em 1em; font-size: 1.05rem;
-  background: linear-gradient(#2f6f73, #1c4a4e); border-color: #5fb3ae;
-}
-.ahoy-ui .btn-extract.ready {
-  color: var(--ink); background: linear-gradient(#b8f0e6, #6fc9bf); border-color: #e0fffa;
-  animation: pulse-glow 1.4s ease-in-out infinite;
-}
-.ahoy-ui .btn-extract kbd { margin-left: 4px; }
+.ahoy-ui .btn-extract.ready { animation: pulse-bright 1.4s ease-in-out infinite; } /* look: theme .ui-btn.is-primary */
 .ahoy-ui .extract-hint {
   font-size: 0.78rem; text-align: center; color: var(--text-dim);
   background: rgba(6, 17, 29, 0.7); border-radius: 8px; padding: 2px 6px;
 }
 .ahoy-ui .extract-hint.urgent { color: var(--warn); font-weight: 700; }
-.ahoy-ui .btn-abandon { align-self: center; font-size: 0.78rem; padding: 0.25em 0.7em; background: rgba(6, 17, 29, 0.6); }
+.ahoy-ui .btn-abandon { align-self: flex-start; margin-top: 4px; }
 .ahoy-ui .controls-strip {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px;
   font-size: 0.76rem; color: var(--text-dim);
@@ -635,9 +614,7 @@ html, body {
   .ahoy-ui .hud-bottom { bottom: 6px; width: calc(100% - 16px); max-width: none; }
   .ahoy-ui .hud-bottom-main { flex-direction: column-reverse; align-items: center; gap: 6px; width: 100%; }
   .ahoy-ui .action-col { flex-direction: row; width: 100%; justify-content: center; align-items: center; gap: 6px; }
-  .ahoy-ui .btn-extract { padding: 0.5em 0.8em; font-size: 0.95rem; }
   .ahoy-ui .extract-hint { flex: 0 1 auto; min-width: 0; }
-  .ahoy-ui .btn-abandon { align-self: center; }
   .ahoy-ui .station-bar { gap: 3px; padding: 4px; }
   .ahoy-ui .station { width: 54px; padding: 5px 2px 4px; }
   .ahoy-ui .station .icon { width: 20px; height: 20px; }
@@ -674,17 +651,16 @@ html, body {
 .ahoy-ui .tool-btn.has-npc .icon { color: var(--foam); }
 
 /* ───────── Crew: NPC rows, button, station counts ───────── */
-.ahoy-ui .btn-npc { align-self: flex-start; margin-top: 2px; font-size: 0.8rem; padding: 0.3em 0.7em; }
+.ahoy-ui .btn-npc { align-self: flex-start; margin-top: 2px; }
 .ahoy-ui .btn-npc .icon { color: var(--brass-hi); }
 .ahoy-ui .btn-npc kbd { margin-left: 5px; font-size: 0.66rem; }
-.ahoy-ui .btn-npc.has-npc { border-color: var(--foam); }
+.ahoy-ui .btn-npc.has-npc { --b-line: var(--foam); }
 .ahoy-ui .npc-btn-count { color: var(--foam); font-weight: 700; }
 .ahoy-ui .npc-row-summary { flex-wrap: wrap; background: rgba(143, 214, 208, 0.07); }
 .ahoy-ui .npc-mark { color: var(--foam); }
 .ahoy-ui .npc-chips { display: flex; flex-wrap: wrap; gap: 3px; width: 100%; padding-left: 22px; }
 .ahoy-ui .crew-station.st-idle { color: var(--warn); }
 .ahoy-ui .station-count.with-npc { color: #bff3ee; }
-.ahoy-ui .station.active .station-count.with-npc { color: var(--ink); }
 
 /* ───────── Sabotage chips (your ship) ───────── */
 .ahoy-ui .sab-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
@@ -1212,7 +1188,8 @@ html, body {
 }
 
 .battery-controls { display:flex; gap:6px; margin-top:10px; }
-.battery-controls .btn { flex:1; padding:8px 4px; font-size:11px; }
+.battery-controls { flex-wrap: wrap; }
+.battery-controls .btn-fire { flex: 1 1 0; min-width: 0; padding: 0 4px; }
 
 .ship-design-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .ship-design-card { padding:9px; border:1px solid #79684b; border-radius:8px; background:rgba(20,26,30,.8); color:inherit; text-align:left; cursor:pointer; }
@@ -1224,8 +1201,6 @@ html, body {
 .boarder-warning { position:absolute; top:90px; left:50%; transform:translateX(-50%); max-width:min(520px,80vw); padding:12px 18px; border:1px solid #ed9a55; border-radius:8px; background:rgba(85,30,17,.95); color:#fff1d6; text-align:center; font-weight:600; }
 
 /* ───────── Spec §2: hull repairs (ui/repair.ts) ───────── */
-.ahoy-ui .collapsed.hud-repairs .panel-body { display: flex; }
-.ahoy-ui .collapsed.hud-repairs .panel-body > :not(.repair-options):not(.repair-progress-row):not(.repair-alert) { display: none; }
 .ahoy-ui .hud-repairs .repair-options { display: flex; flex-direction: column; gap: 5px; }
 .ahoy-ui .hud-repairs .repair-option { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; flex: 1; }
 .ahoy-ui .hud-repairs .repair-btn { min-width: 96px; min-height: 36px; }
@@ -1237,12 +1212,12 @@ html, body {
 .ahoy-ui .hud-repairs .repair-why { flex-basis: 100%; font-size: 0.76rem; color: var(--warn); }
 .ahoy-ui .hud-repairs .bar-repair .bar-fill { background: linear-gradient(#e8c66a, #a9822e); }
 .ahoy-ui .hud-repairs .repair-alert { color: var(--bad); font-weight: 700; font-size: 0.85rem; animation: blink 1s steps(2, start) infinite; }
-.ahoy-ui .hud-repairs.critical { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad), 0 6px 18px rgba(0, 0, 0, 0.35); }
+.ahoy-ui .hud-repairs.critical { border-color: var(--bad); }
 .ahoy-ui .hud-repairs .repair-note { font-size: 0.72rem; }
 @media (hover: none) and (pointer: coarse) { .ahoy-ui .hud-repairs .repair-key { display: none; } .ahoy-ui .hud-repairs .repair-btn { min-height: 44px; } }
 /* Spec §4: NPC auto-fire toggle (ship panel). ON = green, OFF = red; the G hint is a <kbd>. */
-.ahoy-ui .hud-autofire { width: 100%; margin-top: 6px; font-size: 11px; display: flex; justify-content: center; }
+.ahoy-ui .hud-autofire { flex: 1 0 100%; } /* look: theme .ui-btn (.is-active = ON) */
 .ahoy-ui .hud-autofire-inner { display: inline-flex; align-items: center; gap: 4px; }
 .ahoy-ui .hud-autofire-key { margin-left: 4px; }
-.ahoy-ui .hud-autofire.on { background: rgba(52, 128, 72, 0.85); border-color: #7fd08f; color: #f2fff4; }
-.ahoy-ui .hud-autofire.off { background: rgba(140, 40, 32, 0.85); border-color: #e88a7c; color: #fff1ee; }
+.ahoy-ui .hud-autofire.on { --b-line: #7fd08f; --b-ink: #d9ffe0; }
+.ahoy-ui .hud-autofire.off { --b-line: #e88a7c; --b-ink: #ffd9d3; }

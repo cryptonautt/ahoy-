@@ -13,6 +13,16 @@
  *   sea           touch controls (.ahoy-touch .tc) shown on touch viewports (hidden on desktop) and fully on screen;
  *                 no visible HUD box (#ui descendant that takes pointer events or paints its own text; fully transparent,
  *                 zero-size and >=50%-of-screen wrappers ignored) intersects a touch control by more than TOL px
+ *   sea (spec "Fight mechanics updated" section 4; selectors in CONTROLS / PANELS below):
+ *     cargo       the Cargo panel, collapsed AND expanded, never intersects a control (CONTROLS: steer, sail, fire,
+ *                 stations; on touch also every .ahoy-touch .tc). Controls inside the panel itself don't count.
+ *     panels      phones/tablets: Map, Ship, Crew, Cargo, Repairs are closed on arrival at sea; on every viewport,
+ *                 opening each one (its opener is clicked) covers no control
+ *   tap targets   phones/tablets, lobby and sea: every visible interactive element (TAP_TARGETS) is >= TAP_MIN px on
+ *                 both axes
+ *   orientation   844x390 only: after the sea stage the same page turns to 390x844 (sea-portrait) and back
+ *                 (sea-landscape); the sea checks (overlap, tc cut, cargo, tap) run again after each switch
+ * Selectors that match nothing print SKIP (not FAIL), so checks can land before the HUD markup they target.
  * Saves <case>-<stage>.png + results.json in --out, prints a PASS/FAIL table, exits 1 on any failure.
  * Clicks use real input events: touch taps (Input.dispatchTouchEvent) on touch viewports, mouse clicks on desktop. */
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -43,20 +53,53 @@ const VIEWPORTS: Viewport[] = [
   { w: 360, h: 740, kind: 'phone', dpr: 3 },
   { w: 1024, h: 768, kind: 'tablet', dpr: 2 },
   { w: 768, h: 1024, kind: 'tablet', dpr: 2 },
+  { w: 1280, h: 800, kind: 'tablet', dpr: 2 },
+  { w: 900, h: 560, kind: 'desktop', dpr: 1 },
   { w: 1366, h: 768, kind: 'desktop', dpr: 1 },
   { w: 1920, h: 1080, kind: 'desktop', dpr: 1 },
 ];
 
-type Stage = 'lobby' | 'lobby-pledged' | 'sea';
+/** Viewport for the in-page orientation switch (sea -> sea-portrait -> sea-landscape). */
+const ROTATE_CASE = '844x390';
+
+// -- Selector tables (one place to update as the HUD markup changes) ---------------------------------------------
+/** Controls the panels must never cover. `touch` applies on touch viewports, `desktop` on mouse ones; a group that
+ * matches nothing is listed as SKIP. Touch viewports additionally treat every visible `.ahoy-touch .tc` as a control. */
+const CONTROLS: { name: string; touch: string | null; desktop: string | null }[] = [
+  { name: 'steer', touch: '.ahoy-touch .tc.stick', desktop: '[data-ctl="steer"]' },
+  { name: 'sail', touch: '.ahoy-touch .tc.btn.sail', desktop: '[data-ctl="sail"], .ui-btn.sail' },
+  { name: 'fire', touch: '.ahoy-touch .tc.btn.fire', desktop: '.btn-fire, [data-ctl="fire"], .ui-btn.fire' },
+  { name: 'stations', touch: '.station-bar button', desktop: '.station-bar button, [data-ctl="station"]' },
+];
+const TOUCH_ANY = '.ahoy-touch .tc';
+/** Big HUD panels. Closed = .collapsed / [hidden] / display:none / aria-expanded="false" / data-open="false". */
+const PANELS: { name: string; panel: string; opener: string }[] = [
+  { name: 'Map', panel: '.minimap', opener: '.minimap .panel-head, [data-panel-toggle="map"]' },
+  { name: 'Ship', panel: '.ship-panel', opener: '.ship-panel .panel-head, [data-panel-toggle="ship"]' },
+  { name: 'Crew', panel: '.crew-panel', opener: '.crew-panel .panel-head, [data-panel-toggle="crew"]' },
+  { name: 'Cargo', panel: '.cargo-panel', opener: '.cargo-panel .panel-head, [data-panel-toggle="cargo"]' },
+  { name: 'Repairs', panel: '.repair-panel', opener: '.repair-panel .panel-head, [data-panel-toggle="repairs"]' },
+];
+const CARGO = PANELS.find(p => p.name === 'Cargo')!;
+/** Interactive elements whose hit box must be at least TAP_MIN x TAP_MIN CSS px on phones/tablets. */
+const TAP_TARGETS = ['#ui button', '#ui a[href]', '#ui input:not([type="hidden"])', '#ui select', '#ui textarea', '#ui [role="button"]',
+  '#ui .panel-head', '#ui [tabindex]:not([tabindex="-1"])', '.ahoy-touch .tc'].join(', ');
+const TAP_MIN = 44;
+
+type Stage = 'lobby' | 'lobby-pledged' | 'sea' | 'sea-portrait' | 'sea-landscape';
+/** number = offenders found; 'SKIP' = selectors matched nothing; null = not applicable to this stage/viewport. */
+type Cell = number | 'SKIP' | null;
 interface Row {
   viewport: string; kind: string; stage: Stage; device: string; coarse: boolean; touchShown: boolean | null;
-  overflow: number; offscreen: number; scrollW: string; overlap: number | null; tcOff: number | null;
-  primary: string; pass: boolean; failures: string[]; details?: unknown; shot?: string;
+  clipped: number; warnings: string[]; overflow: number; offscreen: number; scrollW: string; overlap: number | null; tcOff: number | null;
+  primary: string; tap: Cell; cargo: Cell; panels: Cell; skips: string[];
+  pass: boolean; failures: string[]; details?: unknown; panelDetails?: unknown; shot?: string;
 }
 
 /** In-page audit (plain JS string: never serialise compiled TS functions into the page). */
-const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => `(() => {
+const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean; tap: boolean }) => `(() => {
   const TOL = ${TOL}, W = innerWidth, H = innerHeight, opts = ${JSON.stringify(opts)};
+  const TAP_TARGETS = ${JSON.stringify(TAP_TARGETS)}, TAP_MIN = ${TAP_MIN};
   const desc = (el) => {
     let s = el.tagName.toLowerCase();
     if (el.id) s += '#' + el.id;
@@ -94,7 +137,12 @@ const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => 
   };
   const round = (r) => ({ x: Math.round(r.x1), y: Math.round(r.y1), w: Math.round(r.w), h: Math.round(r.h) });
   const ui = document.getElementById('ui');
-  const all = ui ? Array.from(ui.querySelectorAll('*')) : [];
+  // Include fixed body overlays (rotate hint, cast link, toasts, tutorial), including their children.
+  const overlayRoots = Array.from(document.body.querySelectorAll('*')).filter(el =>
+    !ui?.contains(el) && !el.closest('.ahoy-touch') && !el.closest('#world') &&
+    (getComputedStyle(el).position === 'fixed' || el.matches('.ahoy-rotate-hint, #tutorial')));
+  const external = new Set(overlayRoots.flatMap(el => [el, ...el.querySelectorAll('*')]));
+  const all = [...new Set([...(ui ? ui.querySelectorAll('*') : []), ...external])];
   const visible = [];
   for (const el of all) {
     if (!el.getClientRects().length) continue;
@@ -116,6 +164,25 @@ const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => 
       if (!nested) overflow.push(desc(el) + ' @' + JSON.stringify(round(r)));
     }
   }
+  const ownClipped = [];
+  for (const { el, r } of visible) {
+    if (r.x2 <= 0 || r.y2 <= 0 || r.x1 >= W || r.y1 >= H) continue;
+    const raw = el.getBoundingClientRect(), style = getComputedStyle(el);
+    let reason = '';
+    if (el.matches('button, [role="button"], input, .ui-btn, .ui-icon-btn')) {
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const cs = getComputedStyle(a), ar = a.getBoundingClientRect();
+        const left = ar.left + a.clientLeft, top = ar.top + a.clientTop;
+        if ((['hidden', 'clip'].includes(cs.overflowX) && (left - raw.left > 4 || raw.right - left - a.clientWidth > 4)) ||
+            (['hidden', 'clip'].includes(cs.overflowY) && (top - raw.top > 4 || raw.bottom - top - a.clientHeight > 4))) {
+          reason = 'ancestor ' + desc(a); break;
+        }
+      }
+    }
+    const ownText = !!el.textContent?.trim() && !['auto', 'scroll'].includes(style.overflowX);
+    if (ownText && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2 && style.textOverflow !== 'ellipsis') reason += ' text overflow';
+    if (reason) ownClipped.push(desc(el) + ': ' + reason);
+  }
   const se = document.scrollingElement || document.documentElement;
   const out = {
     W, H, dpr: devicePixelRatio,
@@ -123,7 +190,7 @@ const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => 
     mode: document.documentElement.dataset.mode || '?',
     coarse: matchMedia('(pointer: coarse)').matches,
     scrollWidth: se.scrollWidth, innerWidth: W, bodyScrollWidth: document.body.scrollWidth,
-    overflow, offscreen: offscreen.slice(0, 20), offscreenCount: offscreen.length,
+    clipped: ownClipped, warnings: [], overflow, offscreen: offscreen.slice(0, 20), offscreenCount: offscreen.length,
     primary: null, touchShown: null, overlap: null, tcOff: null,
     canvas: (() => { const c = document.querySelector('#world canvas'); return c ? { w: c.width, h: c.height } : null; })(),
   };
@@ -149,7 +216,8 @@ const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => 
       .filter(t => t.r.w > 0.5 && t.r.h > 0.5);
     out.tcOff = tcs.filter(t => t.r.x1 < -TOL || t.r.y1 < -TOL || t.r.x2 > W + TOL || t.r.y2 > H + TOL).map(t => desc(t.el) + ' @' + JSON.stringify(round(t.r)));
     const hud = visible.filter(({ el, r }) => {
-      if (r.w * r.h >= 0.5 * W * H) return false; // full-screen wrappers
+      if (el.closest('.ahoy-touch')) return false;
+      if (r.w * r.h >= 0.5 * W * H && !external.has(el)) return false; // full-screen wrappers
       if (getComputedStyle(el).pointerEvents !== 'none') return true;
       return Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent.trim());
     });
@@ -163,9 +231,134 @@ const AUDIT = (opts: { stage: Stage; primary: string | null; sea: boolean }) => 
       if (!nested) overlap.push(desc(el) + ' @' + JSON.stringify(round(r)) + ' x ' + desc(t.el).split(' ')[0] + ' (' + Math.round(ix) + 'x' + Math.round(iy) + ')');
     }
     out.overlap = overlap;
+    for (const o of hud.filter(x => external.has(x.el))) for (const h of hud.filter(x => !external.has(x.el))) {
+      const ix = Math.min(o.r.x2, h.r.x2) - Math.max(o.r.x1, h.r.x1);
+      const iy = Math.min(o.r.y2, h.r.y2) - Math.max(o.r.y1, h.r.y1);
+      if (ix > TOL && iy > TOL) out.warnings.push(desc(o.el) + ' overlaps HUD ' + desc(h.el));
+    }
+  }
+  // 4. Tap targets: visible, enabled interactive elements smaller than TAP_MIN on either axis.
+  if (opts.tap) {
+    const small = [];
+    let checked = 0;
+    for (const el of document.querySelectorAll(TAP_TARGETS)) {
+      if (el.disabled || !el.getClientRects().length || opacity(el) <= 0.02) continue;
+      if (getComputedStyle(el).pointerEvents === 'none') continue;
+      const c = clipped(el);
+      if (c.w <= 0.5 || c.h <= 0.5 || c.x2 <= 0 || c.y2 <= 0 || c.x1 >= W || c.y1 >= H) continue; // scrolled away / off-screen
+      // A control nested in a larger tappable control (icon inside a button) is judged by the outer one.
+      if (el.parentElement && el.parentElement.closest(TAP_TARGETS)) continue;
+      checked++;
+      const r = el.getBoundingClientRect();
+      if (r.width < TAP_MIN - 0.5 || r.height < TAP_MIN - 0.5) small.push(desc(el) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+    }
+    out.tap = { checked, small };
   }
   return out;
 })()`;
+
+/** In-page panel checks (async: panels animate). Clicks each panel's opener, measures, then restores every panel's
+ * class list / hidden flag exactly as found. */
+const PANEL_AUDIT = (opts: { touch: boolean; panels: boolean }) => `(async () => {
+  const TOL = ${TOL}, opts = ${JSON.stringify(opts)};
+  const CONTROLS = ${JSON.stringify(CONTROLS)}, PANELS = ${JSON.stringify(PANELS)}, CARGO = ${JSON.stringify(CARGO)}, TOUCH_ANY = ${JSON.stringify(TOUCH_ANY)};
+  const tap = async (el) => {
+    if (!opts.touch) { el.click(); return; }
+    const r = el.getBoundingClientRect();
+    await new Promise(resolve => { window.__panelTap = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; window.__panelTapDone = resolve; });
+  };
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const shown = (el) => {
+    if (!el.getClientRects().length) return false;
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) <= 0.02) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  };
+  const desc = (el) => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).slice(0, 3).join('.') : '');
+  const groups = {}, controls = [], seen = new Set();
+  for (const g of CONTROLS) {
+    const sel = opts.touch ? g.touch : g.desktop;
+    const els = sel ? Array.from(document.querySelectorAll(sel)).filter(shown) : [];
+    groups[g.name] = sel ? els.length : null;
+    for (const el of els) if (!seen.has(el)) { seen.add(el); controls.push({ name: g.name, el }); }
+  }
+  if (opts.touch) for (const el of Array.from(document.querySelectorAll(TOUCH_ANY)).filter(shown)) if (!seen.has(el)) { seen.add(el); controls.push({ name: 'touch', el }); }
+  const covers = (panel) => {
+    if (!shown(panel)) return [];
+    const p = panel.getBoundingClientRect(), hits = [];
+    for (const c of controls) {
+      if (panel.contains(c.el) || c.el.contains(panel)) continue;
+      const r = c.el.getBoundingClientRect();
+      const ix = Math.min(p.right, r.right) - Math.max(p.left, r.left), iy = Math.min(p.bottom, r.bottom) - Math.max(p.top, r.top);
+      if (ix > TOL && iy > TOL) hits.push(c.name + ' ' + desc(c.el) + ' (' + Math.round(ix) + 'x' + Math.round(iy) + ')');
+    }
+    return hits;
+  };
+  const isClosed = (el) => el.classList.contains('collapsed') || el.hidden || getComputedStyle(el).display === 'none'
+    || el.getAttribute('aria-expanded') === 'false' || el.dataset.open === 'false';
+  const all = PANELS.map(p => ({ p, el: document.querySelector(p.panel) }));
+  const snapshot = () => all.filter(x => x.el).map(x => ({ el: x.el, cls: x.el.className, hidden: x.el.hidden }));
+  const restore = (snap) => { for (const s of snap) { s.el.className = s.cls; s.el.hidden = s.hidden; } };
+  const opener = (p) => Array.from(document.querySelectorAll(p.opener)).find(shown) || null;
+  const out = { controls: groups, controlCount: controls.length, cargo: null, panels: [] };
+  const cargoEl = document.querySelector(CARGO.panel);
+  if (cargoEl) {
+    const snap = snapshot(), states = [];
+    states.push({ state: isClosed(cargoEl) ? 'closed' : 'open', hits: covers(cargoEl) });
+    const o = opener(CARGO);
+    if (o) { await tap(o); await wait(450); states.push({ state: isClosed(cargoEl) ? 'closed' : 'open', hits: covers(cargoEl) }); }
+    restore(snap); await wait(250);
+    out.cargo = { found: true, toggled: !!o, states };
+  } else out.cargo = { found: false };
+  if (opts.panels) for (const { p, el } of all) {
+    if (!el) { out.panels.push({ name: p.name, found: false }); continue; }
+    const closed = isClosed(el), snap = snapshot();
+    let openHits = null, opened = !closed;
+    if (closed) {
+      const o = opener(p);
+      if (o) { await tap(o); await wait(450); opened = !isClosed(el); openHits = opened ? covers(el) : null; }
+    } else openHits = covers(el);
+    restore(snap); await wait(200);
+    out.panels.push({ name: p.name, found: true, closedOnEntry: closed, opened, openHits });
+  }
+  return out;
+})()`;
+
+/** Drive panel taps from the host while the page awaits real input. */
+async function panelAudit(page: { evaluate: (s: string) => Promise<any>; call: (m: string, p?: object) => Promise<any> }, opts: { touch: boolean; panels: boolean }) {
+  await page.evaluate(`window.__panelResult = null; window.__panelError = null; window.__panelTap = null;
+    ${PANEL_AUDIT(opts)}.then(r => window.__panelResult = r).catch(e => window.__panelError = String(e)); true`);
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    const state = await page.evaluate('({ result: window.__panelResult, error: window.__panelError, tap: window.__panelTap })');
+    if (state.error) throw new Error(state.error);
+    if (state.result) return state.result;
+    if (state.tap) {
+      await page.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [state.tap] });
+      await page.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.evaluate('window.__panelTap = null; window.__panelTapDone(); true');
+    }
+    await delay(40);
+  }
+  throw new Error('Panel audit timed out');
+}
+
+/** Terminate only the process tree owned by this harness (including Vite/esbuild and Chrome helpers). */
+async function killOwned(p: ChildProcess) {
+  if (!p.pid || p.exitCode !== null || p.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    await new Promise<void>(resolve => {
+      const killer = spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const timeout = setTimeout(() => { killer.kill(); resolve(); }, 5000);
+      const done = () => { clearTimeout(timeout); resolve(); };
+      killer.once('exit', done); killer.once('error', done);
+    });
+  }
+  if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
+}
 
 async function freePort(taken: Set<number>): Promise<number> {
   for (;;) {
@@ -254,12 +447,7 @@ async function main() {
     if (stopping) return; stopping = true;
     if (browser?.ws.readyState === WebSocket.OPEN) await browser.call('Browser.close').catch(() => {});
     for (const s of sockets) s.close();
-    await Promise.all(children.map(async p => {
-      if (!p.pid || p.exitCode !== null || p.signalCode !== null) return;
-      p.kill('SIGTERM');
-      await Promise.race([new Promise<void>(r => p.once('exit', () => r())), delay(2000)]);
-      if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
-    }));
+    await Promise.all(children.map(killOwned));
   }
   const onSignal = () => { void stop().finally(() => process.exit(1)); };
   process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal);
@@ -283,7 +471,7 @@ async function main() {
         const b = spawn(process.execPath, [vite, 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'warn'], { cwd: clientDir, env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         children.push(b);
         for (const st of [b.stdout, b.stderr]) st?.on('data', d => logs.push(String(d)));
-        const t = setTimeout(() => { b.kill('SIGKILL'); rej(new Error('vite build timed out')); }, 240000);
+        const t = setTimeout(() => { void killOwned(b); rej(new Error('vite build timed out')); }, 240000);
         b.on('exit', code => { clearTimeout(t); children.splice(children.indexOf(b), 1); code === 0 ? res() : rej(new Error(`vite build exited ${code}: ${logs.slice(-5).join('')}`)); });
       });
       console.log(`Built in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
@@ -342,14 +530,51 @@ async function main() {
         catch (e) { logs.push(`screenshot ${file}: ${e}`); return undefined; }
       };
       const audit = async (stage: Stage, primary: string | null) => {
-        await delay(stage === 'sea' ? 3500 : 900); // let the HUD / panels settle (toasts, fonts, first snapshot)
-        const a = await page.evaluate(AUDIT({ stage, primary, sea: stage === 'sea' }), 90000);
-        const failures: string[] = [];
-        if (a.overflow.length) failures.push(`${a.overflow.length} #ui element(s) cut off by the viewport`);
+        const sea = stage.startsWith('sea');
+        await delay(stage === 'sea' ? 3500 : sea ? 1500 : 900); // let the HUD / panels settle (toasts, fonts, first snapshot)
+        const a = await page.evaluate(AUDIT({ stage, primary, sea, tap: touch }), 90000);
+        const failures: string[] = [], skips: string[] = [];
+        // Panel checks run before the screenshot and restore the panels; "closed on entry" only on arrival at sea.
+        const pa = sea ? await panelAudit(page, { touch, panels: stage === 'sea' }) : null;
+        let cargo: Cell = null, panels: Cell = null;
+        if (pa) {
+          for (const [g, n] of Object.entries(pa.controls as Record<string, number | null>)) if (!n) skips.push(`controls:${g}`);
+          if (!pa.cargo.found) { cargo = 'SKIP'; skips.push('panel:Cargo'); }
+          else if (!pa.controlCount) cargo = 'SKIP';
+          else {
+            cargo = 0;
+            for (const st of pa.cargo.states as { state: string; hits: string[] }[]) {
+              cargo += st.hits.length;
+              if (st.hits.length) failures.push(`Cargo (${st.state}) covers ${st.hits.length} control(s)`);
+            }
+            if (!pa.cargo.toggled) skips.push('opener:Cargo');
+          }
+          if (stage === 'sea') {
+            let bad = 0, found = 0;
+            for (const pn of pa.panels as { name: string; found: boolean; closedOnEntry?: boolean; opened?: boolean; openHits?: string[] | null }[]) {
+              if (!pn.found) { skips.push(`panel:${pn.name}`); continue; }
+              found++;
+              if (touch && !pn.closedOnEntry) { bad++; failures.push(`${pn.name} panel open on arrival`); }
+              if (pn.openHits === null || pn.openHits === undefined) skips.push(`opener:${pn.name}`);
+              else if (pn.openHits.length && pa.controlCount) { bad++; failures.push(`${pn.name} panel (open) covers ${pn.openHits.length} control(s)`); }
+            }
+            panels = found ? bad : 'SKIP';
+          }
+        }
+        let tapCell: Cell = null;
+        if (touch && a.tap) {
+          tapCell = a.tap.small.length;
+          if (a.tap.small.length) failures.push(`${a.tap.small.length} tap target(s) under ${TAP_MIN}px`);
+        }
+        if (stage === 'sea-portrait' && a.orient !== 'portrait') failures.push(`data-orient is "${a.orient}" after turning to portrait`);
+        if (stage === 'sea-landscape' && a.orient !== 'landscape') failures.push(`data-orient is "${a.orient}" after turning back to landscape`);
+        if (a.clipped.length) failures.push(`${a.clipped.length} element(s) clipped by container/text`);
+        for (const warning of a.warnings) console.warn(`WARN ${name} ${stage}: ${warning}`);
+        if (a.overflow.length) failures.push(`${a.overflow.length} UI/overlay element(s) cut off by the viewport`);
         if (a.scrollWidth > a.innerWidth) failures.push(`horizontal scroll: scrollWidth ${a.scrollWidth} > ${a.innerWidth}`);
         if (a.primary && !a.primary.ok && vp.kind === 'phone') failures.push(`primary "${primary}" not fully visible without scrolling`);
         if (a.primary && a.primary.found === 0) failures.push(`no "${primary}" button found`);
-        if (stage === 'sea') {
+        if (sea) {
           if (touch && !a.touchShown) failures.push('touch controls not shown on a touch viewport');
           if (!touch && a.touchShown) failures.push('touch controls shown on desktop');
           if (a.overlap?.length) failures.push(`${a.overlap.length} HUD box(es) overlap touch controls`);
@@ -359,20 +584,22 @@ async function main() {
         const shot = await shoot(stage);
         const row: Row = {
           viewport: name, kind: vp.kind, stage, device: a.device, coarse: a.coarse,
-          touchShown: stage === 'sea' ? a.touchShown : null,
-          overflow: a.overflow.length, offscreen: a.offscreenCount, scrollW: `${a.scrollWidth}/${a.innerWidth}`,
-          overlap: stage === 'sea' ? a.overlap.length : null, tcOff: stage === 'sea' ? a.tcOff.length : null,
+          touchShown: sea ? a.touchShown : null,
+          clipped: a.clipped.length, warnings: a.warnings, overflow: a.overflow.length, offscreen: a.offscreenCount, scrollW: `${a.scrollWidth}/${a.innerWidth}`,
+          overlap: sea ? a.overlap.length : null, tcOff: sea ? a.tcOff.length : null,
           primary: a.primary ? (a.primary.ok ? 'in view' : a.primary.found ? 'NOT in view' : 'missing') : '-',
-          pass: failures.length === 0, failures, details: a, shot,
+          tap: tapCell, cargo, panels, skips,
+          pass: failures.length === 0, failures, details: a, panelDetails: pa, shot,
         };
         rows.push(row);
-        console.log(`   ${stage.padEnd(13)} ${row.pass ? 'PASS' : 'FAIL'}${failures.length ? '  ' + failures.join('; ') : ''}`);
+        console.log(`   ${stage.padEnd(13)} ${row.pass ? 'PASS' : 'FAIL'}${failures.length ? '  ' + failures.join('; ') : ''}${skips.length ? '  [SKIP ' + skips.join(', ') + ']' : ''}`);
         return row;
       };
       const failRow = async (stage: Stage, e: unknown) => {
         const shot = await shoot(stage);
-        rows.push({ viewport: name, kind: vp.kind, stage, device: '?', coarse: false, touchShown: null, overflow: 0, offscreen: 0, scrollW: '?',
-          overlap: null, tcOff: null, primary: '?', pass: false, failures: [`flow error: ${String(e).slice(0, 300)}`], shot });
+        rows.push({ viewport: name, kind: vp.kind, stage, device: '?', coarse: false, touchShown: null, clipped: 0, warnings: [], overflow: 0, offscreen: 0, scrollW: '?',
+          overlap: null, tcOff: null, primary: '?', tap: null, cargo: null, panels: null, skips: [],
+          pass: false, failures: [`flow error: ${String(e).slice(0, 300)}`], shot });
         console.log(`   ${stage.padEnd(13)} FAIL  flow error: ${String(e).slice(0, 200)}`);
       };
 
@@ -392,6 +619,18 @@ async function main() {
         await until(async () => page.you, 'at sea (snapshot with you)', 90000);
         await until(async () => await page.evaluate(`document.documentElement.dataset.mode === 'sea'`), 'sea mode');
         await audit('sea', null);
+        if (name === ROTATE_CASE) {
+          const turn = async (w: number, h: number) => page.call('Emulation.setDeviceMetricsOverride', {
+            width: w, height: h, deviceScaleFactor: vp.dpr, mobile: touch, screenWidth: w, screenHeight: h,
+            screenOrientation: { type: w > h ? 'landscapePrimary' : 'portraitPrimary', angle: w > h ? 90 : 0 },
+          });
+          stage = 'sea-portrait';
+          await turn(vp.h, vp.w);
+          await audit('sea-portrait', null);
+          stage = 'sea-landscape';
+          await turn(vp.w, vp.h);
+          await audit('sea-landscape', null);
+        }
       } catch (e) {
         await failRow(stage, e);
       }
@@ -413,20 +652,29 @@ async function main() {
   }
 
   console.log('');
+  const cell = (c: Cell) => c === null ? '-' : c;
   console.table(rows.map(r => ({
     viewport: r.viewport, stage: r.stage, device: r.device, touch: r.touchShown === null ? '-' : r.touchShown ? 'shown' : 'hidden',
-    'cut off': r.overflow, 'h-scroll': r.scrollW, 'touch overlap': r.overlap ?? '-', 'tc cut': r.tcOff ?? '-', primary: r.primary, result: r.pass ? 'PASS' : 'FAIL',
+    clipped: r.clipped, WARN: r.warnings.length, 'cut off': r.overflow, 'h-scroll': r.scrollW, 'touch overlap': r.overlap ?? '-', 'tc cut': r.tcOff ?? '-', primary: r.primary,
+    'tap<44': cell(r.tap), cargo: cell(r.cargo), panels: cell(r.panels), result: r.pass ? 'PASS' : 'FAIL',
   })));
   for (const r of rows.filter(r => !r.pass)) {
-    const d = r.details as { overflow?: string[]; overlap?: string[]; tcOff?: string[]; primary?: { buttons: unknown[] } } | undefined;
+    const d = r.details as { clipped?: string[]; overflow?: string[]; overlap?: string[]; tcOff?: string[]; primary?: { buttons: unknown[] }; tap?: { small: string[] } } | undefined;
+    const pd = r.panelDetails as { cargo?: { states?: { state: string; hits: string[] }[] }; panels?: { name: string; openHits?: string[] | null }[] } | null | undefined;
     console.log(`FAIL ${r.viewport} ${r.stage}: ${r.failures.join('; ')}`);
+    for (const s of (d?.clipped ?? []).slice(0, 6)) console.log(`     clipped: ${s}`);
     for (const s of (d?.overflow ?? []).slice(0, 4)) console.log(`     cut off: ${s}`);
     for (const s of (d?.overlap ?? []).slice(0, 4)) console.log(`     overlap: ${s}`);
     for (const s of (d?.tcOff ?? []).slice(0, 3)) console.log(`     tc cut: ${s}`);
     if (r.primary === 'NOT in view') console.log(`     primary: ${JSON.stringify(d?.primary?.buttons?.slice(0, 2))}`);
+    for (const s of (d?.tap?.small ?? []).slice(0, 6)) console.log(`     tap<${TAP_MIN}: ${s}`);
+    for (const st of pd?.cargo?.states ?? []) for (const h of st.hits.slice(0, 3)) console.log(`     cargo (${st.state}) covers: ${h}`);
+    for (const pn of pd?.panels ?? []) for (const h of (pn.openHits ?? []).slice(0, 3)) console.log(`     ${pn.name} (open) covers: ${h}`);
   }
+  const skipped = [...new Set(rows.flatMap(r => r.skips))];
+  if (skipped.length) console.log(`SKIP (selectors matched nothing somewhere): ${skipped.join(', ')}`);
   const failed = rows.filter(r => !r.pass).length;
-  const expected = viewports.length * 3;
+  const expected = viewports.length * 3 + (viewports.some(v => `${v.w}x${v.h}` === ROTATE_CASE) ? 2 : 0);
   console.log(`\n${rows.length - failed}/${expected} checks passed${rows.length < expected ? ` (${expected - rows.length} not reached)` : ''}. Screenshots + results.json: ${out}`);
   if (failed || rows.length < expected) process.exitCode = 1;
 }
@@ -440,19 +688,29 @@ async function selfTest() {
   const chrome = spawn(process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
     '--headless=new', `--remote-debugging-port=${cdpPort}`, '--remote-debugging-address=127.0.0.1', '--no-first-run',
     `--user-data-dir=${join(scratch, 'chrome')}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
-  const fixture = `<!doctype html><html><body style="margin:0;overflow:hidden"><div id="ui" style="position:fixed;inset:0">
+  let launchError: Error | undefined;
+  chrome.on('error', e => { launchError = e; });
+  const fixture = `<meta name="viewport" content="width=device-width, initial-scale=1"><!doctype html><html><body style="margin:0;overflow:hidden"><div id="ui" style="position:fixed;inset:0">
     <div id="cut" style="position:absolute;right:-40px;top:10px;width:120px;height:30px;background:#c00">cut</div>
     <div id="scroller" style="position:absolute;left:10px;top:60px;width:150px;height:120px;overflow-y:auto">
       <div style="height:2000px">tall content below the fold</div></div>
-    <button id="hud" style="position:absolute;left:300px;top:300px;width:100px;height:50px">HUD</button></div>
+    <button id="hud" style="position:absolute;left:300px;top:300px;width:100px;height:50px">HUD</button>
+    <a id="tiny" href="#" style="position:absolute;left:200px;top:10px;width:20px;height:20px;display:block">x</a>
+    <section class="panel cargo-panel collapsed" style="position:absolute;left:480px;top:200px;width:150px;height:40px;pointer-events:auto">
+      <div class="panel-head" style="height:44px;width:150px" onclick="if(!event.isTrusted)return;this.parentElement.classList.toggle('collapsed');this.parentElement.style.height=this.parentElement.classList.contains('collapsed')?'40px':'190px'">Cargo</div></section></div>
     <div class="ahoy-touch" style="position:fixed;inset:0;pointer-events:none">
-      <div class="tc" style="position:absolute;left:350px;top:320px;width:60px;height:60px;background:#0c0"></div></div></body></html>`;
+      <div class="tc" style="position:absolute;left:350px;top:320px;width:60px;height:60px;background:#0c0"></div>
+      <div class="tc btn fire" style="position:absolute;left:520px;top:330px;width:58px;height:58px;background:#a30"></div></div></body></html>`;
   let ws: Socket | undefined;
+  const abort = () => { ws?.terminate(); void killOwned(chrome).finally(() => process.exit(1)); };
+  process.once('SIGINT', abort); process.once('SIGTERM', abort);
+  const watchdog = setTimeout(abort, 120000);
   const dbg = (m: string) => { if (process.env.SELFTEST_DEBUG) console.log('[self-test]', m); };
   dbg(`chrome pid ${chrome.pid} on ${cdpPort}`);
   try {
     let tabs: { type: string; webSocketDebuggerUrl: string }[] = [];
     for (let i = 0; i < 100 && !tabs.some(t => t.type === 'page'); i++) {
+      if (launchError) throw launchError;
       try { tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(1000) })).json() as typeof tabs; } catch { /* starting */ }
       if (!tabs.some(t => t.type === 'page')) await delay(200);
     }
@@ -460,33 +718,59 @@ async function selfTest() {
     if (!tab) throw new Error('Chrome did not start');
     dbg(`tab ${tab.webSocketDebuggerUrl}`);
     ws = new WebSocket(tab.webSocketDebuggerUrl);
+    ws.on('error', e => dbg(String(e)));
     await Promise.race([new Promise(r => ws!.once('open', r)), delay(10000).then(() => { throw new Error('CDP connect timeout'); })]);
     let id = 0;
     const call = (method: string, params: object = {}) => new Promise<any>((res, rej) => {
       const my = ++id;
-      const onMsg = (raw: unknown) => { const m = JSON.parse(String(raw)); if (m.id === my) { ws!.off('message', onMsg); m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result); } };
+      const timeout = setTimeout(() => { ws!.off('message', onMsg); rej(new Error('CDP timeout: ' + method)); }, 10000);
+      const onMsg = (raw: unknown) => { const m = JSON.parse(String(raw)); if (m.id === my) { clearTimeout(timeout); ws!.off('message', onMsg); m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result); } };
       ws!.on('message', onMsg); ws!.send(JSON.stringify({ id: my, method, params }));
     });
     await call('Emulation.setDeviceMetricsOverride', { width: 640, height: 400, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await call('Page.navigate', { url: `data:text/html,${encodeURIComponent(fixture)}` });
     await delay(800);
-    const r = await Promise.race([call('Runtime.evaluate', { expression: AUDIT({ stage: 'sea', primary: 'HUD', sea: true }), returnByValue: true }),
+    const r = await Promise.race([call('Runtime.evaluate', { expression: AUDIT({ stage: 'sea', primary: 'HUD', sea: true, tap: true }), returnByValue: true }),
       delay(20000).then(() => { throw new Error('self-test evaluate timeout'); })]);
     const a = r.result.value;
+    const fixturePage = { call, evaluate: async (expression: string) => {
+      const r = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+      return r.result.value;
+    } };
+    const pa = await panelAudit(fixturePage, { touch: true, panels: true });
+    await fixturePage.evaluate(`document.querySelector('.cargo-panel').style.height='40px';
+      document.querySelector('#ui').insertAdjacentHTML('beforeend', '<div id="clipbox" style="position:absolute;left:20px;top:200px;width:80px;height:50px;overflow:hidden"><button id="clippedButton" style="width:120px;height:44px">Starboard Fire</button></div><div id="truncated" style="position:absolute;left:180px;top:100px;width:50px;white-space:nowrap;overflow:hidden">Very long text</div>');
+      document.body.insertAdjacentHTML('beforeend', '<div id="tutorial" style="position:fixed;left:350px;top:320px;width:60px;height:60px;background:red">Help</div><div class="ahoy-rotate-hint" style="position:fixed;left:300px;top:300px;width:45px;height:15px">Rotate</div><a id="cast" style="position:fixed;right:-20px;top:100px;width:100px;height:44px">Meet cast</a>'); true`);
+    const bad = await fixturePage.evaluate(AUDIT({ stage: 'sea', primary: null, sea: true, tap: true }));
+    await fixturePage.evaluate(`document.querySelector('#clipbox').style.width='140px'; document.querySelector('#truncated').style.textOverflow='ellipsis';
+      for (const id of ['tutorial', 'cast']) document.getElementById(id).remove(); document.querySelector('.ahoy-rotate-hint').remove(); true`);
+    const good = await fixturePage.evaluate(AUDIT({ stage: 'sea', primary: null, sea: true, tap: true }));
     const checks: [string, boolean][] = [
+      ['ancestor clipping bad/good', bad.clipped.some((x: string) => x.includes('#clippedButton')) && !good.clipped.some((x: string) => x.includes('#clippedButton'))],
+      ['text truncation bad/ellipsis good', bad.clipped.some((x: string) => x.includes('#truncated')) && !good.clipped.some((x: string) => x.includes('#truncated'))],
+      ['external overlay cut off bad/good', bad.overflow.some((x: string) => x.includes('#cast')) && !good.overflow.some((x: string) => x.includes('#cast'))],
+      ['external overlay touch overlap bad/good', bad.overlap.some((x: string) => x.includes('#tutorial')) && !good.overlap.some((x: string) => x.includes('#tutorial'))],
+      ['overlay HUD warning bad/good', bad.warnings.length > 0 && good.warnings.length === 0],
       ['edge overflow detected (#cut)', a.overflow.length === 1 && a.overflow[0].includes('#cut')],
       ['scrolling panel content not flagged', !a.overflow.some((s: string) => s.includes('tall content'))],
       ['HUD box over touch control detected', a.overlap.length === 1 && a.overlap[0].includes('#hud')],
       ['no horizontal scroll', a.scrollWidth <= a.innerWidth],
       ['primary button found in view', a.primary?.ok === true],
+      ['tap target under 44px detected (#tiny)', a.tap.small.length >= 1 && a.tap.small.some((x: string) => x.includes('#tiny'))],
+      ['collapsed cargo clear of controls', pa.cargo.states[0].state === 'closed' && pa.cargo.states[0].hits.length === 0],
+      ['expanded cargo over fire button detected', pa.cargo.states[1]?.state === 'open' && pa.cargo.states[1].hits.some((x: string) => x.startsWith('fire'))],
+      ['cargo state restored after the check', pa.panels.find((x: { name: string }) => x.name === 'Cargo')?.closedOnEntry === true],
+      ['missing panels reported (not failed)', pa.panels.filter((x: { found: boolean }) => !x.found).length === 4],
     ];
     for (const [label, ok] of checks) console.log(`${ok ? 'PASS' : 'FAIL'} self-test: ${label}`);
-    if (checks.some(([, ok]) => !ok)) { console.log(JSON.stringify(a, null, 2)); process.exitCode = 1; }
+    if (checks.some(([, ok]) => !ok)) { console.log(JSON.stringify({ a, pa }, null, 2)); process.exitCode = 1; }
   } finally {
     ws?.terminate();
-    chrome.kill('SIGTERM');
-    await Promise.race([new Promise(r => chrome.once('exit', r)), delay(2000)]);
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL');
+    await killOwned(chrome);
+    clearTimeout(watchdog);
+    process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort);
   }
 }
 

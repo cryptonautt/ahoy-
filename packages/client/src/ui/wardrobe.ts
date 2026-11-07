@@ -135,13 +135,13 @@ export class Wardrobe {
       'wd-switch', () => this.pick('eyepatch', this.draft.eyepatch ? 0 : 1), { role: 'switch', 'aria-checked': 'false', 'aria-label': 'Eyepatch' });
     rows.push(h('div', 'wd-row wd-row-eyepatch', null, h('span', 'wd-label', null, 'Eyepatch'), h('div', 'wd-opts', null, this.patchBtn)));
 
-    const randomBtn = button(h('span', 'wd-btn-inner', null, html(DICE_ICON), 'Randomize'), 'btn btn-small wd-random', () => this.randomize(),
+    const randomBtn = button(h('span', 'wd-btn-inner', null, html(DICE_ICON), 'Randomize'), 'ui-btn is-sm wd-random', () => this.randomize(),
       { title: 'Roll a random look' });
-    this.resetBtn = button(h('span', 'wd-btn-inner', null, html(UNDO_ICON), 'Reset to saved'), 'btn btn-small btn-ghost wd-reset', () => this.reset(),
+    this.resetBtn = button(h('span', 'wd-btn-inner', null, html(UNDO_ICON), 'Reset to saved'), 'ui-btn is-sm wd-reset', () => this.reset(),
       { title: 'Back to the look you last saved' });
-    this.saveBtn = button('Save look', 'btn btn-primary wd-save', () => this.save());
-    const closeBtn = button('Close', 'btn btn-ghost wd-close', () => this.setOpen(false), { title: 'Close without saving (Esc)' });
-    const xBtn = button(html(ICONS.close), 'icon-btn wd-x', () => this.setOpen(false), { 'aria-label': 'Close wardrobe', title: 'Close (Esc)' });
+    this.saveBtn = button('Save look', 'ui-btn is-primary wd-save', () => this.save());
+    const closeBtn = button('Close', 'ui-btn wd-close', () => this.setOpen(false), { title: 'Close without saving (Esc)' });
+    const xBtn = button(h('span', 'ui-ico', null, html(ICONS.close)), 'ui-icon-btn wd-x', () => this.setOpen(false), { 'aria-label': 'Close wardrobe', title: 'Close (Esc)' });
 
     this.bodyEl = h('div', 'wd-body', null,
       h('div', 'wd-preview', null,
@@ -159,7 +159,7 @@ export class Wardrobe {
     styleNote.style.cssText = 'padding:10px 18px;font-size:12px;line-height:1.5';
     styleNote.textContent = 'Reference cast uses fixed character outfits. Switch to the customizable crew to use these wardrobe options. ';
     const styleButton = document.createElement('button');
-    styleButton.className = 'btn btn-small';
+    styleButton.className = 'ui-btn is-sm';
     const custom = localStorage.getItem('ahoy-character-style') === 'custom';
     styleButton.textContent = custom ? 'Use reference cast' : 'Use customizable crew';
     styleButton.onclick = () => { localStorage.setItem('ahoy-character-style', custom ? 'reference' : 'custom'); location.reload(); };

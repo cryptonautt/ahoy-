@@ -68,7 +68,7 @@ export class TradeWindow {
     this.sellPane.append(h('p', 'muted small trade-note', null,
       `Merchants pay ${Math.round((MERCHANT_SELL_MULT - 1) * 100)}% above harbor price. Gold goes to the ship’s purse — bank it by extracting.`));
 
-    const closeBtn = button(html(ICONS.close), 'icon-btn', () => this.setOpen(false), { 'aria-label': 'Close trade window', title: 'Close (T / Esc)' });
+    const closeBtn = button(html(ICONS.close), 'ui-icon-btn is-sm', () => this.setOpen(false), { 'aria-label': 'Close trade window', title: 'Close (T / Esc)' });
     this.el = h('div', 'trade panel interactive', { role: 'dialog', 'aria-label': 'Merchant trade' },
       h('div', 'panel-head', null,
         h('span', 'panel-title', null, html(ICONS.coin), ' Merchant'),
@@ -90,9 +90,9 @@ export class TradeWindow {
     row.qtyEl = h('span', 'stepper-value', null, '1');
     row.info = h('div', 'muted small');
     // Shift-click steps by 5.
-    row.minus = button('−', 'btn btn-step', (e) => { row.qty = Math.max(1, row.qty - (e.shiftKey ? 5 : 1)); this.refresh(); }, { 'aria-label': 'Less', title: 'Shift-click: −5' });
-    row.plus = button('+', 'btn btn-step', (e) => { row.qty += e.shiftKey ? 5 : 1; this.refresh(); }, { 'aria-label': 'More', title: 'Shift-click: +5' });
-    row.action = button(label, 'btn btn-small btn-primary', onAct);
+    row.minus = button('−', 'ui-btn is-sm btn-step', (e) => { row.qty = Math.max(1, row.qty - (e.shiftKey ? 5 : 1)); this.refresh(); }, { 'aria-label': 'Less', title: 'Shift-click: −5' });
+    row.plus = button('+', 'ui-btn is-sm btn-step', (e) => { row.qty += e.shiftKey ? 5 : 1; this.refresh(); }, { 'aria-label': 'More', title: 'Shift-click: +5' });
+    row.action = button(label, 'ui-btn is-sm is-primary trade-act', onAct);
     row.el = h('div', 'trade-row', null,
       h('div', 'stepper', null, row.minus, row.qtyEl, row.plus),
       row.action);

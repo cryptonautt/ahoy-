@@ -39,7 +39,7 @@ Identical inputs do not make the server deterministic: random world state, colli
 
 `benchmark.json` contains device/CPU metadata, viewport, options, tier results and any harness failure. Each tier also writes `<quality>.json`, `<quality>.png`, `<quality>-errors.json` and `<quality>-process.log`. JSON includes unsorted raw frame intervals, interval count and measured interval duration, mean FPS (`1000 / mean interval`), nearest-rank p50/p95/p99, count of intervals strictly over 50 ms, and JS heap bytes. The first RAF establishes the time origin; its partial interval is excluded. Slow-frame tails are retained. A hidden page or insufficient samples fails the run.
 
-GPU vendor/renderer comes from the existing world canvas using `WEBGL_debug_renderer_info`, with the masked WebGL identifiers as fallback. Drawing-buffer dimensions are recorded alongside the fixed 1280×800 CSS viewport at DPR 1. FPS is RAF cadence, not a GPU timer or proof that every frame reached the display; it can be refresh-rate capped.
+GPU vendor/renderer comes from the existing world canvas using `WEBGL_debug_renderer_info`, with the masked WebGL identifiers as fallback. Drawing-buffer dimensions are recorded alongside the requested CSS viewport and DPR. FPS is RAF cadence, not a GPU timer or proof that every frame reached the display; it can be refresh-rate capped.
 
 The current client does **not** expose its Three.js renderer on `window`. Consequently `rendererInfo` is normally `null`, not zero. The harness can read `window.__ahoy.renderer` or `window.__ahoyRenderer` if a future client explicitly exposes one. It never patches Three.js/WebGL rendering or invents draw-call, triangle, geometry or texture counts. `Performance.getMetrics` records available CDP metrics before and after measurement, including JSHeapUsedSize/JSHeapTotalSize, TaskDuration, ScriptDuration, LayoutDuration and RecalcStyleDuration when Chrome supplies them. Duration counters are cumulative: subtract before from after. These CPU/heap metrics do **not** replace GPU draw-call or triangle counters; those budget columns remain unverified until renderer instrumentation is available.
 
@@ -49,6 +49,19 @@ Population drops, absent sampled projectiles, absence of other visible ship labe
 
 ## Phones and release checks
 
-Low quality on desktop Chrome is a reproducible regression test, not a phone benchmark. This harness launches local desktop headless Chrome; it does not attach to Android/iOS devices. Its DPR 1 viewport also does not exercise medium/high pixel-ratio caps at high-DPI resolutions. Before claiming mobile support, measure on named physical mid-range phones in their shipping browser at native viewport/DPR, with the same dense battle, fixed quality, five-second warmup and at least 60 seconds of sustained sampling. Record OS/browser/GPU, resolution, power mode and thermal state. Repeat after a longer session. Mobile emulation or CPU throttling alone cannot reproduce mobile GPU, memory or thermal behavior.
+Low quality on desktop Chrome is a reproducible regression test, not a phone benchmark. This harness launches local desktop headless Chrome; it does not attach to Android/iOS devices. The default DPR 1 viewport does not exercise high-DPI pixel-ratio caps; use the options below for emulation. Before claiming mobile support, measure on named physical mid-range phones in their shipping browser at native viewport/DPR, with the same dense battle, fixed quality, five-second warmup and at least 60 seconds of sustained sampling. Record OS/browser/GPU, resolution, power mode and thermal state. Repeat after a longer session. Mobile emulation or CPU throttling alone cannot reproduce mobile GPU, memory or thermal behavior.
 
 For each visual change, retain before/after JSON and screenshots on the same host. Investigate a repeatable >10% p95 regression even if the tier still meets budget. Approve against real reference-device frame-time targets only after workload and rendering evidence are valid.
+
+## Phone benchmark
+
+Phones default to low quality. Phone render pixel-ratio caps are 1.25 (low), 1.5 (medium), and 2 (high). `--viewport=WxH` defaults to 1280x800, `--dpr=N` to 1, and `--cpu-throttle=N` to 1 (no slowdown). `--mobile` enables CDP mobile/touch emulation and forces touch controls on. JSON and the printed table include these settings and the actual canvas drawing-buffer dimensions.
+
+```sh
+npx tsx scripts/gfx-bench.ts --hardware --mobile --viewport=844x390 --dpr=3 --bots=8 --seconds=20 --quality=low,medium,high --warmup-runs=1 --out=work/gfx-phone
+npx tsx scripts/gfx-bench.ts --hardware --mobile --viewport=844x390 --dpr=3 --cpu-throttle=4 --bots=8 --seconds=20 --quality=low,medium --warmup-runs=1 --out=work/gfx-phone-cpu4
+```
+
+`--warmup-runs=N` repeats the first requested quality before measured runs and discards those results (default 1 with `--mobile`, otherwise 0). Each run still uses a fresh browser/profile and the existing five-second in-run warmup; discarded runs warm host/driver caches but do not guarantee warm browser caches. Warmup failures stop the harness; warmup scores and workload warnings are excluded from measured results.
+
+Earlier desktop emulation at 844x390, DPR 3 on Intel UHD 630 reportedly measured approximately 48/44/15 FPS at low/medium/high; 4x CPU throttling reduced low/medium to approximately 10.5/6.8 FPS. These supplied measurements indicate strong CPU sensitivity in this workload, not verified performance on physical phones. Recheck on named phones before making device performance claims.

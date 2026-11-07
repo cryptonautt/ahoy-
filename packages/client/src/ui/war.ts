@@ -148,8 +148,8 @@ export class WarEndedModal {
           h('div', 'war-next-title', null, `War ${nextNum} begins now`),
           h('div', 'muted small', null, 'Ends in ', this.countdown, ' · choose your faction again.')),
         h('div', 'modal-actions', null,
-          button('Later', 'btn btn-ghost', () => this.dismiss(false)),
-          button('Choose faction', 'btn btn-primary', () => this.dismiss(true)))),
+          button('Later', 'ui-btn', () => this.dismiss(false)),
+          button('Choose faction', 'ui-btn is-primary', () => this.dismiss(true)))),
     ];
   }
 }
