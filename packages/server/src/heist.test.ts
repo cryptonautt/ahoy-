@@ -40,9 +40,10 @@ function scenario() {
       const e = (game.world.lastNow - at.startedAt) / 1000;
       if (heistZoneAt(at.meter, heistPointer(at.meter, e)) === zone) break;
       tick(0.05);
+      if (i === 399) throw new Error(`pointer never reached ${zone}`);
     }
     who.send({ t: 'heist_stop', elapsedMs });
-    tick(0.05); // deliver the result events in the next snapshot
+    tick(0.2); // deliver the result events in the next snapshots
   };
   const ev = <K extends GameEvent['e']>(e: K) => events.filter((x): x is Extract<GameEvent, { e: K }> => x.e === e);
   const you = (who = a) => game.world.youState(who.p.id)!.swimmer!;
@@ -64,7 +65,12 @@ describe('sabotage meter (pure)', () => {
     const m = { periodSec: 2, zoneCenter: 0.5, zoneWidth: 0.2, phase0: 0 };
     expect(heistPointer(m, 0)).toBe(0); expect(heistPointer(m, 1)).toBeCloseTo(1); expect(heistPointer(m, 2)).toBeCloseTo(0);
     expect(heistZoneAt(m, 0.5)).toBe('green'); expect(heistZoneAt(m, 0.65)).toBe('yellow');
-    expect(heistZoneAt(m, 0.8)).toBe('orange'); expect(heistZoneAt(m, 1)).toBe('red');
+    expect(heistZoneAt(m, 0.75)).toBe('orange'); expect(heistZoneAt(m, 1)).toBe('red');
+    // Every hull has red danger zones at the edges of the bar, even the easiest one.
+    for (const seed of [0, 0.5, 0.999]) {
+      const easy = heistMeter('light_skiff', 0, 0, seed);
+      expect(heistZoneAt(easy, 0)).toBe('red'); expect(heistZoneAt(easy, 1)).toBe('red');
+    }
   });
 
   it("only trusts the client's elapsed time inside a small window below the server clock", () => {
@@ -181,18 +187,17 @@ describe('sabotage from the water (server)', () => {
   });
 
   it('drops stolen gold in the chest if the thief dies before getting home', () => {
-    const { a, game, swimUp, stopIn, tick } = scenario();
+    const { a, game, swimUp, stopIn, tick, ev } = scenario();
     swimUp();
     a.send({ t: 'heist_start' });
     stopIn('green');
     const sw = game.world.swimmers.get(a.p.id)!;
     expect(sw.carriedGold).toBe(70);
     sw.pendingDamage = 100;
-    const before = game.world.chests.length;
     tick(0.1);
-    const chest = game.world.chests.at(-1)!;
-    expect(game.world.chests.length).toBe(before + 1);
-    expect(chest.value).toBeGreaterThanOrEqual(70);
+    // (The robbed ship floats right next to the body and scoops the chest up again, so check the spawn event.)
+    const spawned = ev('chest_spawned').at(-1)!;
+    expect(spawned.value).toBeGreaterThanOrEqual(70);
     expect(sw.carriedGold).toBe(0);
   });
 

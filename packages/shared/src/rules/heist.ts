@@ -71,12 +71,15 @@ export function heistPointer(m: HeistMeter, elapsedSec: number): number {
 
 export type HeistZone = 'green' | 'yellow' | 'orange' | 'red';
 
-/** Colour band at a bar position: green in the zone, then yellow and orange bands as wide as the zone, red beyond. */
+/** Width of the yellow and of the orange transition band on each side of the green zone (fraction of the bar). */
+export const HEIST_BAND = 0.09;
+
+/** Colour band at a bar position: green in the zone, then a yellow and an orange band, red out to the edges. */
 export function heistZoneAt(m: HeistMeter, pos: number): HeistZone {
   const d = Math.abs(pos - m.zoneCenter), half = m.zoneWidth / 2;
   if (d <= half) return 'green';
-  if (d <= half + m.zoneWidth * 0.8) return 'yellow';
-  if (d <= half + m.zoneWidth * 1.6) return 'orange';
+  if (d <= half + HEIST_BAND) return 'yellow';
+  if (d <= half + 2 * HEIST_BAND) return 'orange';
   return 'red';
 }
 
