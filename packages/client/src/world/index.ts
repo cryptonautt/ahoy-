@@ -93,6 +93,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       store.toast(`Camera: ${CAMERA_STATES[next].swimLabel}`, 'info');
       return;
     }
+    deckReturnUntil = 0; // an explicit choice wins over a pending return to the deck view
     const cur = cameraState(), next = nextCameraState(cur, ob.available);
     if (next === cur) return;
     if (cur === 'deck') ob.toggle();
