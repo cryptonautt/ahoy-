@@ -25,7 +25,7 @@ export const SHARK_BODY_TOP = 0.4;
 export const FISH_FIN_TIP = 0.74;
 export const DOLPHIN_FIN_TIP = 0.6;
 /** Shark cruising "fin up": body just under the surface, dorsal fin cutting it (× scale). */
-export const SHARK_SURFACE_DEPTH = -0.62;
+export const SHARK_SURFACE_DEPTH = -0.56;
 /** Max simultaneously simulated animals per species (pooled instance slots in the renderer). */
 export const CAPS: Record<Species, number> = { fish: 160, shark: 16, dolphin: 36 };
 
