@@ -568,6 +568,8 @@ export class Lobby {
       h('div', `voyage-outcome outcome-${v.outcome}`, null, label),
       h('div', 'stat-grid', null,
         stat('Gold banked', `+${fmtInt(v.goldBanked)}`, 'gold'),
+        // Spec §2: the ship-size share of that gold.
+        ...(v.bonusGold && v.rewardMult && v.shipClass ? [stat(`${SHIP_CLASSES[v.shipClass].displayName} bonus ×${v.rewardMult}`, `+${fmtInt(v.bonusGold)}`, 'gold')] : []),
         stat('Materials banked', `+${fmtInt(v.materialsBanked)}`),
         stat('Cargo lost', fmtInt(v.cargoLostValue), v.cargoLostValue > 0 ? 'bad' : ''),
         stat('Time at sea', fmtDuration(v.durationSec))),

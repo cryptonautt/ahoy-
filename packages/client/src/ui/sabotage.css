@@ -93,3 +93,12 @@
 @media (prefers-reduced-motion: reduce) {
   .sab-btn, .sab-shark, .sab-modal.success, .sab-modal.fail { animation: none; }
 }
+
+/* Inside the HUD's centre layer (responsive pass) the meter flows within the layer's safe box instead of floating. */
+.hud-center-layer .sab-modal { position: relative; left: auto; top: auto; transform: none; width: min(560px, 100%); flex: none; background: #0a1a2a; }
+:root[data-touch-controls='on'] .hud-center-layer .sab-modal { top: auto; }
+.hud-center-layer .sab-modal.success { animation: sab-win-flow 0.5s ease-out; }
+.hud-center-layer .sab-modal.fail { animation: sab-shake-flow 0.42s ease-in-out; }
+@keyframes sab-win-flow { 40% { transform: scale(1.05); } }
+@keyframes sab-shake-flow { 20% { transform: translateX(-10px); } 40% { transform: translateX(9px); } 60% { transform: translateX(-6px); } 80% { transform: translateX(4px); } }
+@media (max-height: 460px) { .hud-center-layer .sab-modal { padding: 8px 14px; } .sab-title { font-size: 20px; } .sab-track { margin: 8px 4px 6px; height: 30px; } .sab-hint, .sab-result { font-size: 13px; } }

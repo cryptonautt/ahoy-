@@ -729,11 +729,13 @@ export class Hud {
       toggleClass(this.cargoEls[k].parentElement!, 'zero', ship.cargo[k] === 0);
     }
     setText(this.purseEl, `${fmtInt(ship.purse)} gold`);
-    const pay = extractionPayout(ship.purse, ship.cargo);
+    const pay = extractionPayout(ship.purse, ship.cargo, this.lastClass ?? undefined);
     const split = sinkSplit(ship.purse, ship.cargo);
     const n = Math.max(1, ship.crew.length);
     setText(this.bankEl, `${fmtInt(pay.gold)} gold${pay.materials ? ` + ${pay.materials} mat` : ''}`);
-    setText(this.bankShareEl, n > 1 ? `your share ≈ ${fmtInt(pay.gold / n)}` : '100% banked');
+    // Spec §2: bigger ships bank more; say so ("Storm Brig ×1.3: +60").
+    const bonus = pay.rewardMult > 1 && this.lastClass ? ` · ${SHIP_CLASSES[this.lastClass].displayName} ×${pay.rewardMult}: +${fmtInt(pay.bonusGold)}` : '';
+    setText(this.bankShareEl, (n > 1 ? `your share ≈ ${fmtInt(pay.gold / n)}` : '100% banked') + bonus);
     setText(this.sinkEl, `${fmtInt(split.crewKeepsGold)} gold`);
     setText(this.sinkShareEl, n > 1 ? `your share ≈ ${fmtInt(split.crewKeepsGold / n)} · lose ${fmtInt(split.lostValue)}` : `lose ${fmtInt(split.lostValue)}`);
     setText(this.chestEl, split.chestValue > 0 ? `chest of ${fmtInt(split.chestValue)} left for others` : '');
