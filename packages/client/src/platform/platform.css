@@ -1,0 +1,64 @@
+/* Platform layer (platform lane of the responsive pass): viewport variables, zoom / overscroll guards, the fullscreen
+ * button and the rotate hint. Imported by platform/viewport.ts. See viewport.ts for the public API. */
+
+:root {
+  /* Fallbacks until platform/viewport.ts measures (it overwrites these with px values). */
+  --vvh: 100vh;
+  --vvw: 100vw;
+  --kb-inset: 0px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+@supports (height: 100dvh) {
+  :root { --vvh: 100dvh; --vvw: 100dvw; }
+}
+
+/* No pull-to-refresh, no page rubber-banding. Scrollable panels keep their own overscroll-behavior: contain. */
+html, body { overscroll-behavior: none; }
+/* No double-tap zoom anywhere (touch-action intersects down the tree); panning still works, so panels scroll. */
+html, body { touch-action: manipulation; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* The 3D view owns every gesture (camera orbit / pinch). The canvas already sets this; cover its container too. */
+#world { touch-action: none; }
+/* At sea a long-press must not open the iOS callout / text selection over the game. */
+html[data-mode="sea"] body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* "Tap for fullscreen" button from createFullscreenButton(): styled, but positioned by the caller. */
+.ahoy-fs-btn {
+  pointer-events: auto; touch-action: manipulation; cursor: pointer;
+  min-height: 36px; padding: 6px 12px; border-radius: 18px;
+  border: 1px solid rgba(201, 162, 74, 0.7); background: rgba(8, 21, 34, 0.86); color: #f3ead2;
+  font: 600 13px/1 'Barlow Semi Condensed', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0.02em;
+}
+.ahoy-fs-btn[hidden] { display: none; }
+
+/* Phone + portrait + at sea, once per session (platform/rotate-hint.ts). */
+.ahoy-rotate-hint {
+  /* left/right + auto margins + fit-content: centred without a transform, so it never shrink-wraps to half width. */
+  position: fixed; z-index: 12; left: 16px; right: 16px; margin: 0 auto; width: fit-content;
+  top: calc(var(--safe-t) + 64px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 12px; border-radius: 22px;
+  border: 1px solid rgba(201, 162, 74, 0.7); background: rgba(8, 21, 34, 0.9); color: #f3ead2;
+  font: 600 14px/1.2 'Barlow Semi Condensed', 'Segoe UI', system-ui, sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); pointer-events: auto; user-select: none; -webkit-user-select: none;
+  animation: ahoy-rotate-in 0.25s ease-out;
+}
+.ahoy-rotate-hint .ahoy-rotate-icon {
+  flex: none; width: 14px; height: 22px; border: 2px solid #ecc96e; border-radius: 3px; box-sizing: border-box;
+  animation: ahoy-rotate-turn 2.4s ease-in-out infinite;
+}
+.ahoy-rotate-hint button {
+  flex: none; min-height: 32px; border-radius: 16px; cursor: pointer; touch-action: manipulation; white-space: nowrap;
+  font: inherit; color: inherit; border: 1px solid rgba(201, 162, 74, 0.6); background: rgba(23, 53, 77, 0.9);
+}
+.ahoy-rotate-hint > span:not(.ahoy-rotate-icon) { flex: 1 1 auto; min-width: 0; }
+.ahoy-rotate-hint .ahoy-rotate-go { padding: 4px 10px; }
+.ahoy-rotate-hint .ahoy-rotate-close { width: 32px; padding: 0; font-size: 18px; line-height: 1; }
+@keyframes ahoy-rotate-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes ahoy-rotate-turn { 0%, 30% { transform: rotate(0deg); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .ahoy-rotate-hint, .ahoy-rotate-hint .ahoy-rotate-icon { animation: none; }
+}

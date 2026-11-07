@@ -5,7 +5,8 @@
 //   Left: virtual stick — steer while sailing, swim direction (camera-relative) while swimming.
 //   Right: sail −/+, port / bow / starboard fire; contextual JUMP / CLIMB and BACK (return to ship).
 // Every control tracks its own pointerId with pointer capture, so several fingers work at once.
-// Sets <html data-touch-controls="on|off"> so the UI layer can make room (occupied regions: see TOUCH_LAYOUT).
+// Sets <html data-touch-controls="on|off"> so the UI layer can make room (occupied regions: see TOUCH_LAYOUT /
+// TOUCH_LAYOUTS, exported to CSS as --tc-lw / --tc-lh / --tc-rw / --tc-rh / --tc-floor).
 // v4 Phase C: a VIEW button (External ⇄ On-board, dimmed when unavailable) above the stick; on board the stick WALKs
 // (except at the helm) and the context button performs the on-board prompt (pointer down / up = press / release, so the
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
@@ -18,15 +19,63 @@ import type { SailingInput } from './input';
 import { getOnboardApi } from './onboard-api';
 import { autoFireState } from '../ui/autofire';
 
-/** Screen regions the controls occupy (CSS px from the bottom corners) — documented for the UI lane. */
+/** Screen regions the controls occupy (CSS px from the bottom corners, before safe-area insets) — documented for the
+ *  UI lane. This is the portrait / default layout (controls stacked above the bottom HUD band); TOUCH_LAYOUTS holds
+ *  every layout and the media query that selects it. */
 export const TOUCH_LAYOUT = {
   stick: { left: 14, bottom: 204, size: 128 },
   cluster: { right: 10, bottom: 196, width: 186, height: 196 },
-  /** v4 Phase C: External ⇄ On-board toggle, above the stick. */
-  view: { left: 14, bottom: 346, w: 56, h: 40 },
+  /** v4 Phase C: External ⇄ On-board toggle, above the stick (64×44: room for "VIEW: OVERVIEW", a 44 px tap target). */
+  view: { left: 14, bottom: 346, w: 64, h: 44 },
   /** Spec §4: NPC auto-fire ON/OFF, next to VIEW. */
-  autoFire: { left: 76, bottom: 346, w: 64, h: 40 },
+  autoFire: { left: 84, bottom: 346, w: 64, h: 44 },
 };
+export type TouchLayout = typeof TOUCH_LAYOUT;
+
+/** Every layout (later entries win when their media query matches). The cluster's buttons keep their positions inside
+ *  the cluster box; only the three containers move. Landscape (phones on their side, tablets, touch laptops) puts the
+ *  stick and the cluster in the bottom corners with VIEW beside the stick, so the HUD gets the middle and the top. */
+export const TOUCH_LAYOUTS: { name: 'portrait' | 'landscape'; media: string; layout: TouchLayout }[] = [
+  { name: 'portrait', media: 'all', layout: TOUCH_LAYOUT },
+  {
+    name: 'landscape', media: '(orientation: landscape)',
+    layout: {
+      stick: { left: 16, bottom: 24, size: 116 },
+      cluster: { right: 10, bottom: 8, width: 186, height: 196 },
+      view: { left: 140, bottom: 24, w: 64, h: 44 },
+    },
+  },
+];
+
+/** Reserved zones the UI must keep clear (responsive-hud.css reads them as CSS variables on
+ *  html[data-touch-controls="on"], safe-area insets added): --tc-lw / --tc-lh = left zone width from the left edge /
+ *  height from the bottom edge; --tc-rw / --tc-rh = the right zone; --tc-floor = free band under the controls. */
+export function touchReserve(l: TouchLayout): { lw: number; lh: number; rw: number; rh: number; floor: number } {
+  return {
+    lw: Math.max(l.stick.left + l.stick.size, l.view.left + l.view.w),
+    lh: Math.max(l.stick.bottom + l.stick.size, l.view.bottom + l.view.h),
+    rw: l.cluster.right + l.cluster.width,
+    rh: l.cluster.bottom + l.cluster.height,
+    floor: Math.min(l.stick.bottom, l.cluster.bottom, l.view.bottom),
+  };
+}
+
+function layoutCss(): string {
+  const L = 'env(safe-area-inset-left, 0px)', R = 'env(safe-area-inset-right, 0px)', B = 'env(safe-area-inset-bottom, 0px)';
+  return TOUCH_LAYOUTS.map(({ media, layout: l }) => {
+    const r = touchReserve(l);
+    return `@media ${media} {
+html[data-touch-controls="on"] { --tc-lw: calc(${r.lw}px + ${L}); --tc-lh: calc(${r.lh}px + ${B}); --tc-rw: calc(${r.rw}px + ${R});
+  --tc-rh: calc(${r.rh}px + ${B}); --tc-floor: calc(${r.floor}px + ${B}); }
+.ahoy-touch .stick { left: calc(${l.stick.left}px + ${L}); bottom: calc(${l.stick.bottom}px + ${B}); width: ${l.stick.size}px; height: ${l.stick.size}px; }
+.ahoy-touch .cluster { right: calc(${l.cluster.right}px + ${R}); bottom: calc(${l.cluster.bottom}px + ${B}); width: ${l.cluster.width}px; height: ${l.cluster.height}px; }
+.ahoy-touch .btn.view { left: calc(${l.view.left}px + ${L}); bottom: calc(${l.view.bottom}px + ${B}); width: ${l.view.w}px; height: ${l.view.h}px; }
+}`;
+  }).join('\n') + `
+.ahoy-touch .btn.view { padding: 0 3px; font-size: 10px; line-height: 1.1; letter-spacing: 0; text-align: center; overflow: hidden; }
+.ahoy-touch .stick-label { bottom: -17px; }
+`;
+}
 
 const CSS = `
 .ahoy-touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; display: none;
@@ -94,7 +143,7 @@ export class TouchControls {
     if (!document.getElementById('ahoy-touch-css')) {
       const st = document.createElement('style');
       st.id = 'ahoy-touch-css';
-      st.textContent = CSS;
+      st.textContent = CSS + layoutCss();
       document.head.appendChild(st);
     }
     this.coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;

@@ -15,11 +15,29 @@ import { ProgressView } from './progression';
 import { warHistory } from './war';
 import { portrait } from './portrait';
 import { WARDROBE_BUTTON_ICON, type Wardrobe } from './wardrobe';
+import { createFullscreenButton } from '../platform/fullscreen';
 
 export interface LobbyOpts {
   openSettings: () => void;
   /** Captain's wardrobe (X3): mounted inside the lobby; opened from the profile card. */
   wardrobe: Wardrobe;
+}
+
+/**
+ * Compact lobby (< 1280 px: phones, tablets, small windows — see responsive-lobby.css): the panels are grouped into
+ * tabs, with a sticky action bar for the key action. On wide screens every pane shows at once and the tab bar and action
+ * bar are hidden. A section belongs to a tab through its `data-pane` attribute; `.lobby[data-tab]` picks the visible one.
+ */
+export type LobbyTab = 'sail' | 'ships' | 'captain' | 'war' | 'guide';
+const TABS: readonly [LobbyTab, string][] = [['sail', 'Set sail'], ['ships', 'Ships'], ['captain', 'Captain'], ['war', 'War'], ['guide', 'Guide']];
+/** Must match the compact breakpoint in responsive-lobby.css. */
+const COMPACT_MQ = '(max-width: 1279.98px)';
+
+const FULLSCREEN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
+
+function pane<T extends HTMLElement>(el: T, tab: LobbyTab): T {
+  el.dataset.pane = tab;
+  return el;
 }
 
 /** A block of DOM that is rebuilt only when its key changes. */
@@ -76,6 +94,17 @@ export class Lobby {
   private harborView = false;
   private wardrobe: Wardrobe;
 
+  private tab: LobbyTab = 'sail';
+  private tabBtns = new Map<LobbyTab, HTMLButtonElement>();
+  private scrollEl: HTMLElement;
+  private actionBar = new Section('lobby-actionbar interactive', 'div');
+  /** Platform "go fullscreen" button (phones only, via CSS); null where fullscreen is unsupported or already standalone. */
+  private fsBtn = createFullscreenButton('Fullscreen');
+  private nameField: HTMLElement;
+  private nameCard: HTMLElement;
+  private headerSide: HTMLElement;
+  private tools: HTMLElement;
+
   constructor(private store: Store, private net: Connection, private modal: Modal, private overlay: ConnectionOverlay, opts: LobbyOpts) {
     this.nameInput = h('input', 'name-input', {
       type: 'text', maxlength: MAX_PLAYER_NAME, placeholder: 'Your pirate name', 'aria-label': 'Pirate name', spellcheck: 'false',
@@ -93,6 +122,11 @@ export class Lobby {
     const gear = button(h('span', 'tool-inner', null, html(ICONS.gear), h('span', 'tool-label', null, 'Settings')),
       'tool-btn lobby-gear', () => opts.openSettings(), { title: 'Settings', 'aria-label': 'Settings' });
 
+    this.nameField = h('div', 'name-field', null,
+      h('label', 'name-label', null, 'Captain’s name'),
+      h('div', 'name-row', null, this.nameInput, this.renameBtn));
+    this.tools = h('div', 'lobby-tools', null, this.harborBtn, gear);
+    this.headerSide = h('div', 'lobby-header-side', null, this.nameField, this.tools);
     const header = h(
       'header',
       'lobby-header',
@@ -100,32 +134,81 @@ export class Lobby {
       h('div', 'brand', null,
         h('h1', 'logo', null, 'AHOY'),
         h('p', 'tagline', null, 'Set sail. Take risks. Claim your treasure.')),
-      h('div', 'lobby-header-side', null,
-        h('div', 'name-field', null,
-          h('label', 'name-label', null, 'Captain’s name'),
-          h('div', 'name-row', null, this.nameInput, this.renameBtn)),
-        h('div', 'lobby-tools', null, this.harborBtn, gear)),
+      this.headerSide,
     );
     this.account = new AccountPanel(store, net, modal, overlay);
     const progressCard = h('section', 'card progress-section', null, h('h3', 'card-title', null, 'Captain’s log'), this.progress.el);
+    // Compact lobby: the name field moves out of the header into the Captain tab (see syncCompact).
+    this.nameCard = h('section', 'card name-card');
 
     const tip = h('div', 'card tip', null,
       h('strong', null, null, 'Beginner tip: '),
       'Extract early until you’re comfortable. Cargo is only yours once it’s banked in a harbor or extraction zone.');
 
-    const left = h('div', 'lobby-col lobby-col-left', null,
-      this.factionSec.el, this.profileSec.el, progressCard, this.voyageSec.el, this.warSec.el, this.account.el);
-    const right = h('div', 'lobby-col lobby-col-right', null,
-      tip, this.designSec.el, this.shipyardSec.el, h('div', 'lobby-row', null, this.ammoSec.el, this.joinSec.el), this.howToPlay());
+    pane(this.factionSec.el, 'sail'); pane(this.voyageSec.el, 'sail'); pane(this.joinSec.el, 'sail'); pane(this.ammoSec.el, 'sail'); pane(tip, 'sail');
+    pane(this.shipyardSec.el, 'ships'); pane(this.designSec.el, 'ships');
+    pane(this.nameCard, 'captain'); pane(this.profileSec.el, 'captain'); pane(progressCard, 'captain'); pane(this.account.el, 'captain');
+    pane(this.warSec.el, 'war');
 
-    // The middle grid cell stays empty on wide screens: a window onto the 3D harbor behind the lobby.
+    const left = h('div', 'lobby-col lobby-col-left', null,
+      this.factionSec.el, this.nameCard, this.profileSec.el, progressCard, this.voyageSec.el, this.warSec.el, this.account.el);
+    const right = h('div', 'lobby-col lobby-col-right', null,
+      tip, this.designSec.el, this.shipyardSec.el, h('div', 'lobby-row', null, this.ammoSec.el, this.joinSec.el), pane(this.howToPlay(), 'guide'));
+    this.scrollEl = h('div', 'lobby-scroll', null, left, right);
+
+    const tabbar = h('nav', 'lobby-tabbar interactive', { role: 'tablist', 'aria-label': 'Lobby sections' },
+      ...TABS.map(([id, label]) => {
+        const b = button(h('span', 'lobby-tab-label', null, label), 'lobby-tab', () => this.setTab(id, true),
+          { role: 'tab', 'data-tab': id, 'aria-selected': 'false' });
+        this.tabBtns.set(id, b);
+        return b;
+      }));
+
+    // The window cell stays empty: on wide screens the middle column, on compact screens the showcase band (portrait:
+    // top; landscape: left side) — a window onto the 3D captain behind the lobby.
     // The wardrobe replaces the panels while open so the live preview of your captain stays in view.
     this.wardrobe = opts.wardrobe;
     this.el = h('div', 'lobby interactive', null,
-      h('div', 'lobby-inner', null, header,
-        h('div', 'lobby-grid', null, left, h('div', 'lobby-window', { 'aria-hidden': 'true' }), right),
-        this.wardrobe.el));
+      h('div', 'lobby-inner', null, header, tabbar,
+        h('div', 'lobby-grid', null, this.scrollEl, h('div', 'lobby-window', { 'aria-hidden': 'true' })),
+        this.wardrobe.el, this.actionBar.el));
     this.el.hidden = true;
+    this.setTab('sail');
+    if (this.fsBtn) { this.fsBtn.replaceChildren(html(FULLSCREEN_ICON)); this.fsBtn.title = 'Fullscreen'; }
+
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia(COMPACT_MQ) : null;
+    const sync = () => this.syncCompact(!!mq?.matches);
+    mq?.addEventListener?.('change', sync);
+    sync();
+  }
+
+  /** Compact layout: the name field lives in the Captain tab; wide: in the header next to the tools. */
+  private syncCompact(compact: boolean): void {
+    const parent = compact ? this.nameCard : this.headerSide;
+    if (this.nameField.parentElement === parent) return;
+    if (compact) this.nameCard.append(this.nameField);
+    else this.headerSide.insertBefore(this.nameField, this.tools);
+  }
+
+  /** Show one tab of the compact lobby (no visible effect on wide screens, where every pane shows). */
+  setTab(tab: LobbyTab, userPicked = false): void {
+    const changed = tab !== this.tab;
+    this.tab = tab;
+    this.el.dataset.tab = tab;
+    for (const [id, b] of this.tabBtns) {
+      toggleClass(b, 'active', id === tab);
+      b.setAttribute('aria-selected', String(id === tab));
+    }
+    if (changed || userPicked) this.scrollEl.scrollTop = 0;
+  }
+
+  get activeTab(): LobbyTab { return this.tab; }
+
+  /** Switch to a tab and bring one of its sections into view. */
+  private reveal(tab: LobbyTab, el: HTMLElement): void {
+    if (this.harborView) this.setHarborView(false);
+    this.setTab(tab);
+    requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
   /** Hide the panels to show off the harbor (header stays). */
@@ -147,6 +230,7 @@ export class Lobby {
   /** After a war ends: bring the faction picker into view. */
   focusFaction(): void {
     this.setHarborView(false);
+    this.setTab('sail');
     this.update();
     this.factionSec.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     this.factionSec.el.classList.remove('flash');
@@ -182,8 +266,11 @@ export class Lobby {
       this.syncRename();
     }
     this.account.update();
+    toggleClass(this.tabBtns.get('captain')!, 'has-dot', !!p && !p.account);
+    toggleClass(this.tabBtns.get('sail')!, 'has-dot', !!p && !p.faction);
     if (!p) {
       this.profileSec.render('none', () => [h('p', 'muted', null, 'Waiting for your profile…')]);
+      this.actionBar.render('none', () => []);
       return;
     }
     this.designSec.render(this.store.selectedShipDesign + '|' + this.store.previewShipClass, () => [
@@ -208,6 +295,64 @@ export class Lobby {
     this.ammoSec.render(`a:${p.gold}|${p.ammoPacks}|${this.ammoQty}`, () => this.buildAmmo(p));
     this.joinSec.render(`j:${p.faction}|${JSON.stringify(s.lobby?.joinableShips ?? null)}`, () => this.buildJoin(p, s.lobby));
     this.warSec.render(`w:${p.faction}|${JSON.stringify(s.war)}`, () => this.buildWar(s.war, p.faction));
+    const ship = this.launchClass(p);
+    const joinable = (s.lobby?.joinableShips ?? []).filter((sh) => sh.crew < sh.crewCapacity).length;
+    this.actionBar.render(`${p.faction}|${ship}|${ship ? this.npcHire.get(ship) ?? 0 : 0}|${p.gold}|${joinable}`, () => this.buildActionBar(p, ship, joinable));
+  }
+
+  // ───────── Launch (shared by the shipyard cards and the compact action bar) ─────────
+
+  /** Ship the action bar launches: the previewed class if you own it, otherwise your newest ship. */
+  private launchClass(p: PlayerProfile): ShipClassId | null {
+    const prev = this.store.previewShipClass;
+    if (prev && p.ownedShips.includes(prev)) return prev;
+    return p.ownedShips[p.ownedShips.length - 1] ?? null;
+  }
+
+  /** NPC sailors you may hire for a class: crew room (`max`) and what your banked gold covers (`limit`). */
+  private hireLimits(p: PlayerProfile, id: ShipClassId): { max: number; limit: number } {
+    const max = Math.max(0, SHIP_CLASSES[id].crewCapacity - 1);
+    return { max, limit: Math.min(max, Math.floor(p.gold / NPC_CREW.hireCost)) };
+  }
+
+  private hireCount(p: PlayerProfile, id: ShipClassId): number {
+    return Math.max(0, Math.min(this.npcHire.get(id) ?? 0, this.hireLimits(p, id).limit));
+  }
+
+  private launch(id: ShipClassId): void {
+    const p = this.store.profile;
+    if (!p || !p.faction || !p.ownedShips.includes(id)) return;
+    this.net.send({ t: 'launch', shipClass: id, shipDesign: this.store.selectedShipDesign, npcCrew: this.hireCount(p, id) });
+  }
+
+  /** Compact lobby: the key action, always in reach at the bottom (portrait) or under the panels (landscape). */
+  private buildActionBar(p: PlayerProfile, ship: ShipClassId | null, joinable: number): Node[] {
+    const fs = this.fsBtn ? [this.fsBtn] : [];
+    if (!p.faction) {
+      // Not "Pledge…": pledging needs a choice, so this only brings the faction cards into view.
+      return [
+        h('div', 'ab-info', null, h('span', 'ab-title', null, 'Choose your colours'), h('span', 'ab-sub', null, 'Pledge to a faction to set sail')),
+        button('Choose faction', 'btn btn-primary ab-main', () => this.reveal('sail', this.factionSec.el)),
+      ];
+    }
+    const items: Node[] = [];
+    if (ship) {
+      const s = SHIP_CLASSES[ship];
+      const n = this.hireCount(p, ship);
+      items.push(button(h('span', 'ab-info', null,
+        h('span', 'ab-title', null, s.displayName),
+        h('span', 'ab-sub', null, n > 0 ? `+${n} NPC sailor${n === 1 ? '' : 's'} · ${fmtInt(n * NPC_CREW.hireCost)}g` : 'Change ship or crew ›')),
+        'ab-ship', () => this.reveal('ships', this.shipyardSec.el), { title: 'Choose a ship and hire NPC sailors' }));
+    } else {
+      items.push(h('div', 'ab-info', null, h('span', 'ab-title', null, 'No ship yet'), h('span', 'ab-sub', null, 'Craft one in the shipyard')));
+    }
+    if (joinable > 0) {
+      items.push(button(`Join crew · ${joinable}`, 'btn ab-join', () => this.reveal('sail', this.joinSec.el),
+        { title: 'Allied ships at sea with free crew slots' }));
+    }
+    items.push(...fs);
+    if (ship) items.push(button(`Launch ${SHIP_CLASSES[ship].displayName}`, 'btn btn-primary ab-main', () => this.launch(ship)));
+    return items;
   }
 
   // ───────── Sections ─────────
@@ -318,14 +463,11 @@ export class Lobby {
     const actions: HTMLElement[] = [];
     let hire: HTMLElement | null = null;
     if (owned) {
-      const maxNpc = Math.max(0, s.crewCapacity - 1);
-      const affordable = Math.floor(p.gold / NPC_CREW.hireCost);
-      const limit = Math.min(maxNpc, affordable);
-      const n = Math.max(0, Math.min(this.npcHire.get(id) ?? 0, limit));
+      const { max: maxNpc, limit } = this.hireLimits(p, id);
+      const n = this.hireCount(p, id);
       if (n !== (this.npcHire.get(id) ?? 0)) this.npcHire.set(id, n);
       const cost = n * NPC_CREW.hireCost;
-      const launch = button(n > 0 ? `Launch · ${fmtInt(cost)}g` : 'Launch', 'btn btn-primary btn-small',
-        () => this.net.send({ t: 'launch', shipClass: id, shipDesign: this.store.selectedShipDesign, npcCrew: Math.max(0, Math.min(this.npcHire.get(id) ?? 0, limit)) }));
+      const launch = button(n > 0 ? `Launch · ${fmtInt(cost)}g` : 'Launch', 'btn btn-primary btn-small', () => this.launch(id));
       if (!p.faction) { launch.disabled = true; launch.title = 'Choose a faction first'; }
       actions.push(launch);
       if (!p.faction) actions.push(h('span', 'reason', null, 'Choose a faction first'));
@@ -476,6 +618,8 @@ export class Lobby {
         h('li', null, null, 'Keep the crew fed, patch holes and bail water to stay afloat.'),
         h('li', null, null, 'Return to your harbor or an extraction pillar, slow down, and press X to bank it all.')),
       h('p', 'muted small', null, 'Sink and you keep only a small share — the rest floats away in a chest for others to claim.'),
+      h('p', 'how-touch small', null, 'On a touch screen: steer with the stick on the left; sail and cannon buttons are on the right. The keys below are for keyboards.'),
+      h('a', 'btn btn-small how-cast', { href: '/?cast=1' }, 'Meet the 10 characters'),
       h('ul', 'keys', null,
         row('W / S', 'Raise / lower sail'),
         row('A / D', 'Steer port / starboard'),

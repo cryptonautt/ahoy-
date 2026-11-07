@@ -20,6 +20,7 @@ import { DECK_PROP_EVENT, PromptWidget } from './prompt';
 import { RepairPanel } from './repair';
 import type { RepairKind } from '@ahoy/shared';
 import { autoFireState, canToggleAutoFire, toggleAutoFire } from './autofire';
+import { createFullscreenButton } from '../platform/fullscreen';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -153,7 +154,7 @@ export class Hud {
 
     const batteryControls = h('div', 'battery-controls interactive', { role: 'toolbar', 'aria-label': 'Fire cannons' });
     for (const [side, label, key] of [['port', 'Port', 'Q'], ['bow', 'Bow', 'Space'], ['starboard', 'Starboard', 'E']] as const) {
-      const btn = button(label + ' · ' + key, 'btn btn-small', () => {
+      const btn = button(label + ' · ' + key, 'btn btn-small btn-fire', () => {
         if (this.you && !this.you.swimmer) this.net.send({ t: 'fire', side });
       });
       this.fireBtns[side] = btn;
@@ -240,6 +241,17 @@ export class Hud {
       tool(ICONS.skills, 'Skills', 'K', () => extras.tools.skills(), 'tool-skills'),
       this.toolNpc,
       tool(ICONS.gear, 'Settings', null, () => extras.tools.settings(), 'tool-settings'));
+    // Touch play: the chat's own "Chat" button joins the toolbar (hidden without touch controls; see chat.ts).
+    const chatToggle = extras.chat.querySelector('.chat-toggle');
+    if (chatToggle) tools.prepend(chatToggle);
+    // Landscape phones: fullscreen at the end of the toolbar (platform lane; null when unsupported or installed).
+    const fs = createFullscreenButton('Fullscreen');
+    if (fs) {
+      fs.classList.add('tool-btn', 'tool-fullscreen');
+      fs.title = 'Fullscreen';
+      fs.replaceChildren(h('span', 'tool-inner', null, html('<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'), h('span', 'tool-label', null, 'Fullscreen')));
+      tools.append(fs);
+    }
 
     this.body = h('div', 'hud-body', null,
       h('div', 'hud-left', null, ship.el, this.repairs.el, crew.el),
@@ -258,11 +270,19 @@ export class Hud {
     this.el = h('div', 'hud', null, this.waiting, this.body);
     this.el.hidden = true;
 
-    // Phone width: start the secondary panels collapsed (tap the header to expand).
-    if (window.matchMedia?.('(max-width: 760px)').matches) {
+    // Phone width or a landscape phone's height: start the secondary panels collapsed (tap the header to expand).
+    if (window.matchMedia?.('(max-width: 760px), (max-height: 500px)').matches) {
       crew.el.classList.add('collapsed');
       cargo.el.classList.add('collapsed');
       this.repairs.el.classList.add('collapsed'); // collapsed Repairs still shows its buttons (styles.css)
+    }
+    // Landscape phones: an expanded crew / cargo panel opens as one shared sheet (responsive-hud.css), so opening one
+    // closes the other.
+    const sheetMq = window.matchMedia?.('(orientation: landscape) and (max-height: 500px)');
+    for (const [a, b] of [[crew.el, cargo.el], [cargo.el, crew.el]]) {
+      a.querySelector('.panel-head')?.addEventListener('click', () => {
+        if (sheetMq?.matches && !a.classList.contains('collapsed')) b.classList.add('collapsed');
+      });
     }
   }
 
@@ -569,12 +589,14 @@ export class Hud {
     const api = this.onboardApi();
     const view = api ? api.view : null;
     const onboard = view === 'onboard';
+    const touch = document.documentElement.dataset.touchControls === 'on';
     let hint = STATION_INFO[you.station]?.hint ?? '';
-    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = 'Too fast to fish — lower the sail (S)';
+    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : 'S'})`;
     const deckHint = you.swimmer ? null : deckStatusHint(status ?? (holding ? null : { kind: 'off_station' }), you.station, view);
     let line = deckHint ?? `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`;
     // The V-view hint, only while the on-board view can be entered (or you are in it).
-    if (api && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
+    // (Touch play has the VIEW button instead.)
+    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
     setText(this.stationHint, line);
     toggleClass(this.stationHint, 'off-station', !!deckHint && !enRoute);
     toggleClass(this.stationHint, 'en-route', enRoute);

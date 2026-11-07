@@ -21,3 +21,32 @@
   .ahoy-guide .guide-resume { top: calc(78px + env(safe-area-inset-top)); bottom: auto; right: 10px; font-size: 12px; }
 }
 @media (max-height: 480px) { .ahoy-guide .guide-card { top: 12px; bottom: auto; max-height: calc(100dvh - 24px); } }
+
+/* ── Lobby placement (responsive pass; mirrors ui/responsive-lobby.css). The guide never covers the panels or the
+ *    action bar: compact portrait → inside the 3D showcase band under the header; compact landscape → over the showcase
+ *    on the left; wide (≥ 1280 px) → the harbor window between the two panel columns. ── */
+@media (pointer: coarse) { .ahoy-guide button { min-height: 44px; } .ahoy-guide summary { min-height: 44px; display: flex; align-items: center; } }
+@media (max-width: 1279.98px) and (orientation: portrait) {
+  html[data-mode='lobby'] .ahoy-guide .guide-card {
+    top: calc(var(--safe-t, 0px) + 58px); bottom: auto; left: 0; right: 0; margin: 0 auto;
+    width: min(520px, calc(100% - 20px)); max-height: calc(var(--vvh, 100vh) * 0.42 - 66px); padding: 12px;
+  }
+  html[data-mode='lobby'] .ahoy-guide .guide-card .guide-eyebrow { font-size: 10px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-card h2 { margin: 6px 0; font-size: 23px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-card p { margin: 6px 0; font-size: 14px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-resume { top: calc(var(--safe-t, 0px) + 60px); bottom: auto; right: calc(10px + var(--safe-r, 0px)); left: auto; }
+}
+@media (max-width: 1279.98px) and (orientation: landscape) {
+  html[data-mode='lobby'] .ahoy-guide .guide-card {
+    top: calc(var(--safe-t, 0px) + 56px); bottom: calc(var(--safe-b, 0px) + 10px); left: calc(var(--safe-l, 0px) + 10px); right: auto;
+    width: min(400px, calc(42% - 20px - var(--safe-l, 0px))); max-height: none; padding: 12px;
+  }
+  html[data-mode='lobby'] .ahoy-guide .guide-card h2 { margin: 6px 0; font-size: 22px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-card p { margin: 6px 0; font-size: 13.5px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-resume { top: calc(var(--safe-t, 0px) + 58px); bottom: auto; left: calc(var(--safe-l, 0px) + 10px); right: auto; }
+}
+@media (min-width: 1280px) {
+  html[data-mode='lobby'] .ahoy-guide .guide-card, html[data-mode='lobby'] .ahoy-guide .guide-resume { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(64px + var(--safe-b, 0px)); }
+}
+/* Never over an open menu (they live in #ui, z 10, below this layer), the wardrobe, or the harbor view. */
+body:has(#ui .modal-backdrop:not([hidden]), #ui .settings-backdrop:not([hidden]), #ui .war-backdrop:not([hidden]), #ui .lobby.wardrobe-open, #ui .lobby.harbor-view) .ahoy-guide { display: none; }

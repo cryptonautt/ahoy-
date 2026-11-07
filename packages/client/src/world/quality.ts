@@ -1,6 +1,9 @@
 // Graphics quality levels (W4) from store.settings.quality, plus the adaptive auto-drop: if the average frame rate
 // stays below AUTO_DROP_FPS for AUTO_DROP_SEC at the current level, step down one level (persisted via
 // store.updateSettings, announced with a toast). Never raises quality on its own.
+// Phones and tablets (platform/device.ts) get their own render pixel-ratio ceiling per level (TOUCH_PIXEL_RATIO);
+// desktop keeps the preset values. QualityManager.preset already carries the device-adjusted pixelRatio.
+import { deviceClass, type DeviceClass } from '../platform/device';
 import type { Quality, Store } from '../state/store';
 
 export interface QualityPreset {
@@ -28,6 +31,28 @@ export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
   high: { shadowSize: 2048, pixelRatio: 2, oceanSegments: 150, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
 };
 
+/**
+ * Render pixel-ratio ceilings for coarse-pointer devices (the final ratio is still min(this, devicePixelRatio)).
+ * Phones/tablets have 2-3x screens; 1.0 looks soft there, full DPR is far too much fill for mobile GPUs.
+ */
+export const TOUCH_PIXEL_RATIO: Record<Exclude<DeviceClass, 'desktop'>, Record<Quality, number>> = {
+  phone: { low: 1.25, medium: 1.5, high: 2 },
+  tablet: { low: 1.25, medium: 1.75, high: 2 },
+};
+
+/**
+ * First-run level on touch devices. Phones start at 'low': at 844x390 dpr 3 with 8 bots the game is CPU-bound and
+ * medium sits at or under the 40 FPS auto-drop line even on a laptop CPU, so a phone would drop anyway after a
+ * stuttering 5 s and a toast (numbers: responsive pass report). Tablets keep 'medium'.
+ */
+export const TOUCH_DEFAULT_QUALITY: Record<Exclude<DeviceClass, 'desktop'>, Quality> = { phone: 'low', tablet: 'medium' };
+
+/** The preset for a level on a device class (desktop: QUALITY_PRESETS unchanged). */
+export function presetFor(q: Quality, device: DeviceClass): QualityPreset {
+  const base = QUALITY_PRESETS[q];
+  return device === 'desktop' ? base : { ...base, pixelRatio: TOUCH_PIXEL_RATIO[device][q] };
+}
+
 const ORDER: Quality[] = ['low', 'medium', 'high'];
 const LABEL: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High' };
 
@@ -50,6 +75,8 @@ export class QualityManager {
   private warm = WARMUP_SEC;
   private window: number[] = [];
   private windowSum = 0;
+  private readonly device: DeviceClass = deviceClass();
+  private presets = new Map<Quality, QualityPreset>();
 
   constructor(private store: Store) {
     this.maybeDefaultForTouch();
@@ -61,7 +88,12 @@ export class QualityManager {
   }
 
   get quality(): Quality { return this.level; }
-  get preset(): QualityPreset { return QUALITY_PRESETS[this.level]; }
+  /** Preset for the current level, with the device-class pixel-ratio ceiling applied (see TOUCH_PIXEL_RATIO). */
+  get preset(): QualityPreset {
+    let p = this.presets.get(this.level);
+    if (!p) this.presets.set(this.level, p = presetFor(this.level, this.device));
+    return p;
+  }
 
   onChange(fn: (p: QualityPreset, q: Quality) => void): void { this.listeners.push(fn); fn(this.preset, this.level); }
 
@@ -74,16 +106,16 @@ export class QualityManager {
   private resetMeasure(): void { this.warm = WARMUP_SEC; this.window.length = 0; this.windowSum = 0; }
 
   /**
-   * Coarse-pointer devices start at 'medium' if the player never chose a quality. "Never chose" = the persisted
-   * settings JSON has no `quality` key (store.updateSettings writes the full object, so after the first save the
-   * choice — ours or theirs — sticks).
+   * Coarse-pointer devices start lower if the player never chose a quality: phones at 'low', tablets at 'medium'
+   * (TOUCH_DEFAULT_QUALITY). "Never chose" = the persisted settings JSON has no `quality` key (store.updateSettings
+   * writes the full object, so after the first save the choice — ours or theirs — sticks). Desktop is untouched.
    */
   private maybeDefaultForTouch(): void {
     try {
-      if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+      if (this.device === 'desktop') return;
       const raw = localStorage.getItem('ahoy.settings');
       const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {};
-      if (!('quality' in saved) && this.store.settings.quality === 'high') this.store.updateSettings({ quality: 'medium' });
+      if (!('quality' in saved) && this.store.settings.quality === 'high') this.store.updateSettings({ quality: TOUCH_DEFAULT_QUALITY[this.device] });
     } catch { /* storage unavailable: keep defaults */ }
   }
 

@@ -1,0 +1,344 @@
+/* Responsive layout for the sea HUD and touch play (phone landscape/portrait, tablet, wide desktop).
+ * Owned by the HUD/touch lane of the responsive pass. Loaded after styles.css, so equal-specificity rules here win.
+ *
+ * Triggers (media queries first; html[data-orient] from the platform lane is not relied on):
+ *   touch      html[data-touch-controls="on"]               (world/touch.ts; the on-screen controls are showing at sea)
+ *   landscape  (orientation: landscape)                     touch controls sit in the bottom corners
+ *   compact    (orientation: landscape) and (max-height: 500px)   phones on their side: the primary mobile play mode
+ *   portrait   (orientation: portrait)                      touch controls stack above a bottom HUD band
+ *
+ * Touch reserve variables (set by world/touch.ts from TOUCH_LAYOUTS, safe-area insets included):
+ *   --tc-lw / --tc-lh   left zone (stick + VIEW): width from the left edge, height from the bottom edge
+ *   --tc-rw / --tc-rh   right zone (fire / sail cluster): width from the right edge, height from the bottom edge
+ *   --tc-floor          height of the free band under the controls (portrait: the bottom HUD lives there; landscape: 0)
+ * Platform lane (platform/viewport.ts): --kb-inset (on-screen keyboard overlap), --vvh (visual viewport height),
+ * --safe-*; html[data-kb="open"] while the keyboard is up. Always used with fallbacks.
+ *
+ * Room left for later HUD additions: .hud-repairs (two buttons + a progress bar, in the crew/cargo area) and
+ * .hud-autofire (a toggle inside .battery-controls, next to the fire buttons) are styled below and stay visible on touch.
+ */
+
+.ahoy-ui {
+  /* Safe-area insets: the platform lane's --safe-* (platform/platform.css), env() when it is absent. */
+  --sa-t: var(--safe-t, env(safe-area-inset-top, 0px));
+  --sa-r: var(--safe-r, env(safe-area-inset-right, 0px));
+  --sa-b: var(--safe-b, env(safe-area-inset-bottom, 0px));
+  --sa-l: var(--safe-l, env(safe-area-inset-left, 0px));
+}
+
+/* ───────── Base additions (all devices) ───────── */
+
+/* On-board proximity prompt (ui/prompt.ts): a pill above the station bar. */
+.ahoy-ui .deck-prompt {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  padding: 5px 14px 5px 6px; border-radius: 18px;
+  font-size: 0.92rem; font-weight: 700; color: #d8fffb;
+  background: rgba(8, 21, 34, 0.9); border: 1px solid var(--foam);
+  box-shadow: 0 0 12px rgba(143, 214, 208, 0.35), 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+.ahoy-ui .deck-prompt.muted { cursor: default; color: var(--text-dim); border-color: rgba(201, 162, 74, 0.4); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4); }
+.ahoy-ui .deck-prompt.muted:not(:has(kbd:not([hidden]))) { padding-left: 14px; }
+
+/* Repairs block (game-54): two buttons and a progress bar. */
+.ahoy-ui .hud-repairs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ahoy-ui .hud-repairs > .bar, .ahoy-ui .hud-repairs > .bar-row { flex: 1 0 100%; }
+.ahoy-ui .hud-repairs .btn { flex: 1 1 0; min-width: 0; }
+
+/* Fullscreen (platform lane's button, in the toolbar): phones in landscape only; it hides itself while fullscreen. */
+.ahoy-ui .tool-fullscreen { display: none; }
+@media (orientation: landscape) {
+  html[data-device="phone"] .ahoy-ui .tool-fullscreen:not([hidden]) { display: inline-flex; }
+}
+
+/* Chat toggle: only shown with touch controls (desktop uses Enter). */
+.ahoy-ui .tool-chat { display: none; position: relative; }
+.ahoy-ui .chat-unread {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  font: 700 0.7rem/18px var(--ui-font); text-align: center; color: var(--ink); background: var(--brass-hi);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.ahoy-ui .chat-unread:empty { display: none; }
+.ahoy-ui .chat-close { display: none; }
+
+/* ───────── Touch controls on (any size) ───────── */
+
+/* Desktop-only hints: the keyboard strip, key badges, "T toggle · Esc close" footers. */
+html[data-touch-controls="on"] .ahoy-ui .hud .controls-strip,
+html[data-touch-controls="on"] .ahoy-ui .hud kbd,
+html[data-touch-controls="on"] .ahoy-ui .trade-foot,
+html[data-touch-controls="on"] .ahoy-ui .popover-foot { display: none !important; }
+/* The touch cluster has its own fire buttons with reload rings: drop the panel copies (not the auto-fire toggle). */
+html[data-touch-controls="on"] .ahoy-ui .btn-fire,
+html[data-touch-controls="on"] .ahoy-ui .reload-row { display: none; }
+html[data-touch-controls="on"] .ahoy-ui .battery-controls:not(:has(> :not(.btn-fire))) { display: none; }
+html[data-touch-controls="on"] .ahoy-ui .deck-prompt { padding-left: 14px; }
+
+/* Tap targets of at least 44 px. */
+html[data-touch-controls="on"] .ahoy-ui .hud .hud-panel .panel-head { min-height: 44px; }
+html[data-touch-controls="on"] .ahoy-ui .hud .btn,
+html[data-touch-controls="on"] .ahoy-ui .hud .tab,
+html[data-touch-controls="on"] .ahoy-ui .hud .board-act,
+html[data-touch-controls="on"] .ahoy-ui .hud .deck-prompt,
+html[data-touch-controls="on"] .ahoy-ui .hud .chat-chan { min-height: 44px; }
+html[data-touch-controls="on"] .ahoy-ui .hud .btn-step { min-width: 44px; }
+html[data-touch-controls="on"] .ahoy-ui .hud .station { min-width: 44px; min-height: 44px; }
+html[data-touch-controls="on"] .ahoy-ui .hud .icon-btn { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; }
+html[data-touch-controls="on"] .ahoy-ui .hud .hud-tools { gap: 4px; }
+html[data-touch-controls="on"] .ahoy-ui .hud .tool-btn { min-width: 44px; min-height: 44px; justify-content: center; }
+html[data-touch-controls="on"] .ahoy-ui .hud .tool-btn .icon { width: 20px; height: 20px; }
+/* Icon-only toolbar on every touch screen (labels stay as title / aria-label). */
+html[data-touch-controls="on"] .ahoy-ui .hud .hud-tools .tool-label { display: none; }
+html[data-touch-controls="on"] .ahoy-ui .hud .hud-tools .tool-btn { padding: 0; }
+html[data-touch-controls="on"] .ahoy-ui .tool-chat { display: inline-flex; }
+html[data-touch-controls="on"] .ahoy-ui .board-hint.btn { padding-top: 0; padding-bottom: 0; }
+html[data-touch-controls="on"] .ahoy-ui .btn-npc { padding-top: 0; padding-bottom: 0; }
+
+/* Ship panel: only show the problem rows ("Holes: none" / "Sails: intact" hide until something breaks). */
+html[data-touch-controls="on"] .ahoy-ui .kv.holes-row:not(:has(.bad)),
+html[data-touch-controls="on"] .ahoy-ui .kv.sails-row:not(:has(.bad)) { display: none; }
+
+/* Columns stay clear of the controls; they scroll (thin, unobtrusive) if a panel is expanded past the room. */
+html[data-touch-controls="on"] .ahoy-ui .hud-left {
+  left: calc(8px + var(--sa-l)); top: calc(8px + var(--sa-t));
+  max-height: calc(100% - var(--tc-lh, 200px) - 16px - var(--sa-t));
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-right {
+  right: calc(8px + var(--sa-r)); top: calc(8px + var(--sa-t));
+  max-height: calc(100% - var(--tc-rh, 200px) - 16px - var(--sa-t));
+}
+html[data-touch-controls="on"] .ahoy-ui .hud-left,
+html[data-touch-controls="on"] .ahoy-ui .hud-right { scrollbar-width: none; overscroll-behavior: contain; }
+html[data-touch-controls="on"] .ahoy-ui .hud-left::-webkit-scrollbar,
+html[data-touch-controls="on"] .ahoy-ui .hud-right::-webkit-scrollbar { display: none; }
+
+/* Chat: a toolbar button; tapping it opens a sheet with the log and an input that sits above the keyboard. */
+html[data-touch-controls="on"] .ahoy-ui .chat:not(.sheet) { display: none; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet {
+  display: flex !important; /* beats the phone "hide chat while overboard / trading" rules */
+  position: fixed; z-index: 30; pointer-events: auto;
+  left: calc(8px + var(--sa-l)); right: calc(8px + var(--sa-r)); top: auto; width: auto; max-width: 560px; margin: 0 auto;
+  bottom: calc(8px + max(var(--kb-inset, 0px), var(--sa-b)));
+  max-height: calc(var(--vvh, 100dvh) - 16px - var(--sa-t));
+  padding: 6px; gap: 6px; border-radius: 10px;
+  background: rgba(8, 21, 34, 0.94); border: 1px solid var(--panel-border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+/* No on-screen keyboard (emulators, tablets with a keyboard, or before it rises): keep the sheet off the controls. */
+@media (orientation: landscape) {
+  html[data-touch-controls="on"]:not([data-kb="open"]) .ahoy-ui .chat.sheet {
+    left: calc(var(--tc-lw, 200px) + 8px); right: calc(var(--tc-rw, 200px) + 8px); max-height: calc(100% - 16px - var(--sa-t) - var(--sa-b));
+  }
+}
+@media (orientation: portrait) {
+  html[data-touch-controls="on"]:not([data-kb="open"]) .ahoy-ui .chat.sheet { max-height: calc(var(--tc-floor, 196px) - 16px); }
+}
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-log { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-log:empty::before { content: 'No messages yet.'; padding: 2px 8px; color: var(--text-dim); font-size: 0.82rem; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-line { display: block !important; opacity: 1; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-bar { opacity: 1; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-input { min-height: 44px; font-size: 16px; /* no iOS focus zoom */ }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-chan { min-height: 44px; }
+html[data-touch-controls="on"] .ahoy-ui .chat.sheet .chat-close { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; flex: none; }
+
+/* Trade window and the NPC / skills popovers fit narrow boxes: name on top, stepper + action below. */
+.ahoy-ui .trade, .ahoy-ui .popover { container-type: inline-size; }
+@container (max-width: 320px) {
+  .ahoy-ui .trade-row { grid-template-columns: 1fr auto; grid-template-areas: 'item item' 'step act' 'desc desc'; row-gap: 5px; }
+  .ahoy-ui .trade-row > .trade-item { grid-area: item; }
+  .ahoy-ui .trade-row > .stepper { grid-area: step; justify-self: start; }
+  .ahoy-ui .trade-row > .btn { grid-area: act; }
+  .ahoy-ui .trade-row > .trade-desc { grid-area: desc; margin-top: 0; }
+  .ahoy-ui .trade-row .btn-small { min-width: 0; }
+  .ahoy-ui .npc-row { flex-wrap: wrap; }
+}
+html[data-touch-controls="on"] .ahoy-ui .trade-pane,
+html[data-touch-controls="on"] .ahoy-ui .popover-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* Boarding panel scrolls inside its box. */
+html[data-touch-controls="on"] .ahoy-ui .boarding { display: flex; flex-direction: column; overflow: hidden; }
+html[data-touch-controls="on"] .ahoy-ui .boarding .board-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+html[data-touch-controls="on"] .ahoy-ui .boarding .board-act-dur { display: none; }
+
+/* ───────── Touch, landscape (phones on their side, tablets, touch laptops): controls in the bottom corners ───────── */
+@media (orientation: landscape) {
+  /* Bottom HUD lives in the middle column between the stick and the fire cluster. */
+  html[data-touch-controls="on"] .ahoy-ui .hud-bottom {
+    left: calc(var(--tc-lw, 200px) + 8px); right: calc(var(--tc-rw, 200px) + 8px); bottom: calc(8px + var(--sa-b));
+    width: auto; max-width: none; transform: none;
+  }
+  html[data-touch-controls="on"] .ahoy-ui .hud-bottom-main {
+    flex-direction: row; flex-wrap: wrap-reverse; justify-content: center; align-items: flex-end; gap: 6px 10px; width: 100%;
+  }
+  html[data-touch-controls="on"] .ahoy-ui .station-wrap { max-width: 100%; }
+  html[data-touch-controls="on"] .ahoy-ui .station-hint { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html[data-touch-controls="on"] .ahoy-ui .action-col { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; width: auto; }
+  html[data-touch-controls="on"] .ahoy-ui .action-col .extract-hint { flex: 1 0 100%; order: 3; }
+  html[data-touch-controls="on"] .ahoy-ui .btn-abandon { align-self: center; }
+  html[data-touch-controls="on"] .ahoy-ui .boarding { width: 100%; max-width: 680px; max-height: calc(var(--vvh, 100dvh) - 16px - var(--sa-t) - var(--sa-b)); }
+
+  /* Trade and the popovers: a sheet in the middle column, full height. */
+  html[data-touch-controls="on"] .ahoy-ui .trade,
+  html[data-touch-controls="on"] .ahoy-ui .popover {
+    top: calc(8px + var(--sa-t)); bottom: auto;
+    left: calc(var(--tc-lw, 200px) + 8px); right: calc(var(--tc-rw, 200px) + 8px);
+    width: auto; max-width: 400px; max-height: calc(100% - 16px - var(--sa-t) - var(--sa-b)); margin: 0 auto; transform: none; z-index: 7;
+  }
+  html[data-touch-controls="on"] .ahoy-ui .hud-body:has(.trade:not([hidden])) .hud-bottom,
+  html[data-touch-controls="on"] .ahoy-ui .hud-body:has(.popover:not([hidden])) .hud-bottom { visibility: hidden; }
+}
+
+/* ───────── Touch, portrait (phones upright, tablets upright): controls above a bottom HUD band ───────── */
+@media (orientation: portrait) {
+  html[data-touch-controls="on"] .ahoy-ui .hud-bottom {
+    bottom: calc(8px + var(--sa-b)); max-height: calc(var(--tc-floor, 196px) - 12px);
+  }
+  html[data-touch-controls="on"] .ahoy-ui .boarding { max-height: calc(var(--tc-floor, 196px) - 12px); }
+  html[data-touch-controls="on"] .ahoy-ui .trade,
+  html[data-touch-controls="on"] .ahoy-ui .popover {
+    top: calc(8px + var(--sa-t)); bottom: auto; left: calc(8px + var(--sa-l)); right: calc(8px + var(--sa-r));
+    width: auto; max-width: 440px; margin: 0 auto; transform: none; z-index: 7;
+    max-height: calc(100% - 16px - var(--sa-t) - max(var(--tc-lh, 390px), var(--tc-rh, 392px)));
+  }
+}
+@media (orientation: portrait) and (max-width: 760px) {
+  html[data-touch-controls="on"] .ahoy-ui .hud-right { width: 188px; /* four 44 px tools */ }
+  html[data-touch-controls="on"] .ahoy-ui .hud-left { width: min(220px, calc(100% - 188px - 24px - var(--sa-l) - var(--sa-r))); }
+  html[data-touch-controls="on"] .ahoy-ui .hud-right > .minimap { width: clamp(104px, 34vw, 160px); }
+  html[data-touch-controls="on"] .ahoy-ui .hud-tools .tool-btn { padding: 0; }
+  /* Collapsed cargo: one compact "bank now / if sunk" row. */
+  html[data-touch-controls="on"] .ahoy-ui .collapsed.cargo-panel .risk { grid-template-columns: 1fr 1fr; gap: 4px; margin: 0; }
+  html[data-touch-controls="on"] .ahoy-ui .collapsed.cargo-panel .risk-col { padding: 3px 6px; }
+  html[data-touch-controls="on"] .ahoy-ui .collapsed.cargo-panel .risk-share { display: none; }
+  html[data-touch-controls="on"] .ahoy-ui .collapsed.cargo-panel .risk-label { font-size: 0.62rem; }
+  html[data-touch-controls="on"] .ahoy-ui .collapsed.cargo-panel .risk-value { font-size: 0.9rem; }
+  html[data-touch-controls="on"] .ahoy-ui .extract-hint:not(.urgent) { display: none; }
+  html[data-touch-controls="on"] .ahoy-ui .station-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html[data-touch-controls="on"] .ahoy-ui .hud-body:has(.trade:not([hidden])) .hud-left,
+  html[data-touch-controls="on"] .ahoy-ui .hud-body:has(.popover:not([hidden])) .hud-left { visibility: hidden; }
+  /* Feed: below the top panels, above the controls (38% sat on the ship's masts). */
+  html[data-touch-controls="on"] .ahoy-ui[data-mode='sea'] .feed { top: auto; bottom: calc(var(--tc-rh, 392px) + 12px); width: calc(100% - 24px); min-width: 0; }
+}
+
+/* ───────── Compact landscape (height ≤ 500 px): phones on their side, short desktop windows ───────── */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ahoy-ui .hud { font-size: 13px; }
+  .ahoy-ui .controls-strip { display: none; }
+  .ahoy-ui .minimap-legend { display: none; }
+  .ahoy-ui .panel-head { padding: 4px 8px; }
+  .ahoy-ui .panel-body { padding: 5px 8px 7px; gap: 4px; }
+  .ahoy-ui .bar-caption { width: 46px; font-size: 0.75rem; }
+  .ahoy-ui .bar-caption .icon { display: none; }
+  .ahoy-ui .bar { height: 15px; }
+  .ahoy-ui .bar-label { line-height: 13px; font-size: 0.72rem; }
+  .ahoy-ui .kv { font-size: 0.8rem; }
+  .ahoy-ui .kv-grid { gap: 1px 10px; }
+
+  /* Columns: ship + crew on the left; toolbar, cargo and a small minimap on the right. */
+  .ahoy-ui .hud-left { top: 8px; left: 8px; width: 200px; gap: 6px; max-height: calc(100% - 140px); }
+  .ahoy-ui .hud-right {
+    top: 8px; right: 8px; width: auto; max-height: calc(100% - 140px);
+    display: grid; grid-template-columns: auto auto; justify-content: end; align-items: start; gap: 6px;
+  }
+  .ahoy-ui .hud-right > .hud-tools { grid-column: 1 / -1; justify-self: end; }
+  .ahoy-ui .hud-right > .minimap { grid-column: 2; grid-row: 2; width: clamp(84px, 24vmin, 130px); padding: 3px; }
+  .ahoy-ui .hud-right > .cargo-panel { grid-column: 1; grid-row: 2; width: 132px; }
+  .ahoy-ui .hud-tools { gap: 4px; }
+  .ahoy-ui .hud-tools .tool-label, .ahoy-ui .hud-tools .tool-key { display: none; }
+  .ahoy-ui .hud-tools .tool-btn { padding: 4px 7px; }
+  .ahoy-ui .hud-tools .tool-btn .icon { width: 18px; height: 18px; }
+  /* Collapsed cargo is just its header here (tap to expand). */
+  .ahoy-ui .collapsed.cargo-panel .panel-body { display: none; }
+
+  /* Expanded crew / cargo open as a sheet in the middle of the screen, over the water, not under the controls. */
+  .ahoy-ui .hud-left > .crew-panel:not(.collapsed),
+  .ahoy-ui .hud-right > .cargo-panel:not(.collapsed) {
+    position: fixed; z-index: 6; top: calc(8px + var(--sa-t)); left: calc(var(--tc-lw, 216px) + 8px); right: calc(var(--tc-rw, 216px) + 8px);
+    width: auto; max-width: 320px; margin: 0 auto; max-height: calc(100% - 16px - var(--sa-t) - var(--sa-b));
+    display: flex; flex-direction: column; background: rgba(8, 21, 34, 0.95);
+  }
+  .ahoy-ui .hud-left > .crew-panel:not(.collapsed) .panel-body,
+  .ahoy-ui .hud-right > .cargo-panel:not(.collapsed) .panel-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+  /* Bottom: compact, icon-only stations; extract + abandon in one row above them. */
+  .ahoy-ui .hud-bottom { bottom: 6px; gap: 4px; }
+  .ahoy-ui .hud-bottom-main { flex-direction: column-reverse; align-items: center; gap: 4px; }
+  .ahoy-ui .station-wrap { gap: 2px; }
+  .ahoy-ui .station-bar { gap: 3px; padding: 3px; border-radius: 9px; }
+  .ahoy-ui .station { width: 46px; padding: 4px 2px; }
+  .ahoy-ui .station-inner { justify-content: center; min-height: 34px; }
+  .ahoy-ui .station .icon { width: 22px; height: 22px; }
+  .ahoy-ui .station-label { display: none; }
+  .ahoy-ui .station-count { top: 1px; right: 2px; font-size: 0.6rem; }
+  .ahoy-ui .station-key { top: 1px; left: 2px; font-size: 0.56rem; }
+  .ahoy-ui .station-hint { font-size: 0.72rem; padding: 1px 8px; max-width: min(420px, 100%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ahoy-ui .action-col { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; width: auto; gap: 4px 6px; }
+  .ahoy-ui .btn-extract { padding: 0.45em 0.9em; font-size: 0.95rem; }
+  .ahoy-ui .extract-hint { flex: 1 0 100%; order: 3; font-size: 0.72rem; }
+  .ahoy-ui .extract-hint:not(.urgent) { display: none; }
+  .ahoy-ui .deck-prompt { font-size: 0.85rem; padding-top: 3px; padding-bottom: 3px; }
+
+  /* Chat (keyboard play on a short window): above the bottom-left, three lines. */
+  .ahoy-ui .chat { bottom: 8px; width: min(260px, 32vw); }
+  .ahoy-ui .chat-line { font-size: 0.76rem; }
+  .ahoy-ui .chat-line:nth-last-child(n+4) { display: none; }
+
+  /* Feed: top centre, between the columns. */
+  .ahoy-ui[data-mode='sea'] .feed { top: 8px; width: min(340px, calc(100% - 470px)); min-width: 200px; }
+  .ahoy-ui .feed-item { font-size: 0.82rem; padding: 4px 12px; }
+  .ahoy-ui .boarder-warning { top: 56px; padding: 6px 12px; font-size: 0.82rem; }
+  .ahoy-ui .sink-banner { top: 20%; }
+
+  /* Boarding panel: two columns are too tall; stack and scroll. */
+  .ahoy-ui .board-body { grid-template-columns: 1fr; gap: 5px; padding: 6px 8px; }
+  .ahoy-ui .board-hints { flex-direction: row; flex-wrap: wrap; font-size: 0.8rem; }
+  .ahoy-ui .board-actions { grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  .ahoy-ui .board-group-list { flex-direction: row; flex-wrap: wrap; }
+  .ahoy-ui .board-act { flex: 1 1 auto; padding: 4px 5px; font-size: 0.76rem; }
+  .ahoy-ui .boarding { width: min(560px, calc(100vw - 24px)); }
+
+  /* Trade / popovers without touch controls (short desktop window): top-centre sheet. */
+  .ahoy-ui .trade, .ahoy-ui .popover {
+    top: 8px; bottom: auto; left: 216px; right: 216px; width: auto; max-width: 400px; margin: 0 auto; transform: none;
+    max-height: calc(100% - 16px); z-index: 7;
+  }
+
+  /* With touch controls: reserve the corners. */
+  html[data-touch-controls="on"] .ahoy-ui .hud-left { width: 200px; }
+  html[data-touch-controls="on"] .ahoy-ui .hud-tools .tool-btn { padding: 0; }
+  html[data-touch-controls="on"] .ahoy-ui .station { width: 46px; min-height: 44px; }
+  html[data-touch-controls="on"] .ahoy-ui .hud-bottom { bottom: calc(6px + var(--sa-b)); }
+  html[data-touch-controls="on"] .ahoy-ui .btn-extract { padding-top: 0; padding-bottom: 0; }
+  /* Sheets start under the toolbar row (the middle column runs under it on narrow phones). */
+  html[data-touch-controls="on"] .ahoy-ui .trade,
+  html[data-touch-controls="on"] .ahoy-ui .popover,
+  html[data-touch-controls="on"] .ahoy-ui .hud-left > .crew-panel:not(.collapsed),
+  html[data-touch-controls="on"] .ahoy-ui .hud-right > .cargo-panel:not(.collapsed) {
+    top: calc(58px + var(--sa-t)); max-height: calc(100% - 66px - var(--sa-t) - var(--sa-b));
+  }
+}
+
+/* Touch phones: the on-board prompt pill repeats the cluster's context button (TAKE HELM, LEAVE…): drop it. */
+@media (max-width: 760px), (max-height: 500px) {
+  html[data-touch-controls="on"] .ahoy-ui .deck-prompt { display: none; }
+}
+
+/* ───────── Tablets with touch (landscape ≥ 501 px tall): bigger minimap budget, compact keys ───────── */
+@media (orientation: landscape) and (min-height: 501px) {
+  html[data-touch-controls="on"] .ahoy-ui .hud-right > .minimap { width: clamp(150px, 26vmin, 250px); align-self: flex-end; }
+  html[data-touch-controls="on"] .ahoy-ui .hud-right { align-items: flex-end; }
+  html[data-touch-controls="on"] .ahoy-ui .hud-right > .cargo-panel { width: 100%; }
+}
+
+/* ───────── Desktop 1101–1580 px: the chat box sat on the keyboard strip; lift it above the strip ───────── */
+@media (min-width: 1101px) and (max-width: 1580px) and (min-height: 501px) {
+  html:not([data-touch-controls="on"]) .ahoy-ui .chat { bottom: 40px; }
+}
+
+/* ───────── Wide desktop: use the room (larger panels and type), keyboard play unchanged ───────── */
+@media (min-width: 1700px) and (min-height: 940px) {
+  .ahoy-ui .hud-left, .ahoy-ui .hud-right, .ahoy-ui .hud-bottom, .ahoy-ui .chat,
+  .ahoy-ui .trade, .ahoy-ui .popover, .ahoy-ui[data-mode='sea'] .feed, .ahoy-ui .boarder-warning { zoom: 1.15; }
+}
+@media (min-width: 2300px) and (min-height: 1300px) {
+  .ahoy-ui .hud-left, .ahoy-ui .hud-right, .ahoy-ui .hud-bottom, .ahoy-ui .chat,
+  .ahoy-ui .trade, .ahoy-ui .popover, .ahoy-ui[data-mode='sea'] .feed, .ahoy-ui .boarder-warning { zoom: 1.35; }
+}
