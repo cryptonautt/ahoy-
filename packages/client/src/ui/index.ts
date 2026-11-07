@@ -1,5 +1,5 @@
 // AHOY DOM UI entry. Owner: Agent U (ui/). Lobby, HUD, trade, chat, feed, boarding, NPC crew, skills, settings,
-// war results, connection overlay and the UI hotkeys (1–5, X, T, Enter, Esc, N, K — see docs/TASKS.md seam 7).
+// war results, connection overlay and the UI hotkeys (1–5, X, T, Enter, Esc, N, K, G — see docs/TASKS.md seam 7).
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
@@ -154,6 +154,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     const k = e.key.toLowerCase();
     if (e.code === 'KeyN' || k === 'n') { npc.toggle(); return; }
     if (e.code === 'KeyK' || k === 'k') { skills.toggle(); return; }
+    if (e.code === 'KeyG' || k === 'g') { hud.toggleAutoFire(); return; }
     if (e.code === 'KeyX' || k === 'x') {
       hud.tryExtract();
       return;

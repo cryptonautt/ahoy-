@@ -4,7 +4,7 @@
 // Overboard (seam 7): phase 'swimming' — W/A/S/D swim camera-relative (`swim` on change and ~10 Hz, zero when idle),
 //   F climbs when `you.swimmer.canClimb`; R returns to your ship while swimming/boarding. Q/E/Space and ship `input`
 //   are never sent while you have a swimmer (a captain in the water must not steer the ship from the sea).
-// Never binds 1–5, X, T, N, K, Enter or Esc (UI-owned). Ignores keys while a text field is focused; releases on blur.
+// Never binds 1–5, X, T, N, K, G, Enter or Esc (UI-owned). Ignores keys while a text field is focused; releases on blur.
 // v4 Phase C (docs/v4-onboard-design.md §1.1, §3.3–3.4): V toggles External ⇄ On-board. In on-board view
 //   (`onboard.walkKeys()`): WASD / arrows / the stick walk instead of sailing (Shift runs), except at the helm where
 //   they sail and steer as before; F only performs the on-board prompt (keydown = press, keyup = release, for the
@@ -14,6 +14,7 @@
 import type { FireSide, SailLevel } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
+import { toggleAutoFire } from '../ui/autofire';
 
 const SEND_INTERVAL_MS = 100;
 const STEER_PORT = new Set(['KeyA', 'ArrowLeft']);
@@ -302,6 +303,9 @@ export class SailingInput {
     this.sail = l;
     this.sendIfChanged();
   }
+
+  /** Spec §4: NPC auto-fire ON/OFF (touch AUTO button; the G key lives in ui/index.ts). */
+  toggleAutoFire(): void { toggleAutoFire(this.store, this.net); }
 
   fire(side: FireSide): void {
     if (!this.atSea() || this.swimmer() || !this.store.snapshot?.you) return;
