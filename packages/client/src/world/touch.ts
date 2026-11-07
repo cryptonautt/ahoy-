@@ -222,7 +222,7 @@ export class TouchControls {
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
       this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
-      this.viewBtn.classList.toggle('hidden', !ctx.aboard);
+      this.viewBtn.classList.toggle('hidden', !(ctx.aboard || (swimming && !!this.input.camera)));
       this.viewBtn.classList.toggle('dim', !this.input.camera && !ob?.available);
       this.viewBtn.textContent = this.input.camera ? `VIEW: ${this.input.camera.label().toUpperCase()}` : onboard ? 'SEA VIEW' : 'DECK';
       for (const k of ['port', 'bow', 'starboard', 'sailUp', 'sailDown'] as BtnKind[]) this.btns.get(k)!.classList.toggle('hidden', overboard);

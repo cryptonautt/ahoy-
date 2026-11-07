@@ -59,6 +59,15 @@ export interface SeaContext {
   alive: boolean;
 }
 
+/** Camera-relative swim axes (forward / right) → world XZ direction, length ≤ 1. `f` = the input frame's forward. */
+export function swimWorldVector(fwd: number, right: number, f: { x: number; z: number }): { dx: number; dz: number } {
+  // Screen-right on the water plane = forward × up = (-f.z, f.x).
+  let dx = f.x * fwd - f.z * right, dz = f.z * fwd + f.x * right;
+  const l = Math.hypot(dx, dz);
+  if (l > 1) { dx /= l; dz /= l; }
+  return { dx, dz };
+}
+
 export class SailingInput {
   private held = new Set<string>();
   private seq = 0;
@@ -254,8 +263,8 @@ export class SailingInput {
 
   // ───────── Swimming ─────────
 
-  /** Desired swim direction in world XZ (camera-relative keys, else the touch stick), length ≤ 1. */
-  private swimVector(): { dx: number; dz: number } {
+  /** Swim axes from the keys, else the touch stick: forward / right, each −1..1. */
+  private swimAxes(): { fwd: number; right: number } {
     let fwd = 0, right = 0;
     for (const k of this.held) {
       if (FWD.has(k)) fwd += 1; if (BACK.has(k)) fwd -= 1;
@@ -263,13 +272,22 @@ export class SailingInput {
     }
     fwd = Math.max(-1, Math.min(1, fwd)); right = Math.max(-1, Math.min(1, right));
     if (fwd === 0 && right === 0) { fwd = this.touchMove.y; right = this.touchMove.x; }
+    return { fwd, right };
+  }
+
+  /** Swim input (keys or stick) is held: the swimming camera keeps its input frame latched (camera.ts). */
+  get swimSteering(): boolean {
+    if (!this.swimming()) return false;
+    const a = this.swimAxes();
+    return a.fwd !== 0 || a.right !== 0;
+  }
+
+  /** Desired swim direction in world XZ (camera-relative keys, else the touch stick), length ≤ 1. */
+  private swimVector(): { dx: number; dz: number } {
+    const { fwd, right } = this.swimAxes();
     if (fwd === 0 && right === 0) return { dx: 0, dz: 0 };
-    const f = this.cameraForward();
-    // Screen-right on the water plane = forward × up = (-f.z, f.x).
-    let dx = f.x * fwd - f.z * right, dz = f.z * fwd + f.x * right;
-    const l = Math.hypot(dx, dz);
-    if (l > 1) { dx /= l; dz /= l; }
-    return { dx: q2(dx), dz: q2(dz) };
+    const v = swimWorldVector(fwd, right, this.cameraForward());
+    return { dx: q2(v.dx), dz: q2(v.dz) };
   }
 
   private sendSwimIfChanged(): void {
