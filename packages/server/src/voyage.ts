@@ -13,13 +13,14 @@ import {
   acceptDeckPos, applyClaim, checkClaim, ensurePresence, holderOf, holdsSpot, leavePost, quickTravel, startLoading, stopLoading,
 } from './world/deck.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
+import { startHeist, stopHeist } from './world/heist.js';
 import { GAMEPLAY } from './world/tuning.js';
 import { startHullRepair, type RepairDone } from './world/hull-repair.js';
 import { forgetBorrowed } from './world/crew-gunnery.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
-  'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship',
+  'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
   'repair_hull',
 ]);
@@ -157,6 +158,8 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'climb': fail(climb(w, player.id)); return true;
     case 'board_action': fail(setBoardAction(w, player.id, (msg.action ?? null) as BoardingAction | null)); return true;
     case 'return_to_ship': fail(returnToShip(w, player.id)); return true;
+    case 'heist_start': fail(startHeist(w, player.id)); return true;
+    case 'heist_stop': fail(stopHeist(w, player.id, msg.elapsedMs)); return true;
     case 'trade':
       if (msg.op === 'buy') buy(game, player, ship, msg.merchantId, msg.item, msg.qty);
       else sell(game, player, ship, msg.merchantId, msg.item, msg.qty);

@@ -2,7 +2,7 @@
  * swimming -> returned. The host supplies authoritative ship positions and hit
  * damage, never client-claimed results. Loot stays on the boarder until returned;
  * death returns dropped cargo for the host to spawn (no automatic banking).
- * Baseline: 30 HP, 3 m/s swim, 1 HP/s exposure, 2m hull reach, 3s climb,
+ * Baseline: 30 HP, 3 m/s swim, 0.25 HP/s exposure (sharks, rules/shark.ts, are the real time limit), 2m hull reach, 3s climb,
  * 5 cargo units at 1 unit/s. Structural damage is temporary impairment too:
  * all effects expire, can be cleared in 3 defender-seconds, and never stack.
  * Tide Reavers climb/steal 25% faster; Stormcallers sabotage strength/duration
@@ -12,7 +12,7 @@ import { emptyCargo, type Cargo, type CargoKind, type FactionId, type FireSide, 
 import { cargoUsed, pointInHull } from './index.js';
 
 export const BOARDING = {
-  captureSec: 12, maxHp: 30, swimSpeed: 3, exposureDamagePerSec: 1, reach: 2, climbSec: 3,
+  captureSec: 12, maxHp: 30, swimSpeed: 3, exposureDamagePerSec: 0.25, reach: 2, climbSec: 3,
   carryCapacity: 5, stealPerSec: 1, damageSec: 4, plantSec: 5, inspectSec: 1,
   effectSec: 20, clearSec: 3, slowStrength: 0.25, floodPerSec: 0.01,
   reaverRate: 1.25, stormStrength: 1.25, stormDuration: 1.25,

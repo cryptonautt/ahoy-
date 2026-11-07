@@ -90,6 +90,8 @@ export interface SwimmerPublic {
   climbRemainingSec: number;
   /** Packed Appearance of the swimmer. */
   look: number;
+  /** Spec §1: the shark hunting this swimmer, if any (rules/shark.ts sharkPose places it relative to the swimmer). */
+  shark?: { stage: 'circling' | 'attack'; sec: number; seed: number };
 }
 
 // ───────── v3: Characters (GDD §2.3 captain & crew, §12 NPC crew, §8.1 merchants, §17.1 cosmetics) ─────────

@@ -14,7 +14,7 @@ export function settleWarIfDue(game: Game): boolean {
     if (you?.swimmer && ship) {
       for (const kind of Object.keys(you.swimmer.carried) as CargoKind[]) ship.cargo[kind] += you.swimmer.carried[kind];
       const swimmer = game.world.swimmers.get(player.id);
-      if (swimmer) swimmer.state.carried = emptyCargo();
+      if (swimmer) { swimmer.state.carried = emptyCargo(); ship.purse += swimmer.carriedGold; swimmer.carriedGold = 0; }
     }
   }
   for (const ship of [...game.world.ships.values()]) {

@@ -26,6 +26,7 @@ import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
 import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
+import { heistView, stepHeists } from './heist.js';
 import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
 import { stepRack } from './rack.js';
 import { stepHullRepair, type RepairDone } from './hull-repair.js';
@@ -286,7 +287,7 @@ export class World {
       ship: toPrivate(ship, { deck: id => privateDeck(this, id) }),
       nearMerchantId: this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
       inExtractZone: this.inExtractZone(ship),
-      swimmer: sw ? swimmerView(this, sw) : null,
+      swimmer: sw ? { ...swimmerView(this, sw), ...heistView(this, sw) } : null,
       inspected,
       deck: youDeck(this, ship, playerId, this.lastNow),
     };
@@ -334,6 +335,7 @@ export class World {
 
     // 5. Swimmers & boarders.
     stepSwimmers(this, dt);
+    stepHeists(this);
 
     // 6. Per-ship survival systems.
     this.onDeckPrev = this.onDeckNow;
@@ -428,6 +430,7 @@ export class World {
     if (!sw || !inWater(sw)) return;
     const dmg = Math.round(p.damage * GAMEPLAY.swimmerDamageMult * 10) / 10;
     sw.pendingDamage += dmg;
+    sw.lastHit = 'other';
     if (p.firedBy) this.ledger.addXp(p.firedBy, 'gunnery', PROGRESSION.xp.gunneryPerHit);
     this.emit({ e: 'swimmer_hit', playerId, x, z, damage: dmg });
   }

@@ -92,7 +92,13 @@ export function validate(data: unknown): ParseResult {
     case 'tutorial_done':
     case 'jump_overboard':
     case 'climb':
+    case 'heist_start':
     case 'return_to_ship': return { ok: true, msg: { t: data.t } };
+    case 'heist_stop': {
+      if (data.elapsedMs === null || data.elapsedMs === undefined) return { ok: true, msg: { t: 'heist_stop', elapsedMs: null } };
+      const ms = num(data.elapsedMs);
+      return ms === null || ms < 0 ? bad('elapsedMs') : { ok: true, msg: { t: 'heist_stop', elapsedMs: ms } };
+    }
     case 'assign_npc': {
       const station = oneOf(data.station, NPC_STATIONS), count = num(data.count);
       if (!station || count === null || !Number.isSafeInteger(count) || count < 0 || count > SHIP_CLASSES.sovereign.crewCapacity - 1) return bad('NPC assignment');
