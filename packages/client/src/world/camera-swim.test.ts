@@ -88,6 +88,22 @@ describe('swim camera clearance', () => {
     }
   });
 
+  it('keeps the bobbing swimmer near the centre of the view in a storm swell (every state)', () => {
+    setWaveScale(1.8);
+    for (const s of CAMERA_STATE_ORDER) {
+      const { camera, rig } = newRig();
+      rig.setSwimState(s);
+      const p = { x: 0, y: 0, z: 0 };
+      let t = 0, worst = 0;
+      for (let i = 0; i < 1200; i++) {
+        t += DT; p.y = waveHeight(0, 0, t);
+        rig.followSwimmer(p, i ? DT : 1, t, 0);
+        if (i > 300) worst = Math.max(worst, Math.atan(Math.abs(rig.focus.y - (p.y + 0.5)) / camera.position.distanceTo(rig.focus)));
+      }
+      expect(worst).toBeLessThan(10 * Math.PI / 180);
+    }
+  });
+
   it('keeps out of a nearby hull (spring arm, or pushed out when pressed against it)', () => {
     const ship: CameraObstacle = { x: 0, z: 0, heading: 0, length: 20, beam: 6 };
     for (const s of CAMERA_STATE_ORDER) {

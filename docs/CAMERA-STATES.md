@@ -50,8 +50,9 @@ available, you get Close.
 - **Character scale:** the offsets are literal metres from a head pivot just above the swimmer (0.5 m over the water;
   1.2 m when climbing, 1.5 m when boarding). FOV and damping come from `CAMERA_STATES`. Wheel / pinch trim the
   distance within ×1.6.
-- **Following:** the pivot tracks the swimmer horizontally almost immediately (τ 0.06 s). It eases vertically
-  (τ 0.45 s) so the swell doesn't bob the view. The camera position eases with the state's damping.
+- **Following:** the pivot tracks the swimmer horizontally almost immediately (τ 0.06 s). It eases vertically so
+  the swell doesn't bob the view. That time constant scales with the boom (0.45 s Overview, about 0.15 s
+  Character), which keeps the swimmer within about 9° of the view centre in a storm. The camera position eases with the state's damping.
 - **Behind the direction of travel, without a yaw spiral:** swim input is camera-relative. If the camera turned behind
   the swimmer while the input frame turned with it, holding D would circle forever. So:
   - The input frame (`CameraRig.inputForwardXZ`) follows the camera only while no swim key or stick is held, or

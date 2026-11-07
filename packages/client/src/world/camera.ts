@@ -38,9 +38,12 @@ const ZOOM_TRIM = 1.6;
 // ── Swimming camera ──
 /** Head pivot above the swimmer's reported position (m): the head just above the water; a climber's / boarder's chest. */
 const SWIM_PIVOT_H: Record<SwimPhase, number> = { swimming: 0.5, climbing: 1.2, boarding: 1.5 };
-/** Pivot easing: horizontal tight (follows the swimmer), vertical slow so wave heave doesn't bob the camera. */
+/** Pivot easing: horizontal tight (follows the swimmer), vertical slower so wave heave doesn't bob the camera. The
+ *  vertical time constant scales with the boom (0.45 s at the Overview's 8.9 m, ~0.15 s on the 2.9 m Character boom)
+ *  so the swimmer stays near the same spot on screen in a storm swell whatever the state. */
 const PIVOT_XZ_TAU = 0.06;
 const PIVOT_Y_TAU = 0.45;
+const pivotYTau = (s: CameraState): number => Math.max(0.1, PIVOT_Y_TAU * swimBoom(s).dist / swimBoom('overview').dist);
 /** Boom length / pitch ease on state switches and water entry (s); the state's own damping still applies on top. */
 const SWIM_TRANSITION_TAU = 0.35;
 /** Camera stays this far above the local wave surface (m): more than the 0.5 m near plane. */
@@ -468,7 +471,7 @@ export class CameraRig {
       const kxz = damp(dt, PIVOT_XZ_TAU);
       this.target.x += (p.x - this.target.x) * kxz;
       this.target.z += (p.z - this.target.z) * kxz;
-      this.target.y += (pivotY - this.target.y) * damp(dt, PIVOT_Y_TAU);
+      this.target.y += (pivotY - this.target.y) * damp(dt, pivotYTau(this.swimSt));
       this.yaw += wrapAngle(this.swimYaw - this.yaw) * damp(dt, dragging ? 0.05 : 0.12);
       this.dist += (this.distTarget - this.dist) * damp(dt, tauBoom);
       this.pitch += (pitchGoal - this.pitch) * damp(dt, dragging ? 0.05 : tauBoom);
