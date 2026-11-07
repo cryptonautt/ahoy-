@@ -208,7 +208,6 @@ export class TouchControls {
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
       this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
-      // VIEW cycles the camera states aboard and while swimming (Overview / Close / Character).
       this.viewBtn.classList.toggle('hidden', !(ctx.aboard || (swimming && !!this.input.camera)));
       this.viewBtn.classList.toggle('dim', !this.input.camera && !ob?.available);
       this.viewBtn.textContent = this.input.camera ? `VIEW: ${this.input.camera.label().toUpperCase()}` : onboard ? 'SEA VIEW' : 'DECK';
