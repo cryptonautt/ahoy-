@@ -2,8 +2,9 @@
 // The server owns the outcome (server/src/world/heist.ts): it sends the meter in you.swimmer.heist and judges the stop.
 // This module only draws that meter with the same pure maths (rules/heist.ts) and reports when the player pulled.
 //
-// Layout hooks: another lane is rebuilding the HUD. If it exposes `registerContextAction` / `#hud-center-layer`,
-// the adapter below uses them; until then this module mounts its own pointer-events-safe elements.
+// Layout hooks (responsive HUD lane): the SABOTAGE button is a registered context action (ui/context-actions.ts: a
+// `.ui-btn` on desktop, a thumb-reachable round button above the fire cluster on touch) and the meter lives in
+// `#hud-center-layer` (ui/center-layer.ts), whose box never covers fire / steer / speed controls.
 import './sabotage.css';
 import {
   CARGO_KINDS, CARGO_VALUE, HEIST_BAND, SHARK, heistPointer, heistZoneAt, secondsToFirstBite,
@@ -13,6 +14,8 @@ import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
 import { button, h, setHidden, setText, toggleClass } from './dom';
 import { CARGO_LABEL } from './content';
+import { registerContextAction } from './context-actions';
+import { centerLayer } from './center-layer';
 
 type Swimmer = NonNullable<NonNullable<Snapshot['you']>['swimmer']>;
 type Attempt = NonNullable<Swimmer['heist']>;
@@ -63,12 +66,6 @@ export function lootText(stolen: Partial<Record<string, number>> | undefined, go
 
 // ───────── Layout adapter (HUD lane hooks, with fallbacks) ─────────
 
-interface ContextAction { id: string; label: string; icon?: string; onPress: () => void; visible: () => boolean }
-type Registry = { registerContextAction?: (a: ContextAction) => void };
-
-function centerLayer(): HTMLElement {
-  return document.getElementById('hud-center-layer') ?? document.body;
-}
 
 // ───────── Component ─────────
 
@@ -112,12 +109,9 @@ export class SabotageUI {
   /** Mount into the UI root (and the centre layer for the mini-game). Call once. */
   mount(uiRoot: HTMLElement): void {
     uiRoot.append(this.root);
-    centerLayer().append(this.modal);
-    const reg = (window as unknown as { ahoyHud?: Registry }).ahoyHud;
-    if (reg?.registerContextAction) {
-      reg.registerContextAction({ id: 'sabotage', label: 'SABOTAGE', icon: '⚙', onPress: () => this.start(), visible: () => this.canStart() });
-      this.registered = true;
-    }
+    (centerLayer() ?? document.body).append(this.modal);
+    registerContextAction({ id: 'sabotage', label: 'SABOTAGE', icon: '⚙', onPress: () => this.start(), visible: () => this.canStart() });
+    this.registered = true;
   }
 
   private swimmer(): Swimmer | null {
@@ -195,7 +189,7 @@ export class SabotageUI {
     setText(this.title, 'SABOTAGE');
     this.bar.replaceChildren(...meterBands(this.meter).map(band => h('div', `sab-band ${band.zone}`, { style: `left:${band.from * 100}%;width:${(band.to - band.from) * 100}%` })));
     setText(this.sub, `${a.difficulty} target`);
-    setText(this.hint, `Tap, click or press ${SABOTAGE_KEY} / Space to pull the lever in the green`);
+    setText(this.hint, document.documentElement.dataset.touchControls === 'on' ? 'Tap to pull the lever in the green' : `Click or press ${SABOTAGE_KEY} / Space to pull the lever in the green`);
     setText(this.result, '');
     this.modal.className = 'sab-modal ui-panel interactive';
     this.modal.hidden = false;
