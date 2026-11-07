@@ -1222,3 +1222,21 @@ html, body {
 .ship-design-card:focus-visible { outline:3px solid #e6bb65; outline-offset:2px; }
 
 .boarder-warning { position:absolute; top:90px; left:50%; transform:translateX(-50%); max-width:min(520px,80vw); padding:12px 18px; border:1px solid #ed9a55; border-radius:8px; background:rgba(85,30,17,.95); color:#fff1d6; text-align:center; font-weight:600; }
+
+/* ───────── Spec §2: hull repairs (ui/repair.ts) ───────── */
+.ahoy-ui .collapsed.hud-repairs .panel-body { display: flex; }
+.ahoy-ui .collapsed.hud-repairs .panel-body > :not(.repair-options):not(.repair-progress-row):not(.repair-alert) { display: none; }
+.ahoy-ui .hud-repairs .repair-options { display: flex; flex-direction: column; gap: 5px; }
+.ahoy-ui .hud-repairs .repair-option { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; flex: 1; }
+.ahoy-ui .hud-repairs .repair-btn { min-width: 96px; min-height: 36px; }
+.ahoy-ui .hud-repairs .repair-btn-inner { display: inline-flex; align-items: center; gap: 6px; }
+.ahoy-ui .hud-repairs .repair-key { font-size: 0.66rem; }
+.ahoy-ui .hud-repairs .repair-meta { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.ahoy-ui .hud-repairs .repair-cost { color: var(--text-dim); }
+.ahoy-ui .hud-repairs .repair-gain { color: var(--good); font-weight: 700; }
+.ahoy-ui .hud-repairs .repair-why { flex-basis: 100%; font-size: 0.76rem; color: var(--warn); }
+.ahoy-ui .hud-repairs .bar-repair .bar-fill { background: linear-gradient(#e8c66a, #a9822e); }
+.ahoy-ui .hud-repairs .repair-alert { color: var(--bad); font-weight: 700; font-size: 0.85rem; animation: blink 1s steps(2, start) infinite; }
+.ahoy-ui .hud-repairs.critical { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad), 0 6px 18px rgba(0, 0, 0, 0.35); }
+.ahoy-ui .hud-repairs .repair-note { font-size: 0.72rem; }
+@media (hover: none) and (pointer: coarse) { .ahoy-ui .hud-repairs .repair-key { display: none; } .ahoy-ui .hud-repairs .repair-btn { min-height: 44px; } }

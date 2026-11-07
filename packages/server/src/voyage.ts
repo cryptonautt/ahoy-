@@ -1,10 +1,10 @@
 // At-sea actions: helm input, firing, stations, NPC crew orders, swimming & boarding, trading, extraction,
 // abandoning, sink payouts, and v2 progression (XP / reputation) via the World's GameplayBridge.
 import {
-  AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPUTATION, SHIP_CLASSES, WAR,
+  AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPAIR, REPUTATION, SHIP_CLASSES, WAR,
   addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
-  type SinkSplit, type SkillId, type Station, type VoyageResult,
+  type RepairKind, type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import type { GameplayBridge } from './world/progress.js';
@@ -14,14 +14,17 @@ import {
 } from './world/deck.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
 import { GAMEPLAY } from './world/tuning.js';
+import { startHullRepair, type RepairDone } from './world/hull-repair.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
   'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship',
   'deck_pos', 'leave_station', 'interact',
+  'repair_hull',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
 const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact']);
+ABOARD_ONLY.add('repair_hull'); // spec §2: repairs are worked from aboard
 /** Streams / late messages that never earn a "You are not at sea" error. */
 const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
 
@@ -157,6 +160,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
       else sell(game, player, ship, msg.merchantId, msg.item, msg.qty);
       return true;
     case 'extract': extract(game, player, ship); return true;
+    case 'repair_hull': repairHull(game, player, ship, msg.kind); return true;
     case 'abandon': abandon(game, player, ship); return true;
   }
   return true;
@@ -244,6 +248,28 @@ function assignNpc(game: Game, player: Player, ship: ServerShip, station: NpcSta
   }
 }
 
+// ───────── Hull repair (spec §2) ─────────
+
+/** Tell everyone aboard (crew chat from 'Ship', like joins and climb-backs). */
+function crewNotice(game: Game, ship: ServerShip, text: string): void {
+  for (const c of ship.crew) game.send(c.playerId, { t: 'chat', channel: 'crew', from: 'Ship', text });
+}
+
+function repairHull(game: Game, player: Player, ship: ServerShip, kind: RepairKind): void {
+  const err = startHullRepair(game.world, ship, kind, player.id);
+  if (err) { game.error(player, err); return; }
+  const r = REPAIR[kind], job = ship.repairing!;
+  const cost = [r.materials ? `${r.materials} materials` : '', r.kits ? `${r.kits} repair kit${r.kits === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ');
+  const secs = Math.max(0.1, job.left * (1 - job.speedup));
+  crewNotice(game, ship, `${player.profile.name} started a ${r.label.toLowerCase()} (${cost}): +${job.hull} hull in ${secs.toFixed(1)}s — hands at the repair station speed it up`);
+}
+
+/** World hook: a hull repair finished. */
+export function onHullRepaired(game: Game, ship: ServerShip, done: RepairDone): void {
+  const label = REPAIR[done.kind].label;
+  crewNotice(game, ship, `${label} complete: hull +${Math.round(done.restored)}${done.sealedHole ? ', worst hole sealed' : ''}`);
+}
+
 // ───────── Trading (GDD §8.3) ─────────
 
 function merchantInRange(game: Game, player: Player, ship: ServerShip, merchantId: string) {
@@ -269,13 +295,7 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
     case 'ammo': n = Math.min(n, Math.floor((ship.maxAmmo - (ship.ammo + ship.rack)) / price.amount)); if (n <= 0) return fail('Your magazine is full'); break;
     case 'food': n = Math.min(n, Math.floor((FISHING.foodStoreMax - ship.food) / price.amount)); if (n <= 0) return fail('Your food stores are full'); break;
     case 'materials': n = Math.min(n, Math.floor((cls.cargoCapacity - cargoUsed(ship.cargo)) / price.amount)); if (n <= 0) return fail('Your hold is full'); break;
-    case 'repair_kit': {
-      // Each kit patches one hole; allow one extra kit for bailing if water remains.
-      const useful = ship.holes.length + (ship.waterLevel > 0 ? 1 : 0);
-      n = Math.min(n, useful);
-      if (n <= 0) return fail('Your ship needs no repairs');
-      break;
-    }
+    case 'repair_kit': break; // spec §2: kits are stored aboard (no hold space) and spent by an Overhaul
   }
   const cost = n * price.price;
   const bank = player.profile.gold;
@@ -294,20 +314,12 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
     case 'ammo': ship.ammo = Math.min(ship.maxAmmo - ship.rack, ship.ammo + units); break;
     case 'food': ship.food = Math.min(FISHING.foodStoreMax, ship.food + units); break;
     case 'materials': addCargo(ship.cargo, 'materials', units, cls.cargoCapacity); break;
-    case 'repair_kit':
-      for (let i = 0; i < units; i++) {
-        if (ship.holes.length) {
-          let worst = 0;
-          for (let j = 1; j < ship.holes.length; j++) if (ship.holes[j].severity > ship.holes[worst].severity) worst = j;
-          ship.holes.splice(worst, 1);
-        }
-        ship.waterLevel = Math.max(0, ship.waterLevel - 0.25);
-      }
-      break;
+    case 'repair_kit': ship.repairKits = (ship.repairKits ?? 0) + units; break;
   }
   const paid = fromBank > 0 ? (fromPurse > 0 ? ` (${fromPurse} from purse, ${fromBank} from your bank)` : ' (from your bank)') : '';
   const clamped = n < qty ? ` — only ${n} of ${qty} available/needed` : '';
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}` });
+  const stored = item === 'repair_kit' ? ` — stored aboard (${ship.repairKits} kit${ship.repairKits === 1 ? '' : 's'}; an Overhaul uses one)` : '';
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}` });
 }
 
 function sell(game: Game, player: Player, ship: ServerShip, merchantId: string, item: CargoKind, qty: number): void {

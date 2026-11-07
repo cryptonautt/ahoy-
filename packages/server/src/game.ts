@@ -13,7 +13,7 @@ import { VoyagePersistence } from './persistence.js';
 import { ProfileStore } from './profiles.js';
 import { parseRaw, validate } from './session.js';
 import { RateLimiter, sanitizeText, type Rng } from './util.js';
-import { bindGameplay, captainAbandon, handleSeaMessage, onShipSunk, onShipCaptured } from './voyage.js';
+import { bindGameplay, captainAbandon, handleSeaMessage, onShipSunk, onShipCaptured, onHullRepaired } from './voyage.js';
 import { removeSwimmer } from './world/swimmers.js';
 import { type ServerShip } from './world/ship.js';
 import { World } from './world/world.js';
@@ -90,7 +90,8 @@ export class Game {
     if (opts.dataDir) this.store.load();
     this.accounts = new Accounts(opts.dataDir ?? null);
     this.persistence = new VoyagePersistence(opts.dataDir ?? null);
-    this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId) }, this.now());
+    this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId),
+      onHullRepaired: (ship, done) => onHullRepaired(this, ship, done) }, this.now());
     this.persistence.restore(this);
     bindGameplay(this);
   }

@@ -4,7 +4,7 @@ import {
   SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
   factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
-  type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos,
+  type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos, type RepairKind,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, round } from '../util.js';
@@ -69,6 +69,23 @@ export interface ServerShip {
   npcAssignments: Record<NpcStation, number>;
   /** v2: active sabotage on this ship (rules/boarding.ts). */
   sabotage: SabotageEffect[];
+  /** Spec §2: repair kits stored aboard (bought from merchants). Materials for repairs are cargo.materials. */
+  repairKits: number;
+  /** Spec §2: hull repair being channelled (world/hull-repair.ts), else null. Costs were paid at start. */
+  repairing: HullRepairState | null;
+}
+
+/** Spec §2: an in-progress hull repair. Plain JSON (persisted with the ship). */
+export interface HullRepairState {
+  kind: RepairKind;
+  /** Base channel seconds still to do (REPAIR[kind].seconds at start); crew speedup burns it faster. */
+  left: number;
+  /** Speedup (0..REPAIR.maxSpeedup) as of the last tick, for the wall-clock endsIn. */
+  speedup: number;
+  /** Hull this repair adds on completion (capped at max hull then). */
+  hull: number;
+  /** Who started it (announcements). */
+  by: string | null;
 }
 
 export function emptyNpcAssignments(): Record<NpcStation, number> {
@@ -129,6 +146,8 @@ export function createShip(opts: {
     npcCrew,
     npcAssignments: defaultNpcAssignments(npcCrew, opts.shipClass),
     sabotage: [],
+    repairKits: 0,
+    repairing: null,
   };
 }
 
@@ -146,6 +165,13 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   if (!Number.isFinite(s.rack) || s.rack < 0) s.rack = 0;
   if (!Number.isFinite(s.rackFill)) s.rackFill = 0;
   s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
+  // Spec §2: stored repair kits and an in-progress hull repair (older saves have neither).
+  s.repairKits = Number.isFinite(s.repairKits) && s.repairKits > 0 ? Math.floor(s.repairKits) : 0;
+  const r = s.repairing as Partial<HullRepairState> | null | undefined;
+  s.repairing = r && typeof r === 'object' && (r.kind === 'patch' || r.kind === 'overhaul')
+    && Number.isFinite(r.left) && Number.isFinite(r.hull) && (r.hull as number) >= 0
+    ? { kind: r.kind, left: Math.max(0, r.left as number), speedup: Number.isFinite(r.speedup) ? clamp(r.speedup as number, 0, 1) : 0, hull: r.hull as number, by: typeof r.by === 'string' ? r.by : null }
+    : null;
   return ship;
 }
 
@@ -293,5 +319,9 @@ export function toPrivate(ship: ServerShip, context?: { deck?(id: string): { atP
     npcAssignments: { ...ship.npcAssignments },
   };
   if (rackActive(ship)) { out.rack = ship.rack; out.rackMax = rackMax(ship.shipClass); }
+  // Spec §2: always present for a crewed ship (0 / null when there is nothing to show).
+  out.repairKits = ship.repairKits ?? 0;
+  const r = ship.repairing;
+  out.repairing = r ? { kind: r.kind, endsIn: round(Math.max(0, r.left * (1 - r.speedup)), 2), hull: Math.round(r.hull) } : null;
   return out;
 }

@@ -1,5 +1,5 @@
 // Static UI copy and inline SVG icons. Numbers always come from @ahoy/shared.
-import { EXTRACTION, FISHING, type FactionId, type NpcStation, type SabotagePublic, type SkillId, type Station } from '@ahoy/shared';
+import { EXTRACTION, FISHING, REPAIR, type FactionId, type NpcStation, type SabotagePublic, type SkillId, type Station } from '@ahoy/shared';
 import { MS_TO_KNOTS } from './dom';
 
 /** Faction strengths from GDD §3 (display only — real modifiers live in balance.ts FACTIONS). */
@@ -104,6 +104,6 @@ export const CARGO_LABEL: Record<string, string> = {
 export const MERCHANT_ITEM_LABEL: Record<string, { label: string; desc: string }> = {
   ammo: { label: 'Cannonballs', desc: 'One round per unit' },
   food: { label: 'Rations', desc: 'Restocks the food stores' },
-  materials: { label: 'Materials', desc: 'Banked for crafting on extraction' },
-  repair_kit: { label: 'Repair kit', desc: 'Patches the worst hole & bails some water' },
+  materials: { label: 'Materials', desc: `Hull repairs (Patch: ${REPAIR.patch.materials} → +${Math.round(REPAIR.patch.hullFrac * 100)}% hull). Unused ones are banked for crafting on extraction` },
+  repair_kit: { label: 'Repair kit', desc: `Stored aboard, no hold space. An Overhaul uses ${REPAIR.overhaul.kits} kit + ${REPAIR.overhaul.materials} materials: +${Math.round(REPAIR.overhaul.hullFrac * 100)}% hull and seals the worst hole` },
 };

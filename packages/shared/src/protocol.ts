@@ -80,7 +80,11 @@ export type ClientMessage =
    *  (accepted within claimTol of the server's point, else the server point wins and corr bumps). */
   | { t: 'leave_station'; x?: number; z?: number }
   /** v4 Phase C, on board: hold / release an interactable. Only the ammo crate is server-side (AMMO_RACK). */
-  | { t: 'interact'; target: 'ammo_crate'; on: boolean };
+  | { t: 'interact'; target: 'ammo_crate'; on: boolean }
+  /** Spec §2: start a hull repair on your ship using stored materials / repair kits (REPAIR in balance.ts). */
+  | { t: 'repair_hull'; kind: import('./types.js').RepairKind }
+  /** Spec §4: turn your ship's NPC auto-shooting on or off (any crew member aboard; takes effect immediately). */
+  | { t: 'set_auto_fire'; on: boolean };
 
 // ───────────────────────── Server → Client ─────────────────────────
 

@@ -143,6 +143,8 @@ export interface ShipPublic {
   speed: number;             // m/s, signed forward speed
   hullHealth: number;
   maxHullHealth: number;
+  /** Spec §4: whether this ship's NPC gunners fire automatically (captain's toggle). Absent on old servers = on. */
+  autoFire?: boolean;
   /** 0..1 how flooded. 1 = sunk. Renderer sinks the hull visually by this. */
   waterLevel: number;
   sail: SailLevel;
@@ -182,7 +184,15 @@ export interface ShipPrivate {
    *  AMMO_RACK.enabled is false). Out of ammo = ammo + rack = 0. */
   rack?: number;
   rackMax?: number;
+  /** Spec §2 (ship repair): repair kits stored aboard (bought from merchants; no longer used up on purchase).
+   *  Materials for repairs are `cargo.materials`. */
+  repairKits?: number;
+  /** Spec §2: hull repair in progress (null = none). `endsIn` seconds until it completes; `hull` = health it will add. */
+  repairing?: { kind: RepairKind; endsIn: number; hull: number } | null;
 }
+
+/** Spec §2: hull repair options (costs and effects in balance.ts REPAIR). */
+export type RepairKind = 'patch' | 'overhaul';
 
 /** What a boarder learns by inspecting an enemy ship (GDD §6.2: inspect hunger and health). */
 /** `at` is server time in ms since epoch (compare with SnapshotMessage.serverTime). */

@@ -158,6 +158,11 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
       hud.tryExtract();
       return;
     }
+    if (e.code === 'KeyH') { // spec §2: H = Patch, Shift+H = Overhaul
+      const why = hud.tryRepair(e.shiftKey ? 'overhaul' : 'patch');
+      if (why) feed.push(why, 'warn');
+      return;
+    }
     if (e.code === 'KeyT' || k === 't') {
       if (store.snapshot?.you?.nearMerchantId) trade.toggle();
       else if (performance.now() - lastNoMerchant > 2000) {

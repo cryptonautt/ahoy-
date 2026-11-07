@@ -49,6 +49,8 @@ export class TradeWindow {
         h('span', 'trade-item-name', null, MERCHANT_ITEM_LABEL[item]?.label ?? item),
         h('span', 'trade-price', null, `${p.price}g each`)));
       row.el.append(h('div', 'trade-desc muted small', null, MERCHANT_ITEM_LABEL[item]?.desc ?? ''));
+      // Spec §2: how many repair supplies are already aboard.
+      if (item === 'repair_kit' || item === 'materials') { row.info.className = 'trade-desc muted small trade-aboard'; row.el.append(row.info); }
       this.buyRows.set(item, row);
       this.buyPane.append(row.el);
     }
@@ -164,6 +166,8 @@ export class TradeWindow {
         row.action.title = cost > purse ? 'Not enough gold in the purse' : '';
         setDisabled(row.minus, row.qty <= 1);
         setDisabled(row.plus, row.qty >= max);
+        if (item === 'repair_kit') setText(row.info, `Aboard: ${ship.repairKits ?? 0} kit${ship.repairKits === 1 ? '' : 's'}`);
+        else if (item === 'materials') setText(row.info, `In hold: ${ship.cargo.materials}`);
       }
     } else {
       for (const kind of CARGO_KINDS) {

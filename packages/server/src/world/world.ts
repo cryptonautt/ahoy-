@@ -28,6 +28,7 @@ import {
 import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
 import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
 import { stepRack } from './rack.js';
+import { stepHullRepair, type RepairDone } from './hull-repair.js';
 import { GAMEPLAY } from './tuning.js';
 
 export interface WorldHooks {
@@ -38,6 +39,8 @@ export interface WorldHooks {
   onShipRemoved?(ship: ServerShip): void;
   /** v2: progression port (profiles). May also be attached later with `world.attachGameplay`. */
   gameplay?: GameplayBridge;
+  /** Spec §2: a hull repair finished on this ship (announce it to the crew). Optional. */
+  onHullRepaired?(ship: ServerShip, done: RepairDone): void;
 }
 
 export interface WorldPublicView {
@@ -200,6 +203,7 @@ export class World {
     ship.captainId = null;
     ship.purse = 0;
     ship.sabotage = [];
+    ship.repairing = null; // spec §2: a repair under way is lost with the ship (its cost stays spent)
     for (const k of Object.keys(ship.cargo) as CargoKind[]) ship.cargo[k] = 0;
   }
 
@@ -524,6 +528,10 @@ export class World {
       this.shareXp(work.bailShares, work.bail, 'repair', bailed * PROGRESSION.xp.repairPerWater);
     }
     if (fl.sunk) { this.sinkShip(s, now); return; }
+
+    // Spec §2: a channelled hull repair (after every sink check above, so a sinking ship never completes one).
+    const repaired = stepHullRepair(this, s, dt);
+    if (repaired) this.hooks.onHullRepaired?.(s, repaired);
 
     // v4 sail mending (spec §6.1): sabotage → holes → sails. Same workforce and faction repair mod as hole patching;
     // XP reuses repairPerSeverity (1.0 sailDamage counts as 1.0 hole severity).

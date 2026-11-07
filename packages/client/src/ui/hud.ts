@@ -17,6 +17,8 @@ import {
 } from './stations';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { DECK_PROP_EVENT, PromptWidget } from './prompt';
+import { RepairPanel } from './repair';
+import type { RepairKind } from '@ahoy/shared';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -110,6 +112,8 @@ export class Hud {
   private abandonBtn: HTMLButtonElement;
   /** v4 Phase C: the on-board proximity prompt (only in on-board view). */
   private prompt = new PromptWidget();
+  /** Spec §2: hull repairs with stored materials / kits (ui/repair.ts). */
+  private repairs: RepairPanel;
   private cargoPanel: HTMLElement;
   private cargoFlash: number | null = null;
   /** Controls strip: one set per camera view (external sailing / on-board walking). */
@@ -152,6 +156,8 @@ export class Hud {
       batteryControls.append(btn);
     }
     ship.el.querySelector('.panel-body')!.append(batteryControls);
+
+    this.repairs = new RepairPanel(net);
 
     // ── Crew panel
     this.npcBtn = button(h('span', null, null, html(ICONS.npc), ' NPC crew', this.npcBtnCount, h('kbd', null, null, 'N')),
@@ -205,11 +211,11 @@ export class Hud {
     const actions = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint, this.abandonBtn);
 
     this.controlsExternal = h('div', 'controls-strip', null,
-      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
+      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['H', 'Repair'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
         .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
 
     this.controlsOnboard = h('div', 'controls-strip', null,
-      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['1–5', 'Stations'], ['Enter', 'Chat']] as const)
+      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['H', 'Repair'], ['1–5', 'Stations'], ['Enter', 'Chat']] as const)
         .map(([key, label]) => h('span', 'ctl', null, h('kbd', null, null, key), label)));
     this.controlsOnboard.hidden = true;
     const controls = h('div', null, null, this.controlsExternal, this.controlsOnboard);
@@ -228,7 +234,7 @@ export class Hud {
       tool(ICONS.gear, 'Settings', null, () => extras.tools.settings(), 'tool-settings'));
 
     this.body = h('div', 'hud-body', null,
-      h('div', 'hud-left', null, ship.el, crew.el),
+      h('div', 'hud-left', null, ship.el, this.repairs.el, crew.el),
       h('div', 'hud-right', null, tools, extras.minimap, cargo.el),
       extras.trade,
       ...extras.popovers,
@@ -248,10 +254,14 @@ export class Hud {
     if (window.matchMedia?.('(max-width: 760px)').matches) {
       crew.el.classList.add('collapsed');
       cargo.el.classList.add('collapsed');
+      this.repairs.el.classList.add('collapsed'); // collapsed Repairs still shows its buttons (styles.css)
     }
   }
 
   // ───────── Actions ─────────
+
+  /** Spec §2 keyboard shortcut: start a repair; returns why it could not start (toast), or null when sent. */
+  tryRepair(kind: RepairKind): string | null { return this.repairs.tryKey(kind); }
 
   setStation(st: Station): void {
     if (!this.you || this.you.swimmer) return;
@@ -366,6 +376,7 @@ export class Hud {
     for (const st of NPC_STATIONS) npcAt[st] = ship.npcAssignments?.[st] ?? 0;
 
     if (me) this.updateShipPublic(me, ship, cls);
+    this.repairs.update(ship, me, !!you.swimmer);
     this.updateCrew(ship, me, npcTotal, npcAt);
     this.updateCargoAndStations(you, me, ship, npcAt);
   }
