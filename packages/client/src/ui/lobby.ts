@@ -17,6 +17,9 @@ import { portrait } from './portrait';
 import { WARDROBE_BUTTON_ICON, type Wardrobe } from './wardrobe';
 import { createFullscreenButton } from '../platform/fullscreen';
 
+/** tutorial/index.ts listens for this to (re)start the step-by-step guide. */
+const GUIDE_START_EVENT = 'ahoy:guide-start';
+
 export interface LobbyOpts {
   openSettings: () => void;
   /** Captain's wardrobe (X3): mounted inside the lobby; opened from the Wardrobe tile / profile. */
@@ -740,7 +743,12 @@ export class Lobby {
 
   private howToPlay(): HTMLElement {
     const row = (k: string, d: string) => h('li', null, null, h('kbd', null, null, k), h('span', null, null, d));
+    const guide = button(uiContent(ICONS.star, 'Start step-by-step guide'), 'ui-btn is-primary is-wide how-guide-btn', () => {
+      this.closePanel();
+      window.dispatchEvent(new CustomEvent(GUIDE_START_EVENT));
+    }, { title: 'Replay the first-voyage guide: it highlights each button to press' });
     return h('section', 'card how-to', null,
+      guide,
       h('ol', 'how-steps', null,
         h('li', null, null, 'Launch a ship (or join an ally’s crew).'),
         h('li', null, null, 'Fish, salvage wrecks, trade with merchants and fight for loot.'),

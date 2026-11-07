@@ -326,3 +326,6 @@ html[data-kb='open'] .ahoy-ui .lobby-sheet { position: fixed; left: 0; right: 0;
 @media (max-width: 1279.98px) {
   .ahoy-ui .name-input, .ahoy-ui .acct-input { font-size: 16px; }
 }
+
+/* How to play: restart the step-by-step guide. */
+.ahoy-ui .how-to .how-guide-btn { margin-bottom: 12px; }
