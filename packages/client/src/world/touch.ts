@@ -6,7 +6,11 @@
 //   Right: sail −/+, port / bow / starboard fire; contextual JUMP / CLIMB and BACK (return to ship).
 // Every control tracks its own pointerId with pointer capture, so several fingers work at once.
 // Sets <html data-touch-controls="on|off"> so the UI layer can make room (occupied regions: see TOUCH_LAYOUT /
-// TOUCH_LAYOUTS, exported to CSS as --tc-lw / --tc-lh / --tc-rw / --tc-rh / --tc-floor).
+// TOUCH_LAYOUTS, exported to CSS as --tc-lw / --tc-lh / --tc-rw / --tc-rh / --tc-floor; once the player customises
+// the layout, the same variables are set inline on <html> from the real control boxes).
+// Button layout (Settings → Customize, store.touchEditing): every control is a [data-tc] item positioned by JS from
+// ./touch-layout (default corner spot or the player's saved spot, size and opacity). In edit mode the layer rises above
+// the UI over a dimming veil, shows every control and lets the player drag them; a bar sets size / opacity / reset.
 // v4 Phase C: a VIEW button (External ⇄ On-board, dimmed when unavailable) above the stick; on board the stick WALKs
 // (except at the helm) and the context button performs the on-board prompt (pointer down / up = press / release, so the
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
@@ -19,53 +23,17 @@ import type { SailingInput } from './input';
 import { getOnboardApi } from './onboard-api';
 import { autoFireState } from '../ui/autofire';
 import { contextActions, onContextActionsChange, visibleContextActions } from '../ui/context-actions';
+import {
+  TOUCH_CONTROL_IDS, TOUCH_LAYOUTS, TOUCH_OPACITY, TOUCH_SCALE, anchors, boxToPos, computeBoxes, effectiveScale, hudZone, layoutFor, orientOf,
+  overlapping, reserveFromBoxes, touchReserve, type Box, type Insets, type TouchControlId, type TouchViewport,
+} from './touch-layout';
 
-/** Screen regions the controls occupy (CSS px from the bottom corners, before safe-area insets) — documented for the
- *  UI lane. This is the portrait / default layout (controls stacked above the bottom HUD band); TOUCH_LAYOUTS holds
- *  every layout and the media query that selects it. */
-export const TOUCH_LAYOUT = {
-  stick: { left: 14, bottom: 204, size: 128 },
-  cluster: { right: 10, bottom: 196, width: 186, height: 196 },
-  /** v4 Phase C: External ⇄ On-board toggle, above the stick (64×44: room for "VIEW: OVERVIEW", a 44 px tap target). */
-  view: { left: 14, bottom: 346, w: 64, h: 44 },
-  /** Spec §4: NPC auto-fire ON/OFF, next to VIEW. */
-  autoFire: { left: 84, bottom: 346, w: 64, h: 44 },
-  /** HUD hook (ui/context-actions.ts): registered contextual actions, stacked upward from here above the cluster. */
-  ctxActions: { right: 10, bottom: 400, w: 120, h: 52 },
-};
-export type TouchLayout = typeof TOUCH_LAYOUT;
+// Layout data and geometry live in ./touch-layout (DOM-free, unit-tested); re-exported for older imports.
+export { TOUCH_LAYOUT, TOUCH_LAYOUTS, touchReserve, type TouchLayout } from './touch-layout';
 
-/** Every layout (later entries win when their media query matches). The cluster's buttons keep their positions inside
- *  the cluster box; only the three containers move. Landscape (phones on their side, tablets, touch laptops) puts the
- *  stick and the cluster in the bottom corners with VIEW beside the stick, so the HUD gets the middle and the top. */
-export const TOUCH_LAYOUTS: { name: 'portrait' | 'landscape'; media: string; layout: TouchLayout }[] = [
-  { name: 'portrait', media: 'all', layout: TOUCH_LAYOUT },
-  {
-    name: 'landscape', media: '(orientation: landscape)',
-    layout: {
-      stick: { left: 16, bottom: 24, size: 116 },
-      cluster: { right: 10, bottom: 8, width: 186, height: 196 },
-      view: { left: 140, bottom: 24, w: 64, h: 44 },
-      /** AUTO sits on VIEW, right of the stick: the left zone stays 204 px wide. */
-      autoFire: { left: 140, bottom: 76, w: 64, h: 44 },
-      ctxActions: { right: 10, bottom: 212, w: 120, h: 52 },
-    },
-  },
-];
 
-/** Reserved zones the UI must keep clear (responsive-hud.css reads them as CSS variables on
- *  html[data-touch-controls="on"], safe-area insets added): --tc-lw / --tc-lh = left zone width from the left edge /
- *  height from the bottom edge; --tc-rw / --tc-rh = the right zone; --tc-floor = free band under the controls. */
-export function touchReserve(l: TouchLayout): { lw: number; lh: number; rw: number; rh: number; floor: number } {
-  return {
-    lw: Math.max(l.stick.left + l.stick.size, l.view.left + l.view.w, l.autoFire.left + l.autoFire.w),
-    lh: Math.max(l.stick.bottom + l.stick.size, l.view.bottom + l.view.h, l.autoFire.bottom + l.autoFire.h),
-    rw: l.cluster.right + l.cluster.width,
-    rh: l.cluster.bottom + l.cluster.height,
-    floor: Math.min(l.stick.bottom, l.cluster.bottom, l.view.bottom, l.autoFire.bottom),
-  };
-}
-
+/** Default reserves per orientation (CSS fallback; JS sets them inline once the layout is customised) and the
+ *  context-action button size. Positions are inline styles (applyLayout). */
 function layoutCss(): string {
   const L = 'env(safe-area-inset-left, 0px)', R = 'env(safe-area-inset-right, 0px)', B = 'env(safe-area-inset-bottom, 0px)';
   return TOUCH_LAYOUTS.map(({ media, layout: l }) => {
@@ -74,22 +42,9 @@ function layoutCss(): string {
 html[data-touch-controls="on"] { --tc-lw: calc(${r.lw}px + ${L}); --tc-lh: calc(${r.lh}px + ${B}); --tc-rw: calc(${r.rw}px + ${R});
   --tc-rh: calc(${r.rh}px + ${B}); --tc-floor: calc(${r.floor}px + ${B}); }
 html[data-touch-controls="on"][data-ctx-actions="on"] { --tc-rh: calc(${Math.max(r.rh, l.ctxActions.bottom + l.ctxActions.h)}px + ${B}); }
-.ahoy-touch .ctxa { right: calc(${l.ctxActions.right}px + ${R}); bottom: calc(${l.ctxActions.bottom}px + ${B}); }
 .ahoy-touch .ctxa .btn { min-width: ${l.ctxActions.w}px; height: ${l.ctxActions.h}px; }
-.ahoy-touch .stick { left: calc(${l.stick.left}px + ${L}); bottom: calc(${l.stick.bottom}px + ${B}); width: ${l.stick.size}px; height: ${l.stick.size}px; }
-.ahoy-touch .cluster { right: calc(${l.cluster.right}px + ${R}); bottom: calc(${l.cluster.bottom}px + ${B}); width: ${l.cluster.width}px; height: ${l.cluster.height}px; }
-.ahoy-touch .btn.view { left: calc(${l.view.left}px + ${L}); bottom: calc(${l.view.bottom}px + ${B}); width: ${l.view.w}px; height: ${l.view.h}px; }
-.ahoy-touch .btn.autofire { left: calc(${l.autoFire.left}px + ${L}); bottom: calc(${l.autoFire.bottom}px + ${B}); width: ${l.autoFire.w}px; height: ${l.autoFire.h}px; }
 }`;
-  }).join('\n') + `
-.ahoy-touch .btn.view { padding: 0 3px; font-size: 10px; line-height: 1.1; letter-spacing: 0; text-align: center; overflow: hidden; }
-.ahoy-touch .stick-label { bottom: -17px; }
-.ahoy-touch .ctxa { position: absolute; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; }
-.ahoy-touch .ctxa .btn { position: relative; flex-direction: row; gap: 6px; padding: 0 14px; border-radius: 14px; font-size: 12px;
-  background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
-.ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
-.ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
-`;
+  }).join('\n');
 }
 
 const CSS = `
@@ -97,19 +52,18 @@ const CSS = `
   font-family: system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .ahoy-touch.on { display: block; }
 .ahoy-touch * { box-sizing: border-box; }
+.ahoy-touch [data-tc] { position: absolute; }
 .ahoy-touch .tc { pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
-.ahoy-touch .stick { position: absolute; left: ${TOUCH_LAYOUT.stick.left}px; bottom: ${TOUCH_LAYOUT.stick.bottom}px;
-  width: ${TOUCH_LAYOUT.stick.size}px; height: ${TOUCH_LAYOUT.stick.size}px; border-radius: 50%;
+.ahoy-touch .stick { border-radius: 50%;
   background: radial-gradient(circle, rgba(10,24,40,.25) 0 55%, rgba(10,24,40,.45) 56% 100%);
   border: 2px solid rgba(232,214,170,.55); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .ahoy-touch .stick.hidden, .ahoy-touch .btn.hidden { display: none; }
 .ahoy-touch .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6dc, #d9b86a 60%, #8a6a2a); border: 2px solid rgba(40,26,8,.6);
   box-shadow: 0 3px 8px rgba(0,0,0,.45); will-change: transform; }
-.ahoy-touch .stick-label { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center; font: 700 11px/1 system-ui, sans-serif;
+.ahoy-touch .stick-label { position: absolute; left: 0; right: 0; bottom: -17px; text-align: center; font: 700 11px/1 system-ui, sans-serif;
   color: #f3e6c6; text-shadow: 0 1px 2px #000; letter-spacing: .08em; pointer-events: none; }
-.ahoy-touch .cluster { position: absolute; right: ${TOUCH_LAYOUT.cluster.right}px; bottom: ${TOUCH_LAYOUT.cluster.bottom}px;
-  width: ${TOUCH_LAYOUT.cluster.width}px; height: ${TOUCH_LAYOUT.cluster.height}px; pointer-events: none; }
+.ahoy-touch .sail-col { pointer-events: none; }
 .ahoy-touch .btn { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
   border-radius: 50%; color: #fff4d8; font: 800 12px/1.05 system-ui, sans-serif; letter-spacing: .04em; text-shadow: 0 1px 2px #000;
   background: radial-gradient(circle at 40% 30%, rgba(60,80,104,.92), rgba(18,30,46,.92)); border: 2px solid rgba(232,214,170,.7);
@@ -125,14 +79,56 @@ const CSS = `
 .ahoy-touch .btn.sail { width: 48px; height: 48px; border-radius: 12px; font-size: 22px; }
 .ahoy-touch .btn.ctx { width: 62px; height: 52px; border-radius: 14px; background: radial-gradient(circle at 40% 30%, rgba(40,120,140,.95), rgba(10,50,64,.95)); }
 .ahoy-touch .btn.ctx.ret { background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
-.ahoy-touch .btn.view { position: absolute; left: ${TOUCH_LAYOUT.view.left}px; bottom: ${TOUCH_LAYOUT.view.bottom}px;
-  width: ${TOUCH_LAYOUT.view.w}px; height: ${TOUCH_LAYOUT.view.h}px; border-radius: 10px; font-size: 11px; }
-.ahoy-touch .btn.autofire { position: absolute; left: ${TOUCH_LAYOUT.autoFire.left}px; bottom: ${TOUCH_LAYOUT.autoFire.bottom}px;
-  width: ${TOUCH_LAYOUT.autoFire.w}px; height: ${TOUCH_LAYOUT.autoFire.h}px; border-radius: 10px; font-size: 10px; }
+.ahoy-touch .btn.view { border-radius: 10px; padding: 0 3px; font-size: 10px; line-height: 1.1; letter-spacing: 0; text-align: center; overflow: hidden; }
+.ahoy-touch .btn.autofire { border-radius: 10px; font-size: 10px; }
 .ahoy-touch .btn.autofire.on { background: radial-gradient(circle at 40% 30%, rgba(60,150,80,.95), rgba(20,70,34,.95)); }
 .ahoy-touch .btn.autofire.off { background: radial-gradient(circle at 40% 30%, rgba(160,50,40,.95), rgba(70,18,14,.95)); }
 .ahoy-touch .sail-level { position: absolute; width: 48px; text-align: center; font: 800 11px/1.1 system-ui, sans-serif; color: #f3e6c6;
   text-shadow: 0 1px 2px #000; pointer-events: none; }
+.ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
+.ahoy-touch .ctxa .btn { position: relative; flex-direction: row; gap: 6px; padding: 0 14px; border-radius: 14px; font-size: 12px;
+  background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+.ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
+.ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
+
+/* Button layout editor: the layer rises above the UI; every item is draggable and outlined. */
+.ahoy-touch.editing { z-index: 60; }
+.ahoy-touch.editing [data-tc] { pointer-events: auto; touch-action: none; cursor: grab;
+  outline: 2px dashed rgba(255,226,150,.9); outline-offset: 4px; }
+.ahoy-touch.editing [data-tc] .tc { pointer-events: none; }
+.ahoy-touch.editing [data-tc].dragging { cursor: grabbing; outline: 2px solid #fff; z-index: 2; }
+.ahoy-touch.editing [data-tc].overlap { outline: 2px solid #ff6a55; }
+.ahoy-touch.editing .dim { opacity: 1; }
+.ahoy-touch .tc-zone { position: absolute; display: none; align-items: flex-start; justify-content: center; pointer-events: none;
+  border: 2px dashed rgba(140, 200, 255, .55); border-radius: 10px; background: rgba(140, 200, 255, .08);
+  font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: .08em; color: rgba(190, 225, 255, .8); text-align: center; padding: 4px; }
+.ahoy-touch.editing .tc-zone { display: flex; }
+.ahoy-tc-veil { position: fixed; inset: 0; z-index: 59; background: rgba(3, 10, 18, .55); touch-action: none; }
+.ahoy-tc-veil[hidden], .ahoy-tc-editor[hidden] { display: none; }
+.ahoy-tc-editor { position: fixed; z-index: 61; left: 50%; transform: translateX(-50%);
+  top: calc(8px + env(safe-area-inset-top, 0px)); width: min(620px, calc(100vw - 16px));
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 8px 12px;
+  font: 600 13px/1.2 system-ui, sans-serif; color: #f3e6c6; background: rgba(7, 18, 30, .96);
+  border: 1px solid rgba(236, 201, 110, .45); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5);
+  transition: opacity .15s; user-select: none; -webkit-user-select: none; }
+.ahoy-tc-editor.faded { opacity: .15; pointer-events: none; }
+.ahoy-tc-editor .tce-text { flex: 1 1 220px; min-width: 0; }
+.ahoy-tc-editor .tce-title { font-size: 14px; font-weight: 800; letter-spacing: .03em; color: #f6d77e; }
+.ahoy-tc-editor .tce-sub { margin-top: 2px; font-weight: 500; font-size: 12px; color: #c9bc9c; }
+.ahoy-tc-editor .tce-warn { margin-top: 2px; font-size: 12px; color: #ff9a8a; }
+.ahoy-tc-editor .tce-warn[hidden] { display: none; }
+.ahoy-tc-editor .tce-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ahoy-tc-editor .tce-field input { width: 104px; height: 44px; margin: 0; accent-color: #e7b94c; }
+.ahoy-tc-editor .tce-val { display: inline-block; min-width: 3.2em; font-variant-numeric: tabular-nums; color: #fff; }
+.ahoy-tc-editor .tce-btns { display: inline-flex; gap: 8px; }
+.ahoy-tc-editor button { min-height: 44px; min-width: 76px; padding: 0 14px; border-radius: 8px; cursor: pointer;
+  font: 800 13px/1 system-ui, sans-serif; letter-spacing: .05em; text-transform: uppercase;
+  color: #f3e6c6; background: rgba(30, 48, 68, .95); border: 1px solid rgba(236, 201, 110, .5); }
+.ahoy-tc-editor button.primary { color: #1a1206; background: linear-gradient(#f2cf6e, #c99a32); border-color: #f6dc8e; }
+@media (max-width: 480px) {
+  .ahoy-tc-editor { gap: 4px 10px; }
+  .ahoy-tc-editor .tce-field input { width: 76px; }
+}
 `;
 
 type BtnKind = 'port' | 'bow' | 'starboard' | 'sailUp' | 'sailDown' | 'primary' | 'return' | 'view' | 'autoFire';
@@ -156,6 +152,32 @@ export class TouchControls {
   /** HUD hook: contextual actions (ui/context-actions.ts) as touch buttons above the cluster. */
   private ctxWrap: HTMLDivElement;
   private ctxKey = '';
+
+  // Layout (./touch-layout): one positioned element per movable item.
+  private items = {} as Record<TouchControlId, HTMLElement>;
+  private boxes: Record<TouchControlId, Box> | null = null;
+  private layoutKey = '';
+  private safe: Insets = { t: 0, r: 0, b: 0, l: 0 };
+  private safeProbe: HTMLDivElement;
+  private reserveInline = false;
+  /** Size multiplier in use (effectiveScale). */
+  private scale = 1;
+
+  // Button layout editor.
+  private editing = false;
+  private veil: HTMLDivElement;
+  private editor: HTMLDivElement;
+  private edOrient: HTMLElement;
+  /** Editor-only: the station-bar band no control may be dropped on (touch-layout hudZone). */
+  private zoneEl: HTMLDivElement;
+  private edWarn: HTMLElement;
+  private edSize: HTMLInputElement;
+  private edSizeVal: HTMLElement;
+  private edOpacity: HTMLInputElement;
+  private edOpacityVal: HTMLElement;
+  private drag: { id: TouchControlId; pointerId: number; offX: number; offY: number; el: HTMLElement } | null = null;
+  /** The item being dragged and its live spot (saved on release). */
+  private dragPos: { id: TouchControlId; pos: { x: number; y: number } } | null = null;
 
   constructor(private store: Store, private input: SailingInput) {
     if (!document.getElementById('ahoy-touch-css')) {
@@ -184,35 +206,34 @@ export class TouchControls {
     this.stick.addEventListener('pointercancel', this.onStickUp);
     this.stick.addEventListener('lostpointercapture', this.onStickUp);
 
-    const cluster = document.createElement('div');
-    cluster.className = 'cluster';
-    // Positions inside the cluster (right/bottom offsets in px).
-    const place = (el: HTMLElement, right: number, bottom: number) => { el.style.right = `${right}px`; el.style.bottom = `${bottom}px`; };
-    const mk = (kind: BtnKind, cls: string, html: string, right: number, bottom: number) => {
+    const mk = (kind: BtnKind, cls: string, html: string) => {
       const b = document.createElement('div');
       b.className = `tc btn ${cls}`;
       b.innerHTML = html;
       b.dataset.kind = kind;
-      place(b, right, bottom);
       b.addEventListener('pointerdown', (e) => this.onBtnDown(e, kind, b));
       // v4: the on-board context button can be a hold (ammo crate): pointer up releases it (press(false) is idempotent).
-      const up = () => { if (kind === 'primary') this.input.onboard?.press(false); b.classList.remove('pressed'); };
+      const up = () => { if (kind === 'primary' && !this.editing) this.input.onboard?.press(false); b.classList.remove('pressed'); };
       b.addEventListener('pointerup', up);
       b.addEventListener('pointercancel', up);
       b.addEventListener('lostpointercapture', up);
-      cluster.appendChild(b);
       this.btns.set(kind, b);
       return b;
     };
-    // Sail column at the right edge, fire triangle to its left, context buttons on top.
-    mk('sailUp', 'sail', '+', 0, 120);
+    // Sail column (one movable item): + on top, the level, − at the bottom.
+    const sailCol = document.createElement('div');
+    sailCol.className = 'sail-col';
+    const place = (el: HTMLElement, bottom: number) => { el.style.right = '0px'; el.style.bottom = `${bottom}px`; };
+    const up = mk('sailUp', 'sail', '+');
+    place(up, 90);
     this.sailLevel = document.createElement('div');
     this.sailLevel.className = 'sail-level';
-    place(this.sailLevel, 0, 84);
-    cluster.appendChild(this.sailLevel);
-    mk('sailDown', 'sail', '−', 0, 30);
-    const fire = (kind: FireSide, label: string, right: number, bottom: number) => {
-      const b = mk(kind, 'fire', `${label}<small>FIRE</small>`, right, bottom);
+    place(this.sailLevel, 54);
+    const down = mk('sailDown', 'sail', '−');
+    place(down, 0);
+    sailCol.append(up, this.sailLevel, down);
+    const fire = (kind: FireSide, label: string) => {
+      const b = mk(kind, 'fire', `${label}<small>FIRE</small>`);
       const cd = document.createElement('div');
       cd.className = 'cd';
       b.appendChild(cd);
@@ -221,30 +242,116 @@ export class TouchControls {
       rk.className = 'rk';
       b.appendChild(rk);
       this.rks.set(kind, rk);
+      return b;
     };
-    fire('bow', 'BOW', 89, 72);
-    fire('port', 'PORT', 124, 6);
-    fire('starboard', 'STBD', 56, 6);
-    mk('primary', 'ctx', 'JUMP', 116, 140);
-    mk('return', 'ctx ret', 'BACK<small>TO SHIP</small>', 48, 140);
+    const bow = fire('bow', 'BOW');
+    const port = fire('port', 'PORT');
+    const starboard = fire('starboard', 'STBD');
+    const primary = mk('primary', 'ctx', 'JUMP');
+    const ret = mk('return', 'ctx ret', 'BACK<small>TO SHIP</small>');
 
-    this.viewBtn = document.createElement('div');
-    this.viewBtn.className = 'tc btn view';
-    this.viewBtn.textContent = 'VIEW';
-    this.viewBtn.addEventListener('pointerdown', (e) => this.onBtnDown(e, 'view', this.viewBtn));
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) this.viewBtn.addEventListener(ev, () => this.viewBtn.classList.remove('pressed'));
-    this.btns.set('view', this.viewBtn);
-
-    this.autoFireBtn = document.createElement('div');
-    this.autoFireBtn.className = 'tc btn autofire on';
-    this.autoFireBtn.addEventListener('pointerdown', (e) => this.onBtnDown(e, 'autoFire', this.autoFireBtn));
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) this.autoFireBtn.addEventListener(ev, () => this.autoFireBtn.classList.remove('pressed'));
-    this.btns.set('autoFire', this.autoFireBtn);
+    this.viewBtn = mk('view', 'view', 'VIEW');
+    this.autoFireBtn = mk('autoFire', 'autofire on', 'AUTO');
 
     this.ctxWrap = document.createElement('div');
     this.ctxWrap.className = 'ctxa';
-    this.root.append(this.stick, cluster, this.viewBtn, this.autoFireBtn, this.ctxWrap);
+
+    this.items = {
+      stick: this.stick, view: this.viewBtn, autoFire: this.autoFireBtn, sail: sailCol, bow, port, starboard,
+      primary, return: ret, actions: this.ctxWrap,
+    };
+    for (const id of TOUCH_CONTROL_IDS) this.items[id].dataset.tc = id;
+    this.zoneEl = document.createElement('div');
+    this.zoneEl.className = 'tc-zone';
+    this.zoneEl.textContent = 'STATION BAR — KEEP CLEAR';
+    this.root.append(this.zoneEl);
+    this.root.append(this.stick, this.viewBtn, this.autoFireBtn, sailCol, bow, port, starboard, primary, ret, this.ctxWrap);
     document.body.appendChild(this.root);
+
+    // Safe-area insets for JS layout (env() is CSS-only): a hidden probe padded by them.
+    this.safeProbe = document.createElement('div');
+    this.safeProbe.setAttribute('aria-hidden', 'true');
+    this.safeProbe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+    document.body.appendChild(this.safeProbe);
+    this.readSafe();
+
+    // ── Editor: veil (blocks the world), the controls above it, and a bar with size / opacity / reset / done.
+    this.veil = document.createElement('div');
+    this.veil.className = 'ahoy-tc-veil';
+    this.veil.hidden = true;
+    this.editor = document.createElement('div');
+    this.editor.className = 'ahoy-tc-editor';
+    this.editor.setAttribute('role', 'dialog');
+    this.editor.setAttribute('aria-label', 'Button layout');
+    this.editor.hidden = true;
+    const text = document.createElement('div');
+    text.className = 'tce-text';
+    const title = document.createElement('div');
+    title.className = 'tce-title';
+    title.textContent = 'Drag the buttons where you like';
+    const sub = document.createElement('div');
+    sub.className = 'tce-sub';
+    this.edOrient = document.createElement('span');
+    sub.append('Saved on this device for ', this.edOrient, ' screens.');
+    this.edWarn = document.createElement('div');
+    this.edWarn.className = 'tce-warn';
+    this.edWarn.textContent = 'Some buttons overlap (red).';
+    this.edWarn.hidden = true;
+    text.append(title, sub, this.edWarn);
+    const slider = (label: string, min: number, max: number, onInput: (v: number) => void) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'tce-field';
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(min);
+      input.max = String(max);
+      input.step = '5';
+      input.setAttribute('aria-label', label);
+      const val = document.createElement('span');
+      val.className = 'tce-val';
+      input.addEventListener('input', () => onInput(Number(input.value) / 100));
+      wrap.append(label, input, val);
+      return { wrap, input, val };
+    };
+    const size = slider('Size', TOUCH_SCALE.min * 100, TOUCH_SCALE.max * 100, (v) => store.updateSettings({ touchScale: v }));
+    const opacity = slider('Opacity', TOUCH_OPACITY.min * 100, TOUCH_OPACITY.max * 100, (v) => store.updateSettings({ touchOpacity: v }));
+    this.edSize = size.input; this.edSizeVal = size.val;
+    this.edOpacity = opacity.input; this.edOpacityVal = opacity.val;
+    const btn = (label: string, cls: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = cls;
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const btns = document.createElement('div');
+    btns.className = 'tce-btns';
+    btns.append(
+      btn('Reset', '', () => this.resetCurrent()),
+      btn('Done', 'primary', () => store.setTouchEditing(false)));
+    this.editor.append(text, size.wrap, opacity.wrap, btns);
+    document.body.append(this.veil, this.editor);
+
+    this.root.addEventListener('pointerdown', this.onEditDown, true);
+    window.addEventListener('pointermove', this.onEditMove);
+    window.addEventListener('pointerup', this.onEditUp);
+    window.addEventListener('pointercancel', this.onEditUp);
+    window.addEventListener('keydown', (e) => {
+      if (!this.editing || e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      store.setTouchEditing(false);
+    }, true);
+
+    let raf = 0;
+    const onResize = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; this.readSafe(); this.refresh(); });
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', () => { onResize(); setTimeout(onResize, 250); });
 
     store.subscribe(() => this.refresh());
     // A registered / removed action (e.g. SABOTAGE) shows at once, not on the next snapshot.
@@ -266,14 +373,19 @@ export class TouchControls {
   refresh(): void {
     const enabled = this.wanted();
     document.documentElement.dataset.touchControls = enabled ? 'on' : 'off';
+    if (!enabled && this.store.touchEditing) queueMicrotask(() => this.store.setTouchEditing(false));
+    const editing = enabled && this.store.touchEditing;
+    if (editing !== this.editing) this.setEditing(editing);
     const ctx = this.input.context;
-    const show = enabled && this.store.mode === 'sea' && ctx.atSea;
+    const show = enabled && (editing || (this.store.mode === 'sea' && ctx.atSea));
     if (show !== this.shown) {
       this.shown = show;
       this.root.classList.toggle('on', show);
       if (!show) this.releaseStick();
     }
+    if (editing) { this.applyLayout(); return; }
     this.renderContextActions(show);
+    if (enabled) this.applyLayout();
     if (!show) return;
 
     const swimming = ctx.phase === 'swimming' && ctx.alive;
@@ -333,6 +445,168 @@ export class TouchControls {
       }
     }
   }
+
+  // ───────── Layout ─────────
+
+  private readSafe(): void {
+    const cs = getComputedStyle(this.safeProbe);
+    const px = (v: string) => Math.max(0, parseFloat(v) || 0);
+    this.safe = { t: px(cs.paddingTop), r: px(cs.paddingRight), b: px(cs.paddingBottom), l: px(cs.paddingLeft) };
+  }
+
+  private viewport(): TouchViewport {
+    return { w: window.innerWidth, h: window.innerHeight, safe: this.safe };
+  }
+
+  /** Place every item (saved spot or default corner spot, scaled, clamped on screen) and publish the UI reserves. */
+  private applyLayout(force = false): void {
+    const vp = this.viewport();
+    if (vp.w <= 0 || vp.h <= 0) return;
+    const st = this.store.settings;
+    const orient = orientOf(vp);
+    let custom = st.touchLayout[orient];
+    if (this.dragPos) custom = { ...custom, [this.dragPos.id]: this.dragPos.pos };
+    const scale = effectiveScale(vp, st.touchScale);
+    this.scale = scale;
+    const ctxOn = document.documentElement.dataset.ctxActions === 'on';
+    const key = `${vp.w}|${vp.h}|${vp.safe.t},${vp.safe.r},${vp.safe.b},${vp.safe.l}|${scale}|${st.touchOpacity}|${JSON.stringify(custom ?? null)}|${ctxOn}|${this.editing}`;
+    if (!force && key === this.layoutKey) return;
+    this.layoutKey = key;
+
+    const boxes = computeBoxes(vp, scale, custom);
+    this.boxes = boxes;
+    const base = anchors(layoutFor(orient));
+    const sc = scale === 1 ? '' : String(scale);
+    for (const id of TOUCH_CONTROL_IDS) {
+      const el = this.items[id], b = boxes[id], an = base[id];
+      if (id === 'actions') {
+        // Stacks upward from its bottom-right corner (scaled from there).
+        el.style.right = `${Math.round(vp.w - b.left - b.w)}px`;
+        el.style.bottom = `${Math.round(vp.h - b.top - b.h)}px`;
+      } else {
+        // Base size, centred on the box; `scale` (centre origin) makes it the box's size.
+        el.style.width = `${an.w}px`;
+        el.style.height = `${an.h}px`;
+        el.style.left = `${Math.round(b.left + (b.w - an.w) / 2)}px`;
+        el.style.top = `${Math.round(b.top + (b.h - an.h) / 2)}px`;
+      }
+      if (el.style.scale !== sc) el.style.scale = sc;
+    }
+    this.root.style.opacity = st.touchOpacity < 1 ? String(st.touchOpacity) : '';
+
+    // Reserves: the generated CSS covers the default layout; anything custom publishes the real boxes.
+    const html = document.documentElement.style;
+    if (custom || scale !== 1) {
+      const r = reserveFromBoxes(boxes, vp, ctxOn);
+      html.setProperty('--tc-lw', `${r.lw}px`);
+      html.setProperty('--tc-lh', `${r.lh}px`);
+      html.setProperty('--tc-rw', `${r.rw}px`);
+      html.setProperty('--tc-rh', `${r.rh}px`);
+      html.setProperty('--tc-floor', `${r.floor}px`);
+      this.reserveInline = true;
+    } else if (this.reserveInline) {
+      for (const k of ['--tc-lw', '--tc-lh', '--tc-rw', '--tc-rh', '--tc-floor']) html.removeProperty(k);
+      this.reserveInline = false;
+    }
+
+    if (this.editing) {
+      this.edOrient.textContent = orient;
+      const z = hudZone(vp);
+      Object.assign(this.zoneEl.style, { left: `${Math.round(z.left)}px`, top: `${Math.round(z.top)}px`, width: `${Math.round(z.w)}px`, height: `${Math.round(z.h)}px` });
+      const hit = overlapping(boxes);
+      for (const id of TOUCH_CONTROL_IDS) this.items[id].classList.toggle('overlap', hit.has(id));
+      this.edWarn.hidden = hit.size === 0;
+      const sizePct = Math.round(st.touchScale * 100), opPct = Math.round(st.touchOpacity * 100);
+      if (document.activeElement !== this.edSize) this.edSize.value = String(sizePct);
+      if (document.activeElement !== this.edOpacity) this.edOpacity.value = String(opPct);
+      this.edSizeVal.textContent = `${sizePct}%`;
+      this.edOpacityVal.textContent = `${opPct}%`;
+    }
+  }
+
+  // ───────── Layout editor ─────────
+
+  private setEditing(on: boolean): void {
+    this.editing = on;
+    this.root.classList.toggle('editing', on);
+    this.veil.hidden = !on;
+    this.editor.hidden = !on;
+    this.drag = null;
+    this.dragPos = null;
+    this.editor.classList.remove('faded');
+    if (on) {
+      this.releaseStick();
+      // Show every control with a neutral label so all of them can be placed.
+      for (const el of Array.from(this.root.querySelectorAll('.hidden, .dim, .pressed'))) el.classList.remove('hidden', 'dim', 'pressed');
+      this.sailLevel.style.display = '';
+      this.sailLevel.textContent = 'SAIL';
+      this.stickLabel.textContent = 'STEER';
+      this.btns.get('primary')!.innerHTML = 'JUMP<small>CLIMB · USE</small>';
+      this.btns.get('return')!.innerHTML = 'BACK<small>TO SHIP</small>';
+      this.viewBtn.textContent = 'VIEW';
+      if (!this.autoFireBtn.innerHTML.startsWith('AUTO<small>')) this.autoFireBtn.innerHTML = 'AUTO<small>ON</small>';
+      const ph = document.createElement('div');
+      ph.className = 'btn ctxa-btn';
+      ph.textContent = 'ACTIONS';
+      this.ctxWrap.replaceChildren(ph);
+      this.ctxKey = 'edit';
+    } else {
+      for (const id of TOUCH_CONTROL_IDS) this.items[id].classList.remove('overlap', 'dragging');
+      this.lastSig = '';
+      this.ctxKey = 'stale';
+    }
+    this.layoutKey = '';
+  }
+
+  /** Reset this orientation's spots, the size and the opacity. */
+  private resetCurrent(): void {
+    const orient = orientOf(this.viewport());
+    const layout = { ...this.store.settings.touchLayout };
+    delete layout[orient];
+    this.store.updateSettings({ touchLayout: layout, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def });
+  }
+
+  private onEditDown = (e: PointerEvent): void => {
+    if (!this.editing) return;
+    const el = (e.target as Element | null)?.closest<HTMLElement>('[data-tc]');
+    if (!el || !this.root.contains(el)) return;
+    // Capture phase on the root: the control's own handler (fire, sail, stick…) never sees the press.
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.drag || !this.boxes) return;
+    const id = el.dataset.tc as TouchControlId;
+    const b = this.boxes[id];
+    this.drag = { id, pointerId: e.pointerId, offX: e.clientX - b.left, offY: e.clientY - b.top, el };
+    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    el.classList.add('dragging');
+    this.editor.classList.add('faded');
+  };
+
+  private onEditMove = (e: PointerEvent): void => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId || !this.boxes) return;
+    e.preventDefault();
+    const b = this.boxes[d.id];
+    const pos = boxToPos({ left: e.clientX - d.offX, top: e.clientY - d.offY, w: b.w, h: b.h }, this.viewport());
+    this.dragPos = { id: d.id, pos };
+    this.applyLayout();
+  };
+
+  private onEditUp = (e: PointerEvent): void => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    this.drag = null;
+    d.el.classList.remove('dragging');
+    this.editor.classList.remove('faded');
+    const moved = this.dragPos;
+    this.dragPos = null;
+    if (moved) {
+      const orient = orientOf(this.viewport());
+      const layout = this.store.settings.touchLayout;
+      this.store.updateSettings({ touchLayout: { ...layout, [orient]: { ...layout[orient], [moved.id]: moved.pos } } });
+    }
+    this.applyLayout(true);
+  };
 
   /** Registered contextual actions (shown only at sea with the controls up); <html data-ctx-actions> reserves the slot. */
   private renderContextActions(show: boolean): void {
@@ -407,7 +681,9 @@ export class TouchControls {
     let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
     const l = Math.hypot(dx, dy);
     if (l > R) { dx *= R / l; dy *= R / l; }
-    this.knob.style.transform = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`;
+    // The knob moves in the stick's own (unscaled) pixels.
+    const s = this.scale || 1;
+    this.knob.style.transform = `translate(${(dx / s).toFixed(1)}px,${(dy / s).toFixed(1)}px)`;
     this.input.setTouchStick(dx / R, -dy / R);
   }
 
