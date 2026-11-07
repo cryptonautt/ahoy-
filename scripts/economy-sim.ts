@@ -83,7 +83,7 @@ for (const crew of [1, 3]) for (const strategy of ['fishing', 'salvage', 'npc'] 
         stage = 'home'; distance = 0;
       }
     }
-    const payout = extractionPayout(purse, cargo);
+    const payout = extractionPayout(purse, cargo, shipClass);
     const gold = sunk ? sinkSplit(purse, cargo).crewKeepsGold : payout.gold;
     const materials = sunk ? 0 : payout.materials;
     // Per-human mean preserves the integer split (captain receives the remainder in-game).

@@ -123,8 +123,9 @@ describe('cargo and payouts', () => {
     expect(r.merchantSellValue(kind, 0)).toBe(0);
   });
   it('banks all purse and sellable cargo, preserving materials separately', () => {
-    expect(r.extractionPayout(101.9, cargo)).toEqual({ gold: 101 + Math.floor((value - 3 * CARGO_VALUE.materials) * HARBOR_SELL_MULT), materials: 3 });
-    expect(r.extractionPayout(0, { ...emptyCargo(), materials: 7 })).toEqual({ gold: 0, materials: 7 });
+    const base = 101 + Math.floor((value - 3 * CARGO_VALUE.materials) * HARBOR_SELL_MULT);
+    expect(r.extractionPayout(101.9, cargo)).toEqual({ gold: base, materials: 3, baseGold: base, rewardMult: 1, bonusGold: 0 });
+    expect(r.extractionPayout(0, { ...emptyCargo(), materials: 7 })).toEqual({ gold: 0, materials: 7, baseGold: 0, rewardMult: 1, bonusGold: 0 });
     expect(cargo.materials).toBe(3);
   });
   it.each([0, 1, 7, 100, 999.9])('conserves sinking value including destruction (purse %s)', purse => {

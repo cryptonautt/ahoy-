@@ -4,7 +4,7 @@
 
 import {
   CARGO_VALUE, FACTIONS, FLOOD, HUNGER, MERCHANT_SELL_MULT, HARBOR_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR,
-  SHIP_CLASSES, SINK, SAIL_DAMAGE, LIST, HOLE_PLACEMENT, STATION_SPOTS, type FactionMods,
+  SHIP_CLASSES, SHIP_REWARD_MULT, SINK, SAIL_DAMAGE, LIST, HOLE_PLACEMENT, STATION_SPOTS, type FactionMods,
 } from '../balance.js';
 import {
   CARGO_KINDS, SHIP_CLASS_ORDER, type Cargo, type CargoKind, type FactionId, type Hole, type HullSide, type PlayerProfile,
@@ -167,14 +167,27 @@ export function merchantSellValue(kind: CargoKind, qty: number): number {
 }
 
 // ───────── Extraction & sinking (GDD §6.4, §7) ─────────
-export interface ExtractionPayout { gold: number; materials: number }
+export interface ExtractionPayout {
+  /** Gold banked, ship-size bonus included. */
+  gold: number;
+  materials: number;
+  /** Gold before the ship-size bonus. */
+  baseGold: number;
+  /** SHIP_REWARD_MULT of the ship class (1 without a class). */
+  rewardMult: number;
+  /** gold - baseGold. */
+  bonusGold: number;
+}
 /**
  * Successful extraction banks 100% of carried cargo: purse + non-material cargo sold at harbor price;
- * materials are banked as crafting materials.
+ * materials are banked as crafting materials. Larger ship classes multiply the gold (SHIP_REWARD_MULT).
  */
-export function extractionPayout(purse: number, cargo: Cargo): ExtractionPayout {
+export function extractionPayout(purse: number, cargo: Cargo, shipClass?: ShipClassId): ExtractionPayout {
   const sellable: Cargo = { ...cargo, materials: 0 };
-  return { gold: Math.floor(purse) + cargoValue(sellable, HARBOR_SELL_MULT), materials: cargo.materials };
+  const baseGold = Math.floor(purse) + cargoValue(sellable, HARBOR_SELL_MULT);
+  const rewardMult = shipClass ? SHIP_REWARD_MULT[shipClass] : 1;
+  const gold = Math.floor(baseGold * rewardMult + 1e-9);
+  return { gold, materials: cargo.materials, baseGold, rewardMult, bonusGold: gold - baseGold };
 }
 
 export interface SinkSplit { crewKeepsGold: number; chestValue: number; lostValue: number }

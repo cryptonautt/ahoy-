@@ -353,9 +353,10 @@ function extract(game: Game, player: Player, ship: ServerShip): void {
   if (Math.abs(ship.speed) >= EXTRACTION.maxSpeed) { game.error(player, `Slow down below ${EXTRACTION.maxSpeed} m/s to extract`); return; }
 
   const now = game.now();
-  const payout = extractionPayout(ship.purse, ship.cargo);
+  const payout = extractionPayout(ship.purse, ship.cargo, ship.shipClass);
   const crew = [...ship.crew];
   const goldShares = splitLoot(payout.gold, crew.length);
+  const bonusShares = splitLoot(payout.bonusGold, crew.length);
   const matShares = splitLoot(payout.materials, crew.length);
   if (ship.faction !== 'npc') game.store.addScore(ship.faction, payout.gold * WAR.scorePerExtractedGold);
   game.world.emit({ e: 'extracted', shipId: ship.id });
@@ -378,9 +379,10 @@ function extract(game: Game, player: Player, ship: ServerShip): void {
     game.endVoyage(p, {
       outcome: 'extracted', goldBanked: goldShares[i], materialsBanked: matShares[i], cargoLostValue: 0,
       durationSec: Math.round((now - p.voyageStartedAt) / 1000),
+      shipClass: ship.shipClass, rewardMult: payout.rewardMult, bonusGold: bonusShares[i],
     });
   });
-  game.log(`${ship.id} extracted: ${payout.gold} gold, ${payout.materials} materials across ${crew.length} crew`);
+  game.log(`${ship.id} extracted: ${payout.gold} gold (×${payout.rewardMult} ${ship.shipClass}), ${payout.materials} materials across ${crew.length} crew`);
 }
 
 // ───────── Abandon & sinking (GDD §6.4) ─────────

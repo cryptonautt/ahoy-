@@ -261,6 +261,11 @@ export interface VoyageResult {
   materialsBanked: number;
   cargoLostValue: number;
   durationSec: number;
+  /** Extracted voyages: the ship class and its SHIP_REWARD_MULT, and this player's share of the ship-size bonus
+   *  (already included in goldBanked). */
+  shipClass?: ShipClassId;
+  rewardMult?: number;
+  bonusGold?: number;
 }
 
 export function emptyCargo(): Cargo {

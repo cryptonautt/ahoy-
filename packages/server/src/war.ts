@@ -20,13 +20,14 @@ export function settleWarIfDue(game: Game): boolean {
   for (const ship of [...game.world.ships.values()]) {
     if (ship.isNpc || ship.sinking) continue;
     const crew = ship.crew.map(c => game.players.get(c.playerId)).filter(p => p !== undefined);
-    const payout = extractionPayout(ship.purse, ship.cargo);
+    const payout = extractionPayout(ship.purse, ship.cargo, ship.shipClass);
     const gold = splitLoot(payout.gold, crew.length), materials = splitLoot(payout.materials, crew.length);
+    const bonus = splitLoot(payout.bonusGold, crew.length);
     if (ship.faction !== 'npc') game.store.addScore(ship.faction, payout.gold * WAR.scorePerExtractedGold);
     crew.forEach((player, i) => {
       player.profile.gold += gold[i]; player.profile.materials += materials[i];
       player.profile.stats.voyages++; player.profile.stats.extractions++; player.profile.stats.goldEarned += gold[i];
-      game.endVoyage(player, { outcome: 'extracted', goldBanked: gold[i], materialsBanked: materials[i], cargoLostValue: 0, durationSec: Math.max(0, Math.round((now - player.voyageStartedAt) / 1000)) });
+      game.endVoyage(player, { outcome: 'extracted', goldBanked: gold[i], materialsBanked: materials[i], cargoLostValue: 0, durationSec: Math.max(0, Math.round((now - player.voyageStartedAt) / 1000)), shipClass: ship.shipClass, rewardMult: payout.rewardMult, bonusGold: bonus[i] });
     });
     game.world.removeShip(ship);
   }
