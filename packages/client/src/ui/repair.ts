@@ -74,8 +74,8 @@ export class RepairPanel {
       const gain = h('span', 'repair-gain');
       const cost = h('span', 'repair-cost', null, repairCostText(kind));
       const why = h('span', 'repair-why');
-      const btn = button(h('span', 'repair-btn-inner', null, h('span', 'repair-btn-label', null, r.label), h('kbd', 'repair-key', null, REPAIR_KEYS[kind])),
-        `btn btn-small repair-btn repair-btn-${kind}`, () => this.request(kind));
+      const btn = button(h('span', 'repair-btn-inner', null, h('span', 'repair-btn-label', null, r.label), h('kbd', 'ui-kbd repair-key', null, REPAIR_KEYS[kind])),
+        `ui-btn is-sm repair-btn repair-btn-${kind}`, () => this.request(kind));
       this.opts[kind] = { btn, gain, cost, why };
       list.append(h('div', `repair-option repair-option-${kind}`, null, btn, h('span', 'repair-meta', null, cost, gain), why));
     }
@@ -86,8 +86,8 @@ export class RepairPanel {
       list,
       this.barRow,
       h('div', 'repair-note muted small', null, 'Paid up front. The ship still takes damage while repairing; hands at the repair station work faster.'));
+    // The HUD's panel manager (ui/hud.ts) wires the head (collapse on wide screens) and adds the ✕.
     this.el = h('section', 'panel hud-panel interactive hud-repairs repair-panel', { 'aria-label': 'Hull repairs' }, head, body);
-    head.addEventListener('click', () => this.el.classList.toggle('collapsed'));
   }
 
   /** Keyboard / button entry point. Sends only when the UI thinks it can start (the server re-checks). */
@@ -112,7 +112,7 @@ export class RepairPanel {
       setText(els.why, o.reason ?? '');
       setHidden(els.why, !o.reason);
       setDisabled(els.btn, !!o.reason);
-      toggleClass(els.btn, 'btn-primary', !o.reason);
+      toggleClass(els.btn, 'is-primary', !o.reason);
       const r = REPAIR[kind];
       setTitle(els.btn, `${r.label} (${REPAIR_KEYS[kind]}): ${o.cost} → +${o.gain} hull over ${r.seconds}s${'sealsWorstHole' in r ? ', seals the worst hole' : ''}${o.reason ? ` — ${o.reason}` : ''}`);
     }

@@ -123,7 +123,7 @@ export class BoardingPanel {
   constructor(private store: Store, private net: Connection) {
     const kbdHint = (k: string, label: Node | string, cls: string) =>
       h('span', `board-hint ${cls}`, null, h('kbd', null, null, k), label);
-    this.climbHint = button(h('span', null, null, h('kbd', null, null, 'F'), 'Climb enemy ship'), 'btn btn-small board-hint hint-climb', () => this.net.send({ t: 'climb' }), { title: 'Climb onto the enemy deck within reach' });
+    this.climbHint = button(h('span', null, null, h('kbd', null, null, 'F'), 'Climb enemy ship'), 'ui-btn is-sm board-hint hint-climb', () => this.net.send({ t: 'climb' }), { title: 'Climb onto the enemy deck within reach' });
     this.climbingHint = h('span', 'board-hint hint-climbing', null, h('span', 'climb-spinner'), 'Climbing the hull…');
     this.returnHint = kbdHint('R', this.returnLabel, 'hint-return');
 
@@ -173,7 +173,7 @@ export class BoardingPanel {
       inspCargoGrid);
     this.inspectCard.hidden = true;
 
-    this.stopBtn = button(h('span', null, null, 'Stop'), 'btn btn-small btn-ghost board-stop', () => this.send(null), { title: 'Stop the current action' });
+    this.stopBtn = button(h('span', null, null, 'Stop'), 'ui-btn is-sm board-stop', () => this.send(null), { title: 'Stop the current action' });
 
     this.actionsWrap = h('div', 'board-actions', null,
       ...(['steal', 'damage', 'plant', 'scout'] as Group[]).map((g) =>

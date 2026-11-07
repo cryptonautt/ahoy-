@@ -5,13 +5,18 @@ import { createWorld } from './world/index';
 import { createUI } from './ui/index';
 import { createAudio } from './audio/index';
 import { createTutorial } from './tutorial/index';
+import { startPlatform } from './platform/viewport';
 import './ui/styles.css';
+import './ui/theme.css';
+import './ui/responsive-lobby.css';
+import './ui/responsive-hud.css';
 
 if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/characters/viewer').then(m => m.createCastViewer());
 } else {
 const store = new Store();
 const net = new Connection(store);
+startPlatform(store); // <html> --vvh / --kb-inset / data-orient / data-device / data-mode, zoom guards, rotate hint
 
 createWorld(document.getElementById('world')!, store, net);
 createUI(document.getElementById('ui')!, store, net);

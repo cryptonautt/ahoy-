@@ -21,3 +21,30 @@
   .ahoy-guide .guide-resume { top: calc(78px + env(safe-area-inset-top)); bottom: auto; right: 10px; font-size: 12px; }
 }
 @media (max-height: 480px) { .ahoy-guide .guide-card { top: 12px; bottom: auto; max-height: calc(100dvh - 24px); } }
+
+/* ── Lobby placement (responsive pass; mirrors ui/responsive-lobby.css). The guide never covers the tiles, the mode
+ *    buttons or the primary action: portrait → inside the 3D showcase band under the top bar; landscape / desktop → the
+ *    centre column, above the bottom row. ── */
+@media (pointer: coarse) { .ahoy-guide button { min-height: 44px; } .ahoy-guide summary { min-height: 44px; display: flex; align-items: center; } }
+html[data-mode='lobby'] .ahoy-guide .guide-card {
+  left: 50%; right: auto; transform: translateX(-50%); top: calc(var(--inset-t, 12px) + 44px); bottom: auto;
+  width: min(380px, calc(100% - 2 * var(--lobby-right, 180px) - 24px), calc(100% - 20px));
+  max-height: calc(var(--vvh, 100dvh) - var(--inset-t, 12px) - 44px - 76px - var(--inset-b, 12px)); padding: 12px;
+}
+html[data-mode='lobby'] .ahoy-guide .guide-resume { left: 50%; right: auto; transform: translateX(-50%); top: calc(var(--inset-t, 12px) + 44px); bottom: auto; }
+html[data-mode='lobby'] .ahoy-guide .guide-card h2 { margin: 6px 0; font-size: 23px; }
+html[data-mode='lobby'] .ahoy-guide .guide-card p { margin: 6px 0; font-size: 14px; }
+@media (max-width: 900px) and (orientation: portrait) {
+  html[data-mode='lobby'] .ahoy-guide .guide-card {
+    width: min(520px, calc(100% - 20px)); top: calc(var(--safe-t, 0px) + 54px);
+    max-height: calc(var(--lobby-band, 40vh) - var(--safe-t, 0px) - 60px);
+  }
+  html[data-mode='lobby'] .ahoy-guide .guide-resume { top: calc(var(--safe-t, 0px) + 56px); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  html[data-mode='lobby'] .ahoy-guide .guide-card { top: calc(var(--inset-t, 10px) + 36px); max-height: calc(var(--vvh, 100dvh) - var(--inset-t, 10px) - 36px - 64px - var(--inset-b, 10px)); }
+  html[data-mode='lobby'] .ahoy-guide .guide-card h2 { font-size: 20px; }
+  html[data-mode='lobby'] .ahoy-guide .guide-card p { font-size: 13px; }
+}
+/* Never over an open menu (they live in #ui, z 10, below this layer), the lobby sheet / wardrobe, or the harbor view. */
+body:has(#ui .modal-backdrop:not([hidden]), #ui .settings-backdrop:not([hidden]), #ui .war-backdrop:not([hidden]), #ui .lobby.sheet-open, #ui .lobby.harbor-view) .ahoy-guide { display: none; }

@@ -156,7 +156,7 @@ export class Feed {
     if (!mine) return;
     switch (e.e) {
       case 'boarded':
-        if (e.playerId === me) this.push('You’re aboard the enemy ship — steal, sabotage or inspect (1–5).', 'good');
+        if (e.playerId === me) this.push(`You’re aboard the enemy ship — steal, sabotage or inspect (${document.documentElement.dataset.touchControls === 'on' ? 'tap an action' : '1–5'}).`, 'good');
         else if (e.shipId === mine) this.push('Boarders on deck! Guard the hold and man the repair station.', 'warn');
         return;
       case 'cargo_stolen':

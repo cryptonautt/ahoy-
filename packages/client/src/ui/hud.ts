@@ -17,9 +17,12 @@ import {
 } from './stations';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { DECK_PROP_EVENT, PromptWidget } from './prompt';
-import { RepairPanel } from './repair';
+import { RepairPanel, isCritical } from './repair';
 import type { RepairKind } from '@ahoy/shared';
 import { autoFireState, canToggleAutoFire, toggleAutoFire } from './autofire';
+import { createFullscreenButton } from '../platform/fullscreen';
+import { contextActions, onContextActionsChange, visibleContextActions } from './context-actions';
+import { createCenterLayer } from './center-layer';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -33,18 +36,42 @@ export interface HudExtras {
   tools: { skills: () => void; npc: () => void; settings: () => void };
 }
 
-function panel(cls: string, title: string, icon: string, ...body: Node[]): { el: HTMLElement; titleEl: HTMLElement } {
+type PanelId = 'ship' | 'repairs' | 'crew' | 'cargo' | 'map';
+const PANEL_IDS: readonly PanelId[] = ['ship', 'repairs', 'crew', 'cargo', 'map'];
+/** Compact HUD (phones, tablets, small windows): panels start closed and open one at a time from the dock buttons,
+ *  as a sheet that never covers a ship control (responsive-hud.css). Touch controls on also means compact. */
+const COMPACT_MQ = '(max-width: 1100px), (max-height: 700px), (pointer: coarse)';
+
+/** A HUD panel. Its head collapses / expands it on wide screens; its ✕ (compact mode) closes it. */
+function panel(id: PanelId, cls: string, title: string, icon: string, ...body: Node[]): { el: HTMLElement; titleEl: HTMLElement } {
   const titleEl = h('span', 'panel-title-text', null, title);
   const head = h('div', 'panel-head', null, h('span', 'panel-title', null, html(icon), titleEl), h('span', 'panel-caret'));
   const content = h('div', 'panel-body', null, ...body);
-  const el = h('section', `panel hud-panel interactive ${cls}`, null, head, content);
-  head.addEventListener('click', () => el.classList.toggle('collapsed'));
+  const el = h('section', `panel ui-panel hud-panel interactive ${cls}`, { 'data-panel': id }, head, content);
   return { el, titleEl };
+}
+
+function frag(...nodes: (Node | string | null)[]): DocumentFragment {
+  const f = document.createDocumentFragment();
+  for (const n of nodes) if (n !== null) f.append(n);
+  return f;
+}
+
+/** Icon + short caption square button (dock / toolbar): theme `.ui-icon-btn` with a caption (`.hud-dock-btn`). */
+function dockButton(icon: string | Node, label: string, cls: string, fn: () => void, attrs: Record<string, string> = {}): HTMLButtonElement {
+  return button(frag(h('span', 'ui-ico', null, typeof icon === 'string' ? html(icon) : icon), h('span', 'ui-lbl', null, label)),
+    `ui-icon-btn hud-dock-btn ${cls}`, fn, { title: label, 'aria-label': label, ...attrs });
 }
 
 function row(label: string, value: HTMLElement, cls = ''): HTMLElement {
   return h('div', `kv ${cls}`, null, h('span', 'kv-label', null, label), value);
 }
+
+const svgIcon = (body: string) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const FULLSCREEN_SVG = svgIcon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>');
+const MAP_SVG = svgIcon('<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>');
+const REPAIR_SVG = svgIcon('<path d="M14 4l6 6-3 3-6-6z"/><path d="M11 7l-8 8 3 3 8-8"/>');
 
 export class Hud {
   readonly el: HTMLDivElement;
@@ -75,6 +102,12 @@ export class Hud {
   private autoFireBtn: HTMLButtonElement;
   private autoFireVal = h('strong', 'hud-autofire-state', null, 'ON');
 
+  // Compact status chip (top-left): ship name + hull / water; tap = Ship panel.
+  private statusChip: HTMLButtonElement;
+  private statusName = h('span', 'hud-status-name');
+  private statusHull = new Bar('bar-hull hud-status-bar');
+  private statusWater = new Bar('bar-water hud-status-bar');
+
   // Crew panel
   private hungerBar = new Bar('bar-hunger');
   private foodBar = new Bar('bar-food');
@@ -91,6 +124,7 @@ export class Hud {
   private lastLooks = new Map<string, number>();
   private npcBtn: HTMLButtonElement;
   private npcBtnCount = h('span', 'npc-btn-count');
+  /** The CREW toolbar button (opens the crew panel; NPC assignments are its "NPC crew" button / N). */
   private toolNpc: HTMLButtonElement;
 
   // Sabotage on your own ship
@@ -113,17 +147,34 @@ export class Hud {
   private stationHint = h('div', 'station-hint');
   private extractBtn: HTMLButtonElement;
   private extractHint = h('div', 'extract-hint');
+  private actionCol: HTMLElement;
   private abandonBtn: HTMLButtonElement;
   /** v4 Phase C: the on-board proximity prompt (only in on-board view). */
   private prompt = new PromptWidget();
   /** Spec §2: hull repairs with stored materials / kits (ui/repair.ts). */
   private repairs: RepairPanel;
+  private repairsDockBtn: HTMLButtonElement;
   private cargoPanel: HTMLElement;
   private cargoFlash: number | null = null;
-  /** Controls strip: one set per camera view (external sailing / on-board walking). */
+  /** Keyboard controls: one set per camera view (external sailing / on-board walking), in the "?" card. */
   private controlsExternal: HTMLElement;
   private controlsOnboard: HTMLElement;
+  private keysCard: HTMLElement;
+  private keysBtn: HTMLButtonElement;
   private onboard: OnboardApi | null = null;
+
+  // Panel manager (compact: one sheet at a time, closed by default; roomy: docked columns whose heads collapse).
+  private panelEls = {} as Record<PanelId, HTMLElement>;
+  private panelToggles: HTMLButtonElement[] = [];
+  private compactMq: MediaQueryList | null = window.matchMedia?.(COMPACT_MQ) ?? null;
+  private modeKey = '';
+  private compact = false;
+  private touchMode = false;
+  private voyage = '';
+
+  // Hooks for other features: contextual actions (ui/context-actions.ts) and the centred overlay (ui/center-layer.ts).
+  private ctxWrap = h('div', 'hud-context-actions ui-row interactive', { id: 'hud-context-actions' });
+  private ctxKey = '';
 
   private you: You | null = null;
   private me: ShipPublic | null = null;
@@ -134,10 +185,11 @@ export class Hud {
     this.waiting = h('div', 'hud-waiting panel', null, h('div', 'conn-compass small', null, h('div', 'conn-needle')), 'Setting sail…');
 
     // ── Ship panel
-    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S)' });
+    // data-ctl="sail": the sail readout (keyboard W / S; no on-screen sail buttons on desktop) for the layout check.
+    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S)', 'data-ctl': 'sail' });
     for (let i = 0; i < 3; i++) { const p = h('span', 'pip'); this.sailPips.push(p); sailWrap.append(p); }
     this.ammoRow = row('Ammo', this.ammoEl, 'ammo-row');
-    const ship = panel('ship-panel', 'Ship', ICONS.hull,
+    const ship = panel('ship', 'ship-panel', 'Ship', ICONS.hull,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.hull), 'Hull'), this.hullBar.el),
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.water), 'Water'), this.waterBar.el),
       h('div', 'kv-grid', null,
@@ -153,9 +205,9 @@ export class Hud {
 
     const batteryControls = h('div', 'battery-controls interactive', { role: 'toolbar', 'aria-label': 'Fire cannons' });
     for (const [side, label, key] of [['port', 'Port', 'Q'], ['bow', 'Bow', 'Space'], ['starboard', 'Starboard', 'E']] as const) {
-      const btn = button(label + ' · ' + key, 'btn btn-small', () => {
+      const btn = button(label + ' · ' + key, 'ui-btn is-sm btn-fire', () => {
         if (this.you && !this.you.swimmer) this.net.send({ t: 'fire', side });
-      });
+      }, { 'data-ctl': 'fire', 'data-side': side });
       this.fireBtns[side] = btn;
       batteryControls.append(btn);
     }
@@ -163,14 +215,17 @@ export class Hud {
 
     this.repairs = new RepairPanel(net);
     // ── Auto-fire toggle (spec §4): NPC gunners shoot on their own while ON; manual fire always works.
-    this.autoFireBtn = button(h('span', 'hud-autofire-inner', null, 'Auto-fire: ', this.autoFireVal, h('kbd', 'hud-autofire-key', null, 'G')),
-      'btn btn-small hud-autofire on interactive', () => this.toggleAutoFire(), { 'aria-pressed': 'true' });
-    ship.el.querySelector('.panel-body')!.append(this.autoFireBtn);
+    this.autoFireBtn = button(frag(h('span', 'ui-lbl hud-autofire-inner', null, 'Auto-fire ', this.autoFireVal), h('kbd', 'ui-kbd hud-autofire-key', null, 'G')),
+      'ui-btn is-sm is-wide hud-autofire on interactive', () => this.toggleAutoFire(), { 'aria-pressed': 'true' });
+    batteryControls.append(this.autoFireBtn);
+    // Abandon lives at the foot of the Ship panel (rarely used; keeps the bottom of the screen clear).
+    this.abandonBtn = button(h('span', 'ui-lbl', null, 'Abandon voyage'), 'ui-btn is-danger is-sm btn-abandon', () => this.confirmAbandon());
+    ship.el.querySelector('.panel-body')!.append(this.abandonBtn);
 
     // ── Crew panel
-    this.npcBtn = button(h('span', null, null, html(ICONS.npc), ' NPC crew', this.npcBtnCount, h('kbd', null, null, 'N')),
-      'btn btn-small btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
-    const crew = panel('crew-panel', 'Crew', ICONS.crew,
+    this.npcBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.npc)), h('span', 'ui-lbl', null, 'NPC crew', this.npcBtnCount), h('kbd', 'ui-kbd', null, 'N')),
+      'ui-btn is-sm btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
+    const crew = panel('crew', 'crew-panel', 'Crew', ICONS.crew,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.food), 'Hunger'), this.hungerBar.el),
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.fishing), 'Food'), this.foodBar.el),
       row('Aboard', this.crewCapEl),
@@ -188,13 +243,19 @@ export class Hud {
       this.cargoEls[k] = v;
       cargoRows.append(h('div', `cargo-cell cargo-${k}`, null, h('span', 'cargo-dot'), h('span', 'cargo-name', null, CARGO_LABEL[k]), v));
     }
-    const cargo = panel('cargo-panel', 'Cargo', ICONS.cargo,
+    const cargo = panel('cargo', 'cargo-panel', 'Cargo', ICONS.cargo,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.cargo), 'Hold'), this.cargoBar.el),
       cargoRows,
       row('Purse (unbanked)', this.purseEl),
       h('div', 'risk', null,
         h('div', 'risk-col risk-bank', null, h('span', 'risk-label', null, 'Bank now'), this.bankEl, this.bankShareEl),
         h('div', 'risk-col risk-sink', null, h('span', 'risk-label', null, 'If sunk, keep'), this.sinkEl, this.sinkShareEl, this.chestEl)));
+
+    // ── Map: the minimap becomes a panel too (a corner map on keyboard screens, a sheet behind MAP on touch).
+    const map = extras.minimap;
+    map.classList.add('ui-panel', 'hud-panel', 'map-panel', 'interactive');
+    map.dataset.panel = 'map';
+    map.prepend(h('div', 'panel-head', null, h('span', 'panel-title', null, html(MAP_SVG), h('span', 'panel-title-text', null, 'Map'))));
 
     // ── Stations
     const stationBar = h('div', 'station-bar interactive', { role: 'toolbar', 'aria-label': 'Crew stations' });
@@ -205,19 +266,21 @@ export class Hud {
         h('span', 'station-inner', null,
           html(ICONS[st]),
           h('span', 'station-label', null, info.label),
-          h('kbd', 'station-key', null, info.key),
+          h('kbd', 'ui-kbd station-key', null, info.key),
           count),
-        `station station-${st}`,
+        `ui-btn station station-${st}`,
         () => this.setStation(st),
-        { title: `${info.label} (${info.key}) — ${info.hint}` });
+        { title: `${info.label} (${info.key}) — ${info.hint}`, 'aria-label': info.label, 'data-ctl': 'station', 'data-station': st });
       this.stationBtns[st] = { btn, count };
       stationBar.append(btn);
     }
 
-    this.extractBtn = button(h('span', null, null, html(ICONS.anchor), ' Extract ', h('kbd', null, null, 'X')), 'btn btn-extract', () => this.tryExtract());
-    this.abandonBtn = button('Abandon voyage', 'btn btn-ghost btn-small btn-abandon', () => this.confirmAbandon());
-    const actions = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint, this.abandonBtn);
+    // ── The one primary action (bottom-right on keyboard screens; above the station bar on touch), in extraction zones.
+    this.extractBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.anchor)), h('span', 'ui-lbl', null, 'Extract'), h('kbd', 'ui-kbd', null, 'X')),
+      'ui-btn is-primary is-lg btn-extract', () => this.tryExtract());
+    this.actionCol = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint);
 
+    // ── Keyboard controls: a "?" card instead of the always-on strip.
     this.controlsExternal = h('div', 'controls-strip', null,
       ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['H', 'Repair'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['G', 'Auto-fire'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
         .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
@@ -226,31 +289,62 @@ export class Hud {
       ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['H', 'Repair'], ['1–5', 'Stations'], ['G', 'Auto-fire'], ['Enter', 'Chat']] as const)
         .map(([key, label]) => h('span', 'ctl', null, h('kbd', null, null, key), label)));
     this.controlsOnboard.hidden = true;
-    const controls = h('div', null, null, this.controlsExternal, this.controlsOnboard);
+    this.keysCard = h('section', 'hud-keys ui-panel interactive', { role: 'dialog', 'aria-label': 'Keyboard controls' },
+      h('div', 'ui-panel-head', null, h('span', 'ui-panel-title', null, 'Controls'),
+        button(html(ICONS.close), 'ui-icon-btn is-sm panel-close', () => this.toggleKeys(false), { 'aria-label': 'Close controls', title: 'Close' })),
+      h('div', 'ui-panel-body', null, this.controlsExternal, this.controlsOnboard));
+    this.keysCard.hidden = true;
 
     this.sinkBanner = h('div', 'sink-banner', null, 'Your ship is sinking!');
     this.sinkBanner.hidden = true;
 
-    // ── Corner tools (also the only way in on touch screens)
-    const tool = (icon: string, label: string, key: string | null, fn: () => void, cls: string) =>
-      button(h('span', 'tool-inner', null, html(icon), h('span', 'tool-label', null, label), key ? h('kbd', 'tool-key', null, key) : null),
-        `tool-btn ${cls}`, fn, { title: key ? `${label} (${key})` : label, 'aria-label': label });
-    this.toolNpc = tool(ICONS.npc, 'Crew', 'N', () => extras.tools.npc(), 'tool-npc');
-    const tools = h('div', 'hud-tools interactive', { role: 'toolbar', 'aria-label': 'Panels' },
-      tool(ICONS.skills, 'Skills', 'K', () => extras.tools.skills(), 'tool-skills'),
+    // ── Top-left dock (compact): status chip (Ship) + CARGO + REPAIRS (+ CHAT on touch).
+    this.statusChip = button(
+      h('span', 'hud-status-inner', null,
+        h('span', 'hud-status-top', null, h('span', 'ui-ico', null, html(ICONS.hull)), this.statusName),
+        this.statusHull.el, this.statusWater.el),
+      'ui-btn hud-status interactive', () => this.togglePanel('ship'),
+      { 'data-panel-toggle': 'ship', 'aria-label': 'Ship', title: 'Ship', 'aria-expanded': 'false' });
+    const cargoBtn = dockButton(ICONS.cargo, 'Cargo', 'dock-cargo', () => this.togglePanel('cargo'), { 'data-panel-toggle': 'cargo', 'aria-expanded': 'false' });
+    this.repairsDockBtn = dockButton(REPAIR_SVG, 'Repairs', 'dock-repairs', () => this.togglePanel('repairs'), { 'data-panel-toggle': 'repairs', 'aria-expanded': 'false' });
+    const dock = h('div', 'hud-dock ui-row interactive', { role: 'toolbar', 'aria-label': 'Ship panels' }, this.statusChip, cargoBtn, this.repairsDockBtn);
+    // Touch play: the chat's own "Chat" button joins the dock (hidden without touch controls; see chat.ts).
+    const chatToggle = extras.chat.querySelector('.chat-toggle');
+    if (chatToggle) dock.append(chatToggle);
+
+    // ── Top-right toolbar: MAP, CREW, SKILLS, SETTINGS, "?" (keyboard), FULLSCREEN (phones in landscape).
+    const mapBtn = dockButton(MAP_SVG, 'Map', 'tool-map', () => this.togglePanel('map'), { 'data-panel-toggle': 'map', 'aria-expanded': 'false' });
+    this.toolNpc = dockButton(ICONS.crew, 'Crew', 'tool-npc', () => this.togglePanel('crew'), { 'data-panel-toggle': 'crew', 'aria-expanded': 'false' });
+    this.keysBtn = dockButton(h('span', 'hud-keys-glyph', null, '?'), 'Keys', 'hud-keys-btn kbd-hint', () => this.toggleKeys(), { 'aria-expanded': 'false' });
+    const tools = h('div', 'hud-tools ui-row interactive', { role: 'toolbar', 'aria-label': 'Panels' },
+      mapBtn,
       this.toolNpc,
-      tool(ICONS.gear, 'Settings', null, () => extras.tools.settings(), 'tool-settings'));
+      dockButton(ICONS.skills, 'Skills', 'tool-skills', () => extras.tools.skills()),
+      dockButton(ICONS.gear, 'Settings', 'tool-settings', () => extras.tools.settings()),
+      this.keysBtn);
+    // Phones in landscape: fullscreen at the end of the toolbar (platform lane; null when unsupported or installed).
+    const fs = createFullscreenButton('Fullscreen');
+    if (fs) {
+      fs.className = 'ui-icon-btn hud-dock-btn tool-fullscreen';
+      fs.title = 'Fullscreen';
+      fs.replaceChildren(h('span', 'ui-ico', null, html(FULLSCREEN_SVG)), h('span', 'ui-lbl', null, 'Full'));
+      tools.append(fs);
+    }
+    this.panelToggles = [this.statusChip, cargoBtn, this.repairsDockBtn, mapBtn, this.toolNpc];
 
     this.body = h('div', 'hud-body', null,
+      dock,
       h('div', 'hud-left', null, ship.el, this.repairs.el, crew.el),
-      h('div', 'hud-right', null, tools, extras.minimap, cargo.el),
+      h('div', 'hud-right', null, tools, map, cargo.el),
+      this.keysCard,
       extras.trade,
       ...extras.popovers,
       h('div', 'hud-bottom', null,
+        this.ctxWrap,
         extras.boarding,
-        h('div', 'hud-bottom-main', null, h('div', 'station-wrap', null, this.prompt.el, stationBar, this.stationHint), actions),
-        controls),
+        h('div', 'hud-bottom-main', null, h('div', 'station-wrap', null, this.prompt.el, stationBar, this.stationHint), this.actionCol)),
       extras.chat,
+      createCenterLayer(),
       this.boarderWarning,
       this.sinkBanner);
 
@@ -258,12 +352,101 @@ export class Hud {
     this.el = h('div', 'hud', null, this.waiting, this.body);
     this.el.hidden = true;
 
-    // Phone width: start the secondary panels collapsed (tap the header to expand).
-    if (window.matchMedia?.('(max-width: 760px)').matches) {
-      crew.el.classList.add('collapsed');
-      cargo.el.classList.add('collapsed');
-      this.repairs.el.classList.add('collapsed'); // collapsed Repairs still shows its buttons (styles.css)
+    // ── Panel manager wiring
+    this.panelEls = { ship: ship.el, repairs: this.repairs.el, crew: crew.el, cargo: cargo.el, map };
+    this.repairs.el.dataset.panel = 'repairs';
+    this.repairs.el.classList.add('ui-panel');
+    for (const id of PANEL_IDS) {
+      const head = this.panelEls[id].querySelector<HTMLElement>('.panel-head')!;
+      head.append(button(html(ICONS.close), 'ui-icon-btn is-sm panel-close', () => this.setPanel(id, false),
+        { 'aria-label': `Close ${id}`, title: 'Close', 'data-panel-close': id }));
+      head.addEventListener('click', (e) => {
+        if ((e.target as Element).closest('.panel-close')) return;
+        if (!this.compact) this.togglePanel(id); // wide screens: the head collapses / expands; compact: the ✕ closes
+      });
     }
+    this.compactMq?.addEventListener?.('change', () => this.syncMode());
+    onContextActionsChange(() => { this.ctxKey = ''; this.renderContextActions(); });
+    setHidden(this.ctxWrap, true);
+    this.syncMode(true);
+  }
+
+  // ───────── Panels ─────────
+
+  /** Re-evaluate compact vs roomy (media query, touch controls, device class); resets the panels when it changes. */
+  private syncMode(force = false): void {
+    const d = document.documentElement.dataset;
+    const touch = d.touchControls === 'on';
+    const compact = touch || !!this.compactMq?.matches || d.device === 'phone' || d.device === 'tablet';
+    const key = `${compact}|${touch}`;
+    if (key === this.modeKey && !force) return;
+    this.modeKey = key;
+    this.compact = compact;
+    this.touchMode = touch;
+    toggleClass(this.body, 'hud-compact', compact);
+    toggleClass(this.body, 'hud-roomy', !compact);
+    this.resetPanels();
+    this.ctxKey = '';
+  }
+
+  /** Defaults: compact = everything closed (the small corner map stays on keyboard screens); roomy = docked open. */
+  private resetPanels(): void {
+    for (const id of PANEL_IDS) {
+      const open = this.compact ? id === 'map' && !this.touchMode : id !== 'crew' || window.innerHeight >= 900;
+      this.applyPanel(id, open);
+    }
+    this.syncToggles();
+    this.toggleKeys(false);
+  }
+
+  private applyPanel(id: PanelId, open: boolean): void {
+    const el = this.panelEls[id];
+    toggleClass(el, 'is-open', open);
+    toggleClass(el, 'collapsed', !open);
+  }
+
+  /** Only one sheet at a time in compact mode (the keyboard-screen corner map is not a sheet). */
+  private isSheet(id: PanelId): boolean { return this.compact && !(id === 'map' && !this.touchMode); }
+
+  isPanelOpen(id: PanelId): boolean { return this.panelEls[id].classList.contains('is-open'); }
+
+  setPanel(id: PanelId, open: boolean): void {
+    if (open && this.isSheet(id)) {
+      for (const o of PANEL_IDS) if (o !== id && this.isSheet(o) && this.isPanelOpen(o)) this.applyPanel(o, false);
+    }
+    this.applyPanel(id, open);
+    this.syncToggles();
+  }
+
+  togglePanel(id: PanelId): void { this.setPanel(id, !this.isPanelOpen(id)); }
+
+  private syncToggles(): void {
+    for (const b of this.panelToggles) {
+      const open = this.isPanelOpen(b.dataset.panelToggle as PanelId);
+      toggleClass(b, 'is-active', open);
+      b.setAttribute('aria-expanded', String(open));
+    }
+  }
+
+  private toggleKeys(want?: boolean): void {
+    const open = want ?? this.keysCard.hidden !== false;
+    setHidden(this.keysCard, !open);
+    toggleClass(this.keysBtn, 'is-active', open);
+    this.keysBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  /** Contextual actions (ui/context-actions.ts) as `.ui-btn`s; with touch controls on, world/touch.ts draws them. */
+  private renderContextActions(): void {
+    const list = this.touchMode ? [] : visibleContextActions();
+    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}`).join('|');
+    if (key === this.ctxKey) return;
+    this.ctxKey = key;
+    this.ctxWrap.replaceChildren(...list.map((a) => {
+      const icon = a.icon ? h('span', 'ui-ico', null, a.icon.trim().startsWith('<') ? html(a.icon) : a.icon) : null;
+      return button(frag(icon, h('span', 'ui-lbl', null, a.label)), 'ui-btn hud-ctx-btn',
+        () => contextActions().find((x) => x.id === a.id)?.onPress(), { 'data-ctx-action': a.id, title: a.label });
+    }));
+    setHidden(this.ctxWrap, list.length === 0);
   }
 
   // ───────── Actions ─────────
@@ -289,7 +472,7 @@ export class Hud {
   /** v4 Phase C: the cargo hatch "F: Open hold" — expand the cargo panel (collapsed on small screens) and flash it. */
   openCargo(): void {
     const el = this.cargoPanel;
-    el.classList.remove('collapsed');
+    this.setPanel('cargo', true);
     el.classList.remove('flash');
     void el.offsetWidth; // restart the animation
     el.classList.add('flash');
@@ -333,6 +516,7 @@ export class Hud {
     if (on === null) return;
     toggleClass(btn, 'on', on);
     toggleClass(btn, 'off', !on);
+    toggleClass(btn, 'is-active', on);
     setText(this.autoFireVal, on ? 'ON' : 'OFF');
     btn.setAttribute('aria-pressed', String(on));
     setDisabled(btn, !canToggleAutoFire(this.store));
@@ -379,6 +563,10 @@ export class Hud {
     setHidden(this.waiting, ready);
     setHidden(this.body, !ready);
     if (!you || !snap || !ready) return;
+    // Layout mode follows the screen / touch setting; a new voyage starts with the default (compact: all closed) panels.
+    this.syncMode();
+    if (you.shipId !== this.voyage) { this.voyage = you.shipId; this.resetPanels(); }
+    this.renderContextActions();
     toggleClass(this.body, 'is-overboard', !!you.swimmer);
     toggleClass(this.body, 'is-boarding', you.swimmer?.phase === 'boarding');
 
@@ -392,7 +580,7 @@ export class Hud {
       const remaining = ship.reload[side];
       const btn = this.fireBtns[side];
       setDisabled(btn, !canFire || ship.ammo <= 0 || remaining > 0 || disabled);
-      setText(btn, (side === 'starboard' ? 'Starboard' : side === 'port' ? 'Port' : 'Bow') + ' · ' + (remaining > 0 ? Math.ceil(remaining) + 's' : ship.ammo <= 0 ? 'Empty' : 'Fire'));
+      setText(btn, (side === 'starboard' ? 'Stbd' : side === 'port' ? 'Port' : 'Bow') + ' · ' + (remaining > 0 ? Math.ceil(remaining) + 's' : ship.ammo <= 0 ? 'Empty' : 'Fire'));
       setTitle(btn, !canFire ? 'Take the helm or cannon station to fire' : disabled ? 'Battery sabotaged' : 'Fire ' + side + ' cannons');
     }
     if (me) this.lastClass = me.shipClass;
@@ -405,6 +593,14 @@ export class Hud {
 
     if (me) this.updateShipPublic(me, ship, cls);
     this.repairs.update(ship, me, !!you.swimmer);
+    // Closed panels must not hide danger: mirror it on the status chip and the REPAIRS dock button.
+    const critical = isCritical(me);
+    toggleClass(this.statusChip, 'is-critical', critical);
+    toggleClass(this.statusChip, 'has-holes', ship.holes.length > 0);
+    toggleClass(this.statusChip, 'has-sabotage', (me?.sabotage?.length ?? 0) > 0);
+    toggleClass(this.statusChip, 'is-sinking', !!me?.sinking);
+    toggleClass(this.repairsDockBtn, 'is-alert', critical || (me?.sabotage?.length ?? 0) > 0);
+    toggleClass(this.repairsDockBtn, 'is-busy', !!ship.repairing);
     this.renderAutoFire();
     this.updateCrew(ship, me, npcTotal, npcAt);
     this.updateCargoAndStations(you, me, ship, npcAt);
@@ -414,9 +610,14 @@ export class Hud {
     const s = this.store;
     // Ship
     setText(this.shipTitle, me.name || cls?.displayName || 'Ship');
+    setText(this.statusName, me.name || cls?.displayName || 'Ship');
     const hullFrac = me.maxHullHealth > 0 ? me.hullHealth / me.maxHullHealth : 0;
     this.hullBar.set(hullFrac, `${Math.ceil(me.hullHealth)} / ${Math.ceil(me.maxHullHealth)}`);
     this.hullBar.state('low', hullFrac < 0.35);
+    this.statusHull.set(hullFrac);
+    this.statusHull.state('low', hullFrac < 0.35);
+    this.statusWater.set(me.waterLevel);
+    this.statusWater.state('danger', me.waterLevel > 0.6);
     const prevMe = s.prevSnapshot?.ships.find((x) => x.id === me.id);
     const rising = ship.holes.length > 0 && (!prevMe || me.waterLevel > prevMe.waterLevel + 1e-5);
     this.waterBar.set(me.waterLevel, `${Math.round(me.waterLevel * 100)}%${rising ? ' ▲' : ''}`);
@@ -553,6 +754,7 @@ export class Hud {
       const mine = you.station === st;
       // active = working it; travel = walking there; last = your last claim while you walk the deck (holds nothing).
       toggleClass(btn, 'active', mine && !off && !enRoute);
+      toggleClass(btn, 'is-active', mine && !off && !enRoute);
       toggleClass(btn, 'travel', mine && !off && enRoute);
       toggleClass(btn, 'last', mine && off);
       const slot = occ?.[st];
@@ -569,12 +771,14 @@ export class Hud {
     const api = this.onboardApi();
     const view = api ? api.view : null;
     const onboard = view === 'onboard';
+    const touch = document.documentElement.dataset.touchControls === 'on';
     let hint = STATION_INFO[you.station]?.hint ?? '';
-    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = 'Too fast to fish — lower the sail (S)';
+    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : 'S'})`;
     const deckHint = you.swimmer ? null : deckStatusHint(status ?? (holding ? null : { kind: 'off_station' }), you.station, view);
     let line = deckHint ?? `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`;
     // The V-view hint, only while the on-board view can be entered (or you are in it).
-    if (api && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
+    // (Touch play has the VIEW button instead.)
+    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
     setText(this.stationHint, line);
     toggleClass(this.stationHint, 'off-station', !!deckHint && !enRoute);
     toggleClass(this.stationHint, 'en-route', enRoute);
@@ -594,5 +798,7 @@ export class Hud {
     setText(this.extractHint, blocker ?? 'Safe waters — bank your haul!');
     setTitle(this.extractBtn, blocker ?? 'Extract: bank all cargo and end the voyage');
     toggleClass(this.extractHint, 'urgent', you.inExtractZone && blocker !== null);
+    // The primary action only shows where it can apply (in an extraction zone, aboard).
+    setHidden(this.actionCol, !you.inExtractZone || !!you.swimmer);
   }
 }
