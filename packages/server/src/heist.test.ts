@@ -1,12 +1,15 @@
 // Spec §3 (fight mechanics): SABOTAGE from the water — timing mini-game, theft, alerts, locks and exploits.
 import { describe, expect, it } from 'vitest';
 import {
-  HEIST, HEIST_DIFFICULTY, PROTOCOL_VERSION, emptyCargo, heistMeter, heistPointer, heistZoneAt, judgedElapsedMs,
+  BOARDING, HEIST, HEIST_DIFFICULTY, PROTOCOL_VERSION, emptyCargo, heistMeter, heistPointer, heistZoneAt, judgedElapsedMs,
   type GameEvent, type ServerMessage,
 } from '@ahoy/shared';
 import { Game } from './game.js';
 import { validate } from './session.js';
 import { heistAttempt } from './world/heist.js';
+import { GAMEPLAY } from './world/tuning.js';
+/** Swim time that covers the ~7.5 m these scenarios were laid out for, at the chase speed used near an enemy hull. */
+const SWIM_7M = 7.5 / (BOARDING.swimSpeed * GAMEPLAY.swimmerChaseMult);
 
 function scenario() {
   let now = 1_800_000_000_000;
@@ -31,7 +34,7 @@ function scenario() {
   const tick = (seconds: number) => { for (let i = 0; i < Math.round(seconds / 0.05); i++) { now += 50; game.step(); } };
   /** Jump and swim right up against the target's hull (within climb reach). */
   const swimUp = (who = a) => {
-    who.send({ t: 'jump_overboard' }); who.send({ t: 'swim', dx: 1, dz: 0 }); tick(2.5); who.send({ t: 'swim', dx: 0, dz: 0 });
+    who.send({ t: 'jump_overboard' }); who.send({ t: 'swim', dx: 1, dz: 0 }); tick(SWIM_7M); who.send({ t: 'swim', dx: 0, dz: 0 });
   };
   /** Advance to a server time when the pointer is in the given zone, then stop with the server clock. */
   const stopIn = (zone: 'green' | 'red', who = a, elapsedMs: number | null = null) => {
@@ -165,7 +168,7 @@ describe('sabotage from the water (server)', () => {
     rivalShip.x = 0; rivalShip.z = 6; rivalShip.heading = 0;
     a.send({ t: 'jump_overboard' }); game.handle(conn, { t: 'jump_overboard' });
     a.send({ t: 'swim', dx: 1, dz: 0 }); game.handle(conn, { t: 'swim', dx: 1, dz: -0.4 });
-    tick(2.6);
+    tick(SWIM_7M * 2.6 / 2.5);
     a.send({ t: 'swim', dx: 0, dz: 0 }); game.handle(conn, { t: 'swim', dx: 0, dz: 0 });
     expect(game.world.youState(rival.id)!.swimmer!.heistTarget?.shipId).toBe(target.id);
     a.send({ t: 'heist_start' });

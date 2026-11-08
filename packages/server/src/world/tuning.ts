@@ -13,6 +13,14 @@ export const GAMEPLAY = {
   swimmerRespawnSec: 5,
   /** A jumper lands this far (m) beyond BOARDING.reach off the port side of the hull (just out of reach). */
   jumpClearance: 1,
+  /** An enemy ship with a hostile swimmer in the water within this radius (m, center to swimmer) is slowed... */
+  swimmerSlowRadius: 35,
+  /** ...to this fraction of its normal top speed (so a boarder in the water can catch it and climb). */
+  swimmerSlowMult: 0.7,
+  /** A swimmer heading toward an enemy hull within this radius (m) swims faster... */
+  swimmerChaseRadius: 45,
+  /** ...by this multiplier on BOARDING.swimSpeed (5 m/s -> 7 m/s). */
+  swimmerChaseMult: 1.4,
 
   // ── NPC crew (GDD §12)
   /** Each NPC gunner (× NPC_CREW.efficiency) cuts reload time by this fraction... */

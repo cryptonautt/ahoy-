@@ -39,6 +39,9 @@ export interface Swimmer {
   lastHit: 'shark' | 'other' | null;
   /** Spec §3: gold stolen with SABOTAGE, carried home (into the purse) like carried cargo; dropped in a chest on death. */
   carriedGold: number;
+  /** While climbing: where the swimmer grabbed the target hull, in that ship's local frame (forward, right).
+   *  The climber is carried with the hull so a moving ship cannot shake them off. */
+  grip?: { f: number; r: number } | null;
 }
 
 export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean; overboardSec: number };
@@ -78,6 +81,44 @@ function nearestInReach(world: World, pos: Vec2, filter: (s: ServerShip) => bool
 /** The enemy hull within climbing reach of a swimmer, if any (used by climb and the spec §3 heist). */
 export function enemyInReach(world: World, sw: Swimmer): ServerShip | null {
   return nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+}
+
+/** Top-speed multiplier for a ship this tick: a hostile swimmer in the water close alongside slows it a little,
+ *  so boarders can actually catch a moving hull. Allies (and the swimmer's own ship) are never slowed. */
+export function swimmerDrag(world: World, ship: ServerShip): number {
+  if (ship.sinking || world.swimmers.size === 0) return 1;
+  const r2 = GAMEPLAY.swimmerSlowRadius ** 2;
+  for (const sw of world.swimmers.values()) {
+    if (!inWater(sw) || !isEnemy(ship, sw.state)) continue;
+    if ((ship.x - sw.state.x) ** 2 + (ship.z - sw.state.z) ** 2 <= r2) return GAMEPLAY.swimmerSlowMult;
+  }
+  return 1;
+}
+
+/** Swim-speed multiplier: swimming toward an enemy hull that is close enough to chase gives a burst of speed. */
+function chaseMult(world: World, sw: Swimmer, dir: Vec2): number {
+  const len = Math.hypot(dir.x, dir.z);
+  if (len < 1e-6) return 1;
+  const r2 = GAMEPLAY.swimmerChaseRadius ** 2;
+  for (const s of world.ships.values()) {
+    if (!isEnemy(s, sw.state)) continue;
+    const dx = s.x - sw.state.x, dz = s.z - sw.state.z, d2 = dx * dx + dz * dz;
+    if (d2 > r2) continue;
+    const d = Math.sqrt(d2);
+    // Within ~60° of the ship's center (or already alongside it).
+    if (d < 1e-6 || (dx * dir.x + dz * dir.z) / (d * len) >= 0.5) return GAMEPLAY.swimmerChaseMult;
+  }
+  return 1;
+}
+
+/** Ship-local (forward, right) offset of a point relative to a hull; forward = (sin h, cos h), right = (cos h, -sin h). */
+function toLocal(ship: ServerShip, p: Vec2): { f: number; r: number } {
+  const dx = p.x - ship.x, dz = p.z - ship.z, sin = Math.sin(ship.heading), cos = Math.cos(ship.heading);
+  return { f: dx * sin + dz * cos, r: dx * cos - dz * sin };
+}
+function fromLocal(ship: ServerShip, g: { f: number; r: number }): Vec2 {
+  const sin = Math.sin(ship.heading), cos = Math.cos(ship.heading);
+  return { x: ship.x + g.f * sin + g.r * cos, z: ship.z + g.f * cos - g.r * sin };
 }
 
 export function canClimb(world: World, sw: Swimmer): boolean {
@@ -124,6 +165,7 @@ export function climb(world: World, playerId: string): string | null {
   const res = stepBoarder(sw.state, 0, { kind: 'climb' }, { target: rawPublic(target) });
   if (res.state.phase !== 'climbing') return 'Cannot climb that ship';
   sw.state = res.state; sw.returning = false; sw.action = null;
+  sw.grip = toLocal(target, sw.state);
   return null;
 }
 
@@ -269,13 +311,22 @@ export function stepSwimmers(world: World, dt: number): void {
         const dx = home.x - sw.state.x, dz = home.z - sw.state.z, len = Math.hypot(dx, dz);
         dir = len > 1e-6 ? { x: dx / len, z: dz / len } : dir;
       }
-      if (dir.x !== 0 || dir.z !== 0) command = { kind: 'swim', direction: dir };
+      if (dir.x !== 0 || dir.z !== 0) {
+        const mult = sw.returning ? 1 : chaseMult(world, sw, dir);
+        command = mult === 1 ? { kind: 'swim', direction: dir } : { kind: 'swim', direction: dir, speedMult: mult };
+      }
+    }
+    // Hanging on to a hull: ride along with it while climbing, so a moving ship cannot shake the climber off.
+    if (sw.state.phase === 'climbing' && target && sw.grip) {
+      const p = fromLocal(target, sw.grip);
+      sw.state = { ...sw.state, x: p.x, z: p.z };
     }
     const damage = sw.pendingDamage;
     sw.pendingDamage = 0;
     const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage });
     sw.state = res.state;
     clampToWorld(sw.state);
+    if (sw.state.phase !== 'climbing') sw.grip = null;
 
     if (sw.state.phase === 'dead') {
       dropChest(world, sw.state.x, sw.state.z, res.droppedCargo, sw.carriedGold);

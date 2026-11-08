@@ -235,12 +235,13 @@ export function collisionRadius(ship: ServerShip): number {
 }
 
 /** Integrate speed, heading and position for dt seconds. `helmBonus` = sailing skillBonus of the human at the helm
- *  (scales acceleration and turn rate, not top speed). Sabotage speed/turn impairment is applied here. */
-export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1): void {
+ *  (scales acceleration and turn rate, not top speed). Sabotage speed/turn impairment is applied here.
+ *  `speedMult` scales top speed for this step (hostile swimmers alongside slow the ship, see swimmerDrag). */
+export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1, speedMult = 1): void {
   const cls = SHIP_CLASSES[ship.shipClass];
   const mods = factionMods(ship.faction);
   const sab = effectiveModifiersFromSabotage(ship.sabotage, ship.id);
-  const target = ship.sinking ? 0 : shipMaxSpeed(ship);
+  const target = ship.sinking ? 0 : shipMaxSpeed(ship) * speedMult;
   const accel = cls.acceleration * helmBonus;
   if (ship.speed < target) ship.speed = Math.min(target, ship.speed + accel * dt);
   else ship.speed = Math.max(target, ship.speed - cls.acceleration * SERVER.decelFactor * dt);
