@@ -4,20 +4,25 @@
 // over them on this layer (#tutorial, z 20, pointer-events none except the card), above the HUD and the touch controls.
 // The card places itself where it covers no highlighted button, no touch control and no open panel.
 // New players get it automatically in the lobby; anyone can restart it from How to play (event `ahoy:guide-start`).
-import { EXTRACTION, FISHING, type GameEvent, type ShipPublic } from '@ahoy/shared';
+// A second guide, NPC crew (CREW_STEPS), teaches hiring sailors in the Shipyard and assigning them to stations at sea;
+// it starts from How to play or the NPC crew panel (event detail { guide: 'crew' }).
+import { EXTRACTION, FISHING, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
 import './tutorial.css';
 
 export const GUIDE_START_EVENT = 'ahoy:guide-start';
+export type GuideId = 'voyage' | 'crew';
 
 type You = NonNullable<Snapshot['you']>;
 interface Ctx { store: Store; you: You | null; ship: ShipPublic | null; touch: boolean; sea: boolean }
-interface Flags { fired: boolean; caught: boolean; bought: boolean }
-interface Target { sel: string; label?: string; all?: boolean }
+interface Flags { fired: boolean; caught: boolean; bought: boolean; assignBase?: string }
+interface Target { sel: string; label?: string; all?: boolean; /** Scroll it into view (once per step) when a panel has it scrolled away. */ scroll?: boolean }
 interface Step {
   id: string;
-  where: 'lobby' | 'sea';
+  where: 'lobby' | 'sea' | 'any';
+  /** Skip this step in the current situation (e.g. the lobby part of the crew guide when it starts at sea). */
+  skipIf?: (c: Ctx) => boolean;
   title: string;
   /** Instruction (trusted static markup: <b>, <kbd>). */
   text: (c: Ctx) => string;
@@ -200,14 +205,119 @@ export const STEPS: Step[] = [
   },
   {
     id: 'finish', where: 'lobby', title: 'Haul banked — well sailed!',
-    text: () => 'That’s the whole loop: <b>sail out, collect loot, bring it home</b>. Spend gold in the <b>Shipyard</b> on bigger ships. You can replay this guide from <b>How to play</b>.',
+    text: () => 'That’s the whole loop: <b>sail out, collect loot, bring it home</b>. Spend gold in the <b>Shipyard</b> on bigger ships. Next, learn to hire <b>NPC sailors</b>: <b>How to play → NPC crew guide</b>.',
     next: 'Finish',
   },
 ];
 
+// ───────── NPC crew guide ─────────
+
+const npcPopOpen = () => visibleSel('.npc-pop');
+const crewPanelOpen = () => visibleSel('.hud-panel[data-panel="crew"].is-open') || visibleSel('.btn-npc');
+const hireValue = () => {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('.npc-hire .stepper-value'))) if (isVisible(el)) return Number(el.textContent) || 0;
+  return 0;
+};
+const hireBlocked = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.npc-hire button[aria-label="More NPC sailors"]')).some((b) => isVisible(b) && b.disabled);
+const isCaptain = (c: Ctx) => !!c.you && (c.you.ship.crew.find((m) => m.playerId === c.store.playerId)?.isCaptain ?? c.you.ship.crew.length <= 1);
+const npcAboard = (c: Ctx) => c.you?.ship.npcCrew ?? 0;
+const NPC_ROWS = ['cannons', 'repair', 'bail', 'fishing'] as const;
+const NPC_ROW_LABEL: Record<(typeof NPC_ROWS)[number], string> = { cannons: 'Cannons', repair: 'Repair', bail: 'Bail', fishing: 'Fishing' };
+/** First NPC row whose + (or −) button can be pressed right now, preferring Cannons. */
+function npcRowWith(sign: 'More' | 'Fewer'): (typeof NPC_ROWS)[number] | null {
+  for (const st of NPC_ROWS) {
+    const b = document.querySelector<HTMLButtonElement>(`.npc-pop .npc-row.st-${st} button[aria-label^="${sign}"]`);
+    if (b && !b.disabled && isVisible(b)) return st;
+  }
+  return null;
+}
+const pct = Math.round(NPC_CREW.efficiency * 100);
+
+export const CREW_STEPS: Step[] = [
+  {
+    id: 'crew-intro', where: 'any', title: 'NPC sailors',
+    text: () => `NPC sailors are hired hands. They work stations for you — <b>fire the cannons, patch holes, bail water and fish</b> — at about ${pct}% of a player’s speed. They also eat your food.`,
+    next: 'Show me',
+  },
+  {
+    id: 'crew-shipyard', where: 'lobby', title: 'Open the Shipyard',
+    text: (c) => `Sailors are hired for one voyage, before you launch. ${tap(c)} <b>Shipyard</b>.`,
+    targets: () => [{ sel: '.lobby-mode[data-panel="ships"]' }],
+    done: () => !!document.querySelector('.npc-hire') && visibleSel('.lobby-mode[data-panel="ships"][aria-expanded="true"]'),
+    skipIf: (c) => c.sea,
+  },
+  {
+    id: 'crew-hire', where: 'lobby', title: 'Hire sailors',
+    text: (c) => (hireBlocked() && hireValue() === 0
+      ? `Each sailor costs <b>${NPC_CREW.hireCost} banked gold</b> and you don’t have enough yet. Bank some loot first, then come back.`
+      : `${tap(c)} <b>+</b> next to <b>NPC sailors</b> on your ship. Each costs <b>${NPC_CREW.hireCost} gold</b> for one voyage; bigger ships take more.`),
+    targets: () => [{ sel: '.npc-hire button[aria-label="More NPC sailors"]', label: 'ADD', scroll: true }],
+    done: () => hireValue() > 0,
+    next: () => (hireBlocked() && hireValue() === 0 ? 'Skip' : null),
+    skipIf: (c) => c.sea,
+  },
+  {
+    id: 'crew-launch', where: 'lobby', title: 'Launch with your crew',
+    text: (c) => `The price is paid when you launch. ${tap(c)} <b>Launch</b> — your sailors come aboard with you.`,
+    targets: () => (document.querySelector('.launch-with-crew') ? [{ sel: '.launch-with-crew', scroll: true }] : [{ sel: '.lobby-cta-btn' }]),
+    done: (c) => c.sea && !!c.you,
+    skipIf: (c) => c.sea,
+  },
+  {
+    id: 'crew-open', where: 'sea', title: 'Open the NPC crew panel',
+    text: (c) => (crewPanelOpen()
+      ? `${tap(c)} <b>NPC crew</b>${c.touch ? '' : ` (or press ${kbd('N')})`} to give your sailors orders.`
+      : `${tap(c)} <b>CREW</b> to see who is aboard${c.touch ? '' : ` (or press ${kbd('N')} for NPC orders)`}.`),
+    targets: (c) => (crewPanelOpen() ? [{ sel: '.btn-npc', label: c.touch ? 'TAP' : 'N', scroll: true }] : [{ sel: '.tool-npc' }]),
+    done: () => npcPopOpen(),
+  },
+  {
+    id: 'crew-assign', where: 'sea', title: 'Give them a job',
+    text: (c) => (npcAboard(c) === 0
+      ? 'You have no NPC sailors on this voyage. Hire them in the <b>Shipyard</b> before your next launch.'
+      : !isCaptain(c) ? 'Only the <b>captain</b> can give NPC sailors orders — you can watch where they work here.'
+      : npcRowWith('More') ? `Each row is a job. ${tap(c)} <b>+</b> on <b>${NPC_ROW_LABEL[npcRowWith('More')!]}</b> to send an idle sailor there.`
+      : `All your sailors already have a job. ${tap(c)} <b>−</b> on <b>${NPC_ROW_LABEL[npcRowWith('Fewer') ?? 'cannons']}</b> to free one — then you can give them another job with <b>+</b>.`),
+    targets: (c) => {
+      if (npcAboard(c) === 0 || !isCaptain(c)) return [];
+      const more = npcRowWith('More'), fewer = npcRowWith('Fewer');
+      if (more) return [{ sel: `.npc-pop .npc-row.st-${more} button[aria-label^="More"]`, label: 'ADD' }];
+      return fewer ? [{ sel: `.npc-pop .npc-row.st-${fewer} button[aria-label^="Fewer"]`, label: 'FREE' }] : [];
+    },
+    // Done once the captain changed any job (the server confirms it in the next snapshot).
+    done: (c, f) => {
+      const now = JSON.stringify(c.you?.ship.npcAssignments ?? {});
+      f.assignBase ??= now;
+      return now !== f.assignBase;
+    },
+    next: (c) => (npcAboard(c) === 0 || !isCaptain(c) ? 'Next' : null),
+  },
+  {
+    id: 'crew-roles', where: 'sea', title: 'What each job does',
+    text: () => '<b>Cannons</b>: fire at enemies by themselves. <b>Repair</b>: patch holes. <b>Bail</b>: pump out water. <b>Fishing</b>: catch food while you sail slowly. Sailors with no job stand <b>idle</b>. Use <b>−</b> to take a sailor off a job.',
+    targets: () => [{ sel: '.npc-pop .npc-rows' }],
+    next: 'Got it',
+  },
+  {
+    id: 'crew-autofire', where: 'sea', title: 'Gunners need AUTO on',
+    text: (c) => `Sailors on Cannons only shoot while <b>AUTO</b> fire is ON${c.touch ? '' : ` (${kbd('G')})`}. Switch it off when you want to hold fire.`,
+    targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="autoFire"]', label: 'AUTO' }] : [{ sel: '.hud-autofire', label: 'G' }]),
+    next: 'Got it',
+  },
+  {
+    id: 'crew-finish', where: 'any', title: 'Your crew, your orders',
+    text: () => 'Change jobs any time. <b>Under fire?</b> Move sailors to Repair and Bail. <b>Quiet waters?</b> Put them on Fishing. You can replay this guide from <b>How to play</b> or the NPC crew panel.',
+    next: 'Finish',
+  },
+];
+
+const GUIDES: Record<GuideId, { steps: Step[]; label: string; storage: string }> = {
+  voyage: { steps: STEPS, label: 'FIRST VOYAGE GUIDE', storage: 'ahoy.tutorial.v2' },
+  crew: { steps: CREW_STEPS, label: 'NPC CREW GUIDE', storage: 'ahoy.guide.crew.v1' },
+};
+
 type Status = 'active' | 'skipped' | 'done';
 interface Progress { step: string; status: Status; pendingDone: boolean }
-const STORAGE = 'ahoy.tutorial.v2';
 /** Things the card should not cover besides the highlighted buttons: controls first, then open panels. */
 const CONTROLS = ['.ahoy-touch .tc', '.station-bar', '.action-col', '.hud-dock', '.hud-tools', '.lobby-top', '.lobby-dock', '.lobby-modes',
   '.lobby-tile', '.lobby-cta', '.hud-context-actions', '.modal-backdrop:not([hidden]) .modal-card'];
@@ -216,10 +326,13 @@ const TOP_BARS = ['.hud-dock', '.hud-tools', '.lobby-top'];
 
 export function createTutorial(root: HTMLElement, store: Store, net: Connection): void {
   root.classList.add('ahoy-guide');
-  let identity: string | null = null, progress: Progress | null = null, disposed = false;
+  let identity: string | null = null, disposed = false;
+  /** Saved progress per guide; the crew guide, when active, takes the card over (the voyage guide waits). */
+  const runs: Record<GuideId, Progress | null> = { voyage: null, crew: null };
+  const activeId = (): GuideId | null => (runs.crew?.status === 'active' ? 'crew' : runs.voyage?.status === 'active' ? 'voyage' : null);
   let flags: Flags = { fired: false, caught: false, bought: false };
   let seenToasts = new Set(store.toasts), sendAt = -Infinity, cardKey = '', timer = 0;
-  let currentTargets: Target[] = [];
+  let currentTargets: Target[] = [], scrolledFor = '';
   const rings: HTMLElement[] = [];
 
   const card = document.createElement('section');
@@ -231,45 +344,54 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
   const countEl = card.querySelector<HTMLElement>('.guide-count')!, barEl = card.querySelector<HTMLElement>('.guide-bar i')!;
   const titleEl = card.querySelector('h2')!, textEl = card.querySelector<HTMLElement>('.guide-text')!;
   const actionsEl = card.querySelector<HTMLElement>('.guide-actions')!;
+  const skipEl = card.querySelector<HTMLElement>('.guide-skip')!;
   card.hidden = true;
   root.append(card);
 
-  const key = () => `${STORAGE}:${identity}`;
-  function save() { if (identity && progress) try { localStorage.setItem(key(), JSON.stringify(progress)); } catch { /* private mode */ } }
+  const key = (g: GuideId) => `${GUIDES[g].storage}:${identity}`;
+  function save(g: GuideId) { const r = runs[g]; if (identity && r) try { localStorage.setItem(key(g), JSON.stringify(r)); } catch { /* private mode */ } }
   function resetFlags() { flags = { fired: false, caught: false, bought: false }; headingRef = null; seenToasts = new Set(store.toasts); }
-  function stepIndex(): number { return Math.max(0, STEPS.findIndex((s) => s.id === progress?.step)); }
+  function stepIndex(g: GuideId): number { return Math.max(0, GUIDES[g].steps.findIndex((s) => s.id === runs[g]?.step)); }
 
   function load() {
-    identity = store.playerId; progress = null; resetFlags();
-    try {
-      const v = JSON.parse(localStorage.getItem(key()) ?? 'null') as Progress | null;
-      if (v && STEPS.some((s) => s.id === v.step) && ['active', 'skipped', 'done'].includes(v.status)) progress = { step: v.step, status: v.status, pendingDone: v.pendingDone === true };
-    } catch { /* invalid or unavailable storage */ }
+    identity = store.playerId; resetFlags();
+    for (const g of Object.keys(GUIDES) as GuideId[]) {
+      runs[g] = null;
+      try {
+        const v = JSON.parse(localStorage.getItem(key(g)) ?? 'null') as Progress | null;
+        if (v && GUIDES[g].steps.some((s) => s.id === v.step) && ['active', 'skipped', 'done'].includes(v.status)) runs[g] = { step: v.step, status: v.status, pendingDone: v.pendingDone === true };
+      } catch { /* invalid or unavailable storage */ }
+    }
     // A brand-new captain starts at the welcome card automatically.
-    if (!progress && store.profile && !store.profile.tutorialDone && !store.settings.tutorialPromptDismissed) {
-      progress = { step: 'welcome', status: 'active', pendingDone: false };
-      save();
+    if (!runs.voyage && store.profile && !store.profile.tutorialDone && !store.settings.tutorialPromptDismissed) {
+      runs.voyage = { step: 'welcome', status: 'active', pendingDone: false };
+      save('voyage');
     }
     cardKey = '';
   }
+  /** The server keeps "first voyage guide finished" on the profile (voyage guide only). */
   function reportDone() {
-    if (!progress?.pendingDone) return;
-    if (store.profile?.tutorialDone) { progress.pendingDone = false; save(); return; }
+    const r = runs.voyage;
+    if (!r?.pendingDone) return;
+    if (store.profile?.tutorialDone) { r.pendingDone = false; save('voyage'); return; }
     if (store.status === 'connected' && performance.now() - sendAt > 2000) { sendAt = performance.now(); net.send({ t: 'tutorial_done' }); }
   }
-  function end(status: 'skipped' | 'done') {
-    progress = { step: progress?.step ?? 'welcome', status, pendingDone: true }; save();
-    store.updateSettings({ tutorialPromptDismissed: true }); reportDone(); update();
+  function end(g: GuideId, status: 'skipped' | 'done') {
+    runs[g] = { step: runs[g]?.step ?? GUIDES[g].steps[0].id, status, pendingDone: g === 'voyage' };
+    save(g);
+    if (g === 'voyage') { store.updateSettings({ tutorialPromptDismissed: true }); reportDone(); }
+    resetFlags(); cardKey = ''; update();
   }
-  function advance() {
-    if (!progress) return;
-    const i = stepIndex();
-    if (i >= STEPS.length - 1) { end('done'); return; }
-    progress.step = STEPS[i + 1].id; resetFlags(); save(); cardKey = '';
+  function advance(g: GuideId) {
+    const r = runs[g];
+    if (!r) return;
+    const steps = GUIDES[g].steps, i = stepIndex(g);
+    if (i >= steps.length - 1) { end(g, 'done'); return; }
+    r.step = steps[i + 1].id; resetFlags(); save(g); cardKey = '';
   }
-  function start() {
-    progress = { step: 'welcome', status: 'active', pendingDone: progress?.pendingDone ?? false };
-    resetFlags(); save(); cardKey = ''; update();
+  function start(g: GuideId) {
+    runs[g] = { step: GUIDES[g].steps[0].id, status: 'active', pendingDone: runs[g]?.pendingDone ?? false };
+    resetFlags(); save(g); cardKey = ''; update();
   }
 
   function ctx(): Ctx {
@@ -282,6 +404,7 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
   /** What to show right now: the step itself, or a detour (voyage ended, overboard, reconnecting). */
   function view(c: Ctx, step: Step): { title: string; text: string; targets: Target[]; next: string | null } {
     if (store.status !== 'connected') return { title: step.title, text: 'Connection lost — reconnecting. Your progress is saved.', targets: [], next: null };
+    if (step.where === 'lobby' && c.sea) return { title: step.title, text: 'Finish this voyage first — this part of the guide happens in the harbour.', targets: [], next: null };
     if (step.where === 'sea' && !c.sea) {
       return { title: 'Set sail again', text: `Your voyage ended, but the lesson isn’t over. ${tap(c)} <b>Launch</b> to carry on.`, targets: [{ sel: '.lobby-cta-btn' }], next: null };
     }
@@ -301,21 +424,23 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     if (!store.playerId || !store.profile) { hide(); return; }
     if (identity !== store.playerId) load();
     reportDone();
-    if (progress?.status === 'active') {
+    const g = activeId();
+    if (g) {
       for (const t of store.toasts) if (!seenToasts.has(t) && t.kind === 'good' && /^Bought \d+ (food|ammo)\b/i.test(t.text)) flags.bought = true;
       seenToasts = new Set(store.toasts);
-      // Move past every step that is already satisfied (e.g. a faction chosen before the guide started).
-      for (let guard = 0; guard < 4 && progress?.status === 'active'; guard++) {
-        const step = STEPS[stepIndex()];
-        if (!step.done || !step.done(ctx(), flags)) break;
-        advance();
+      // Move past every step that is already satisfied (e.g. a faction chosen before the guide started) or that does
+      // not apply here (the crew guide's harbour steps when it starts at sea).
+      for (let guard = 0; guard < 6 && runs[g]?.status === 'active'; guard++) {
+        const step = GUIDES[g].steps[stepIndex(g)], c = ctx();
+        if (!step.skipIf?.(c) && (!step.done || !step.done(c, flags))) break;
+        advance(g);
       }
     }
     update();
   }
 
   function onEvent(e: GameEvent) {
-    if (progress?.status !== 'active') return;
+    if (!activeId()) return;
     const you = store.snapshot?.you;
     if (e.e === 'cannon_fired' && e.shipId === you?.shipId) flags.fired = true;
     if (e.e === 'fish_caught' && e.shipId === you?.shipId) flags.caught = true;
@@ -329,14 +454,17 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
 
   /** Re-render the card when its content changes; the rings follow their targets ~8×/s (frame()). */
   function update() {
-    if (!progress || progress.status !== 'active' || !store.profile) { hide(); return; }
-    const c = ctx(), i = stepIndex(), step = STEPS[i], v = view(c, step);
-    const k = `${step.id}|${v.title}|${v.text}|${v.next}`;
+    const g = activeId();
+    if (!g || !store.profile) { hide(); return; }
+    const steps = GUIDES[g].steps;
+    const c = ctx(), i = stepIndex(g), step = steps[i], v = view(c, step);
+    const k = `${g}|${step.id}|${v.title}|${v.text}|${v.next}`;
     if (k !== cardKey) {
       cardKey = k;
       const focused = root.contains(document.activeElement);
-      countEl.textContent = step.id === 'welcome' ? 'FIRST VOYAGE GUIDE' : `STEP ${i} OF ${STEPS.length - 1}`;
-      barEl.style.width = `${Math.round((i / (STEPS.length - 1)) * 100)}%`;
+      countEl.textContent = g === 'voyage' && i === 0 ? GUIDES[g].label : g === 'voyage' ? `STEP ${i} OF ${steps.length - 1}` : `${GUIDES[g].label} · ${i + 1} / ${steps.length}`;
+      barEl.style.width = `${Math.round((g === 'voyage' ? i / (steps.length - 1) : (i + 1) / steps.length) * 100)}%`;
+      skipEl.textContent = g === 'voyage' ? 'Skip tutorial' : 'Close guide';
       titleEl.textContent = v.title;
       textEl.innerHTML = v.text;
       actionsEl.replaceChildren();
@@ -351,6 +479,7 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
       actionsEl.hidden = !v.next;
       card.hidden = false;
       card.dataset.step = step.id;
+      card.dataset.guide = g;
       if (focused) card.focus({ preventScroll: true });
     }
     const changed = currentTargets.length !== v.targets.length || currentTargets.some((t, n) => t.sel !== v.targets[n].sel);
@@ -362,11 +491,15 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
 
   function frame() {
     timer = 0;
-    if (!progress || progress.status !== 'active' || card.hidden) return;
+    if (!activeId() || card.hidden) return;
     const modal = document.querySelector('.modal-backdrop:not([hidden])');
     const els: { el: HTMLElement; label?: string }[] = [];
     for (const t of currentTargets) {
-      const found = Array.from(document.querySelectorAll<HTMLElement>(t.sel)).filter((el) => isVisible(el) && (!modal || modal.contains(el)));
+      let found = Array.from(document.querySelectorAll<HTMLElement>(t.sel)).filter((el) => isVisible(el) && (!modal || modal.contains(el)));
+      if (!found.length && t.scroll && scrolledFor !== cardKey) {
+        const el = document.querySelector<HTMLElement>(t.sel);
+        if (el?.isConnected && !el.closest('[hidden]')) { scrolledFor = cardKey; el.scrollIntoView({ block: 'center', inline: 'nearest' }); found = isVisible(el) ? [el] : []; }
+      }
       for (const el of t.all ? found : found.slice(0, 1)) els.push({ el, label: t.label });
     }
     while (rings.length < els.length) {
@@ -420,8 +553,10 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     const cur = card.getBoundingClientRect();
     const now = performance.now();
     const key = `${cardKey}|${W}x${H}`;
-    // Stay put while the current spot is clear (or after a recent move), unless the step / screen changed.
-    if (placeKey === key && (score(cur.left, cur.top, cur.width, cur.height) === 0 || now - placedAt < 1500)) return;
+    // Stay put while the current spot is clear, or after a recent move as long as it covers no highlighted button,
+    // unless the step / screen changed.
+    const coversTarget = targets.some((r) => area(cur.left, cur.top, cur.width, cur.height, r) > 0);
+    if (placeKey === key && !coversTarget && (score(cur.left, cur.top, cur.width, cur.height) === 0 || now - placedAt < 1500)) return;
     let best: { x: number; y: number; w: number; s: number } | null = null;
     for (const w of [Math.min(380, W - 20), Math.min(320, W - 20), Math.min(270, W - 20)]) {
       if (card.style.width !== `${w}px`) card.style.width = `${w}px`;
@@ -449,14 +584,17 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
   function click(event: MouseEvent) {
     const action = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')?.dataset.action;
     if (!action) return;
-    if (action === 'skip') { end('skipped'); return; }
-    if (action === 'next') { advance(); observe(); }
+    const g = activeId();
+    if (!g) return;
+    if (action === 'skip') { end(g, 'skipped'); return; }
+    if (action === 'next') { advance(g); observe(); }
   }
   function escape(event: KeyboardEvent) {
     // Scoped to the guide, preserving Esc in chat, trade and settings elsewhere.
-    if (event.key === 'Escape' && root.contains(document.activeElement) && !card.hidden) { event.preventDefault(); event.stopPropagation(); end('skipped'); }
+    const g = activeId();
+    if (g && event.key === 'Escape' && root.contains(document.activeElement) && !card.hidden) { event.preventDefault(); event.stopPropagation(); end(g, 'skipped'); }
   }
-  const onStart = () => start();
+  const onStart = (e: Event) => start((e as CustomEvent<{ guide?: GuideId } | null>).detail?.guide === 'crew' ? 'crew' : 'voyage');
   root.addEventListener('click', click); root.addEventListener('keydown', escape);
   window.addEventListener(GUIDE_START_EVENT, onStart);
   const unsubscribe = store.subscribe(observe), unsubscribeEvents = store.onEvent(onEvent);
