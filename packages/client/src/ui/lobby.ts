@@ -602,7 +602,7 @@ export class Lobby {
       const n = this.hireCount(p, id);
       if (n !== (this.npcHire.get(id) ?? 0)) this.npcHire.set(id, n);
       const cost = n * NPC_CREW.hireCost;
-      const launch = button(uiContent(null, n > 0 ? `Launch · ${fmtInt(cost)}g` : 'Launch'), 'ui-btn is-primary is-sm', () => this.launch(id));
+      const launch = button(uiContent(null, n > 0 ? `Launch · ${fmtInt(cost)}g` : 'Launch'), `ui-btn is-primary is-sm${n > 0 ? ' launch-with-crew' : ''}`, () => this.launch(id));
       if (!p.faction) { launch.disabled = true; launch.title = 'Choose a faction first'; }
       actions.push(launch);
       if (!p.faction) actions.push(h('span', 'reason', null, 'Choose a faction first'));
@@ -747,8 +747,13 @@ export class Lobby {
       this.closePanel();
       window.dispatchEvent(new CustomEvent(GUIDE_START_EVENT));
     }, { title: 'Replay the first-voyage guide: it highlights each button to press' });
+    const crewGuide = button(uiContent(ICONS.npc, 'NPC crew guide'), 'ui-btn is-wide how-guide-btn', () => {
+      this.closePanel();
+      window.dispatchEvent(new CustomEvent(GUIDE_START_EVENT, { detail: { guide: 'crew' } }));
+    }, { title: 'How to hire NPC sailors and give them jobs' });
     return h('section', 'card how-to', null,
       guide,
+      crewGuide,
       h('ol', 'how-steps', null,
         h('li', null, null, 'Launch a ship (or join an ally’s crew).'),
         h('li', null, null, 'Fish, salvage wrecks, trade with merchants and fight for loot.'),

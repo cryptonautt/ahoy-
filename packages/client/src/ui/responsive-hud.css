@@ -438,3 +438,6 @@ html:not([data-touch-controls="on"]) .ahoy-ui .hud-compact .popover {
   .ahoy-ui .hud-roomy .chat, .ahoy-ui .hud-roomy .trade, .ahoy-ui .hud-roomy .popover, .ahoy-ui .hud-roomy .hud-keys,
   .ahoy-ui .hud-roomy .boarder-warning { zoom: 1.35; }
 }
+
+/* NPC crew panel: opens the NPC crew guide (tutorial/index.ts). */
+.ahoy-ui .npc-pop .npc-guide-btn { align-self: flex-start; margin-top: 8px; }
