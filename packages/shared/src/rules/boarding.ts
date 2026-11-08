@@ -2,7 +2,7 @@
  * swimming -> returned. The host supplies authoritative ship positions and hit
  * damage, never client-claimed results. Loot stays on the boarder until returned;
  * death returns dropped cargo for the host to spawn (no automatic banking).
- * Baseline: 30 HP, 3 m/s swim, 0.25 HP/s exposure (sharks, rules/shark.ts, are the real time limit), 2m hull reach, 3s climb,
+ * Baseline: 30 HP, 5 m/s swim (the host may boost a step via speedMult, e.g. when closing on an enemy hull), 0.25 HP/s exposure (sharks, rules/shark.ts, are the real time limit), 2m hull reach, 3s climb,
  * 5 cargo units at 1 unit/s. Structural damage is temporary impairment too:
  * all effects expire, can be cleared in 3 defender-seconds, and never stack.
  * Tide Reavers climb/steal 25% faster; Stormcallers sabotage strength/duration
@@ -12,7 +12,7 @@ import { emptyCargo, type Cargo, type CargoKind, type FactionId, type FireSide, 
 import { cargoUsed, pointInHull } from './index.js';
 
 export const BOARDING = {
-  captureSec: 12, maxHp: 30, swimSpeed: 3, exposureDamagePerSec: 0.25, reach: 2, climbSec: 3,
+  captureSec: 12, maxHp: 30, swimSpeed: 5, exposureDamagePerSec: 0.25, reach: 2, climbSec: 3,
   carryCapacity: 5, stealPerSec: 1, damageSec: 4, plantSec: 5, inspectSec: 1,
   effectSec: 20, clearSec: 3, slowStrength: 0.25, floodPerSec: 0.01,
   reaverRate: 1.25, stormStrength: 1.25, stormDuration: 1.25,
@@ -35,7 +35,7 @@ export interface BoarderState extends Vec2 {
   climbRemainingSec: number; actionKey: string | null; actionProgressSec: number;
 }
 export interface BoardingTarget { ship: ShipPublic; cargo: Cargo; hunger: ShipPrivate['hunger'] }
-export type BoarderCommand = { kind: 'jump' } | { kind: 'swim'; direction: Vec2 }
+export type BoarderCommand = { kind: 'jump' } | { kind: 'swim'; direction: Vec2; speedMult?: number }
   | { kind: 'climb' } | { kind: 'wait' } | { kind: 'return' };
 function nonnegative(value: number, label: string) {
   if (!Number.isFinite(value) || value < 0) throw new RangeError(`${label} must be finite and nonnegative`);
@@ -76,7 +76,8 @@ export function stepBoarder(state: BoarderState, dt: number, command: BoarderCom
   if (command.kind === 'swim' && s.phase === 'swimming') {
     const { x, z } = command.direction;
     if (!Number.isFinite(x) || !Number.isFinite(z)) throw new RangeError('Swim direction must be finite');
-    const length = Math.hypot(x, z), scale = BOARDING.swimSpeed * dt / Math.max(1, length);
+    const mult = command.speedMult !== undefined && Number.isFinite(command.speedMult) && command.speedMult > 0 ? command.speedMult : 1;
+    const length = Math.hypot(x, z), scale = BOARDING.swimSpeed * mult * dt / Math.max(1, length);
     s.x += x * scale; s.z += z * scale;
   }
   if (command.kind === 'return' && s.phase === 'swimming' && context.home?.id === s.homeShipId && context.home.faction === s.faction && withinBoardingReach(s, context.home)) {

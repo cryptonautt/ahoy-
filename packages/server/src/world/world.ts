@@ -25,7 +25,7 @@ import { ProgressLedger, type GameplayBridge } from './progress.js';
 import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
-import { inWater, removeSwimmer, stepSwimmers, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
+import { inWater, removeSwimmer, stepSwimmers, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
 import { heistView, stepHeists } from './heist.js';
 import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
 import { stepRack } from './rack.js';
@@ -311,7 +311,7 @@ export class World {
       for (const side of ['port', 'starboard', 'bow'] as const) s.reload[side] = Math.max(0, s.reload[side] - dt);
       s.outOfAmmoTimer = Math.max(0, s.outOfAmmoTimer - dt);
       const helm = s.isNpc || s.sinking ? null : this.helmsman(s);
-      stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'));
+      stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
       if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
     }
 
