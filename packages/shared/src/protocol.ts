@@ -70,6 +70,9 @@ export type ClientMessage =
   /** Spec §3: stop the SABOTAGE pointer. `elapsedMs` is the client's time since the attempt began (as shown); the
    *  server only accepts it within HEIST.maxLagMs below its own clock. */
   | { t: 'heist_stop'; elapsedMs: number | null }
+  /** At sea, aboard and within MERCHANT_TRADE_RADIUS of a merchant: sell a ship you seized (PlayerProfile.prizeShips)
+   *  for its stored offer. The gold goes to your ship's purse; the prize is removed first (it can be sold only once). */
+  | { t: 'sell_prize'; merchantId: string; prizeId: string }
   /** At sea: trade with a merchant you are within MERCHANT_TRADE_RADIUS of (GDD §8.3). */
   | { t: 'trade'; merchantId: string; op: 'buy'; item: MerchantItem; qty: number }
   | { t: 'trade'; merchantId: string; op: 'sell'; item: CargoKind; qty: number }
@@ -118,7 +121,20 @@ export type GameEvent =
   /** Spec §1: a shark bite landed on this swimmer. */
   | { e: 'shark_bite'; playerId: string; x: number; z: number; damage: number }
   /** Spec §3: a SABOTAGE attempt by a swimmer was judged. On success, what was stolen (carried until back aboard). */
-  | { e: 'heist_result'; playerId: string; shipId: string; ok: boolean; zone: HeistZone; pointer: number; stolen?: Partial<Record<CargoKind, number>>; gold?: number; value?: number; reason?: 'timeout' | 'cancelled' }
+  | { e: 'heist_result'; playerId: string; shipId: string; ok: boolean; zone: HeistZone; pointer: number; stolen?: Partial<Record<CargoKind, number>>; gold?: number; value?: number; reason?: 'timeout' | 'cancelled'
+      /** The stop hit the exact centre of the green zone (rules/heist.ts heistIsPerfect). */
+      perfect?: boolean;
+      /** A perfect stop started a seize sequence (nothing is stolen now; see seize_done). */
+      seize?: boolean;
+      /** Why a perfect stop could not seize the ship (it became an ordinary theft), e.g. a player-crewed hull. */
+      note?: string }
+  /** Perfect-centre SABOTAGE: a boarding party started to take `shipId` (ShipPublic.seize drives the animation). */
+  | { e: 'seize_start'; playerId: string; shipId: string; homeShipId: string }
+  /** The seize sequence ended. ok: the ship was taken — its cargo and gold went into `homeShipId`'s hold and purse
+   *  (overflow beyond the hold is paid into the purse at harbor value), and `prize` was added to the player's
+   *  prize ships. !ok: it was called off (the ship was lost) and nothing changed hands. */
+  | { e: 'seize_done'; playerId: string; shipId: string; homeShipId: string; ok: boolean; shipClass: ShipClassId; name: string;
+      cargo?: Partial<Record<CargoKind, number>>; gold?: number; prize?: import('./types.js').PrizeShip }
   /** Spec §3: a failed SABOTAGE attempt alerted this ship's crew. */
   | { e: 'heist_alert'; shipId: string; byPlayerId: string; x: number; z: number }
   | { e: 'returned_aboard'; playerId: string; shipId: string }

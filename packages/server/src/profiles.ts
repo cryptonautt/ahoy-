@@ -2,7 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  FACTION_IDS, LOBBY, SHIP_CLASS_ORDER, WAR, PRIZE_POOL, emptySkills, defaultLook, isValidLook, type WarHistoryEntry, type FactionId, type PlayerProfile, type WarInfo,
+  FACTION_IDS, LOBBY, SHIP_CLASS_ORDER, WAR, PRIZE_POOL, PRIZE_VALUE, emptySkills, defaultLook, isValidLook, type WarHistoryEntry, type FactionId, type PlayerProfile, type WarInfo,
+  type PrizeShip, type ShipClassId,
 } from '@ahoy/shared';
 import { randId, randToken } from './util.js';
 
@@ -121,6 +122,7 @@ export class ProfileStore {
       ammoPacks: 0,
       reputation: 0, xp: 0, skills: emptySkills(), account: null, tutorialDone: false,
       stats: { voyages: 0, extractions: 0, sinks: 0, shipsSunk: 0, goldEarned: 0 },
+      prizeShips: [],
     };
     const token = randToken();
     this.profiles.set(profile.id, profile);
@@ -178,5 +180,22 @@ function normalizeProfile(p: PlayerProfile): PlayerProfile {
       voyages: Number(s.voyages) || 0, extractions: Number(s.extractions) || 0, sinks: Number(s.sinks) || 0,
       shipsSunk: Number(s.shipsSunk) || 0, goldEarned: Number(s.goldEarned) || 0,
     },
+    prizeShips: normalizePrizes(p.prizeShips),
   };
+}
+
+/** Saved prize ships: keep well-formed entries only, offers clamped to their class range, no duplicate ids. */
+function normalizePrizes(list: unknown): PrizeShip[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>(), out: PrizeShip[] = [];
+  for (const raw of list as Partial<PrizeShip>[]) {
+    if (!raw || typeof raw.id !== 'string' || seen.has(raw.id) || !SHIP_CLASS_ORDER.includes(raw.shipClass as ShipClassId)) continue;
+    const [lo, hi] = PRIZE_VALUE[raw.shipClass as ShipClassId];
+    seen.add(raw.id);
+    out.push({
+      id: raw.id, shipClass: raw.shipClass as ShipClassId, name: String(raw.name ?? 'Prize'),
+      capturedAt: Number(raw.capturedAt) || 0, offer: Math.max(lo, Math.min(hi, Math.floor(Number(raw.offer) || lo))),
+    });
+  }
+  return out;
 }
