@@ -5,14 +5,16 @@
 // The card places itself where it covers no highlighted button, no touch control and no open panel.
 // New players get it automatically in the lobby; anyone can restart it from How to play (event `ahoy:guide-start`).
 // A second guide, NPC crew (CREW_STEPS), teaches hiring sailors in the Shipyard and assigning them to stations at sea;
-// it starts from How to play or the NPC crew panel (event detail { guide: 'crew' }).
+// it starts from How to play or the NPC crew panel (event detail { guide: 'crew' }). A third, Account (ACCOUNT_STEPS),
+// walks a guest through registering (Captain → Account → Register) and explains logging in on another device.
 import { EXTRACTION, FISHING, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
+import { validatePassword, validateUsername } from '../ui/account';
 import './tutorial.css';
 
 export const GUIDE_START_EVENT = 'ahoy:guide-start';
-export type GuideId = 'voyage' | 'crew';
+export type GuideId = 'voyage' | 'crew' | 'account';
 
 type You = NonNullable<Snapshot['you']>;
 interface Ctx { store: Store; you: You | null; ship: ShipPublic | null; touch: boolean; sea: boolean }
@@ -205,7 +207,7 @@ export const STEPS: Step[] = [
   },
   {
     id: 'finish', where: 'lobby', title: 'Haul banked — well sailed!',
-    text: () => 'That’s the whole loop: <b>sail out, collect loot, bring it home</b>. Spend gold in the <b>Shipyard</b> on bigger ships. Next, learn to hire <b>NPC sailors</b>: <b>How to play → NPC crew guide</b>.',
+    text: () => 'That’s the whole loop: <b>sail out, collect loot, bring it home</b>. Spend gold in the <b>Shipyard</b> on bigger ships. Next: save your progress with a free account and learn to hire <b>NPC sailors</b> — both guides are in <b>How to play</b>.',
     next: 'Finish',
   },
 ];
@@ -264,10 +266,26 @@ export const CREW_STEPS: Step[] = [
     skipIf: (c) => c.sea,
   },
   {
+    id: 'crew-view', where: 'sea', title: 'See who is aboard',
+    text: (c) => (crewPanelOpen()
+      ? 'This is your crew. <b>Players</b> are listed first (the anchor marks the captain) with the job they are doing; your <b>NPC sailors</b> are below with their jobs.'
+      : `${tap(c)} <b>CREW</b> to see everyone aboard your ship.`),
+    targets: () => (crewPanelOpen() ? [{ sel: '.crew-panel .panel-body', label: 'HERE', scroll: true }] : [{ sel: '.tool-npc' }]),
+    next: () => (crewPanelOpen() ? 'Next' : null),
+    done: () => npcPopOpen(),
+  },
+  {
+    id: 'crew-players', where: 'sea', title: 'Players pick their own job',
+    text: (c) => `Each player chooses their job with the <b>station buttons</b> along the bottom: wheel = helm, cannon, hammer = repair, bucket = bail, hook = fishing${c.touch ? '' : ` (${kbd('1')}–${kbd('5')})`}. Tap another station any time to switch.`,
+    targets: () => [{ sel: '.station-bar', label: 'HERE' }],
+    next: 'Next',
+    done: () => npcPopOpen(),
+  },
+  {
     id: 'crew-open', where: 'sea', title: 'Open the NPC crew panel',
     text: (c) => (crewPanelOpen()
-      ? `${tap(c)} <b>NPC crew</b>${c.touch ? '' : ` (or press ${kbd('N')})`} to give your sailors orders.`
-      : `${tap(c)} <b>CREW</b> to see who is aboard${c.touch ? '' : ` (or press ${kbd('N')} for NPC orders)`}.`),
+      ? `The captain gives the NPC sailors their jobs. ${tap(c)} <b>NPC crew</b>${c.touch ? '' : ` (or press ${kbd('N')})`}.`
+      : `${tap(c)} <b>CREW</b>${c.touch ? '' : ` (or press ${kbd('N')} for NPC orders)`}.`),
     targets: (c) => (crewPanelOpen() ? [{ sel: '.btn-npc', label: c.touch ? 'TAP' : 'N', scroll: true }] : [{ sel: '.tool-npc' }]),
     done: () => npcPopOpen(),
   },
@@ -294,7 +312,7 @@ export const CREW_STEPS: Step[] = [
   },
   {
     id: 'crew-roles', where: 'sea', title: 'What each job does',
-    text: () => '<b>Cannons</b>: fire at enemies by themselves. <b>Repair</b>: patch holes. <b>Bail</b>: pump out water. <b>Fishing</b>: catch food while you sail slowly. Sailors with no job stand <b>idle</b>. Use <b>−</b> to take a sailor off a job.',
+    text: () => '<b>Cannons</b>: load and fire the guns — faster reloads, and they shoot enemies by themselves. <b>Repair</b>: patch holes and clear sabotage. <b>Bail</b>: pump water out so you don’t sink. <b>Fishing</b>: catch food while the ship is slow. Sailors with no job stand <b>idle</b>. Use <b>−</b> to take a sailor off a job, then <b>+</b> to reassign them.',
     targets: () => [{ sel: '.npc-pop .npc-rows' }],
     next: 'Got it',
   },
@@ -311,9 +329,88 @@ export const CREW_STEPS: Step[] = [
   },
 ];
 
+// ───────── Account guide ─────────
+
+const acctVisible = () => !!document.querySelector('.account-section') && visibleSel('.lobby-sheet');
+const signedIn = (c: Ctx) => !!c.store.profile?.account;
+const field = (ac: string, n = 0): HTMLInputElement | null =>
+  Array.from(document.querySelectorAll<HTMLInputElement>(`.account-section .acct-form:not([hidden]) input[autocomplete="${ac}"]`))[n] ?? null;
+const regTabActive = () => !!document.querySelector('.account-section .acct-form:not([hidden]) input[autocomplete="new-password"]');
+const REG = '.account-section .acct-form:not([hidden])';
+
+export const ACCOUNT_STEPS: Step[] = [
+  {
+    id: 'acct-intro', where: 'lobby', title: 'Your captain’s account',
+    text: (c) => (signedIn(c)
+      ? `You already have an account: <b>${esc(c.store.profile?.account ?? '')}</b>. This guide shows where it lives and how to log in on another device.`
+      : 'Right now you play as a <b>guest</b>: your gold, ships and progress live only in this browser. A free account keeps them safe and lets you play on <b>any device</b>. It takes a minute.'),
+    next: 'Show me',
+  },
+  {
+    id: 'acct-open', where: 'lobby', title: 'Open your captain page',
+    text: (c) => `${tap(c)} the <b>captain</b> button (the person icon) to open your captain page.`,
+    targets: () => [{ sel: '.lobby-profile' }],
+    done: () => acctVisible() || visibleSel('.lobby-profile.is-active'),
+  },
+  {
+    id: 'acct-tab', where: 'lobby', title: 'Choose Register',
+    text: (c) => `Scroll to <b>Account</b>. ${tap(c)} the <b>Register</b> tab.`,
+    targets: () => [{ sel: '.account-section .acct-tabs .tab:first-child', scroll: true }],
+    done: () => regTabActive(),
+    skipIf: (c) => signedIn(c),
+  },
+  {
+    id: 'acct-user', where: 'lobby', title: 'Pick a username',
+    text: () => 'Type a <b>username</b>: 3–16 letters, numbers or _ (for example <b>Rook_42</b>). It’s the name you log in with.',
+    targets: () => [{ sel: `${REG} input[autocomplete="username"]`, label: 'TYPE', scroll: true }],
+    done: () => { const v = field('username')?.value.trim() ?? ''; return v.length > 0 && !validateUsername(v) && document.activeElement !== field('username'); },
+    next: () => { const v = field('username')?.value.trim() ?? ''; return v.length > 0 && !validateUsername(v) ? 'Next' : null; },
+    skipIf: (c) => signedIn(c),
+  },
+  {
+    id: 'acct-pass', where: 'lobby', title: 'Choose a password',
+    text: () => 'Type a <b>password</b> of at least 6 characters. Pick one you don’t use anywhere else.',
+    targets: () => [{ sel: `${REG} .acct-field:nth-of-type(2) input`, label: 'TYPE', scroll: true }],
+    done: () => { const v = field('new-password')?.value ?? ''; return !!v && !validatePassword(v) && document.activeElement !== field('new-password'); },
+    next: () => { const v = field('new-password')?.value ?? ''; return !!v && !validatePassword(v) ? 'Next' : null; },
+    skipIf: (c) => signedIn(c),
+  },
+  {
+    id: 'acct-confirm', where: 'lobby', title: 'Type it again',
+    text: () => 'Type the same password in <b>Confirm password</b>, so we know there’s no typo.',
+    targets: () => [{ sel: `${REG} .acct-field:nth-of-type(3) input`, label: 'TYPE', scroll: true }],
+    done: () => { const a = field('new-password', 0)?.value ?? '', b = field('new-password', 1)?.value ?? ''; return !!b && a === b && document.activeElement !== field('new-password', 1); },
+    next: () => { const a = field('new-password', 0)?.value ?? '', b = field('new-password', 1)?.value ?? ''; return !!b && a === b ? 'Next' : null; },
+    skipIf: (c) => signedIn(c),
+  },
+  {
+    id: 'acct-create', where: 'lobby', title: 'Create your account',
+    text: (c) => `${tap(c)} <b>Create account</b>. Everything you have so far moves into it. If a red message appears, fix what it says and try again.`,
+    targets: () => [{ sel: `${REG} button[type="submit"]`, scroll: true }],
+    done: (c) => signedIn(c),
+    skipIf: (c) => signedIn(c),
+  },
+  {
+    id: 'acct-login', where: 'lobby', title: 'Logging in later',
+    text: () => 'Done — it says <b>Signed in as</b> your name. On another phone or computer: open the captain page → <b>Account</b> → <b>Log in</b> tab, type the same username and password, and tap <b>Log in</b>. Your progress follows you.',
+    targets: () => [{ sel: '.account-section .acct-signed', scroll: true }],
+    next: 'Got it',
+  },
+  {
+    id: 'acct-finish', where: 'any', title: 'You’re all set',
+    text: () => 'Your account saves automatically. <b>Log out</b> is on the same page if you share this device. Replay this guide any time from <b>How to play</b>.',
+    next: 'Finish',
+  },
+];
+
+function esc(s: string): string {
+  return s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+}
+
 const GUIDES: Record<GuideId, { steps: Step[]; label: string; storage: string }> = {
   voyage: { steps: STEPS, label: 'FIRST VOYAGE GUIDE', storage: 'ahoy.tutorial.v2' },
   crew: { steps: CREW_STEPS, label: 'NPC CREW GUIDE', storage: 'ahoy.guide.crew.v1' },
+  account: { steps: ACCOUNT_STEPS, label: 'ACCOUNT GUIDE', storage: 'ahoy.guide.account.v1' },
 };
 
 type Status = 'active' | 'skipped' | 'done';
@@ -328,11 +425,11 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
   root.classList.add('ahoy-guide');
   let identity: string | null = null, disposed = false;
   /** Saved progress per guide; the crew guide, when active, takes the card over (the voyage guide waits). */
-  const runs: Record<GuideId, Progress | null> = { voyage: null, crew: null };
-  const activeId = (): GuideId | null => (runs.crew?.status === 'active' ? 'crew' : runs.voyage?.status === 'active' ? 'voyage' : null);
+  const runs: Record<GuideId, Progress | null> = { voyage: null, crew: null, account: null };
+  const activeId = (): GuideId | null => (['account', 'crew', 'voyage'] as const).find((g) => runs[g]?.status === 'active') ?? null;
   let flags: Flags = { fired: false, caught: false, bought: false };
   let seenToasts = new Set(store.toasts), sendAt = -Infinity, cardKey = '', timer = 0;
-  let currentTargets: Target[] = [], scrolledFor = '';
+  let currentTargets: Target[] = [], scrolledAt = 0, infoStep = false;
   const rings: HTMLElement[] = [];
 
   const card = document.createElement('section');
@@ -484,21 +581,27 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     }
     const changed = currentTargets.length !== v.targets.length || currentTargets.some((t, n) => t.sel !== v.targets[n].sel);
     currentTargets = v.targets;
+    infoStep = !step.done;
     // A new step / new target: draw the rings and place the card now, not on the next tick.
+    if (inFrame) return;
     if (changed && timer) { clearTimeout(timer); timer = 0; }
     if (!timer) timer = window.setTimeout(frame, 0);
   }
 
+  /** Steps that watch the page itself (typed text, an opened panel) are re-checked here ~4×/s, not only on store updates. */
+  let inFrame = false, tick = 0;
   function frame() {
     timer = 0;
+    if (++tick % 2 === 0) { inFrame = true; try { observe(); } finally { inFrame = false; } }
     if (!activeId() || card.hidden) return;
     const modal = document.querySelector('.modal-backdrop:not([hidden])');
     const els: { el: HTMLElement; label?: string }[] = [];
     for (const t of currentTargets) {
       let found = Array.from(document.querySelectorAll<HTMLElement>(t.sel)).filter((el) => isVisible(el) && (!modal || modal.contains(el)));
-      if (!found.length && t.scroll && scrolledFor !== cardKey) {
+      // Scrolled away inside a panel: bring it into view (retried at most once a second, e.g. while a sheet opens).
+      if (!found.length && t.scroll && performance.now() - scrolledAt > 1000) {
         const el = document.querySelector<HTMLElement>(t.sel);
-        if (el?.isConnected && !el.closest('[hidden]')) { scrolledFor = cardKey; el.scrollIntoView({ block: 'center', inline: 'nearest' }); found = isVisible(el) ? [el] : []; }
+        if (el?.isConnected && !el.closest('[hidden]')) { scrolledAt = performance.now(); el.scrollIntoView({ block: 'center', inline: 'nearest' }); found = isVisible(el) ? [el] : []; }
       }
       for (const el of t.all ? found : found.slice(0, 1)) els.push({ el, label: t.label });
     }
@@ -525,7 +628,8 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
       const round = parseFloat(getComputedStyle(t.el).borderTopLeftRadius) >= Math.min(b.width, b.height) / 2 - 1;
       r.style.borderRadius = round ? '50%' : '12px';
       const tag = r.firstElementChild as HTMLElement;
-      const label = t.label ?? (touch ? 'TAP' : 'CLICK');
+      // Informational steps point at things to look at, not to press.
+      const label = t.label ?? (infoStep ? 'HERE' : touch ? 'TAP' : 'CLICK');
       if (tag.textContent !== label) tag.textContent = label;
       r.classList.toggle('tag-below', b.top < 46);
     });
@@ -594,7 +698,10 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     const g = activeId();
     if (g && event.key === 'Escape' && root.contains(document.activeElement) && !card.hidden) { event.preventDefault(); event.stopPropagation(); end(g, 'skipped'); }
   }
-  const onStart = (e: Event) => start((e as CustomEvent<{ guide?: GuideId } | null>).detail?.guide === 'crew' ? 'crew' : 'voyage');
+  const onStart = (e: Event) => {
+    const g = (e as CustomEvent<{ guide?: GuideId } | null>).detail?.guide;
+    start(g === 'crew' || g === 'account' ? g : 'voyage');
+  };
   root.addEventListener('click', click); root.addEventListener('keydown', escape);
   window.addEventListener(GUIDE_START_EVENT, onStart);
   const unsubscribe = store.subscribe(observe), unsubscribeEvents = store.onEvent(onEvent);
