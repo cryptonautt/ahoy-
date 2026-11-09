@@ -59,9 +59,10 @@ describe('awareness rates', () => {
     expect(ahead).toBeCloseTo(NPC_AI.ship.aheadMult);
     expect(astern).toBeCloseTo(NPC_AI.ship.asternMult);
   });
-  it('swimmers: still < swimming < sprinting < climbing; far and quiet never builds awareness', () => {
-    expect(swimmerNoise('swimming', 0)).toBeLessThan(swimmerNoise('swimming', 5));
-    expect(swimmerNoise('swimming', 5)).toBeLessThan(swimmerNoise('swimming', 7));
+  it('swimmers: still < slow < full speed < climbing; the automatic chase burst adds no noise; far and quiet never builds awareness', () => {
+    expect(swimmerNoise('swimming', 0)).toBeLessThan(swimmerNoise('swimming', 2.5));
+    expect(swimmerNoise('swimming', 2.5)).toBeLessThan(swimmerNoise('swimming', 5));
+    expect(swimmerNoise('swimming', 7)).toBe(swimmerNoise('swimming', 5));
     expect(swimmerNoise('swimming', 7)).toBeLessThan(swimmerNoise('climbing', 0));
     const at = (dist: number, noise: number) => swimmerAwarenessRate({ dist, noise, arc: 1, vigilance: 1, paused: false });
     expect(at(50, swimmerNoise('swimming', 0))).toBeLessThan(0);

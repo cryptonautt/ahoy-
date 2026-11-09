@@ -93,11 +93,13 @@ export function shipNoticeRate(o: { dist: number; speed: number; length: number;
   return (prox * speed * size * o.arc * o.vigilance * (o.paused ? NPC_AI.pause.vigilanceMult : 1)) / S.noticeSec;
 }
 
-/** How loud a swimmer is: treading water is quiet, sprinting (the chase burst) is loud, climbing a hull louder still. */
+/** How loud a swimmer is: treading water / a slow (half-stick) swim is quiet, full speed is normal, climbing a hull is
+ *  loud. The automatic chase burst near enemy hulls (GAMEPLAY.swimmerChaseMult) is an assist, not the player's choice,
+ *  so it adds no noise: speed is capped at BOARDING.swimSpeed — swimming slowly stays the way to sneak up. */
 export function swimmerNoise(phase: 'swimming' | 'climbing' | 'boarding', speed: number): number {
   const W = NPC_AI.swimmer;
   if (phase === 'climbing') return W.climbNoise;
-  const v = Math.max(0, speed) / BOARDING.swimSpeed;
+  const v = Math.min(1, Math.max(0, speed) / BOARDING.swimSpeed);
   return W.noiseStill + (1 - W.noiseStill) * v * v;
 }
 

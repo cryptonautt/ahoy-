@@ -220,10 +220,12 @@ describe('B. swimmers and boarders', () => {
   }
   const circle = (r: number, v: number) => (t: number) => ({ x: Math.sin(Math.PI / 2 + (t * v) / r) * r, z: Math.cos(Math.PI / 2 + (t * v) / r) * r, phase: 'swimming' as const, speed: v });
 
-  it('a slow, distant swimmer usually stays unnoticed; a sprinting, close one usually gets spotted', () => {
+  it('a slow, distant swimmer usually stays unnoticed; lingering close at full speed is a real risk', () => {
     expect(odds(circle(45, 2.5), 30)).toBeLessThan(0.1);
     expect(odds(circle(50, 0), 30)).toBeLessThan(0.1);
-    expect(odds(circle(12, 7), 15)).toBeGreaterThan(0.6);
+    const close = odds(circle(12, 7), 15);
+    expect(close).toBeGreaterThan(0.3);
+    expect(close).toBeGreaterThan(odds(circle(12, 2.5), 15) + 0.15); // swimming slowly is quieter, even close in
   }, 60_000);
 
   it('a careful approach and climb from astern usually goes unseen; a loud sprint at the bow usually gets spotted', () => {

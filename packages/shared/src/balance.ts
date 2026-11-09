@@ -368,8 +368,8 @@ export const NPC_AI = {
     decayPerSec: 0.1,
     /** Detection hazard per second = hazardPerSec × awareness²; detection is certain at awareness 1. */
     hazardPerSec: 0.6,
-    /** Noise from swim speed v: noiseStill + (1 − noiseStill)·(v / BOARDING.swimSpeed)² — treading water is quiet, the
-     *  GAMEPLAY chase burst (×1.4) is ~1.7× as loud as normal swimming. */
+    /** Noise from swim speed v: noiseStill + (1 − noiseStill)·min(1, v / BOARDING.swimSpeed)² — treading water or a slow
+     *  half-stick swim is quiet; the automatic GAMEPLAY chase burst adds no noise (it is an assist, not a choice). */
     noiseStill: 0.3,
     /** Climbing the hull is loud. */
     climbNoise: 1.8,
