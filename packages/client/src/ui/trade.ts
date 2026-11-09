@@ -1,7 +1,7 @@
 // Merchant trade window (GDD §8.3, §15.4). Buy supplies with purse gold; sell cargo at merchant rates.
 import {
-  CARGO_KINDS, MERCHANT_PRICES, MERCHANT_SELL_MULT, merchantSellValue,
-  type CargoKind, type MerchantItem, type ShipPrivate,
+  CARGO_KINDS, MERCHANT_PRICES, MERCHANT_SELL_MULT, PRIZE_VALUE, SHIP_CLASSES, merchantSellValue,
+  type CargoKind, type MerchantItem, type PrizeShip, type ShipPrivate,
 } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
@@ -23,12 +23,18 @@ interface Row {
 export class TradeWindow {
   readonly el: HTMLDivElement;
   private open = false;
-  private tab: 'buy' | 'sell' = 'buy';
+  private tab: 'buy' | 'sell' | 'prizes' = 'buy';
   private merchantId: string | null = null;
   private purseEl: HTMLElement;
   private relocEl: HTMLElement;
   private tabBuy: HTMLButtonElement;
   private tabSell: HTMLButtonElement;
+  private tabPrizes: HTMLButtonElement;
+  private prizePane: HTMLElement;
+  private prizeList = h('div', 'trade-prizes');
+  /** Prize the player is about to sell (inline confirmation), and the list signature last drawn. */
+  private confirming: string | null = null;
+  private prizeKey = '';
   private buyPane: HTMLElement;
   private sellPane: HTMLElement;
   private buyRows = new Map<MerchantItem, Row>();
@@ -40,6 +46,10 @@ export class TradeWindow {
     this.relocEl = h('span', 'muted small');
     this.tabBuy = button('Buy', 'tab', () => this.setTab('buy'));
     this.tabSell = button('Sell', 'tab', () => this.setTab('sell'));
+    this.tabPrizes = button('Captured ships', 'tab', () => this.setTab('prizes'));
+    this.prizePane = h('div', 'trade-pane', null, this.prizeList,
+      h('p', 'muted small trade-note', null,
+        'Ships you seized with a perfect SABOTAGE. The offer depends on the ship type; the gold goes to the ship’s purse. Whatever was in her hold is already yours.'));
 
     this.buyPane = h('div', 'trade-pane');
     for (const item of BUY_ITEMS) {
@@ -76,8 +86,8 @@ export class TradeWindow {
         this.relocEl,
         closeBtn),
       h('div', 'trade-purse', null, 'Ship’s purse: ', this.purseEl, ' gold'),
-      h('div', 'tabs', null, this.tabBuy, this.tabSell),
-      this.buyPane, this.sellPane,
+      h('div', 'tabs', null, this.tabBuy, this.tabSell, this.tabPrizes),
+      this.buyPane, this.sellPane, this.prizePane,
       h('div', 'trade-foot muted small', null, h('kbd', null, null, 'T'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
     this.el.hidden = true;
     this.setTab('buy');
@@ -100,13 +110,53 @@ export class TradeWindow {
     return row;
   }
 
-  private setTab(t: 'buy' | 'sell'): void {
+  private setTab(t: 'buy' | 'sell' | 'prizes'): void {
     this.tab = t;
     toggleClass(this.tabBuy, 'active', t === 'buy');
     toggleClass(this.tabSell, 'active', t === 'sell');
+    toggleClass(this.tabPrizes, 'active', t === 'prizes');
     this.buyPane.hidden = t !== 'buy';
     this.sellPane.hidden = t !== 'sell';
+    this.prizePane.hidden = t !== 'prizes';
+    this.confirming = null; this.prizeKey = '';
     this.refresh();
+  }
+
+  private prizes(): PrizeShip[] { return this.store.profile?.prizeShips ?? []; }
+
+  private sellPrize(p: PrizeShip): void {
+    if (!this.merchantId) return;
+    this.net.send({ t: 'sell_prize', merchantId: this.merchantId, prizeId: p.id });
+    this.confirming = null; this.prizeKey = '';
+  }
+
+  /** Captured ships: type, name and the merchant's offer; Sell asks once more before anything is sent. */
+  private renderPrizes(): void {
+    const list = this.prizes();
+    if (this.confirming && !list.some(p => p.id === this.confirming)) this.confirming = null;
+    const key = list.map(p => p.id).join('|') + '#' + (this.confirming ?? '');
+    if (key === this.prizeKey) return;
+    this.prizeKey = key;
+    if (!list.length) {
+      this.prizeList.replaceChildren(h('p', 'muted small', null, 'No captured ships. Stop the SABOTAGE needle dead centre (the gold mark) to seize an enemy ship.'));
+      return;
+    }
+    this.prizeList.replaceChildren(...list.map(p => {
+      const cls = SHIP_CLASSES[p.shipClass];
+      const [lo, hi] = PRIZE_VALUE[p.shipClass];
+      const info = h('div', 'trade-item', null,
+        h('span', 'trade-item-name', null, `${cls?.displayName ?? p.shipClass} “${p.name}”`),
+        h('span', 'trade-price', null, `Offer: ${fmtInt(p.offer)}g`));
+      const desc = h('div', 'trade-desc muted small', null, `${cls?.role ?? 'Ship'} · ${cls?.length ?? '?'} m · merchants pay ${lo}–${hi}g for this type`);
+      const actions = this.confirming === p.id
+        ? h('div', 'trade-row', null,
+          h('span', 'small', null, `Sell the ${cls?.displayName ?? 'ship'} for ${fmtInt(p.offer)} gold?`),
+          button('Cancel', 'ui-btn is-sm', () => { this.confirming = null; this.prizeKey = ''; this.refresh(); }),
+          button(`Confirm · ${fmtInt(p.offer)}g`, 'ui-btn is-sm is-primary trade-act', () => this.sellPrize(p)))
+        : h('div', 'trade-row', null,
+          button(`Sell · ${fmtInt(p.offer)}g`, 'ui-btn is-sm is-primary trade-act', () => { this.confirming = p.id; this.prizeKey = ''; this.refresh(); }));
+      return h('div', 'trade-prize', { 'data-prize': p.id }, info, desc, actions);
+    }));
   }
 
   setOpen(open: boolean): void {
@@ -153,6 +203,9 @@ export class TradeWindow {
     setText(this.purseEl, fmtInt(purse));
     const m = this.store.snapshot?.merchants.find((x) => x.id === this.merchantId);
     setText(this.relocEl, m ? `moves in ${fmtDuration(m.relocatesIn)}` : '');
+    const nPrizes = this.prizes().length;
+    setText(this.tabPrizes, nPrizes ? `Captured ships (${nPrizes})` : 'Captured ships');
+    if (this.tab === 'prizes') { this.renderPrizes(); return; }
 
     if (this.tab === 'buy') {
       for (const item of BUY_ITEMS) {

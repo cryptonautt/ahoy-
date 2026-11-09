@@ -3,6 +3,7 @@ import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from 
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
 import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
+import { DEFAULT_SABOTAGE_KEY, sanitizeKey } from '../ui/keybind';
 
 /** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
 export type Snapshot = Required<SnapshotMessage>;
@@ -27,16 +28,19 @@ export interface Settings {
   touchScale: number;
   /** Touch control opacity (0.4..1). */
   touchOpacity: number;
+  /** Desktop SABOTAGE key (KeyboardEvent.code; Settings → Controls). */
+  sabotageKey: string;
 }
 const SETTINGS_KEY = 'ahoy.settings';
 const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
-  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def };
+  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, sabotageKey: DEFAULT_SABOTAGE_KEY };
 function loadSettings(): Settings {
   try {
     const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
     s.touchLayout = sanitizeTouchLayout(s.touchLayout);
     s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
     s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);
+    s.sabotageKey = sanitizeKey(s.sabotageKey);
     return s;
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
