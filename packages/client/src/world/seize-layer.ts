@@ -141,7 +141,9 @@ export class SeizeLayer {
       qYaw.setFromAxisAngle(UP, a.yaw);
       root.quaternion.copy(q).multiply(qYaw);
       if (a.mode === 'down') root.quaternion.multiply(qFall.setFromAxisAngle(RIGHT, -Math.PI / 2 * a.fall));
-      const pose = a.mode === 'down' ? (a.fall < 1 ? 'hurt' : 'defeated') : a.pose;
+      // A fallen defender keeps the doubled-over 'hurt' body, toppled flat about the feet ('defeated' is a water pose
+      // that hangs below its root, so switching to it would make the body jump).
+      const pose = a.mode === 'down' ? 'hurt' : a.pose;
       fig.char.setPose(pose);
       fig.char.update(f.dt, f.t);
       pos.set(a.id, root.position);

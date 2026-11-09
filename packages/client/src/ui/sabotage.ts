@@ -229,9 +229,12 @@ export class SabotageUI {
     const pb = perfectBand(this.meter);
     this.perfect.style.left = `${pb.from * 100}%`;
     this.perfect.style.width = `${(pb.to - pb.from) * 100}%`;
+    // Only NPC hulls can be seized (world/seize.ts): don't promise it on a player-crewed ship.
+    const seizable = this.store.snapshot?.ships.find((s) => s.id === a.shipId)?.isNpc ?? false;
+    setHidden(this.perfect, !seizable);
     setText(this.sub, `${a.difficulty} target`);
     const how = touchOn() ? 'Tap SABOTAGE' : `Press ${keyLabel(this.key)}`;
-    setText(this.hint, `${how} with the needle in the green – dead centre (gold) seizes the whole ship`);
+    setText(this.hint, seizable ? `${how} with the needle in the green – dead centre (gold) seizes the whole ship` : `${how} with the needle in the green`);
     setText(this.result, '');
     this.modal.className = 'sab-modal ui-panel';
     this.modal.hidden = false;
