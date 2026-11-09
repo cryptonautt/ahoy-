@@ -6,9 +6,13 @@ import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, type HarborPublic } from 
 import { WAVE_GLSL, waveHeight, waveScaleUniform } from './waves';
 import { dolphinGeometry } from './marine-geometry';
 import {
-  CAPS, DESPAWN_R, MarineSim, SPECIES, renderDepth, shipLength,
+  CAPS, DESPAWN_R, MarineSim, SPECIES, renderDepth, shipBeam, shipLength,
   type Disturbance, type MarineEvent, type SimShip, type Species,
 } from './marine-sim';
+import type { HunterShark, MarineHunters } from './shark-attack';
+
+/** Extra shark instance slots for the sharks hunting swimmers (world/shark-attack.ts), on top of the ambient ones. */
+const HUNTER_SLOTS = 8;
 
 /** Rounded, closed fish anatomy with smooth normals, volumetric fins and raised facial detail. */
 export type SeaFishKind = 'orange' | 'shark';
@@ -29,10 +33,11 @@ export function fishGeometry(kind: SeaFishKind = 'orange'): THREE.BufferGeometry
     parts.push(g);
   };
   // Elliptical cross sections: narrow tail peduncle, muscular shoulder, rounded tapered snout.
+  // Shark: a heavy great-white torso (deepest just ahead of the dorsal fin), a thick tail stock and a conical snout.
   const profile = shark ? [
-    [-1.25,0.04,0.065,0],[-1.02,0.095,0.14,0.015],[-0.7,0.19,0.24,0.03],
-    [-0.3,0.29,0.32,0.045],[0.15,0.35,0.36,0.035],[0.55,0.34,0.34,0.01],
-    [0.9,0.28,0.28,-0.015],[1.2,0.19,0.19,-0.03],[1.42,0.06,0.085,-0.055],
+    [-1.25,0.045,0.07,0],[-1.02,0.1,0.15,0.015],[-0.7,0.21,0.27,0.03],
+    [-0.3,0.33,0.37,0.045],[0.15,0.4,0.42,0.035],[0.55,0.38,0.39,0.01],
+    [0.9,0.29,0.3,-0.02],[1.18,0.17,0.19,-0.04],[1.36,0.08,0.1,-0.06],[1.45,0.02,0.03,-0.07],
   ] : [
     [-0.92,0.055,0.11,0],[-0.68,0.16,0.27,0],[-0.39,0.31,0.43,0.015],
     [-0.05,0.39,0.52,0.02],[0.32,0.38,0.5,0.015],[0.61,0.3,0.39,0],
@@ -47,14 +52,17 @@ export function fishGeometry(kind: SeaFishKind = 'orange'): THREE.BufferGeometry
     return [a[1]+(b[1]-a[1])*s,a[2]+(b[2]-a[2])*s,a[3]+(b[3]-a[3])*s];
   };
   const rings=shark ? 36 : 16, sides=shark ? 20 : 12, positions: number[]=[], colors: number[]=[], uv: number[]=[], indices: number[]=[];
-  const back=new THREE.Color(shark ? '#536675' : '#ffab57'), flank=new THREE.Color(shark ? '#94a4af' : '#f97b28'), belly=new THREE.Color(shark ? '#e0e5df' : '#ffb56b');
+  const back=new THREE.Color(shark ? '#4b5b67' : '#ffab57'), flank=new THREE.Color(shark ? '#7f8f9a' : '#f97b28'), belly=new THREE.Color(shark ? '#eceee8' : '#ffb56b');
   const z0=profile[0][0], z1=profile[profile.length-1][0];
   for(let r=0;r<=rings;r++) {
     const u=r/rings, z=z0+u*(z1-z0), [width,height,cy]=sample(z);
     for(let j=0;j<=sides;j++) {
       const v=j/sides, angle=v*Math.PI*2, sy=Math.sin(angle);
       positions.push(Math.cos(angle)*width,cy+sy*height,z);
-      const c=sy>0 ? flank.clone().lerp(back,Math.pow(sy,1.8)) : flank.clone().lerp(belly,-sy);
+      // Sharks: slate back over a crisp, ragged white belly line (countershading); fish keep a soft blend.
+      const c=shark
+        ? belly.clone().lerp(flank.clone().lerp(back,Math.pow(Math.max(0,sy),0.8)),THREE.MathUtils.smoothstep(sy+0.07*Math.sin(z*6.3+1.3)+0.04*Math.sin(z*17.1),-0.3,-0.08))
+        : sy>0 ? flank.clone().lerp(back,Math.pow(sy,1.8)) : flank.clone().lerp(belly,-sy);
       c.toArray(colors,colors.length); uv.push(u,v);
       if(r<rings && j<sides) {
         const a=r*(sides+1)+j,b=a+sides+1;
@@ -109,8 +117,10 @@ export function fishGeometry(kind: SeaFishKind = 'orange'): THREE.BufferGeometry
     for(const sign of [-1,1]) {
       fin([v(sign*0.29,-0.1,0.53),v(sign*1.12,-0.73,-0.48),v(sign*0.85,-0.69,-0.68),v(sign*0.21,-0.14,-0.28)],v(0,0.055,0),'#82969e');
       fin([v(sign*0.16,-0.18,-0.59),v(sign*0.44,-0.36,-1.02),v(sign*0.14,-0.19,-0.96)],v(0,0.025,0),'#9aa9ad');
-      sphere(sign*0.244,0.09,0.98,0.032,0.046,0.046,'#10191e');
-      sphere(sign*0.269,0.108,1.0,0.008,0.012,0.012,'#dce8e8');
+      // Small black eyes set on the surface of the snout (the snout was widened, so place them from the profile).
+      const eyeX=sample(0.98)[0]*0.93;
+      sphere(sign*eyeX,0.09,0.98,0.034,0.046,0.046,'#0b1216');
+      sphere(sign*(eyeX+0.024),0.106,1.0,0.008,0.012,0.012,'#dce8e8');
       for(let slit=0;slit<5;slit++) {
         const z=0.66-slit*0.095;
         const seam=[0.22,0.09,-0.06,-0.22].map(y=>{
@@ -120,14 +130,14 @@ export function fishGeometry(kind: SeaFishKind = 'orange'): THREE.BufferGeometry
         line(seam,0.011,'#3f5059');
       }
     }
-    sphere(0,-0.14,1.425,0.13,0.063,0.035,'#202c31');
+    sphere(0,-0.15,1.33,0.15,0.06,0.04,'#202c31');
     // Two rows of small solid teeth at the mouth, rather than a painted-on texture.
     for(let i=-3;i<=3;i++) {
       const x=i*0.029;
       for(const upper of [true,false]) {
         const tooth=new THREE.ConeGeometry(0.015,0.045,3);
         if(upper) tooth.rotateZ(Math.PI);
-        tooth.translate(x,upper ? -0.11 : -0.18,1.45-Math.abs(x)*0.15);
+        tooth.translate(x,upper ? -0.12 : -0.19,1.35-Math.abs(x)*0.15);
         add(tooth,'#e8e7d6');
       }
     }
@@ -255,8 +265,8 @@ function swimMaterial(species: Species, time: { value: number }): THREE.MeshStan
   return material;
 }
 
-function swimLayer(scene: THREE.Scene, species: Species, geometry: THREE.BufferGeometry, time: { value: number }, name: string): SwimLayer {
-  const cap = CAPS[species];
+function swimLayer(scene: THREE.Scene, species: Species, geometry: THREE.BufferGeometry, time: { value: number }, name: string, extra = 0): SwimLayer {
+  const cap = CAPS[species] + extra;
   const swim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
   const wave = new THREE.InstancedBufferAttribute(new Float32Array(cap).fill(1), 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('iSwim', swim);
@@ -312,7 +322,7 @@ const DEFAULT_HARBORS = FACTION_IDS.map(f => ({ ...HARBOR_POSITIONS[f], radius: 
  * Ambient marine life: fish schools, sharks and dolphin pods near the camera focus, driven by MarineSim. Client-only.
  * Draw calls: fish, sharks, dolphins, splashes (4).
  */
-export class Fish {
+export class Fish implements MarineHunters {
   readonly mesh: THREE.InstancedMesh;
   readonly sharks: THREE.InstancedMesh;
   readonly dolphins: THREE.InstancedMesh;
@@ -329,13 +339,14 @@ export class Fish {
   private lastT = NaN;
   private readonly debug = debugDensity();
   private readonly shipBuf: SimShip[] = [];
+  private hunters: readonly HunterShark[] = [];
   private readonly disturbBuf: Disturbance[] = [];
 
   constructor(scene: THREE.Scene) {
     this.transform.rotation.order = 'YXZ';
     this.layers = {
       fish: swimLayer(scene, 'fish', fishGeometry('orange'), this.time, 'Sea fish schools'),
-      shark: swimLayer(scene, 'shark', fishGeometry('shark'), this.time, 'Three-dimensional sharks'),
+      shark: swimLayer(scene, 'shark', fishGeometry('shark'), this.time, 'Three-dimensional sharks', HUNTER_SLOTS),
       dolphin: swimLayer(scene, 'dolphin', dolphinGeometry(), this.time, 'Dolphin pods'),
     };
     this.mesh = this.layers.fish.mesh;
@@ -415,6 +426,14 @@ export class Fish {
     this.sim.density = Math.max(0, Math.min(80, Math.floor(count))) / 80 * this.debug;
   }
 
+  /** Sharks hunting swimmers (world/shark-attack.ts), drawn in the same instanced layer as the ambient sharks. */
+  setHunters(list: readonly HunterShark[]): void { this.hunters = list; }
+
+  /** A splash ring (+ spray crown when `crown` > 0) on the water at (x, z): bites, breaches, fin wakes. */
+  splashAt(x: number, z: number, size: number, crown: number): void {
+    this.splash(x, z, crown > 0.3 ? 1.0 : 1.3, size, crown > 0.3 ? 2.6 : 2.0, crown, crown > 0.3 ? 1 : 0.5);
+  }
+
   stats(): { drawCalls: number; fish: number; sharks: number; dolphins: number; splashes: number; groups: number } {
     return { drawCalls: 4, fish: this.mesh.count, sharks: this.sharks.count, dolphins: this.dolphins.count, splashes: this.splashes.count, groups: this.sim.groups.size };
   }
@@ -434,7 +453,7 @@ export class Fish {
     for (const s of snapshot?.ships ?? []) {
       const p = poseOf?.(s.id) ?? s;
       if (Math.hypot(p.x - focus.x, p.z - focus.z) > DESPAWN_R + 80) continue;
-      ships.push({ id: s.id, x: p.x, z: p.z, heading: p.heading, speed: s.speed, length: shipLength(s.shipClass), sinking: s.sinking });
+      ships.push({ id: s.id, x: p.x, z: p.z, heading: p.heading, speed: s.speed, length: shipLength(s.shipClass), beam: shipBeam(s.shipClass), sinking: s.sinking });
     }
     const dist = this.disturbBuf; dist.length = 0;
     for (const s of snapshot?.swimmers ?? []) dist.push({ x: s.x, z: s.z, radius: 9 });
@@ -478,6 +497,20 @@ export class Fish {
       layer.swim.setXYZW(i, a.phase, a.amp, y, a.bend);
       layer.wave.setX(i, follow);
       n[a.species] = i + 1;
+    }
+    const sharks = this.layers.shark;
+    for (const h of this.hunters) {
+      const i = n.shark;
+      if (i >= CAPS.shark + HUNTER_SLOTS || h.fade <= 0) continue;
+      tr.position.set(h.x, 0, h.z);
+      tr.rotation.set(h.pitch, h.heading, h.roll);
+      tr.scale.setScalar(h.scale * (0.6 + 0.4 * h.fade));
+      tr.updateMatrix();
+      sharks.mesh.setMatrixAt(i, tr.matrix);
+      // Fading in / diving away also sinks it (like an ambient animal's spawn blend).
+      sharks.swim.setXYZW(i, h.phase, h.amp, h.y - (1 - h.fade) * 3, h.bend);
+      sharks.wave.setX(i, 1);
+      n.shark = i + 1;
     }
     for (const s of SPECIES) {
       const l = this.layers[s];

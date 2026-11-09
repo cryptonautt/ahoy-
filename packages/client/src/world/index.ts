@@ -73,6 +73,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const labels = new Labels(host);
   let effects: Effects | null = null;
   const entities = new EntityManager(scene, labels, () => effects!);
+  entities.setMarine(fish); // hunting sharks swim in the marine renderer's instanced shark layer
   effects = new Effects(scene, entities);
   const fx = effects;
   const rig = new CameraRig(extCam, host, () => store.mode === 'sea' && ob.view === 'external');

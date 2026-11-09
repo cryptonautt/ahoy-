@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 60_000 });
 import {
-  CELL, MarineSim, SHARK_BODY_TOP, SHARK_FIN_TIP, cellEpoch, planCell, type Animal, type Group, type SimShip,
+  CELL, MarineSim, SHARK_BODY_TOP, SHARK_FIN_TIP, cellEpoch, hullFrame, planCell, type Animal, type Group, type SimShip,
 } from './marine-sim';
 
 const W0 = 50_000; // arbitrary world time (s)
@@ -207,5 +207,50 @@ describe('fish', () => {
     const phases = g.members.map(m => m.phase % (Math.PI * 2));
     expect(new Set(phases.map(p => p.toFixed(1))).size).toBeGreaterThan(5);
     expect(new Set(g.members.map(m => m.speed.toFixed(2))).size).toBeGreaterThan(5);
+  });
+});
+
+describe('shark realism', () => {
+  it('never swims through a hull, even when a ship sails straight through its patch', () => {
+    const sim = isolated();
+    const sharks: Animal[] = [];
+    for (let i = 0; i < 5; i++) sharks.push(...sim.forceGroup('shark', (i - 2) * 6, 0, 1, W0, i).members);
+    let t0 = W0;
+    // A brig crossing the sharks' patch, and a moored cutter right on top of one of them.
+    const ships = (): SimShip[] => {
+      const k = (t0 - W0) / 120;
+      return [
+        { id: 'brig', x: -60 + 120 * k, z: 0, heading: Math.PI / 2, speed: 6, length: 20, beam: 6 },
+        { id: 'cutter', x: 0, z: 25, heading: 0.4, speed: 0, length: 14, beam: 4.5 },
+      ];
+    };
+    let inside = 0;
+    run(sim, W0, 120, { x: 0, z: 0 }, ships, (wt) => {
+      t0 = wt;
+      for (const s of sharks) for (const sh of ships()) if (hullFrame(sh, s.x, s.z, 0).k < 0.98) inside++;
+    });
+    expect(inside).toBe(0);
+  });
+
+  it('comes over to investigate a swimmer in the water, circling at a wary distance', () => {
+    const sim = isolated();
+    const s = sim.forceGroup('shark', 40, 0, 1, W0).members[0];
+    const swimmer = { x: 0, z: 0, radius: 9 };
+    const dists: number[] = [];
+    const dt = 1 / 30;
+    for (let wt = W0; wt < W0 + 240; wt += dt) {
+      sim.update(dt, wt, { x: 0, z: 0 }, { ships: [], disturbances: [swimmer] });
+      dists.push(Math.hypot(s.x, s.z));
+    }
+    // Some of the time it is close by (curiosity comes and goes), but it never touches the swimmer.
+    expect(dists.filter(d => d < 25).length).toBeGreaterThan(dists.length * 0.2);
+    expect(Math.min(...dists)).toBeGreaterThan(6);
+  });
+
+  it('is large: ambient sharks are drawn 4.5–6 m long', async () => {
+    const { SPECIES_CFG } = await import('./marine-sim');
+    const [lo, hi] = SPECIES_CFG.shark.scale;
+    expect(lo * 3.52).toBeGreaterThanOrEqual(4.5);
+    expect(hi * 3.52).toBeLessThanOrEqual(6.3);
   });
 });
