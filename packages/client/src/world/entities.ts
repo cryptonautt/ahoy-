@@ -22,6 +22,7 @@ import { ShipVisual, lookFor } from './ships';
 import { PALETTE } from './palette';
 import { SwimmerLayer, type ShipRef } from './swimmers';
 import { SharkAttackLayer } from './shark-attack';
+import { SeizeLayer } from './seize-layer';
 
 const SNAP_DIST = 60; // m — larger jumps between snapshots are teleports (spawn / relocation), not motion
 const MAX_PROJECTILES = 256;
@@ -91,6 +92,8 @@ export class EntityManager implements EffectsLookup {
   private swimmers: SwimmerLayer;
   /** Spec §1: sharks hunting swimmers who stayed overboard too long. */
   private sharks: SharkAttackLayer;
+  /** Perfect-centre SABOTAGE: boarding parties taking ships (ShipPublic.seize). */
+  private seizes: SeizeLayer;
   private balls: THREE.InstancedMesh;
   private prevIdx = new IndexCache();
   private m4 = new THREE.Matrix4();
@@ -128,6 +131,7 @@ export class EntityManager implements EffectsLookup {
     scene.add(this.balls);
     this.swimmers = new SwimmerLayer(scene, labels);
     this.sharks = new SharkAttackLayer(scene);
+    this.seizes = new SeizeLayer(scene);
   }
 
   /** Current smoothed snapshot interval (ms) — also used to delay event effects. */
@@ -213,6 +217,12 @@ export class EntityManager implements EffectsLookup {
       instant: this.fresh,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt);
+    this.seizes.update(snap.ships ?? [], {
+      t, dt, quality: store.settings.quality, myPlayerId: this.myPlayerId, fx,
+      // Ships fading out still count: a taken prize sinks out of view with its fallen crew on deck.
+      ship: (id) => { const e = this.ships.get(id); return e ? { vis: e.vis, x: e.pose.x, z: e.pose.z, heading: e.pose.heading } : null; },
+      factionOf: (id) => this.ships.get(id)?.data.faction ?? null,
+    });
     this.fresh = false;
   }
 
@@ -386,7 +396,9 @@ export class EntityManager implements EffectsLookup {
     this.walkSeen.clear();
     for (const [id, e] of this.ships) {
       this.driveWalkers(id, e, t, ownAboard && you!.shipId === id);
-      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`s:${id}`) ?? 0, quality });
+      // A ship being seized: the boarding fight (SeizeLayer) replaces its generated deck crew.
+      const shown = e.data.seize || this.seizes.active(id) ? 0 : allot.get(`s:${id}`) ?? 0;
+      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality });
     }
     for (const k of this.walkInterp.keys()) if (!this.walkSeen.has(k)) this.walkInterp.delete(k);
     for (const [id, e] of this.merchants) {
@@ -568,6 +580,7 @@ export class EntityManager implements EffectsLookup {
     this.zones.clear();
     this.swimmers.clear();
     this.sharks.clear();
+    this.seizes.clear();
     this.balls.count = 0;
     this.ownShipId = null;
     this.labels.clear();
