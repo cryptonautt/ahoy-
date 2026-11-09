@@ -174,6 +174,12 @@ export class Feed {
         return;
       case 'swimmer_hit':
         return;
+      case 'npc_alarm':
+        if (e.playerId === me) this.push(e.cause === 'boarder' || e.cause === 'climber' ? 'Spotted! The smugglers raised the alarm — their crew is coming for you.' : 'Spotted! The smugglers raised the alarm.', 'warn');
+        return;
+      case 'npc_flee':
+        if (e.threatShipId === mine) this.push(`${this.shipName(e.shipId)} is fleeing from you!`, 'info');
+        return;
       case 'swimmer_died':
         if (e.playerId === me) this.push('You were lost at sea — anything you carried sank with you.', 'error');
         return;

@@ -8,6 +8,7 @@ import {
   type CargoKind, type HeistMeter,
 } from '@ahoy/shared';
 import { round } from '../util.js';
+import { npcNoticeSwimmer } from './npc.js';
 import type { ServerShip } from './ship.js';
 import { enemyInReach, type Swimmer } from './swimmers.js';
 import type { World } from './world.js';
@@ -126,6 +127,8 @@ function fail(world: World, sw: Swimmer, ship: ServerShip, zone: 'yellow' | 'ora
 function alert(world: World, sw: Swimmer, ship: ServerShip): void {
   const s = sw.state;
   world.emit({ e: 'heist_alert', shipId: ship.id, byPlayerId: s.playerId, x: round(s.x), z: round(s.z) });
+  // NPC behaviour: the smugglers now know exactly where the thief is (alarm, then they sail away from them).
+  if (ship.npc) npcNoticeSwimmer(ship, s.playerId, 'heist', e => world.emit(e));
   if (ship.isNpc) {
     sw.pendingDamage += HEIST.npcVolleyDamage;
     sw.lastHit = 'other';
