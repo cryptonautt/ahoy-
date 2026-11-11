@@ -1,6 +1,6 @@
 // Spec §1 (fight mechanics): a shark hunts players who stay overboard too long, then they respawn aboard their own ship.
 import { describe, expect, it } from 'vitest';
-import { BOARDING, PROTOCOL_VERSION, SHARK, sharkBitesBy, sharkFor, sharkPose, type GameEvent, type ServerMessage } from '@ahoy/shared';
+import { BOARDING, PROTOCOL_VERSION, SHARK, sharkBitesBy, sharkFor, sharkPose, sharkSnout, type GameEvent, type ServerMessage } from '@ahoy/shared';
 import { Game } from './game.js';
 
 function scenario() {
@@ -40,11 +40,15 @@ describe('shark timeline (pure)', () => {
   it('places the shark deterministically: closing in while circling, on the swimmer when attacking', () => {
     const a = sharkPose({ stage: 'circling', sec: 0, seed: 0.25 }), b = sharkPose({ stage: 'circling', sec: 0, seed: 0.25 });
     expect(a).toEqual(b);
-    expect(Math.hypot(a.dx, a.dz)).toBeCloseTo(SHARK.circleStartRadius);
+    // Appears far off and deep, then closes in to the end of its circle.
+    expect(Math.hypot(a.dx, a.dz)).toBeCloseTo(SHARK.approachRadius);
+    expect(a.y).toBeLessThan(-2.5);
     const late = sharkPose({ stage: 'circling', sec: SHARK.attackSec - SHARK.warnSec, seed: 0.25 });
-    expect(Math.hypot(late.dx, late.dz)).toBeCloseTo(SHARK.circleEndRadius);
-    const bite = sharkPose({ stage: 'attack', sec: SHARK.chargeSec + 0.01, seed: 0.25 });
-    expect(Math.hypot(bite.dx, bite.dz)).toBeLessThan(1.5);
+    expect(Math.hypot(late.dx, late.dz)).toBeLessThan(SHARK.circleEndRadius + 2);
+    // A bite lands when the snout (not the body centre) is on the swimmer, jaws wide.
+    const bite = sharkPose({ stage: 'attack', sec: SHARK.chargeSec, seed: 0.25 });
+    const snout = sharkSnout(bite);
+    expect(Math.hypot(snout.x, snout.z)).toBeLessThan(0.3);
     expect(bite.jaw).toBeGreaterThan(0.9);
   });
 });

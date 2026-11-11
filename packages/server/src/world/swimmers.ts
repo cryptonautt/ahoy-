@@ -48,6 +48,8 @@ export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; 
 
 const isAllied = (ship: ServerShip, faction: FactionId) => !ship.isNpc && ship.faction === faction && !ship.sinking;
 const isEnemy = (ship: ServerShip, s: BoarderState) => ship.id !== s.homeShipId && ship.faction !== s.faction && !ship.sinking;
+/** An enemy hull a swimmer may climb or SABOTAGE: not one that a boarding party is already seizing (world/seize.ts). */
+const isBoardable = (ship: ServerShip, s: BoarderState) => isEnemy(ship, s) && !ship.seizeLock;
 
 export function inWater(sw: Swimmer): boolean { return sw.state.phase === 'swimming' || sw.state.phase === 'climbing'; }
 
@@ -80,7 +82,7 @@ function nearestInReach(world: World, pos: Vec2, filter: (s: ServerShip) => bool
 
 /** The enemy hull within climbing reach of a swimmer, if any (used by climb and the spec §3 heist). */
 export function enemyInReach(world: World, sw: Swimmer): ServerShip | null {
-  return nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+  return nearestInReach(world, sw.state, s => isBoardable(s, sw.state));
 }
 
 /** Top-speed multiplier for a ship this tick: a hostile swimmer in the water close alongside slows it a little,
@@ -151,7 +153,7 @@ function fromLocal(ship: ServerShip, g: { f: number; r: number }): Vec2 {
 }
 
 export function canClimb(world: World, sw: Swimmer): boolean {
-  return sw.state.phase === 'swimming' && !!nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+  return sw.state.phase === 'swimming' && !!nearestInReach(world, sw.state, s => isBoardable(s, sw.state));
 }
 
 // ───────── Commands (validated intent from voyage.ts) — return an error string or null ─────────
@@ -185,7 +187,7 @@ export function climb(world: World, playerId: string): string | null {
   if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
   if (sw.state.phase !== 'swimming') return 'You are already climbing or aboard';
   // F prioritizes the enemy advertised by canClimb. R explicitly returns to allies.
-  const target = nearestInReach(world, sw.state, s => isEnemy(s, sw.state));
+  const target = nearestInReach(world, sw.state, s => isBoardable(s, sw.state));
   if (!target) {
     const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
     if (ally && tryReturnAboard(world, sw, ally)) return null;
@@ -220,6 +222,14 @@ export function returnToShip(world: World, playerId: string): string | null {
   const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
   if (ally) tryReturnAboard(world, sw, ally);
   return null;
+}
+
+/** Knock a climber / boarder off a hull back into the water beside it (they keep what they carry). */
+export function dropOffHull(world: World, sw: Swimmer, ship: ServerShip): void {
+  if (sw.state.phase !== 'climbing' && sw.state.phase !== 'boarding') return;
+  sw.state = stepBoarder(sw.state, 0, { kind: 'jump' }).state;
+  const p = besideHull(ship); sw.state.x = p.x; sw.state.z = p.z; clampToWorld(sw.state);
+  sw.action = null; sw.grip = null;
 }
 
 /** Remove a swimmer record (abandon / disconnect / ship gone). Carried loot drops as a chest if `dropLoot`. */
@@ -270,7 +280,7 @@ function tryReturnAboard(world: World, sw: Swimmer, ship: ServerShip): boolean {
 }
 
 /** Add cargo into a ship's hold up to capacity. Returns what did not fit. */
-function deposit(ship: ServerShip, cargo: Record<CargoKind, number>): Record<CargoKind, number> {
+export function deposit(ship: ServerShip, cargo: Record<CargoKind, number>): Record<CargoKind, number> {
   const cap = SHIP_CLASSES[ship.shipClass].cargoCapacity;
   const left = emptyCargo();
   for (const k of CARGO_KINDS) {

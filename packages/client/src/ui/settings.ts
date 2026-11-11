@@ -6,6 +6,7 @@ import { button, h, html, setDisabled, setText, toggleClass } from './dom';
 import { ICONS } from './content';
 import { isDefaultTouch } from '../world/touch-layout';
 import { isDefaultHud } from '../world/hud-layout';
+import { DEFAULT_SABOTAGE_KEY, bindableKey, keyLabel } from './keybind';
 
 /** Same rule as world/touch.ts: touch controls show when 'on', or 'auto' on a coarse-pointer screen. */
 function touchActive(mode: Settings['touchControls']): boolean {
@@ -49,6 +50,13 @@ export class SettingsPanel {
   private layoutBtn: HTMLButtonElement;
   private layoutReset: HTMLButtonElement;
   private layoutHint = h('span', 'set-hint');
+  private sabKey = h('kbd', 'set-key');
+  private sabBind: HTMLButtonElement;
+  private sabReset: HTMLButtonElement;
+  private sabHint = h('span', 'set-hint');
+  /** Waiting for the next key press to bind SABOTAGE. */
+  private listening = false;
+  private sabMsg = '';
   /** Called when the dialog opens/closes (index.ts uses it to block hotkeys). */
   onToggle: (open: boolean) => void = () => {};
 
@@ -79,6 +87,9 @@ export class SettingsPanel {
     this.layoutReset = button('Reset', 'btn btn-small set-layout-reset', () =>
       store.updateSettings({ touchLayout: {}, touchScale: 1, touchOpacity: 1, hudLayout: {} }));
 
+    this.sabBind = button('Change', 'btn btn-small set-key-change', () => this.listen(!this.listening));
+    this.sabReset = button('Default', 'btn btn-small', () => { this.listen(false); this.sabMsg = ''; store.updateSettings({ sabotageKey: DEFAULT_SABOTAGE_KEY }); });
+
     const close = button(h('span', 'ui-ico', null, html(ICONS.close)), 'ui-icon-btn set-close', () => this.setOpen(false), { 'aria-label': 'Close settings', title: 'Close (Esc)' });
     const row = (label: string, hint: string, ...ctl: Node[]) =>
       h('div', 'set-row', null,
@@ -93,7 +104,10 @@ export class SettingsPanel {
         row('Touch controls', 'Auto shows them on touch screens', this.touch.el),
         h('div', 'set-row', null,
           h('div', 'set-label', null, h('span', null, null, 'Button layout'), this.layoutHint),
-          h('div', 'set-ctl', null, this.layoutBtn, this.layoutReset))),
+          h('div', 'set-ctl', null, this.layoutBtn, this.layoutReset)),
+        h('div', 'set-row', null,
+          h('div', 'set-label', null, h('span', null, null, 'Sabotage key'), this.sabHint),
+          h('div', 'set-ctl', null, this.sabKey, this.sabBind, this.sabReset))),
       h('div', 'set-foot muted small', null, 'Saved on this device. ', h('kbd', null, null, 'Esc'), ' close'));
 
     this.el = h('div', 'settings-backdrop interactive', null, card);
@@ -106,9 +120,30 @@ export class SettingsPanel {
   /** Something to arrange: touch controls (anywhere), or the HUD buttons (at sea, on any device). */
   private canCustomize(): boolean { return touchActive(this.store.settings.touchControls) || this.store.mode === 'sea'; }
 
+  /** Start / stop waiting for a key to bind to SABOTAGE (capture phase, so the key does nothing else). */
+  private listen(on: boolean): void {
+    if (on === this.listening) return;
+    this.listening = on;
+    if (on) { this.sabMsg = ''; window.addEventListener('keydown', this.onBindKey, true); }
+    else window.removeEventListener('keydown', this.onBindKey, true);
+    this.update();
+  }
+
+  private onBindKey = (e: KeyboardEvent): void => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.code === 'Escape') { this.listen(false); return; }
+    if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) return;
+    const ok = bindableKey(e.code);
+    if (!ok.ok) { this.sabMsg = ok.why; this.update(); return; }
+    this.sabMsg = '';
+    this.listen(false);
+    this.store.updateSettings({ sabotageKey: e.code });
+  };
+
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
+    if (!open) this.listen(false);
     this.el.hidden = !open;
     if (open) this.update();
     this.onToggle(open);
@@ -130,6 +165,12 @@ export class SettingsPanel {
       : this.store.mode === 'sea'
         ? (custom ? 'Your own layout is in use — move the Crew, Skills, Chat… buttons' : 'Move the Crew, Skills, Chat… buttons where you like')
         : 'Set sail to move the HUD buttons (or turn touch controls on)');
+    setText(this.sabKey, this.listening ? '…' : keyLabel(st.sabotageKey));
+    setText(this.sabBind, this.listening ? 'Cancel' : 'Change');
+    setDisabled(this.sabReset, st.sabotageKey === DEFAULT_SABOTAGE_KEY && !this.listening);
+    toggleClass(this.sabKey, 'listening', this.listening);
+    setText(this.sabHint, this.sabMsg || (this.listening ? 'Press the key you want (Esc cancels)'
+      : 'Press it near an enemy hull while swimming, then again with the needle in the green'));
     const pct = Math.round(Math.max(0, Math.min(1, st.volume)) * 100);
     if (document.activeElement !== this.volume && this.volume.value !== String(pct)) this.volume.value = String(pct);
     setText(this.volumeVal, st.muted ? 'muted' : `${pct}%`);

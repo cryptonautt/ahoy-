@@ -93,6 +93,10 @@ export interface ServerShip {
   repairKits: number;
   /** Spec §2: hull repair being channelled (world/hull-repair.ts), else null. Costs were paid at start. */
   repairing: HullRepairState | null;
+  /** Perfect-centre SABOTAGE (world/seize.ts): id (= target ship id) of the seize sequence this ship is part of — the
+   *  target being taken, or the boarder's ship berthed beside it. Both are pinned, frozen and take no hits meanwhile.
+   *  In-memory only: cleared on restore. */
+  seizeLock?: string | null;
 }
 
 /** Spec §2: an in-progress hull repair. Plain JSON (persisted with the ship). */
@@ -187,6 +191,8 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   if (!Number.isFinite(s.rackFill)) s.rackFill = 0;
   // Spec §4: ships saved before the auto-fire toggle keep today's behaviour (on).
   if (typeof s.autoFire !== 'boolean') s.autoFire = true;
+  // A seize sequence never survives a restart (its target was an NPC, regenerated): unpin the ship.
+  s.seizeLock = null;
   s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
   // Spec §2: stored repair kits and an in-progress hull repair (older saves have neither).
   s.repairKits = Number.isFinite(s.repairKits) && s.repairKits > 0 ? Math.floor(s.repairKits) : 0;

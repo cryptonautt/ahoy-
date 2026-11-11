@@ -443,8 +443,13 @@ export class Hud {
     this.ctxKey = key;
     this.ctxWrap.replaceChildren(...list.map((a) => {
       const icon = a.icon ? h('span', 'ui-ico', null, a.icon.trim().startsWith('<') ? html(a.icon) : a.icon) : null;
-      return button(frag(icon, h('span', 'ui-lbl', null, a.label)), 'ui-btn hud-ctx-btn',
-        () => contextActions().find((x) => x.id === a.id)?.onPress(), { 'data-ctx-action': a.id, title: a.label });
+      const press = () => contextActions().find((x) => x.id === a.id)?.onPress();
+      // Fires on press, not on release: timing actions (the SABOTAGE meter) must not lag by the length of a click.
+      // A keyboard "click" (detail 0: Enter / Space on the focused button) still works.
+      const btn = button(frag(icon, h('span', 'ui-lbl', null, a.label)), 'ui-btn hud-ctx-btn',
+        (e) => { if (e.detail === 0) press(); }, { 'data-ctx-action': a.id, title: a.label });
+      btn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); press(); } });
+      return btn;
     }));
     setHidden(this.ctxWrap, list.length === 0);
   }

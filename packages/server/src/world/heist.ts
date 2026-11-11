@@ -4,13 +4,14 @@
 // stop two swimmers robbing the same hull at once, repeated attempts, and stealing the same cargo twice.
 import {
   BOARDING, CARGO_VALUE, CARGO_KINDS, HEIST, HEIST_DIFFICULTY, REPUTATION, SHIP_CLASSES,
-  cargoUsed, heistMeter, heistPointer, heistZoneAt, judgedElapsedMs,
+  cargoUsed, heistIsPerfect, heistMeter, heistPointer, heistZoneAt, judgedElapsedMs,
   type CargoKind, type HeistMeter,
 } from '@ahoy/shared';
 import { round } from '../util.js';
 import { npcNoticeSwimmer } from './npc.js';
 import type { ServerShip } from './ship.js';
 import { enemyInReach, type Swimmer } from './swimmers.js';
+import { seizeBlocked, startSeize } from './seize.js';
 import type { World } from './world.js';
 
 interface Attempt { playerId: string; shipId: string; startedAt: number; meter: HeistMeter; difficulty: string }
@@ -95,11 +96,22 @@ export function stopHeist(world: World, playerId: string, clientElapsedMs: numbe
   const zone = heistZoneAt(a.meter, pointer);
   finish(world, a);
   if (zone !== 'green') { fail(world, sw, ship, zone, pointer); return null; }
+  // The exact centre of the green zone seizes the whole ship instead of raiding its hold.
+  if (heistIsPerfect(a.meter, pointer)) {
+    const note = seizeBlocked(world, sw, ship);
+    if (!note) {
+      world.emit({ e: 'heist_result', playerId: playerId, shipId: ship.id, ok: true, zone: 'green', pointer: round(pointer, 3), perfect: true, seize: true });
+      startSeize(world, sw, ship);
+      return null;
+    }
+    succeed(world, sw, ship, pointer, note);
+    return null;
+  }
   succeed(world, sw, ship, pointer);
   return null;
 }
 
-function succeed(world: World, sw: Swimmer, ship: ServerShip, pointer: number): void {
+function succeed(world: World, sw: Swimmer, ship: ServerShip, pointer: number, perfectNote?: string): void {
   const pid = sw.state.playerId;
   const stolen: Partial<Record<CargoKind, number>> = {};
   let hands = freeHands(sw), value = 0;
@@ -115,7 +127,8 @@ function succeed(world: World, sw: Swimmer, ship: ServerShip, pointer: number): 
   const gold = purseTake(ship);
   ship.purse -= gold; sw.carriedGold += gold; value += gold;
   book(world).secured.set(ship.id, world.lastNow + HEIST.securedSec * 1000);
-  world.emit({ e: 'heist_result', playerId: pid, shipId: ship.id, ok: true, zone: 'green', pointer: round(pointer, 3), stolen, gold, value });
+  world.emit({ e: 'heist_result', playerId: pid, shipId: ship.id, ok: true, zone: 'green', pointer: round(pointer, 3), stolen, gold, value,
+    ...(perfectNote ? { perfect: true, note: perfectNote } : {}) });
 }
 
 function fail(world: World, sw: Swimmer, ship: ServerShip, zone: 'yellow' | 'orange' | 'red', pointer: number): void {

@@ -186,6 +186,14 @@ export class Feed {
       case 'returned_aboard':
         if (e.playerId === me) this.push('Back aboard — your loot is in the hold.', 'good');
         return;
+      case 'seize_start':
+        if (e.playerId === me) this.push('Dead centre! Your ship comes alongside — boarding party, away!', 'good');
+        else if (e.homeShipId === mine) this.push('A crewmate’s perfect sabotage: we’re boarding the enemy ship!', 'good');
+        return;
+      case 'seize_done':
+        if (e.ok && e.playerId !== me && e.homeShipId === mine) this.push(`Prize taken: the ${e.name}’s hold is ours.`, 'good');
+        else if (e.ok && e.playerId === me) this.push(`Prize ship ready to sell: take her to any merchant (offer ${e.prize?.offer ?? '?'} gold).`, 'good');
+        return;
       case 'station_full': {
         if (e.playerId !== me || e.shipId !== mine) return;
         this.stationFull(e.station);

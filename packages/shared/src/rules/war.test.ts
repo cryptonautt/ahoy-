@@ -40,7 +40,7 @@ describe('war settlement', () => {
   });
   it('preserves identity and permanent shards, resets every seasonal field and returns independent copies', () => {
     const before = structuredClone(profile), result = endWarForProfile(profile);
-    expect(result.profile).toEqual({ id: profile.id, name: profile.name, seaShards: 50 + Math.floor(1234 / WAR.goldToShardRate), gold: LOBBY.startingGold, xp: 0, skills: { sailing: 0, gunnery: 0, boarding: 0, fishing: 0, repair: 0 }, account: 'captain', tutorialDone: true, look: 12345, faction: null, materials: 0, ammoPacks: 0, reputation: 0, ownedShips: ['light_skiff'], stats: { voyages: 0, extractions: 0, sinks: 0, shipsSunk: 0, goldEarned: 0 } });
+    expect(result.profile).toEqual({ id: profile.id, name: profile.name, seaShards: 50 + Math.floor(1234 / WAR.goldToShardRate), gold: LOBBY.startingGold, xp: 0, skills: { sailing: 0, gunnery: 0, boarding: 0, fishing: 0, repair: 0 }, account: 'captain', tutorialDone: true, look: 12345, faction: null, materials: 0, ammoPacks: 0, reputation: 0, ownedShips: ['light_skiff'], stats: { voyages: 0, extractions: 0, sinks: 0, shipsSunk: 0, goldEarned: 0 }, prizeShips: [] });
     expect(result.summary.goldConverted + result.summary.goldRemainderDiscarded).toBe(profile.gold);
     expect(result.summary.previousStats).toEqual(profile.stats);
     result.profile.ownedShips.push('sovereign'); result.summary.previousStats.voyages = 100;

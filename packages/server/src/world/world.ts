@@ -9,7 +9,7 @@ import {
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { minDistToHarbor, pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
@@ -30,6 +30,7 @@ import {
   inWater, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
 } from './swimmers.js';
 import { heistView, stepHeists } from './heist.js';
+import { isSeizing, seizePublic, stepSeizes } from './seize.js';
 import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
 import { stepRack } from './rack.js';
 import { stepHullRepair, type RepairDone } from './hull-repair.js';
@@ -45,6 +46,8 @@ export interface WorldHooks {
   gameplay?: GameplayBridge;
   /** Spec §2: a hull repair finished on this ship (announce it to the crew). Optional. */
   onHullRepaired?(ship: ServerShip, done: RepairDone): void;
+  /** Perfect-centre SABOTAGE: a seize sequence ended with the ship taken — register the prize for the player. */
+  onPrizeTaken?(playerId: string, prize: PrizeShip): void;
 }
 
 export interface WorldPublicView {
@@ -76,7 +79,7 @@ export class World {
   /** v4 Phase C: players holding NO station spot — overboard, or walking the deck / loading at the crate. Pass this
    *  (not `swimmers`) to the spot counters humanRoom / freeStation / capNpcAssignments / crewAt. Quick-travellers
    *  still hold their reserved spot. */
-  readonly offPost = { has: (playerId: string): boolean => this.swimmers.has(playerId) || this.deck.get(playerId)?.atPost === false };
+  readonly offPost = { has: (playerId: string): boolean => this.swimmers.has(playerId) || this.deck.get(playerId)?.atPost === false || isSeizing(this, playerId) };
   /** v2: latest inspection per player (YouState.inspected). */
   inspections = new Map<string, InspectResult>();
   /** v2: buffered XP / reputation (flushed through `gameplay`). */
@@ -250,6 +253,17 @@ export class World {
   /** Notify defeated crew before ownership changes. */
   shipCaptured(ship: ServerShip, byPlayerId: string): void { this.hooks.onShipCaptured?.(ship, byPlayerId); }
 
+  /** Take a seized prize out of the world now (world/seize.ts). An NPC hull is replaced later like a sunk one. */
+  retireShip(ship: ServerShip): void {
+    this.dropSwimmersOf(ship);
+    this.ships.delete(ship.id);
+    if (ship.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+    this.hooks.onShipRemoved?.(ship);
+  }
+
+  /** A seize sequence took a ship for `playerId` (forwarded to the profile layer). */
+  prizeTaken(playerId: string, prize: PrizeShip): void { this.hooks.onPrizeTaken?.(playerId, prize); }
+
   /** Remove a ship immediately (extraction). Its crew's swimmers are removed too (carried loot drops as a chest). */
   removeShip(ship: ServerShip): void {
     this.dropSwimmersOf(ship);
@@ -285,9 +299,14 @@ export class World {
     const swimmers: SwimmerPublic[] = [];
     for (const sw of this.swimmers.values()) if (sw.state.phase !== 'dead') swimmers.push(swimmerPublic(sw, sw.name, this.gameplay?.look(sw.state.playerId)));
     return {
-      ships: [...this.ships.values()].map(s => toPublic(s, {
-        look: id => this.gameplay?.look(id) ?? defaultLook(id), overboard: id => this.swimmers.has(id), deck: id => publicDeck(this, id, this.lastNow),
-      })),
+      ships: [...this.ships.values()].map(s => {
+        const pub = toPublic(s, {
+          look: id => this.gameplay?.look(id) ?? defaultLook(id), overboard: id => this.swimmers.has(id) || isSeizing(this, id), deck: id => publicDeck(this, id, this.lastNow),
+        });
+        const seize = s.seizeLock ? seizePublic(this, s) : undefined;
+        if (seize) pub.seize = seize;
+        return pub;
+      }),
       projectiles: this.projectiles.map(projectilePublic),
       merchants: this.merchants.map(merchantPublic),
       chests: this.chests.map(chestPublic),
@@ -337,12 +356,12 @@ export class World {
   step(dt: number, now: number): void {
     this.tick++;
     this.lastNow = now;
-    const ships = [...this.ships.values()];
+    let ships = [...this.ships.values()];
 
     // 1. NPC decisions (they sense ships and players overboard; see npc.ts).
     let npcCtx: NpcContext | null = null;
     for (const s of ships) {
-      if (!s.npc) continue;
+      if (!s.npc || s.seizeLock) continue; // a ship being seized is frozen (world/seize.ts)
       npcCtx ??= this.npcContext();
       for (const f of stepNpc(s, ships, dt, this.rng, npcCtx)) this.fire(s, f.side, f.pitch);
     }
@@ -356,11 +375,12 @@ export class World {
       if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
     }
 
-    // 3. Ship-ship and ship-merchant separation.
+    // 3. Ship-ship and ship-merchant separation; then ships in a seize sequence are pinned where it puts them.
     this.separate(ships);
+    if (stepSeizes(this)) ships = ships.filter(s => this.ships.get(s.id) === s); // a finished seize retired its prize
 
     // Hired gunners scan after motion so their firing solution uses current positions.
-    for (const s of ships) for (const shot of crewShots(s, ships, this.offPost)) this.fire(s, shot.side, shot.pitch, null, shot.yaw);
+    for (const s of ships) if (!s.seizeLock) for (const shot of crewShots(s, ships, this.offPost)) this.fire(s, shot.side, shot.pitch, null, shot.yaw);
 
     // 4. Projectiles (ships, then swimmers in the water).
     const targets = swimmerTargets(this);
@@ -456,6 +476,8 @@ export class World {
   }
 
   private applyHit(ship: ServerShip, p: Projectile, x: number, z: number, now: number): void {
+    // Ships locked in a seize sequence take no hits (nobody can sink a prize mid-boarding for a wreck chest too).
+    if (ship.seizeLock) { this.emit({ e: 'splash', x, z }); return; }
     const dmg = Math.round(p.damage * 10) / 10;
     ship.hull = Math.max(0, ship.hull - dmg);
     ship.lastAttackerId = p.ownerId;

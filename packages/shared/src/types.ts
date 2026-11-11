@@ -165,6 +165,40 @@ export interface ShipPublic {
   /** NPC smugglers only (absent on player ships and old servers): 'calm' = unaware, 'alert' = has spotted or suspects a
    *  threat (fighting, evading a swimmer, alarm raised), 'fleeing' = running from a stronger ship. */
   alert?: 'calm' | 'alert' | 'fleeing';
+  /** Perfect-centre SABOTAGE: this ship is being seized by a boarding party (rules/seize.ts). Absent otherwise. */
+  seize?: SeizePublic;
+}
+
+/** A boarding party is taking this ship (set on the TARGET ship while the seize sequence runs). Every client turns it
+ *  into the same choreography (rules/seize.ts timings + a deterministic seed), so no per-figure traffic is needed. */
+export interface SeizePublic {
+  /** Seconds since the sequence began (server clock at snapshot time). */
+  sec: number;
+  /** Length of the approach stage (s): the boarder's ship gliding alongside. Later stages have fixed lengths. */
+  approachSec: number;
+  /** 0..1 choreography seed (who duels whom, when defenders fall). */
+  seed: number;
+  byPlayerId: string;
+  /** The boarder's own ship (moves alongside during the approach). */
+  homeShipId: string;
+  /** Which side of the target the home ship berths on: 1 = starboard (+x local), -1 = port. */
+  side: 1 | -1;
+  /** Boarding party: the player plus this many of their crew; and the enemy crew they fight. */
+  allies: number;
+  defenders: number;
+  /** Packed look of the boarding player (their figure leads the party). */
+  look: number;
+}
+
+/** A ship taken with a perfect-centre SABOTAGE, waiting to be sold to a merchant (PlayerProfile.prizeShips). */
+export interface PrizeShip {
+  id: string;
+  shipClass: ShipClassId;
+  name: string;
+  /** ms epoch. */
+  capturedAt: number;
+  /** The merchant's offer in gold, rolled once at capture time from the class range (rules/seize.ts PRIZE_VALUE). */
+  offer: number;
 }
 
 /** Private ship info — only sent to players aboard that ship (GDD §5: captain & crew can see Hunger + Health). */
@@ -243,6 +277,9 @@ export interface PlayerProfile {
   /** Your captain's look (packed Appearance). Permanent across wars (cosmetic, §17.1). */
   look: number;
   stats: { voyages: number; extractions: number; sinks: number; shipsSunk: number; goldEarned: number };
+  /** Ships seized with a perfect-centre SABOTAGE, sellable to any merchant at sea. Reset each war (like gold).
+   *  Optional: older servers / saves lack it. */
+  prizeShips?: PrizeShip[];
 }
 
 export interface FactionScore { faction: FactionId; score: number; players: number }
