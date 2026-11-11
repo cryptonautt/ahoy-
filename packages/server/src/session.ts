@@ -183,6 +183,11 @@ export function validate(data: unknown): ParseResult {
       return { ok: true, msg: { t: 'interact', target: 'ammo_crate', on: data.on } };
     }
     case 'set_auto_fire': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'set_auto_fire', on: data.on } } : bad('on');
+    case 'sell_prize': {
+      const merchantId = str(data.merchantId, 64), prizeId = str(data.prizeId, 64);
+      if (!merchantId) return bad('merchantId');
+      return prizeId ? { ok: true, msg: { t: 'sell_prize', merchantId, prizeId } } : bad('prizeId');
+    }
     case 'trade': {
       const merchantId = str(data.merchantId, 64);
       if (!merchantId) return bad('merchantId');

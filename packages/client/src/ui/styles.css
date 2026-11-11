@@ -368,6 +368,12 @@ html, body {
 .ahoy-ui .trade-desc { grid-column: 1 / -1; margin-top: -3px; font-size: 0.78rem; }
 .ahoy-ui .trade-row .btn-small { min-width: 86px; }
 .ahoy-ui .trade-note { margin: 2px 2px 0; }
+/* Captured ships (perfect-centre SABOTAGE prizes). */
+.ahoy-ui .trade-prizes { display: flex; flex-direction: column; gap: 6px; }
+.ahoy-ui .trade-prize { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 6px; background: rgba(255, 214, 90, 0.06); border: 1px solid rgba(255, 214, 90, 0.35); }
+.ahoy-ui .trade-prize .trade-desc { margin-top: 0; }
+.ahoy-ui .trade-prize .trade-row { display: flex; flex-wrap: wrap; justify-content: flex-end; background: none; border: 0; padding: 0; }
+.ahoy-ui .trade-prize .trade-row > span { flex: 1 1 140px; }
 .ahoy-ui .trade-foot { padding: 6px 12px 8px; border-top: 1px solid rgba(201, 162, 74, 0.2); }
 
 /* ───────── Feed (toasts & events) ───────── */

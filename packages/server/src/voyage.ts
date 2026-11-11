@@ -4,7 +4,7 @@ import {
   AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPAIR, REPUTATION, SHIP_CLASSES, WAR,
   addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
-  type RepairKind, type SinkSplit, type SkillId, type Station, type VoyageResult,
+  type PrizeShip, type RepairKind, type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import type { GameplayBridge } from './world/progress.js';
@@ -14,6 +14,7 @@ import {
 } from './world/deck.js';
 import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setSwim } from './world/swimmers.js';
 import { startHeist, stopHeist } from './world/heist.js';
+import { isSeizing } from './world/seize.js';
 import { GAMEPLAY } from './world/tuning.js';
 import { startHullRepair, type RepairDone } from './world/hull-repair.js';
 import { forgetBorrowed } from './world/crew-gunnery.js';
@@ -22,11 +23,15 @@ const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
   'assign_npc', 'jump_overboard', 'swim', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
-  'repair_hull',
+  'repair_hull', 'sell_prize',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
 const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
 ABOARD_ONLY.add('repair_hull'); // spec §2: repairs are worked from aboard
+ABOARD_ONLY.add('sell_prize');
+/** While your boarding party is taking a ship (world/seize.ts) you are on the enemy deck: only chat-like streams and
+ *  orders that don't need your body work. */
+const WHILE_SEIZING = new Set(['assign_npc', 'set_auto_fire', 'abandon']);
 /** Streams / late messages that never earn a "You are not at sea" error. */
 const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
 
@@ -106,6 +111,10 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
   }
   const w = game.world;
   const overboard = w.isOverboard(player.id);
+  if (isSeizing(w, player.id) && !WHILE_SEIZING.has(msg.t)) {
+    if (!SILENT_WHEN_ASHORE.has(msg.t)) game.error(player, 'Your boarding party is still taking the enemy ship');
+    return true;
+  }
   if (overboard && ABOARD_ONLY.has(msg.t)) {
     if (msg.t !== 'fire') game.error(player, msg.t === 'jump_overboard' ? 'You are already overboard' : 'You are in the water — return to your ship first');
     return true;
@@ -164,6 +173,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
       if (msg.op === 'buy') buy(game, player, ship, msg.merchantId, msg.item, msg.qty);
       else sell(game, player, ship, msg.merchantId, msg.item, msg.qty);
       return true;
+    case 'sell_prize': sellPrize(game, player, ship, msg.merchantId, msg.prizeId); return true;
     case 'extract': extract(game, player, ship); return true;
     case 'repair_hull': repairHull(game, player, ship, msg.kind); return true;
     case 'abandon': abandon(game, player, ship); return true;
@@ -348,10 +358,37 @@ function sell(game: Game, player: Player, ship: ServerShip, merchantId: string, 
   game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)` });
 }
 
+/** Perfect-centre SABOTAGE prizes: sell one for the offer rolled when it was taken. The prize leaves the list BEFORE
+ *  the gold is paid, so a repeated / raced message finds nothing to sell. Gold goes to the ship's purse (like every
+ *  merchant sale). */
+function sellPrize(game: Game, player: Player, ship: ServerShip, merchantId: string, prizeId: string): void {
+  if (!merchantInRange(game, player, ship, merchantId)) return;
+  const list = player.profile.prizeShips ?? [];
+  const i = list.findIndex(p => p.id === prizeId);
+  if (i < 0) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'That ship has already been sold' }); return; }
+  const [prize] = list.splice(i, 1);
+  player.profile.prizeShips = list;
+  ship.purse += prize.offer;
+  game.profileChanged(player);
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold the captured ${SHIP_CLASSES[prize.shipClass].displayName} "${prize.name}" for ${prize.offer} gold (added to the ship's purse)` });
+}
+
+/** world/seize.ts finished taking a ship: register it in the player's profile (online or not). */
+export function onPrizeTaken(game: Game, playerId: string, prize: PrizeShip): void {
+  const player = game.players.get(playerId);
+  const profile = player?.profile ?? game.store.get(playerId);
+  if (!profile) return;
+  if (!Array.isArray(profile.prizeShips)) profile.prizeShips = [];
+  if (profile.prizeShips.some(p => p.id === prize.id)) return;
+  profile.prizeShips.push({ ...prize });
+  if (player) game.profileChanged(player); else game.store.markDirty();
+}
+
 // ───────── Extraction (GDD §7) ─────────
 
 function extract(game: Game, player: Player, ship: ServerShip): void {
   if (ship.captainId !== player.id) { game.error(player, 'Only the captain can extract'); return; }
+  if (ship.seizeLock) { game.error(player, 'Wait for your boarding party to come back aboard'); return; }
   if (!game.world.inExtractZone(ship)) { game.error(player, 'You must be inside your harbor or an extraction zone'); return; }
   if (Math.abs(ship.speed) >= EXTRACTION.maxSpeed) { game.error(player, `Slow down below ${EXTRACTION.maxSpeed} m/s to extract`); return; }
 

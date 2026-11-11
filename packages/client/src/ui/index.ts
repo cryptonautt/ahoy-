@@ -61,6 +61,8 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   root.append(lobby.el, hud.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);
+  // The SABOTAGE key listens in the capture phase (ui/sabotage.ts); it stays quiet while a dialog is up.
+  sabotage.blockedKeys = () => modal.isOpen || settings.isOpen || warModal.isOpen || wardrobe.isOpen;
 
   let lastMode: string | null = null;
   const render = () => {
@@ -143,7 +145,6 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     }
     if (e.repeat || modal.isOpen || settings.isOpen || warModal.isOpen || wardrobe.isOpen) return;
     if (store.mode !== 'sea') return;
-    if (sabotage.hotkey(e)) return;
 
     if (e.key === 'Enter') {
       e.preventDefault();

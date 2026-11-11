@@ -13,3 +13,4 @@ export * from './ship-designs.js';
 export * from './deck/index.js';
 export * from './rules/shark.js';
 export * from './rules/heist.js';
+export * from './rules/seize.js';

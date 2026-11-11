@@ -21,7 +21,8 @@ import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
 import { PALETTE } from './palette';
 import { SwimmerLayer, type ShipRef } from './swimmers';
-import { SharkAttackLayer } from './shark-attack';
+import { SharkAttackLayer, type HullObstacle, type MarineHunters } from './shark-attack';
+import { SeizeLayer } from './seize-layer';
 
 const SNAP_DIST = 60; // m — larger jumps between snapshots are teleports (spawn / relocation), not motion
 const MAX_PROJECTILES = 256;
@@ -91,6 +92,8 @@ export class EntityManager implements EffectsLookup {
   private swimmers: SwimmerLayer;
   /** Spec §1: sharks hunting swimmers who stayed overboard too long. */
   private sharks: SharkAttackLayer;
+  /** Perfect-centre SABOTAGE: boarding parties taking ships (ShipPublic.seize). */
+  private seizes: SeizeLayer;
   private balls: THREE.InstancedMesh;
   private prevIdx = new IndexCache();
   private m4 = new THREE.Matrix4();
@@ -127,8 +130,12 @@ export class EntityManager implements EffectsLookup {
     this.balls.frustumCulled = false;
     scene.add(this.balls);
     this.swimmers = new SwimmerLayer(scene, labels);
-    this.sharks = new SharkAttackLayer(scene);
+    this.sharks = new SharkAttackLayer();
+    this.seizes = new SeizeLayer(scene);
   }
+
+  /** The marine renderer draws the hunting sharks' bodies (world/fish.ts). */
+  setMarine(m: MarineHunters): void { this.sharks.setMarine(m); }
 
   /** Current smoothed snapshot interval (ms) — also used to delay event effects. */
   get delayMs(): number { return this.interval; }
@@ -212,8 +219,24 @@ export class EntityManager implements EffectsLookup {
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
     });
-    this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt);
+    this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());
+    this.seizes.update(snap.ships ?? [], {
+      t, dt, quality: store.settings.quality, myPlayerId: this.myPlayerId, fx,
+      // Ships fading out still count: a taken prize sinks out of view with its fallen crew on deck.
+      ship: (id) => { const e = this.ships.get(id); return e ? { vis: e.vis, x: e.pose.x, z: e.pose.z, heading: e.pose.heading } : null; },
+      factionOf: (id) => this.ships.get(id)?.data.faction ?? null,
+    });
     this.fresh = false;
+  }
+
+  private hullBuf: HullObstacle[] = [];
+  /** Hulls near the camera focus (ships and merchants) that sharks must swim round. */
+  private hulls(): HullObstacle[] {
+    const out = this.hullBuf; out.length = 0;
+    const near = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z) < 220;
+    for (const e of this.ships.values()) if (!e.data.sinking && near(e.pose.x, e.pose.z)) out.push({ x: e.pose.x, z: e.pose.z, heading: e.pose.heading, length: e.vis.length, beam: e.vis.beam });
+    for (const m of this.merchants.values()) if (near(m.pose.x, m.pose.z)) out.push({ x: m.pose.x, z: m.pose.z, heading: m.pose.heading, length: m.vis.length, beam: m.vis.beam });
+    return out;
   }
 
   private shipRef(id: string): ShipRef | null {
@@ -386,7 +409,9 @@ export class EntityManager implements EffectsLookup {
     this.walkSeen.clear();
     for (const [id, e] of this.ships) {
       this.driveWalkers(id, e, t, ownAboard && you!.shipId === id);
-      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`s:${id}`) ?? 0, quality });
+      // A ship being seized: the boarding fight (SeizeLayer) replaces its generated deck crew.
+      const shown = e.data.seize || this.seizes.active(id) ? 0 : allot.get(`s:${id}`) ?? 0;
+      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality });
     }
     for (const k of this.walkInterp.keys()) if (!this.walkSeen.has(k)) this.walkInterp.delete(k);
     for (const [id, e] of this.merchants) {
@@ -568,6 +593,7 @@ export class EntityManager implements EffectsLookup {
     this.zones.clear();
     this.swimmers.clear();
     this.sharks.clear();
+    this.seizes.clear();
     this.balls.count = 0;
     this.ownShipId = null;
     this.labels.clear();
