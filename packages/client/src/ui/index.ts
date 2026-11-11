@@ -96,6 +96,8 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
       skills.update();
       chat.update();
       minimap.draw(store);
+      // Player-placed HUD buttons (world/hud-buttons.ts) settle in this same frame, never one frame late.
+      document.dispatchEvent(new Event('ahoy:hud-render'));
     }
   };
 
@@ -126,6 +128,8 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     // The tutorial overlay owns Esc while it has focus (seam 7).
     if (tutorialRoot && e.target instanceof Node && tutorialRoot.contains(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // The button-layout editor is open (world/touch.ts owns Esc there): no panel / station hotkeys under its veil.
+    if (store.touchEditing) return;
 
     if (e.key === 'Escape') {
       // Close only the topmost layer.
