@@ -3,6 +3,7 @@ import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from 
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
 import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
+import { sanitizeHudLayout, type HudLayoutPrefs } from '../world/hud-layout';
 
 /** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
 export type Snapshot = Required<SnapshotMessage>;
@@ -27,16 +28,20 @@ export interface Settings {
   touchScale: number;
   /** Touch control opacity (0.4..1). */
   touchOpacity: number;
+  /** Player-placed HUD buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT) per HUD layout (compact landscape /
+   *  portrait, roomy); empty = in their toolbars (world/hud-layout.ts). */
+  hudLayout: HudLayoutPrefs;
 }
 const SETTINGS_KEY = 'ahoy.settings';
 const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
-  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def };
+  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {} };
 function loadSettings(): Settings {
   try {
     const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
     s.touchLayout = sanitizeTouchLayout(s.touchLayout);
     s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
     s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);
+    s.hudLayout = sanitizeHudLayout(s.hudLayout);
     return s;
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
@@ -79,7 +84,8 @@ export class Store {
     this.emit();
   }
   previewShip(shipClass: ShipClassId) { this.previewShipClass = shipClass; this.emit(); }
-  /** Touch-layout editor open (transient, not saved): world/touch.ts shows every control and lets the player drag them. */
+  /** Button-layout editor open (transient, not saved): world/touch.ts shows every touch control and HUD button and
+   *  lets the player drag them (HUD buttons only when touch controls are off). */
   touchEditing = false;
   setTouchEditing(on: boolean) { if (this.touchEditing !== on) { this.touchEditing = on; this.emit(); } }
   toasts: { text: string; kind: 'info' | 'error' | 'good'; at: number }[] = [];
