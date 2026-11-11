@@ -4,28 +4,31 @@
 // through an attachable GameplayBridge (world/progress.ts, installed by voyage.ts bindGameplay).
 import {
   BOARDING, CANNON, ENEMY_HARBOR_DPS, EXTRACTION, FACTION_IDS, FISHING, FLOOD, HARBOR_POSITIONS, HARBOR_RADIUS, MERCHANT,
-  NPC_CREW, NPC_SHIPS, PROGRESSION, SAIL_DAMAGE, SHIP_CLASSES, SINK, STATIONS, WRECKS,
+  NPC_AI, NPC_CREW, NPC_SHIPS, PROGRESSION, SAIL_DAMAGE, SHIP_CLASSES, SINK, STATIONS, WRECKS,
   addCargo, cargoUsed, dist2, effectiveModifiersFromSabotage, factionMods, hungerPenalty, sinkSplit, skillBonus,
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type PrizeShip,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
-import { pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
+import { minDistToHarbor, pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
 import { fireBattery, projectilePublic, stepProjectile, type FireResult, type Projectile } from './combat.js';
 import {
   chestPublic, createChest, createMerchant, createWreck, createZone, fullStock, merchantPublic, placeMerchant, placeWreck,
   placeZone, wreckPublic, zonePublic,
   type Chest, type ExtractionZone, type Merchant, type Wreck,
 } from './entities.js';
-import { newWaypoint, stepNpc } from './npc.js';
+import { newNpcBrain, npcNoticeShip, stepNpc, type NpcContext, type NpcSwimmerView } from './npc.js';
+import { npcClassWeights, pickWeighted } from './npc-awareness.js';
 import { crewShots } from './crew-gunnery.js';
 import { ProgressLedger, type GameplayBridge } from './progress.js';
 import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
-import { inWater, removeSwimmer, stepSwimmers, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer } from './swimmers.js';
+import {
+  inWater, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
+} from './swimmers.js';
 import { heistView, stepHeists } from './heist.js';
 import { isSeizing, seizePublic, stepSeizes } from './seize.js';
 import { isWorking, loaderOf, privateDeck, prunePresences, publicDeck, reconcileDeck, youDeck, type DeckPresence } from './deck.js';
@@ -117,19 +120,47 @@ export class World {
     ];
   }
 
-  spawnNpc(now: number): ServerShip {
-    const p = randomOpenWater(this.rng, MERCHANT.minDistFromHarbor, 150);
-    const shipClass = pick(this.rng, SERVER.npcClasses);
+  /**
+   * Spawn (or respawn) an NPC smuggler. Spec C: the class is weighted by the player ships at sea — bigger player ships
+   * meet bigger smugglers more often, while small prey stays common and at most NPC_AI.maxLargeFrac of the NPC fleet is
+   * large. Some spawns are placed near (and scaled for) one random player ship; the rest anywhere, scaled for everyone.
+   * `shipClass` forces the class (tests / admin).
+   */
+  spawnNpc(now: number, shipClass?: ShipClassId): ServerShip {
+    const players: ServerShip[] = [];
+    const liveNpc: ShipClassId[] = [];
+    for (const s of this.ships.values()) {
+      if (s.sinking) continue;
+      if (s.isNpc) liveNpc.push(s.shipClass); else players.push(s);
+    }
+    const anchor = players.length > 0 && this.rng() < NPC_AI.spawnNearChance ? pick(this.rng, players) : null;
+    const p = (anchor && this.spotNear(anchor)) || randomOpenWater(this.rng, MERCHANT.minDistFromHarbor, 150);
+    const cls = shipClass ?? pickWeighted(this.rng, npcClassWeights(anchor ? [anchor.shipClass] : players.map(s => s.shipClass), liveNpc, NPC_SHIPS.count));
     const ship = createShip({
-      id: randId('npc_', 4), name: `Smuggler ${pick(this.rng, NPC_NAMES)}`, faction: 'npc', shipClass,
+      id: randId('npc_', 4), name: `Smuggler ${pick(this.rng, NPC_NAMES)}`, faction: 'npc', shipClass: cls,
       x: p.x, z: p.z, heading: rand(this.rng, -Math.PI, Math.PI),
-      ammo: SHIP_CLASSES[shipClass].maxAmmo, maxAmmo: SHIP_CLASSES[shipClass].maxAmmo, now,
-      npc: { waypoint: newWaypoint(this.rng), targetId: null, retargetTimer: 0, escaping: false },
+      ammo: SHIP_CLASSES[cls].maxAmmo, maxAmmo: SHIP_CLASSES[cls].maxAmmo, now,
+      npc: newNpcBrain(this.rng),
     });
     ship.sail = SERVER.npcWanderSail;
-    addCargo(ship.cargo, 'trade_goods', NPC_SHIPS.startingCargoUnits, SHIP_CLASSES[shipClass].cargoCapacity);
+    // Bigger smugglers carry richer holds (NPC_AI.classes; the skiff keeps the old NPC_SHIPS.startingCargoUnits).
+    const cargo = NPC_AI.classes[cls].cargo;
+    for (const k of Object.keys(cargo) as CargoKind[]) addCargo(ship.cargo, k, cargo[k] ?? 0, SHIP_CLASSES[cls].cargoCapacity);
     this.ships.set(ship.id, ship);
     return ship;
+  }
+
+  /** Open water NPC_AI.spawnNearMin..spawnNearMax from a player ship (inside the world, clear of harbors), or null. */
+  private spotNear(anchor: ServerShip): { x: number; z: number } | null {
+    const half = WORLD_SIZE / 2 - 150;
+    for (let i = 0; i < 20; i++) {
+      const a = rand(this.rng, -Math.PI, Math.PI), r = rand(this.rng, NPC_AI.spawnNearMin, NPC_AI.spawnNearMax);
+      const x = anchor.x + Math.sin(a) * r, z = anchor.z + Math.cos(a) * r;
+      if (Math.abs(x) > half || Math.abs(z) > half) continue;
+      if (minDistToHarbor(x, z) < MERCHANT.minDistFromHarbor) continue;
+      return { x, z };
+    }
+    return null;
   }
 
   addShip(ship: ServerShip): void { this.ships.set(ship.id, ship); }
@@ -170,7 +201,14 @@ export class World {
     const { result } = fireBattery(ship, side, aimPitch, this.rng, () => this.nextProjectileId++, this.projectiles, {
       byPlayerId: byPlayerId ?? null, disabled, aimYaw, reloadMult: this.reloadMultiplier(ship, byPlayerId),
     });
-    if (result === 'fired') this.emit({ e: 'cannon_fired', shipId: ship.id, side, x: ship.x, z: ship.z });
+    if (result === 'fired') {
+      this.emit({ e: 'cannon_fired', shipId: ship.id, side, x: ship.x, z: ship.z });
+      // NPC behaviour: smugglers within earshot spot whoever fired (instant detection).
+      if (!ship.isNpc) {
+        const r2 = NPC_AI.ship.hearGunfireRange ** 2;
+        for (const n of this.ships.values()) if (n.npc && dist2(n.x, n.z, ship.x, ship.z) <= r2) npcNoticeShip(n, ship.id);
+      }
+    }
     else if (result === 'out_of_ammo' && ship.outOfAmmoTimer <= 0) {
       ship.outOfAmmoTimer = SERVER.outOfAmmoEventSec;
       this.emit({ e: 'out_of_ammo', shipId: ship.id });
@@ -199,7 +237,8 @@ export class World {
       this.emit({ e: 'chest_spawned', chestId: chest.id, x: chest.x, z: chest.z, value: chest.value });
     }
     if (by && (by.faction !== ship.faction || ship.isNpc)) {
-      by.purse += ship.isNpc ? SINK.bountyNpcShip : SINK.bountyPlayerShip;
+      // Bigger smugglers pay a bigger bounty (NPC_AI.classes[cls].bountyMult; x1 for the skiff).
+      by.purse += ship.isNpc ? Math.round(SINK.bountyNpcShip * NPC_AI.classes[ship.shipClass].bountyMult) : SINK.bountyPlayerShip;
     }
     this.hooks.onShipSunk(ship, by, split);
     this.dropSwimmersOf(ship);
@@ -319,10 +358,12 @@ export class World {
     this.lastNow = now;
     let ships = [...this.ships.values()];
 
-    // 1. NPC decisions.
+    // 1. NPC decisions (they sense ships and players overboard; see npc.ts).
+    let npcCtx: NpcContext | null = null;
     for (const s of ships) {
       if (!s.npc || s.seizeLock) continue; // a ship being seized is frozen (world/seize.ts)
-      for (const f of stepNpc(s, ships, dt, this.rng)) this.fire(s, f.side, f.pitch);
+      npcCtx ??= this.npcContext();
+      for (const f of stepNpc(s, ships, dt, this.rng, npcCtx)) this.fire(s, f.side, f.pitch);
     }
 
     // 2. Timers & motion (helm sailing skill scales acceleration/turn; sailing XP for distance at the helm).
@@ -384,6 +425,20 @@ export class World {
     if (this.ledger.timer >= GAMEPLAY.xpFlushSec) { this.ledger.timer = 0; this.flushProgress(); }
   }
 
+  /** What NPC lookouts can sense of the players overboard this tick, plus the services they act through. */
+  private npcContext(): NpcContext {
+    const swimmers: NpcSwimmerView[] = [];
+    for (const sw of this.swimmers.values()) {
+      const ph = sw.state.phase;
+      if (ph !== 'swimming' && ph !== 'climbing' && ph !== 'boarding') continue;
+      swimmers.push({
+        playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, phase: ph, speed: swimSpeedOf(this, sw),
+        targetShipId: sw.state.targetShipId, acting: ph === 'boarding' && !!sw.action,
+      });
+    }
+    return { swimmers, emit: e => this.emit(e), repel: (playerId, ship) => { repelBoarder(this, playerId, ship); } };
+  }
+
   /** Human at the helm who is actually aboard and at post (v4: not walking / still travelling), else null. */
   private helmsman(s: ServerShip): string | null {
     for (const c of s.crew) if (c.station === 'helm' && this.isWorking(c.playerId)) return c.playerId;
@@ -392,7 +447,7 @@ export class World {
 
   private workforce(s: ServerShip): Workforce {
     const w: Workforce = { repair: 0, bail: 0, fishing: 0, repairShares: [], bailShares: [], fishShares: [], helm: null };
-    if (s.isNpc) { w.repair = SERVER.npcRepairers; w.bail = SERVER.npcBailers; return w; }
+    if (s.isNpc) { const c = NPC_AI.classes[s.shipClass]; w.repair = c.repairers; w.bail = c.bailers; return w; }
     let humanFishers = 0;
     for (const c of s.crew) {
       if (!this.isWorking(c.playerId)) continue; // overboard, walking, or still quick-travelling (v4 Phase C)
@@ -428,6 +483,8 @@ export class World {
     ship.lastAttackerId = p.ownerId;
     ship.lastAttackerPlayerId = p.firedBy;
     ship.lastAttackedAt = now;
+    // NPC behaviour: being hit by a player ship = instant detection of the shooter.
+    if (ship.npc) { const by = this.ships.get(p.ownerId); if (by && !by.isNpc) npcNoticeShip(ship, by.id); }
     let holeId: number | undefined;
     if (this.rng() < CANNON.holeChance) {
       const cls = SHIP_CLASSES[ship.shipClass];
@@ -527,7 +584,9 @@ export class World {
     if (s.sabotage.length) {
       const first = s.sabotage[0];
       const before = s.sabotage;
-      const res = stepSabotage(before, dt, work.repair > 0 ? { [first.id]: work.repair } : {});
+      // NPC behaviour: a raised alarm puts the whole smuggler deck crew on clearing sabotage.
+      const clearing = work.repair * (s.npc && (s.npc.alarmLeft ?? 0) > 0 ? NPC_AI.alarm.repairMult : 1);
+      const res = stepSabotage(before, dt, clearing > 0 ? { [first.id]: clearing } : {});
       s.sabotage = res.effects;
       s.waterLevel = Math.min(1, s.waterLevel + (res.floodByShip[s.id] ?? 0));
       for (const e of before) if (!s.sabotage.some(x => x.id === e.id)) this.emit({ e: 'sabotage_cleared', shipId: s.id, effectId: e.id });

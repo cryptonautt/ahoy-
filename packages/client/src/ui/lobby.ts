@@ -751,8 +751,13 @@ export class Lobby {
       this.closePanel();
       window.dispatchEvent(new CustomEvent(GUIDE_START_EVENT, { detail: { guide: 'crew' } }));
     }, { title: 'How to hire NPC sailors and give them jobs' });
+    const accountGuide = button(uiContent(ICONS.user, 'Create an account guide'), 'ui-btn is-wide how-guide-btn', () => {
+      this.closePanel();
+      window.dispatchEvent(new CustomEvent(GUIDE_START_EVENT, { detail: { guide: 'account' } }));
+    }, { title: 'How to register, save your progress and log in on another device' });
     return h('section', 'card how-to', null,
       guide,
+      accountGuide,
       crewGuide,
       h('ol', 'how-steps', null,
         h('li', null, null, 'Launch a ship (or join an ally’s crew).'),

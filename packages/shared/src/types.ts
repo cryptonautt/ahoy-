@@ -162,6 +162,9 @@ export interface ShipPublic {
   holes: Hole[];
   /** v4 (Ship spec §6.1): 0..1 torn sails from cannon hits. Slows the ship (SAIL_DAMAGE); repaired after holes. */
   sailDamage: number;
+  /** NPC smugglers only (absent on player ships and old servers): 'calm' = unaware, 'alert' = has spotted or suspects a
+   *  threat (fighting, evading a swimmer, alarm raised), 'fleeing' = running from a stronger ship. */
+  alert?: 'calm' | 'alert' | 'fleeing';
   /** Perfect-centre SABOTAGE: this ship is being seized by a boarding party (rules/seize.ts). Absent otherwise. */
   seize?: SeizePublic;
 }

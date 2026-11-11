@@ -289,7 +289,163 @@ export const EXTRACTION = {
 
 // ───────── World content ─────────
 export const WRECKS = { count: 6, salvageRadius: 30, salvagePerSec: 0.05, maxSpeed: 4, lootValueUnits: 12 };
+/** NPC smugglers. `aggroRadius` = the farthest a DETECTED hostile ship is engaged from (detection itself is NPC_AI).
+ *  `startingCargoUnits` = Light Skiff trade goods; bigger classes carry NPC_AI.classes[cls].cargo instead. */
 export const NPC_SHIPS = { count: 5, aggroRadius: 160, fireRange: 140, startingCargoUnits: 8 };
+
+/**
+ * NPC smuggler behaviour (server/src/world/npc.ts + npc-awareness.ts): temperaments, stops, awareness/detection of
+ * ships and swimmers, fight-or-flee, swimmer alarms / boarder repelling, and class-scaled spawning & strength.
+ * Rates are per second; awareness is 0..1 per (NPC, threat). A ship is DETECTED when its awareness reaches 1; a
+ * swimmer by a seeded roll whose hazard grows with awareness (certain at 1) — a chance, never a certainty.
+ */
+export const NPC_AI = {
+  /** Temperaments rolled from the world rng at spawn. `weight` = spawn share; `courage` = largest threat/self strength
+   *  ratio (√ of hull × guns, see npc-awareness combatPower) the NPC still fights; below `fleeHullFrac` of its hull it
+   *  always runs; `vigilance` multiplies every awareness gain (lookout quality); `pauseMult` scales the gap between stops. */
+  temperaments: {
+    bold:   { weight: 0.3,  courage: 1.7,  fleeHullFrac: 0.2,  vigilance: 1.1,  pauseMult: 1.4 },
+    steady: { weight: 0.45, courage: 1.25, fleeHullFrac: 0.35, vigilance: 1.0,  pauseMult: 1.0 },
+    timid:  { weight: 0.25, courage: 0.9,  fleeHullFrac: 0.5,  vigilance: 0.85, pauseMult: 0.75 },
+  },
+  /** Per-ship jitter on courage and vigilance (× rand(1 − j, 1 + j)) so two NPCs of one temperament still differ. */
+  temperamentJitter: 0.12,
+
+  // ── A. Periodic stops (windows for swimmers to approach and sabotage)
+  pause: {
+    /** Fraction of NPCs that never stop at all. */
+    neverChance: 0.2,
+    /** Each ship's mean gap between stops is rolled in this range (s) at spawn (× temperament pauseMult)... */
+    gapSec: [25, 70] as const,
+    /** ...and each actual gap is that mean × rand(1 − gapJitter, 1 + gapJitter): no two ships stop in sync. */
+    gapJitter: 0.5,
+    /** Each ship's base stop length is rolled in this range (s) at spawn; each stop is base × rand(1 ∓ durationJitter). */
+    durationSec: [4, 10] as const,
+    durationJitter: 0.3,
+    /** Lookouts slack off while stopped: awareness gains × this. */
+    vigilanceMult: 0.75,
+    /** No stop starts while any threat's awareness is at or above this (the crew is already uneasy). */
+    maxThreatLevel: 0.35,
+  },
+
+  // ── B. Awareness of hostile SHIPS (deterministic build-up; detected at 1)
+  ship: {
+    /** Awareness only builds inside this range (m); beyond it, it decays. (Old NPCs saw everything inside 160 m at once.) */
+    detectRange: 220,
+    /** Inside this range a ship is detected at once (point blank). */
+    instantRange: 40,
+    /** Seconds to notice a ship when every factor is 1. */
+    noticeSec: 4,
+    /** Proximity factor: c = (detectRange − d) / (detectRange − instantRange); prox = proxFloor + (proxMax − proxFloor)·c². */
+    proxFloor: 0.15,
+    proxMax: 2.2,
+    /** Speed factor from speedMin (dead in the water) to speedMax (≥ fastSpeed m/s, i.e. under full sail). */
+    speedMin: 0.6,
+    speedMax: 1.5,
+    fastSpeed: 12,
+    /** Lookout arc: factor dead ahead / dead astern (cosine blend between; ~0.9 abeam). */
+    aheadMult: 1.3,
+    asternMult: 0.45,
+    /** Hull size factor = (length / sizeRefLength)^sizeExp — big ships are easier to spot. */
+    sizeRefLength: 14,
+    sizeExp: 0.5,
+    /** Awareness lost per second while out of range. */
+    decayPerSec: 0.12,
+    /** A detected ship stays tracked out to this range (m); beyond it awareness decays and it is lost below forgetLevel. */
+    trackRange: 320,
+    forgetLevel: 0.4,
+    /** A player cannon fired within this range (m) of an NPC = instant detection of the shooter. Being hit = instant too. */
+    hearGunfireRange: 300,
+  },
+
+  // ── B. Awareness of SWIMMERS / boarders (much harder to notice; a seeded chance)
+  swimmer: {
+    /** Awareness only builds inside this range (m) of the hull centre. */
+    detectRange: 70,
+    /** Gain per second = gainPerSec × proximity² × noise × lookout arc × vigilance (proximity = 1 − d / detectRange). */
+    gainPerSec: 0.28,
+    /** Awareness lost per second (a far, quiet swimmer's awareness settles near 0). */
+    decayPerSec: 0.1,
+    /** Detection hazard per second = hazardPerSec × awareness²; detection is certain at awareness 1. */
+    hazardPerSec: 0.6,
+    /** Noise from swim speed v: noiseStill + (1 − noiseStill)·min(1, v / BOARDING.swimSpeed)² — treading water or a slow
+     *  half-stick swim is quiet; the automatic GAMEPLAY chase burst adds no noise (it is an assist, not a choice). */
+    noiseStill: 0.3,
+    /** Climbing the hull is loud. */
+    climbNoise: 1.8,
+    /** Lookout arc for swimmers (low in the water; astern is a blind spot). */
+    aheadMult: 1.2,
+    asternMult: 0.6,
+    /** On deck: an undetected boarder gets this long before the crew can notice at all... */
+    deckGraceSec: 6,
+    /** ...then awareness builds at this rate per second (× deckActionMult while working an action). */
+    deckGainPerSec: 0.07,
+    deckActionMult: 1.5,
+    /** A detected swimmer is forgotten once farther than this (m) and its awareness has decayed below forgetLevel. */
+    forgetRange: 90,
+    forgetLevel: 0.3,
+  },
+
+  // ── B. Reactions
+  stance: {
+    /** Inside this range (m) running is hard: the courage threshold × cornerMult (cornered NPCs fight). */
+    cornerRange: 60,
+    cornerMult: 1.35,
+    /** While already fighting, flee only once the ratio exceeds courage × this (hysteresis, no flip-flopping). */
+    fightHysteresis: 1.15,
+    /** Fleeing ends once the threat is this far (m) or lost. */
+    safeRange: 320,
+    /** Sail while fleeing / evading swimmers (3 = full). */
+    fleeSail: 3 as const,
+    /** Flee steering is pushed away from harbors inside (HARBOR_RADIUS + npcHarborAvoid + harborMargin) and from the
+     *  world edge inside edgeMargin (m). */
+    harborMargin: 150,
+    edgeMargin: 180,
+  },
+  alarm: {
+    /** After spotting a swimmer the NPC sails away from it at fleeSail for this long (s), or until it is evadeClearRange m off. */
+    evadeSec: 12,
+    evadeClearRange: 60,
+    /** The deck crew reaches a detected climber / boarder this long (s) after the alarm and knocks them into the sea... */
+    repelDelaySec: 2.5,
+    /** ...dealing this damage (BOARDING.maxHp is 30). */
+    repelDamage: 8,
+    /** The alarm lasts this long (s); meanwhile the deck crew clears sabotage × repairMult faster. */
+    alarmSec: 20,
+    repairMult: 2.5,
+  },
+
+  // ── C. Class scaling
+  /** Strength and rewards per NPC class. Hull / ammo / guns already scale through SHIP_CLASSES (× NPC_MODS).
+   *  `repairers` / `bailers` = crew-equivalents at each station (the old flat value was 0.6); `aimMult` × SERVER.npcAimError
+   *  (bigger crews aim better); `cargo` = starting hold (bigger hulls are worth more); `bountyMult` × SINK.bountyNpcShip.
+   *  The Light Skiff row reproduces the old smuggler exactly. */
+  classes: {
+    light_skiff:    { tier: 0, repairers: 0.6, bailers: 0.6, aimMult: 1.0,  bountyMult: 1,   cargo: { trade_goods: 8 } },
+    coastal_cutter: { tier: 1, repairers: 0.9, bailers: 0.9, aimMult: 0.9,  bountyMult: 1.5, cargo: { trade_goods: 14 } },
+    storm_brig:     { tier: 2, repairers: 1.4, bailers: 1.3, aimMult: 0.8,  bountyMult: 2.5, cargo: { trade_goods: 22, materials: 6 } },
+    iron_frigate:   { tier: 3, repairers: 2.0, bailers: 1.8, aimMult: 0.7,  bountyMult: 4,   cargo: { trade_goods: 30, materials: 10, treasure: 1 } },
+    sovereign:      { tier: 4, repairers: 2.6, bailers: 2.3, aimMult: 0.65, bountyMult: 6,   cargo: { trade_goods: 40, materials: 14, treasure: 2 } },
+  } as Record<ShipClassId, { tier: number; repairers: number; bailers: number; aimMult: number; bountyMult: number; cargo: Partial<Record<CargoKind, number>> }>,
+  /** Spawn class weights by the class of the player ship(s) an NPC is spawned for. Small prey always stays likely. */
+  spawnWeights: {
+    light_skiff:    { light_skiff: 6, coastal_cutter: 3, storm_brig: 1,   iron_frigate: 0,   sovereign: 0 },
+    coastal_cutter: { light_skiff: 4, coastal_cutter: 4, storm_brig: 2,   iron_frigate: 0.5, sovereign: 0 },
+    storm_brig:     { light_skiff: 3, coastal_cutter: 3, storm_brig: 3,   iron_frigate: 1.5, sovereign: 0.3 },
+    iron_frigate:   { light_skiff: 3, coastal_cutter: 2, storm_brig: 3,   iron_frigate: 3,   sovereign: 1 },
+    sovereign:      { light_skiff: 3, coastal_cutter: 2, storm_brig: 2.5, iron_frigate: 3,   sovereign: 2 },
+  } as Record<ShipClassId, Record<ShipClassId, number>>,
+  /** No players at sea: the old smuggler mix (2 skiffs : 1 cutter). */
+  spawnWeightsEmpty: { light_skiff: 2, coastal_cutter: 1, storm_brig: 0, iron_frigate: 0, sovereign: 0 } as Record<ShipClassId, number>,
+  /** Classes of this tier and above are "large"; at most floor(maxLargeFrac × NPC_SHIPS.count) NPCs may be large at once. */
+  largeTier: 2,
+  maxLargeFrac: 0.5,
+  /** Chance a (re)spawn is placed near a random player ship (between these radii, m) and scaled for that ship alone;
+   *  otherwise it spawns anywhere, scaled for the whole fleet at sea. */
+  spawnNearChance: 0.6,
+  spawnNearMin: 450,
+  spawnNearMax: 640,
+};
 
 // ───────── War (GDD §11) ─────────
 export const WAR = {
@@ -384,11 +540,7 @@ export const SERVER_TUNING = {
   disconnectGraceSec: 60,
   /** Seconds before a sunk NPC smuggler respawns elsewhere. */
   npcRespawnSec: 30,
-  /** NPC crew auto-repair / auto-bail: equivalent number of crew at each station. */
-  npcRepairers: 0.6,
-  npcBailers: 0.6,
-  /** NPC classes picked at random for smugglers. */
-  npcClasses: ['light_skiff', 'light_skiff', 'coastal_cutter'] as const,
+  // NPC crew repair/bail strength and the smuggler class mix now scale per class: see NPC_AI.classes / spawnWeights.
   /** NPC wander sail level and attack sail level. */
   npcWanderSail: 2 as const,
   npcAttackSail: 2 as const,

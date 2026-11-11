@@ -85,13 +85,19 @@ export class Chat {
     // pointerdown would blur the input before the click toggles the sheet: keep focus, let the click decide.
     this.toggleBtn.addEventListener('pointerdown', (e) => e.preventDefault());
 
-    const miniBtn = button(h('span', 'ui-ico', null, html(ICONS.chat)), 'ui-icon-btn chat-mini-btn', () => this.input.focus(),
+    const miniBtn = button(h('span', 'ui-ico', null, html(ICONS.chat)), 'ui-icon-btn chat-mini-btn', () => this.focus(),
       { 'aria-label': 'Chat (Enter)', title: 'Chat (Enter)' });
     const mini = h('div', 'chat-mini interactive', null, miniBtn, this.lastLine);
     this.el = h('div', 'chat', null, this.log, h('div', 'chat-bar interactive', null, this.chanBtn, this.input, closeBtn), mini, this.toggleBtn);
   }
 
-  focus(): void { this.input.focus(); }
+  /** Keyboard screens hide the input (display: none) until the box is `.open`, and a hidden input cannot take focus:
+   *  open first, then focus (the blur handler closes it again). */
+  focus(): void {
+    toggleClass(this.el, 'open', true);
+    this.input.focus();
+    if (document.activeElement !== this.input) toggleClass(this.el, 'open', false);
+  }
   get focused(): boolean { return document.activeElement === this.input; }
 
   /** Touch: open / close the chat sheet. Focus happens inside the tap so mobile browsers raise the keyboard. */

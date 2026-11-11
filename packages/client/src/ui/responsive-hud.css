@@ -14,6 +14,9 @@
  *   --tc-rw / --tc-rh   fire / sail cluster (+ the context-action slot while one shows): width from the right, height
  *   --tc-floor          free band under the controls (portrait: the station band; landscape: 0)
  * Gameplay controls always win: every sheet, the centre layer, trade and popovers are bounded by those reserves.
+ * Player-placed HUD buttons (Settings → Button layout; world/hud-buttons.ts): MAP / CREW / SKILLS / CARGO / REPAIRS /
+ *   the chat button get `.hud-moved` (position: fixed at the saved spot, pushed clear of the touch controls and the
+ *   station band); the rules here keep applying to them, only their place changes. Without a saved spot nothing changes.
  * Platform lane: --vvh, --kb-inset, --safe-*, html[data-device|data-orient|data-kb]; theme: --edge, --gap, --ctl-*,
  * --inset-t/r/b/l. Always used with fallbacks.
  */

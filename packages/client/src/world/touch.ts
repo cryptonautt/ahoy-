@@ -11,6 +11,9 @@
 // Button layout (Settings → Customize, store.touchEditing): every control is a [data-tc] item positioned by JS from
 // ./touch-layout (default corner spot or the player's saved spot, size and opacity). In edit mode the layer rises above
 // the UI over a dimming veil, shows every control and lets the player drag them; a bar sets size / opacity / reset.
+// The same editor moves the HUD's panel buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT; ./hud-buttons applies their
+// saved spots): it draws a draggable [data-hud] stand-in over each real button in its own layer (the real ones sit in
+// #ui under the veil) plus the keep-clear zones. It also opens with touch controls off (desktop): HUD buttons only.
 // v4 Phase C: a VIEW button (External ⇄ On-board, dimmed when unavailable) above the stick; on board the stick WALKs
 // (except at the helm) and the context button performs the on-board prompt (pointer down / up = press / release, so the
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
@@ -25,8 +28,10 @@ import { autoFireState } from '../ui/autofire';
 import { contextActions, onContextActionsChange, visibleContextActions } from '../ui/context-actions';
 import {
   TOUCH_CONTROL_IDS, TOUCH_LAYOUTS, TOUCH_OPACITY, TOUCH_SCALE, anchors, boxToPos, computeBoxes, effectiveScale, hudZone, layoutFor, orientOf,
-  overlapping, reserveFromBoxes, touchReserve, type Box, type Insets, type TouchControlId, type TouchViewport,
+  overlapping, reserveFromBoxes, touchReserve, type Box, type Insets, type TouchControlId, type TouchPos, type TouchViewport,
 } from './touch-layout';
+import { STATION_ZONE_LABEL, editorBarSpot, hudBoxToPos, type HudItemId, type HudZone } from './hud-layout';
+import { HudButtons, type HudState } from './hud-buttons';
 
 // Layout data and geometry live in ./touch-layout (DOM-free, unit-tested); re-exported for older imports.
 export { TOUCH_LAYOUT, TOUCH_LAYOUTS, touchReserve, type TouchLayout } from './touch-layout';
@@ -99,12 +104,25 @@ const CSS = `
 .ahoy-touch.editing [data-tc].dragging { cursor: grabbing; outline: 2px solid #fff; z-index: 2; }
 .ahoy-touch.editing [data-tc].overlap { outline: 2px solid #ff6a55; }
 .ahoy-touch.editing .dim { opacity: 1; }
-.ahoy-touch .tc-zone { position: absolute; display: none; align-items: flex-start; justify-content: center; pointer-events: none;
+/* HUD buttons in the editor: stand-ins over the real ones (which sit in #ui under the veil), and the keep-clear zones. */
+.ahoy-hud-edit { position: fixed; inset: 0; z-index: 60; pointer-events: none; font-family: system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ahoy-hud-edit * { box-sizing: border-box; }
+.ahoy-hud-edit .tc-zone { position: absolute; display: flex; align-items: flex-start; justify-content: center; pointer-events: none;
   border: 2px dashed rgba(140, 200, 255, .55); border-radius: 10px; background: rgba(140, 200, 255, .08);
   font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: .08em; color: rgba(190, 225, 255, .8); text-align: center; padding: 4px; }
-.ahoy-touch.editing .tc-zone { display: flex; }
+.ahoy-hud-edit .hud-ghost { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  pointer-events: auto; touch-action: none; cursor: grab; border-radius: 8px; overflow: hidden;
+  color: #fff4d8; font: 800 9px/1 system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 1px 2px #000;
+  background: radial-gradient(circle at 40% 30%, rgba(60,80,104,.96), rgba(18,30,46,.96)); border: 2px solid rgba(232,214,170,.7);
+  box-shadow: 0 2px 8px rgba(0,0,0,.45); outline: 2px dashed rgba(255,226,150,.9); outline-offset: 3px; }
+.ahoy-hud-edit .hud-ghost .gi { display: inline-flex; width: 18px; height: 18px; }
+.ahoy-hud-edit .hud-ghost .gi svg { width: 100%; height: 100%; }
+.ahoy-hud-edit .hud-ghost.dragging { cursor: grabbing; outline: 2px solid #fff; z-index: 2; }
+.ahoy-hud-edit .hud-ghost.overlap { outline: 2px solid #ff6a55; }
+.ahoy-hud-edit[hidden], .ahoy-hud-edit [hidden] { display: none !important; }
 .ahoy-tc-veil { position: fixed; inset: 0; z-index: 59; background: rgba(3, 10, 18, .55); touch-action: none; }
-.ahoy-tc-veil[hidden], .ahoy-tc-editor[hidden] { display: none; }
+.ahoy-tc-veil[hidden], .ahoy-tc-editor[hidden], .ahoy-tc-editor [hidden] { display: none !important; }
 .ahoy-tc-editor { position: fixed; z-index: 61; left: 50%; transform: translateX(-50%);
   top: calc(8px + env(safe-area-inset-top, 0px)); width: min(620px, calc(100vw - 16px));
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 8px 12px;
@@ -112,11 +130,11 @@ const CSS = `
   border: 1px solid rgba(236, 201, 110, .45); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5);
   transition: opacity .15s; user-select: none; -webkit-user-select: none; }
 .ahoy-tc-editor.faded { opacity: .15; pointer-events: none; }
-.ahoy-tc-editor .tce-text { flex: 1 1 220px; min-width: 0; }
+.ahoy-tc-editor .tce-text { flex: 1 1 220px; min-width: 0; cursor: move; touch-action: none; }
 .ahoy-tc-editor .tce-title { font-size: 14px; font-weight: 800; letter-spacing: .03em; color: #f6d77e; }
 .ahoy-tc-editor .tce-sub { margin-top: 2px; font-weight: 500; font-size: 12px; color: #c9bc9c; }
 .ahoy-tc-editor .tce-warn { margin-top: 2px; font-size: 12px; color: #ff9a8a; }
-.ahoy-tc-editor .tce-warn[hidden] { display: none; }
+.ahoy-tc-editor .tce-note { margin-top: 2px; font-weight: 500; font-size: 12px; color: #9fc4e0; }
 .ahoy-tc-editor .tce-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ahoy-tc-editor .tce-field input { width: 104px; height: 44px; margin: 0; accent-color: #e7b94c; }
 .ahoy-tc-editor .tce-val { display: inline-block; min-width: 3.2em; font-variant-numeric: tabular-nums; color: #fff; }
@@ -127,6 +145,13 @@ const CSS = `
 .ahoy-tc-editor button.primary { color: #1a1206; background: linear-gradient(#f2cf6e, #c99a32); border-color: #f6dc8e; }
 @media (max-width: 480px) {
   .ahoy-tc-editor { gap: 4px 10px; }
+  .ahoy-tc-editor .tce-field input { width: 76px; }
+}
+/* Short screens (phones on their side): one row, so the bar fits between the HUD's top row and the controls. */
+@media (max-height: 500px) {
+  .ahoy-tc-editor { width: min(780px, calc(100vw - 16px)); gap: 4px 10px; padding: 6px 10px; }
+  .ahoy-tc-editor .tce-text { flex-basis: 160px; }
+  .ahoy-tc-editor .tce-sub { display: none; }
   .ahoy-tc-editor .tce-field input { width: 76px; }
 }
 `;
@@ -163,19 +188,31 @@ export class TouchControls {
   /** Size multiplier in use (effectiveScale). */
   private scale = 1;
 
+  // HUD buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT): placed by ./hud-buttons, dragged in the same editor.
+  private hud: HudButtons;
+  private hudState: HudState | null = null;
+  private hudDrag: { id: HudItemId; pos: TouchPos } | null = null;
+  private ghostLayer: HTMLDivElement;
+  private ghosts = new Map<HudItemId, HTMLDivElement>();
+  private zoneEls: HTMLDivElement[] = [];
+  private enabled = false;
+  private hudRaf = 0;
+
   // Button layout editor.
   private editing = false;
   private veil: HTMLDivElement;
   private editor: HTMLDivElement;
   private edOrient: HTMLElement;
-  /** Editor-only: the station-bar band no control may be dropped on (touch-layout hudZone). */
-  private zoneEl: HTMLDivElement;
+  private edNote: HTMLElement;
+  private edSig = '';
   private edWarn: HTMLElement;
   private edSize: HTMLInputElement;
   private edSizeVal: HTMLElement;
   private edOpacity: HTMLInputElement;
   private edOpacityVal: HTMLElement;
-  private drag: { id: TouchControlId; pointerId: number; offX: number; offY: number; el: HTMLElement } | null = null;
+  /** The bar's spot once the player dragged it (by its text); otherwise it places itself off the buttons. */
+  private barMoved: { left: number; top: number } | null = null;
+  private drag: { kind: 'tc' | 'hud' | 'bar'; id: string; pointerId: number; offX: number; offY: number; el: HTMLElement } | null = null;
   /** The item being dragged and its live spot (saved on release). */
   private dragPos: { id: TouchControlId; pos: { x: number; y: number } } | null = null;
 
@@ -261,10 +298,6 @@ export class TouchControls {
       primary, return: ret, actions: this.ctxWrap,
     };
     for (const id of TOUCH_CONTROL_IDS) this.items[id].dataset.tc = id;
-    this.zoneEl = document.createElement('div');
-    this.zoneEl.className = 'tc-zone';
-    this.zoneEl.textContent = 'STATION BAR — KEEP CLEAR';
-    this.root.append(this.zoneEl);
     this.root.append(this.stick, this.viewBtn, this.autoFireBtn, sailCol, bow, port, starboard, primary, ret, this.ctxWrap);
     document.body.appendChild(this.root);
 
@@ -287,6 +320,14 @@ export class TouchControls {
     this.editor.hidden = true;
     const text = document.createElement('div');
     text.className = 'tce-text';
+    text.title = 'Drag to move this bar';
+    text.addEventListener('pointerdown', (e) => {
+      if (!this.editing || this.drag) return;
+      e.preventDefault();
+      const r = this.editor.getBoundingClientRect();
+      this.drag = { kind: 'bar', id: 'bar', pointerId: e.pointerId, offX: e.clientX - r.left, offY: e.clientY - r.top, el: text };
+      try { text.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
     const title = document.createElement('div');
     title.className = 'tce-title';
     title.textContent = 'Drag the buttons where you like';
@@ -298,7 +339,11 @@ export class TouchControls {
     this.edWarn.className = 'tce-warn';
     this.edWarn.textContent = 'Some buttons overlap (red).';
     this.edWarn.hidden = true;
-    text.append(title, sub, this.edWarn);
+    this.edNote = document.createElement('div');
+    this.edNote.className = 'tce-note';
+    this.edNote.textContent = 'Map, Cargo and Repairs are docked panels on wide screens (collapse them from their headers).';
+    this.edNote.hidden = true;
+    text.append(title, sub, this.edWarn, this.edNote);
     const slider = (label: string, min: number, max: number, onInput: (v: number) => void) => {
       const wrap = document.createElement('label');
       wrap.className = 'tce-field';
@@ -332,9 +377,22 @@ export class TouchControls {
       btn('Reset', '', () => this.resetCurrent()),
       btn('Done', 'primary', () => store.setTouchEditing(false)));
     this.editor.append(text, size.wrap, opacity.wrap, btns);
-    document.body.append(this.veil, this.editor);
+    this.ghostLayer = document.createElement('div');
+    this.ghostLayer.className = 'ahoy-hud-edit';
+    this.ghostLayer.hidden = true;
+    this.ghostLayer.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.body.append(this.veil, this.ghostLayer, this.editor);
+    this.hud = new HudButtons(store, () => {
+      // The HUD toolbars resized (shown, reflowed): place the buttons again on the next frame.
+      if (this.hudRaf) return;
+      this.hudRaf = requestAnimationFrame(() => { this.hudRaf = 0; this.applyHud(); });
+    });
+
+    // The UI just rendered the sea HUD (ui/index.ts): place moved buttons before this frame paints.
+    document.addEventListener('ahoy:hud-render', () => this.applyHud());
 
     this.root.addEventListener('pointerdown', this.onEditDown, true);
+    this.ghostLayer.addEventListener('pointerdown', this.onEditDown, true);
     window.addEventListener('pointermove', this.onEditMove);
     window.addEventListener('pointerup', this.onEditUp);
     window.addEventListener('pointercancel', this.onEditUp);
@@ -372,9 +430,12 @@ export class TouchControls {
   /** Re-evaluate visibility and the contextual layout (called on every store change, ~10 Hz at sea). */
   refresh(): void {
     const enabled = this.wanted();
+    this.enabled = enabled;
     document.documentElement.dataset.touchControls = enabled ? 'on' : 'off';
-    if (!enabled && this.store.touchEditing) queueMicrotask(() => this.store.setTouchEditing(false));
-    const editing = enabled && this.store.touchEditing;
+    // Without touch controls the editor moves only the HUD buttons, which exist at sea.
+    const hudOn = this.store.mode === 'sea';
+    if (this.store.touchEditing && !enabled && !hudOn) queueMicrotask(() => this.store.setTouchEditing(false));
+    const editing = this.store.touchEditing && (enabled || hudOn);
     if (editing !== this.editing) this.setEditing(editing);
     const ctx = this.input.context;
     const show = enabled && (editing || (this.store.mode === 'sea' && ctx.atSea));
@@ -383,9 +444,10 @@ export class TouchControls {
       this.root.classList.toggle('on', show);
       if (!show) this.releaseStick();
     }
-    if (editing) { this.applyLayout(); return; }
+    if (editing) { if (enabled) this.applyLayout(); this.applyHud(); return; }
     this.renderContextActions(show);
     if (enabled) this.applyLayout();
+    this.applyHud();
     if (!show) return;
 
     const swimming = ctx.phase === 'swimming' && ctx.alive;
@@ -509,19 +571,108 @@ export class TouchControls {
       this.reserveInline = false;
     }
 
-    if (this.editing) {
-      this.edOrient.textContent = orient;
-      const z = hudZone(vp);
-      Object.assign(this.zoneEl.style, { left: `${Math.round(z.left)}px`, top: `${Math.round(z.top)}px`, width: `${Math.round(z.w)}px`, height: `${Math.round(z.h)}px` });
-      const hit = overlapping(boxes);
-      for (const id of TOUCH_CONTROL_IDS) this.items[id].classList.toggle('overlap', hit.has(id));
-      this.edWarn.hidden = hit.size === 0;
-      const sizePct = Math.round(st.touchScale * 100), opPct = Math.round(st.touchOpacity * 100);
-      if (document.activeElement !== this.edSize) this.edSize.value = String(sizePct);
-      if (document.activeElement !== this.edOpacity) this.edOpacity.value = String(opPct);
-      this.edSizeVal.textContent = `${sizePct}%`;
-      this.edOpacityVal.textContent = `${opPct}%`;
+  }
+
+  // ───────── HUD buttons ─────────
+
+  /** Place the HUD buttons around the touch controls (./hud-buttons); in edit mode, redraw the editor. */
+  private applyHud(): void {
+    const vp = this.viewport();
+    if (vp.w <= 0 || vp.h <= 0) return;
+    let touchBoxes: Box[] | null = null;
+    if (this.enabled && this.boxes) {
+      const ctxOn = document.documentElement.dataset.ctxActions === 'on';
+      touchBoxes = TOUCH_CONTROL_IDS.filter((id) => id !== 'actions' || ctxOn || this.editing).map((id) => this.boxes![id]);
     }
+    const sig = this.enabled ? `${this.layoutKey}|${touchBoxes?.length}` : 'off';
+    this.hudState = this.hud.update(vp, touchBoxes, sig, this.hudDrag);
+    if (this.editing) this.syncEditor(vp);
+  }
+
+  /** Editor: HUD stand-ins and zones, overlap warnings, the bar's sliders, text and spot (off the buttons). */
+  private syncEditor(vp: TouchViewport): void {
+    const st = this.store.settings, hs = this.hudState;
+    const sig = `${this.layoutKey}|${JSON.stringify(hs)}|${st.touchScale}|${st.touchOpacity}|${this.enabled}|${!!this.drag}|${vp.w}x${vp.h}`;
+    if (sig === this.edSig) return;
+    this.edSig = sig;
+    const key = hs?.key ?? orientOf(vp);
+    this.edOrient.textContent = key === 'roomy' ? 'wide' : key;
+    this.edNote.hidden = !hs?.roomy;
+    this.edSize.parentElement!.hidden = !this.enabled;
+    this.edOpacity.parentElement!.hidden = !this.enabled;
+
+    // Keep-clear zones.
+    const zones: HudZone[] = hs?.zones ?? (this.enabled ? [{ box: hudZone(vp), label: STATION_ZONE_LABEL }] : []);
+    while (this.zoneEls.length < zones.length) {
+      const z = document.createElement('div');
+      z.className = 'tc-zone';
+      this.ghostLayer.prepend(z);
+      this.zoneEls.push(z);
+    }
+    this.zoneEls.forEach((el, i) => {
+      const z = zones[i];
+      el.hidden = !z;
+      if (!z) return;
+      if (el.textContent !== z.label) el.textContent = z.label;
+      Object.assign(el.style, { left: `${Math.round(z.box.left)}px`, top: `${Math.round(z.box.top)}px`, width: `${Math.round(z.box.w)}px`, height: `${Math.round(z.box.h)}px` });
+    });
+
+    // A stand-in over every movable HUD button of this layout.
+    const shown = new Set<HudItemId>();
+    for (const it of hs?.items ?? []) {
+      let g = this.ghosts.get(it.id);
+      if (!g) {
+        g = document.createElement('div');
+        g.className = 'hud-ghost';
+        g.dataset.hud = it.id;
+        g.setAttribute('aria-label', `Move ${it.label}`);
+        const ico = document.createElement('span');
+        ico.className = 'gi';
+        ico.innerHTML = it.icon; // our own SVG markup, copied from the real button
+        const lbl = document.createElement('span');
+        lbl.textContent = it.label;
+        g.append(ico, lbl);
+        this.ghosts.set(it.id, g);
+        this.ghostLayer.append(g);
+      }
+      shown.add(it.id);
+      g.hidden = false;
+      Object.assign(g.style, { left: `${Math.round(it.box.left)}px`, top: `${Math.round(it.box.top)}px`, width: `${Math.round(it.box.w)}px`, height: `${Math.round(it.box.h)}px` });
+    }
+    for (const [id, g] of this.ghosts) if (!shown.has(id)) g.hidden = true;
+
+    // Overlaps (touch controls may overlap each other; HUD buttons are pushed clear, so they only flag with no room).
+    const all: Record<string, Box> = {};
+    if (this.enabled && this.boxes) for (const id of TOUCH_CONTROL_IDS) all[id] = this.boxes[id];
+    for (const it of hs?.items ?? []) all[`hud:${it.id}`] = it.box;
+    const hit = overlapping<string>(all);
+    for (const id of TOUCH_CONTROL_IDS) this.items[id].classList.toggle('overlap', hit.has(id));
+    for (const [id, g] of this.ghosts) g.classList.toggle('overlap', hit.has(`hud:${id}`));
+    this.edWarn.hidden = hit.size === 0;
+
+    const sizePct = Math.round(st.touchScale * 100), opPct = Math.round(st.touchOpacity * 100);
+    if (document.activeElement !== this.edSize) this.edSize.value = String(sizePct);
+    if (document.activeElement !== this.edOpacity) this.edOpacity.value = String(opPct);
+    this.edSizeVal.textContent = `${sizePct}%`;
+    this.edOpacityVal.textContent = `${opPct}%`;
+
+    // The bar sits where it hides the fewest buttons, HUD buttons first (it fades while a button is dragged, so it
+    // stays put meanwhile); once the player has dragged the bar itself, it stays where they put it.
+    if (!this.drag) {
+      const r = this.editor.getBoundingClientRect();
+      const spot = this.barMoved ?? editorBarSpot(vp, { w: r.width, h: r.height }, [
+        ...(hs?.items ?? []).map((it) => ({ box: it.box, weight: 4 })),
+        ...(this.enabled && this.boxes ? TOUCH_CONTROL_IDS.map((id) => ({ box: this.boxes![id], weight: 1 })) : []),
+      ]);
+      this.placeBar(spot.left, spot.top, r.width, r.height);
+    }
+  }
+
+  private placeBar(left: number, top: number, w: number, h: number): void {
+    const vp = this.viewport();
+    const l = Math.max(vp.safe.l, Math.min(vp.w - vp.safe.r - w, left));
+    const t = Math.max(vp.safe.t, Math.min(vp.h - vp.safe.b - h, top));
+    Object.assign(this.editor.style, { left: `${Math.round(l)}px`, top: `${Math.round(t)}px`, transform: 'none' });
   }
 
   // ───────── Layout editor ─────────
@@ -531,8 +682,13 @@ export class TouchControls {
     this.root.classList.toggle('editing', on);
     this.veil.hidden = !on;
     this.editor.hidden = !on;
+    this.ghostLayer.hidden = !on;
     this.drag = null;
     this.dragPos = null;
+    this.hudDrag = null;
+    this.edSig = '';
+    this.barMoved = null;
+    Object.assign(this.editor.style, { left: '', top: '', transform: '' });
     this.editor.classList.remove('faded');
     if (on) {
       this.releaseStick();
@@ -552,31 +708,37 @@ export class TouchControls {
       this.ctxKey = 'edit';
     } else {
       for (const id of TOUCH_CONTROL_IDS) this.items[id].classList.remove('overlap', 'dragging');
+      for (const g of this.ghosts.values()) g.classList.remove('overlap', 'dragging');
       this.lastSig = '';
       this.ctxKey = 'stale';
     }
     this.layoutKey = '';
   }
 
-  /** Reset this orientation's spots, the size and the opacity. */
+  /** Reset this layout: the touch controls' spots for this orientation, their size and opacity (when they are on),
+   *  and the HUD buttons' spots for the current HUD layout. */
   private resetCurrent(): void {
-    const orient = orientOf(this.viewport());
-    const layout = { ...this.store.settings.touchLayout };
-    delete layout[orient];
-    this.store.updateSettings({ touchLayout: layout, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def });
+    const st = this.store.settings;
+    const hudLayout = { ...st.hudLayout };
+    if (this.hudState) delete hudLayout[this.hudState.key];
+    if (!this.enabled) { this.store.updateSettings({ hudLayout }); return; }
+    const touchLayout = { ...st.touchLayout };
+    delete touchLayout[orientOf(this.viewport())];
+    this.store.updateSettings({ touchLayout, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout });
   }
 
   private onEditDown = (e: PointerEvent): void => {
     if (!this.editing) return;
-    const el = (e.target as Element | null)?.closest<HTMLElement>('[data-tc]');
-    if (!el || !this.root.contains(el)) return;
-    // Capture phase on the root: the control's own handler (fire, sail, stick…) never sees the press.
+    const el = (e.target as Element | null)?.closest<HTMLElement>('[data-tc], [data-hud]');
+    if (!el || !(this.root.contains(el) || this.ghostLayer.contains(el))) return;
+    // Capture phase on the layer: the control's own handler (fire, sail, stick…) never sees the press.
     e.preventDefault();
     e.stopPropagation();
-    if (this.drag || !this.boxes) return;
-    const id = el.dataset.tc as TouchControlId;
-    const b = this.boxes[id];
-    this.drag = { id, pointerId: e.pointerId, offX: e.clientX - b.left, offY: e.clientY - b.top, el };
+    if (this.drag) return;
+    const hudId = el.dataset.hud as HudItemId | undefined;
+    const b = hudId ? this.hudState?.items.find((it) => it.id === hudId)?.box : this.boxes?.[el.dataset.tc as TouchControlId];
+    if (!b) return;
+    this.drag = { kind: hudId ? 'hud' : 'tc', id: (hudId ?? el.dataset.tc)!, pointerId: e.pointerId, offX: e.clientX - b.left, offY: e.clientY - b.top, el };
     try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     el.classList.add('dragging');
     this.editor.classList.add('faded');
@@ -584,20 +746,49 @@ export class TouchControls {
 
   private onEditMove = (e: PointerEvent): void => {
     const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId || !this.boxes) return;
+    if (!d || e.pointerId !== d.pointerId) return;
     e.preventDefault();
-    const b = this.boxes[d.id];
+    if (d.kind === 'bar') {
+      const r = this.editor.getBoundingClientRect();
+      this.placeBar(e.clientX - d.offX, e.clientY - d.offY, r.width, r.height);
+      const now = this.editor.getBoundingClientRect();
+      this.barMoved = { left: now.left, top: now.top };
+      return;
+    }
+    if (d.kind === 'hud') {
+      const b = this.hudState?.items.find((it) => it.id === d.id)?.box;
+      if (!b) return;
+      this.hudDrag = { id: d.id as HudItemId, pos: hudBoxToPos({ left: e.clientX - d.offX, top: e.clientY - d.offY, w: b.w, h: b.h }, this.viewport()) };
+      this.applyHud();
+      return;
+    }
+    if (!this.boxes) return;
+    const b = this.boxes[d.id as TouchControlId];
     const pos = boxToPos({ left: e.clientX - d.offX, top: e.clientY - d.offY, w: b.w, h: b.h }, this.viewport());
-    this.dragPos = { id: d.id, pos };
+    this.dragPos = { id: d.id as TouchControlId, pos };
     this.applyLayout();
+    this.applyHud();
   };
 
   private onEditUp = (e: PointerEvent): void => {
     const d = this.drag;
     if (!d || e.pointerId !== d.pointerId) return;
     this.drag = null;
+    if (d.kind === 'bar') { this.edSig = ''; return; }
     d.el.classList.remove('dragging');
     this.editor.classList.remove('faded');
+    if (d.kind === 'hud') {
+      const hs = this.hudState;
+      // Save where the button actually landed (pushed clear of everything), not the raw finger spot.
+      const landed = this.hudDrag ? hs?.items.find((it) => it.id === d.id)?.box : undefined;
+      this.hudDrag = null;
+      if (landed && hs) {
+        const layout = this.store.settings.hudLayout;
+        this.store.updateSettings({ hudLayout: { ...layout, [hs.key]: { ...layout[hs.key], [d.id]: hudBoxToPos(landed, this.viewport()) } } });
+      }
+      this.applyHud();
+      return;
+    }
     const moved = this.dragPos;
     this.dragPos = null;
     if (moved) {
@@ -606,6 +797,7 @@ export class TouchControls {
       this.store.updateSettings({ touchLayout: { ...layout, [orient]: { ...layout[orient], [moved.id]: moved.pos } } });
     }
     this.applyLayout(true);
+    this.applyHud();
   };
 
   /** Registered contextual actions (shown only at sea with the controls up); <html data-ctx-actions> reserves the slot. */

@@ -5,6 +5,7 @@ import type { Quality, Settings, Store } from '../state/store';
 import { button, h, html, setDisabled, setText, toggleClass } from './dom';
 import { ICONS } from './content';
 import { isDefaultTouch } from '../world/touch-layout';
+import { isDefaultHud } from '../world/hud-layout';
 import { DEFAULT_SABOTAGE_KEY, bindableKey, keyLabel } from './keybind';
 
 /** Same rule as world/touch.ts: touch controls show when 'on', or 'auto' on a coarse-pointer screen. */
@@ -77,13 +78,14 @@ export class SettingsPanel {
     this.muteBtn = button(h('span', 'set-mute-inner', null, this.muteIcon, this.muteLabel), 'ui-btn is-sm set-mute',
       () => store.updateSettings({ muted: !store.settings.muted }), { 'aria-pressed': 'false' });
 
+    // Customize: touch controls and / or the HUD's panel buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT; at sea).
     this.layoutBtn = button('Customize', 'btn btn-small set-layout', () => {
-      if (!touchActive(store.settings.touchControls)) return;
+      if (!this.canCustomize()) return;
       this.setOpen(false);
       store.setTouchEditing(true);
     });
     this.layoutReset = button('Reset', 'btn btn-small set-layout-reset', () =>
-      store.updateSettings({ touchLayout: {}, touchScale: 1, touchOpacity: 1 }));
+      store.updateSettings({ touchLayout: {}, touchScale: 1, touchOpacity: 1, hudLayout: {} }));
 
     this.sabBind = button('Change', 'btn btn-small set-key-change', () => this.listen(!this.listening));
     this.sabReset = button('Default', 'btn btn-small', () => { this.listen(false); this.sabMsg = ''; store.updateSettings({ sabotageKey: DEFAULT_SABOTAGE_KEY }); });
@@ -114,6 +116,9 @@ export class SettingsPanel {
   }
 
   get isOpen(): boolean { return this.open; }
+
+  /** Something to arrange: touch controls (anywhere), or the HUD buttons (at sea, on any device). */
+  private canCustomize(): boolean { return touchActive(this.store.settings.touchControls) || this.store.mode === 'sea'; }
 
   /** Start / stop waiting for a key to bind to SABOTAGE (capture phase, so the key does nothing else). */
   private listen(on: boolean): void {
@@ -152,12 +157,14 @@ export class SettingsPanel {
     syncSeg(this.quality, st.quality);
     syncSeg(this.touch, st.touchControls);
     const active = touchActive(st.touchControls);
-    const custom = !isDefaultTouch(st.touchLayout, st.touchScale, st.touchOpacity);
-    setDisabled(this.layoutBtn, !active);
+    const custom = !isDefaultTouch(st.touchLayout, st.touchScale, st.touchOpacity) || !isDefaultHud(st.hudLayout);
+    setDisabled(this.layoutBtn, !this.canCustomize());
     setDisabled(this.layoutReset, !custom);
     setText(this.layoutHint, active
-      ? (custom ? 'Your own layout is in use — move, resize or fade the buttons' : 'Move, resize or fade the on-screen buttons to suit your thumbs')
-      : 'Turn touch controls on to move the on-screen buttons');
+      ? (custom ? 'Your own layout is in use — move, resize or fade the buttons' : 'Move, resize or fade the on-screen buttons, Map, Crew, Cargo and more')
+      : this.store.mode === 'sea'
+        ? (custom ? 'Your own layout is in use — move the Crew, Skills, Chat… buttons' : 'Move the Crew, Skills, Chat… buttons where you like')
+        : 'Set sail to move the HUD buttons (or turn touch controls on)');
     setText(this.sabKey, this.listening ? '…' : keyLabel(st.sabotageKey));
     setText(this.sabBind, this.listening ? 'Cancel' : 'Change');
     setDisabled(this.sabReset, st.sabotageKey === DEFAULT_SABOTAGE_KEY && !this.listening);
