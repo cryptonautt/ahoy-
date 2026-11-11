@@ -124,7 +124,12 @@ export type GameEvent =
   | { e: 'returned_aboard'; playerId: string; shipId: string }
   | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number }
   /** v4 (spec §5.1): set_station / assign_npc refused or capped because every spot of that station is taken. `playerId` = who asked (the captain for assign_npc). */
-  | { e: 'station_full'; shipId: string; playerId: string; station: Station };
+  | { e: 'station_full'; shipId: string; playerId: string; station: Station }
+  /** NPC behaviour: an NPC smuggler spotted this swimmer / climber / boarder (or a failed SABOTAGE tipped it off) and
+   *  raised the alarm — it sails away from swimmers and its deck crew repels boarders. */
+  | { e: 'npc_alarm'; shipId: string; playerId: string; cause: 'swimmer' | 'climber' | 'boarder' | 'heist' }
+  /** NPC behaviour: an NPC smuggler judged this ship too strong (or itself too damaged) and is running from it. */
+  | { e: 'npc_flee'; shipId: string; threatShipId: string };
 
 export type ServerMessage =
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }

@@ -10,6 +10,8 @@ export function randToken(): string { return randomBytes(24).toString('hex'); }
 
 export function clamp(v: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, v)); }
 export function round(v: number, digits = 2): number { const m = 10 ** digits; return Math.round(v * m) / m; }
+/** √(x² + z²) — Math.hypot is several times slower in V8 and this runs per NPC per ship per tick. */
+export function len2(x: number, z: number): number { return Math.sqrt(x * x + z * z); }
 export function rand(rng: Rng, lo: number, hi: number): number { return lo + (hi - lo) * rng(); }
 export function pick<T>(rng: Rng, arr: readonly T[]): T { return arr[Math.floor(rng() * arr.length) % arr.length]; }
 

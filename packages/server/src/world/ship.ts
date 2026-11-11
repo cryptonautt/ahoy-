@@ -10,6 +10,7 @@ import { SERVER } from '../config.js';
 import { clamp, round } from '../util.js';
 import { GAMEPLAY } from './tuning.js';
 import { rackActive, rackMax } from './rack.js';
+import { alertState, type NpcMode, type NpcTemperament, type ThreatMemory } from './npc-awareness.js';
 
 export interface NpcBrain {
   waypoint: { x: number; z: number };
@@ -17,6 +18,23 @@ export interface NpcBrain {
   retargetTimer: number;
   /** True while steering out of a harbor-avoid band toward an escape waypoint. */
   escaping: boolean;
+  // ── NPC behaviour (npc.ts / npc-awareness.ts). Optional so older literal brains still work; npc.ts fills them in.
+  /** Personality rolled at spawn (courage, lookouts, how often it stops). */
+  temperament?: NpcTemperament;
+  /** What it is doing this tick. */
+  mode?: NpcMode;
+  /** Seconds until the next stop / seconds left in the current stop. */
+  pauseIn?: number;
+  pauseLeft?: number;
+  /** Awareness per threat (ship id or `sw:<playerId>`). */
+  threats?: Record<string, ThreatMemory>;
+  /** Ship it is running from (mode 'flee'). */
+  fleeFromId?: string | null;
+  /** Swimmer key it is sailing away from, and for how much longer (s). */
+  evadeFromId?: string | null;
+  evadeLeft?: number;
+  /** Seconds left on a raised alarm (faster sabotage clearing). */
+  alarmLeft?: number;
 }
 
 export interface ServerShip {
@@ -288,6 +306,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
     ...(ship.isNpc ? {} : { autoFire: ship.autoFire !== false }),
+    ...(ship.isNpc && ship.npc ? { alert: alertState(ship.npc) } : {}),
     holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage
       .filter(e => e.remainingSec > 0 && e.clearRemainingSec > 0)

@@ -2,7 +2,7 @@
 // A swimmer stays a crew member of their home ship (ship.crew unchanged, player.shipId unchanged); while overboard
 // their station does no work. Swimmers live in World.swimmers (plain data, keyed by playerId).
 import {
-  BOARDING, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
+  BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
   type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook,
@@ -109,6 +109,35 @@ function chaseMult(world: World, sw: Swimmer, dir: Vec2): number {
     if (d < 1e-6 || (dx * dir.x + dz * dir.z) / (d * len) >= 0.5) return GAMEPLAY.swimmerChaseMult;
   }
   return 1;
+}
+
+/** Current swim speed (m/s) of a swimmer in the water — what NPC lookouts hear (0 when climbing / aboard a deck). */
+export function swimSpeedOf(world: World, sw: Swimmer): number {
+  if (sw.state.phase !== 'swimming') return 0;
+  let dir = sw.dir;
+  if (sw.returning && dir.x === 0 && dir.z === 0) {
+    const home = world.ships.get(sw.state.homeShipId);
+    if (home) dir = { x: home.x - sw.state.x, z: home.z - sw.state.z };
+  }
+  const len = Math.min(1, Math.hypot(dir.x, dir.z));
+  if (len < 1e-6) return 0;
+  return BOARDING.swimSpeed * len * (sw.returning ? 1 : chaseMult(world, sw, dir));
+}
+
+/** NPC behaviour: a smuggler crew that spotted this climber / boarder throws them back into the sea (with a beating).
+ *  Returns true if the player was knocked off `ship`. */
+export function repelBoarder(world: World, playerId: string, ship: ServerShip): boolean {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || (sw.state.phase !== 'climbing' && sw.state.phase !== 'boarding') || sw.state.targetShipId !== ship.id) return false;
+  sw.state = stepBoarder(sw.state, 0, { kind: 'jump' }).state;
+  const p = besideHull(ship);
+  sw.state.x = p.x; sw.state.z = p.z;
+  clampToWorld(sw.state);
+  sw.action = null; sw.grip = null; sw.returning = false;
+  sw.pendingDamage += NPC_AI.alarm.repelDamage;
+  sw.lastHit = 'other';
+  world.emit({ e: 'swimmer_hit', playerId, x: round(sw.state.x), z: round(sw.state.z), damage: NPC_AI.alarm.repelDamage });
+  return true;
 }
 
 /** Ship-local (forward, right) offset of a point relative to a hull; forward = (sin h, cos h), right = (cos h, -sin h). */
