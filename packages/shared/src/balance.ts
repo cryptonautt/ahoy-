@@ -40,13 +40,28 @@ export interface ShipClassStats {
   craftCostMaterials: number;
 }
 
-export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
+/** Sailing speed boost over the original GDD numbers below: top speed and acceleration scale together (so the time to
+ *  reach full speed is unchanged); turning gets a smaller lift so the bigger turning circle still feels responsive.
+ *  One place to tune how fast every ship sails (server physics, client prediction, NPC AI and the shipyard read it). */
+export const SAILING_SPEED_BOOST = 1.3;
+export const SAILING_TURN_BOOST = 1.1;
+
+const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
   light_skiff:    { displayName: 'Light Skiff',    role: 'Starter / Raider', crewMin: 1,  crewCapacity: 3,  maxHull: 100, maxSpeed: 14,  acceleration: 3.0, turnRate: 0.75, cargoCapacity: 20,  maxAmmo: 24,  repairRate: 0.30, bailRate: 0.10, gunsPerSide: 1, bowGuns: 1, fishersAllowed: 1, length: 10, beam: 3.5, craftCostGold: 0,     craftCostMaterials: 0 },
   coastal_cutter: { displayName: 'Coastal Cutter', role: 'Fast Trader',      crewMin: 3,  crewCapacity: 5,  maxHull: 160, maxSpeed: 15,  acceleration: 2.6, turnRate: 0.62, cargoCapacity: 45,  maxAmmo: 40,  repairRate: 0.30, bailRate: 0.09, gunsPerSide: 2, bowGuns: 1, fishersAllowed: 2, length: 14, beam: 4.5, craftCostGold: 400,   craftCostMaterials: 30 },
   storm_brig:     { displayName: 'Storm Brig',     role: 'Balanced Combat',  crewMin: 5,  crewCapacity: 8,  maxHull: 260, maxSpeed: 12.5,acceleration: 2.0, turnRate: 0.48, cargoCapacity: 70,  maxAmmo: 80,  repairRate: 0.28, bailRate: 0.07, gunsPerSide: 4, bowGuns: 2, fishersAllowed: 3, length: 20, beam: 6,   craftCostGold: 1200,  craftCostMaterials: 90 },
   iron_frigate:   { displayName: 'Iron Frigate',   role: 'Heavy Fighter',    crewMin: 8,  crewCapacity: 12, maxHull: 420, maxSpeed: 11,  acceleration: 1.6, turnRate: 0.38, cargoCapacity: 110, maxAmmo: 140, repairRate: 0.25, bailRate: 0.05, gunsPerSide: 6, bowGuns: 2, fishersAllowed: 4, length: 28, beam: 8,   craftCostGold: 3000,  craftCostMaterials: 220 },
   sovereign:      { displayName: 'Sovereign',      role: 'Flagship',         crewMin: 12, crewCapacity: 18, maxHull: 650, maxSpeed: 10,  acceleration: 1.2, turnRate: 0.30, cargoCapacity: 170, maxAmmo: 220, repairRate: 0.22, bailRate: 0.04, gunsPerSide: 9, bowGuns: 3, fishersAllowed: 6, length: 38, beam: 10,  craftCostGold: 7000,  craftCostMaterials: 500 },
 };
+
+export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntries(
+  (Object.entries(BASE_SHIP_CLASSES) as [ShipClassId, ShipClassStats][]).map(([id, c]) => [id, {
+    ...c,
+    maxSpeed: Math.round(c.maxSpeed * SAILING_SPEED_BOOST * 100) / 100,
+    acceleration: Math.round(c.acceleration * SAILING_SPEED_BOOST * 100) / 100,
+    turnRate: Math.round(c.turnRate * SAILING_TURN_BOOST * 1000) / 1000,
+  }]),
+) as Record<ShipClassId, ShipClassStats>;
 
 /** Speed multiplier per sail level. */
 export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0] as const;
@@ -342,7 +357,7 @@ export const NPC_AI = {
     /** Speed factor from speedMin (dead in the water) to speedMax (≥ fastSpeed m/s, i.e. under full sail). */
     speedMin: 0.6,
     speedMax: 1.5,
-    fastSpeed: 12,
+    fastSpeed: 12 * SAILING_SPEED_BOOST,
     /** Lookout arc: factor dead ahead / dead astern (cosine blend between; ~0.9 abeam). */
     aheadMult: 1.3,
     asternMult: 0.45,

@@ -1,4 +1,4 @@
-import { SHIP_DESIGNS, SHIP_DESIGN_IDS } from '@ahoy/shared';
+import { SHIP_DESIGNS, SHIP_DESIGN_IDS, shipDesign, type SailPattern } from '@ahoy/shared';
 // Lobby screen (GDD §15.1): profile, faction pick, shipyard, ammo packs, crew joining, war, last voyage.
 import {
   FACTIONS, FACTION_IDS, LOBBY, MAX_PLAYER_NAME, NPC_CREW, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_CLASS_ORDER, WAR,
@@ -69,9 +69,25 @@ function uiContent(icon: string | null, label: string): DocumentFragment {
   return f;
 }
 
+/** The design's sail motif inside one sail's box (x, y, w, h), clipped to the sail by the caller. */
+function sailMotif(pattern: SailPattern, x: number, y: number, w: number, hh: number, c: string): string {
+  const r = (rx: number, ry: number, rw: number, rh: number) => `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${c}"/>`;
+  switch (pattern) {
+    case 'stripes': return [1, 3, 5].map((k) => r(x, y + (hh * k) / 6, w, hh / 6)).join('');
+    case 'band': return r(x, y + hh * 0.36, w, hh * 0.28);
+    case 'cross': return `<path d="M${x} ${y}L${x + w} ${y + hh}M${x + w} ${y}L${x} ${y + hh}" stroke="${c}" stroke-width="${w * 0.16}"/>`;
+    case 'chevron': return `<path d="M${x} ${y + hh * 0.2}L${x + w / 2} ${y + hh * 0.62}L${x + w} ${y + hh * 0.2}" fill="none" stroke="${c}" stroke-width="${hh * 0.16}"/>`;
+    case 'quarters': return r(x + w / 2, y, w / 2, hh / 2) + r(x, y + hh / 2, w / 2, hh / 2);
+  }
+}
+
 function designSvg(id: (typeof SHIP_DESIGN_IDS)[number]): Element {
-  const d = SHIP_DESIGNS[id];
-  return html('<svg viewBox="0 0 140 86" aria-hidden="true"><path d="M12 59L125 59L109 77L30 77Z" fill="' + d.hull + '"/><path d="M16 61H122" stroke="' + d.trim + '" stroke-width="5"/><path d="M48 13V61M91 8V61" stroke="#745338" stroke-width="3"/><path d="M51 16H80L76 48H51ZM94 11H118L114 47H94Z" fill="' + d.sail + '"/><path d="M27 54H43V59H27Z" fill="' + d.trim + '"/></svg>');
+  const d = shipDesign(id);
+  const sails = 'M51 16H80L76 48H51ZM94 11H118L114 47H94Z';
+  const motif = d.pattern && d.accent
+    ? `<clipPath id="sail-${id}"><path d="${sails}"/></clipPath><g clip-path="url(#sail-${id})">${sailMotif(d.pattern, 51, 16, 29, 32, d.accent)}${sailMotif(d.pattern, 94, 11, 24, 36, d.accent)}</g>`
+    : '';
+  return html('<svg viewBox="0 0 140 86" aria-hidden="true"><path d="M12 59L125 59L109 77L30 77Z" fill="' + d.hull + '"/><path d="M16 61H122" stroke="' + d.trim + '" stroke-width="5"/><path d="M48 13V61M91 8V61" stroke="#745338" stroke-width="3"/><path d="' + sails + '" fill="' + d.sail + '"/>' + motif + '<path d="M27 54H43V59H27Z" fill="' + d.trim + '"/></svg>');
 }
 
 /** A block of DOM that is rebuilt only when its key changes. */

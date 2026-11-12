@@ -1,4 +1,4 @@
-import { SHIP_DESIGNS, isShipDesign, type ShipDesignId } from '@ahoy/shared';
+import { SHIP_DESIGNS, isShipDesign, shipDesign, type SailPattern, type ShipDesignId } from '@ahoy/shared';
 // Procedural low-poly ships built from primitives (no external assets).
 // Geometry is generated once per hull config and shared; materials are cached per look (faction/NPC/merchant).
 // Models are built facing +Z so `root.rotation.y = heading` points them forward (see types.ts convention).
@@ -537,16 +537,64 @@ function lookMaterials(l: ShipLook, design?: ShipDesignId): LookMaterials {
     const style = SHIP_DESIGNS[design];
     sail = new THREE.Color(style.sail); band = new THREE.Color(style.trim); hullWood = new THREE.Color(style.hull);
   }
+  // Patterned designs: the colour lives in a small pattern texture (white material colour); the canvas bump keeps the weave.
+  const style = design ? shipDesign(design) : null;
+  const patterned = style?.pattern && style.accent ? sailPatternTexture(style.pattern, style.sail, style.accent) : null;
+  const sailMaps = patterned ? { map: patterned, bumpMap: surfaceMaps('canvas').bumpMap } : surfaceMaps('canvas');
+  const sailColor = patterned ? new THREE.Color('#ffffff') : sail;
   const m: LookMaterials = {
     hull: [woodMaterial(hullWood), woodMaterial(band), woodMaterial('#c4a578')],
     spar: woodMaterial('#79604a'),
     metal: new THREE.MeshStandardMaterial({ color: '#565b5c', metalness: 0.72, roughness: 0.38 }),
     // A touch of self-illumination keeps backlit (sun-behind) sails readable, like light through canvas.
-    sail: new THREE.MeshStandardMaterial({ color: sail, ...surfaceMaps('canvas'), roughness: 0.96, bumpScale: 0.018, emissive: sailEmissive.add(sail.clone().multiplyScalar(0.18)), side: THREE.DoubleSide }),
+    sail: new THREE.MeshStandardMaterial({ color: sailColor, ...sailMaps, roughness: 0.96, bumpScale: 0.018, emissive: sailEmissive.add(sail.clone().multiplyScalar(0.18)), side: THREE.DoubleSide }),
     flag: new THREE.MeshStandardMaterial({ color: flag, ...surfaceMaps('canvas'), roughness: 0.94, bumpScale: 0.01, side: THREE.DoubleSide, emissive: flag.clone().multiplyScalar(0.15) }),
   };
   matCache.set(key, m);
   return m;
+}
+
+/**
+ * Sail motif for patterned designs as a tiny DataTexture (node-safe, like the tatter field): `base` canvas with an `accent`
+ * motif. UV: u across the sail, v = 0 at the free bottom edge. Cached per pattern + colours.
+ */
+const patternCache = new Map<string, THREE.DataTexture>();
+export function sailPatternTexture(pattern: SailPattern, base: string, accent: string): THREE.DataTexture {
+  const key = `${pattern}|${base}|${accent}`;
+  const hit = patternCache.get(key);
+  if (hit) return hit;
+  const S = 64;
+  const a = new THREE.Color(base), b = new THREE.Color(accent);
+  const data = new Uint8Array(S * S * 4);
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const u = (i + 0.5) / S, v = (j + 0.5) / S;
+      let on = false;
+      switch (pattern) {
+        case 'stripes': on = Math.floor(v * 6) % 2 === 1; break;
+        case 'band': on = Math.abs(v - 0.5) < 0.14; break;
+        case 'cross': on = Math.abs(u - v) < 0.09 || Math.abs(u + v - 1) < 0.09; break;
+        case 'chevron': { const d = v - (0.35 + Math.abs(u - 0.5) * 0.9); on = d > 0 && d < 0.2; break; }
+        case 'quarters': on = (u < 0.5) !== (v < 0.5); break;
+      }
+      const c = on ? b : a;
+      // A faint weave tint so flat colour still reads as canvas.
+      const shade = 0.94 + 0.06 * (((i * 7 + j * 13) % 5) / 4);
+      const k = (j * S + i) * 4;
+      data[k] = Math.round(Math.min(1, c.r * shade) * 255);
+      data[k + 1] = Math.round(Math.min(1, c.g * shade) * 255);
+      data[k + 2] = Math.round(Math.min(1, c.b * shade) * 255);
+      data[k + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  // THREE.Color holds linear values: the bytes above are linear, so leave the colour space linear.
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  patternCache.set(key, tex);
+  return tex;
 }
 
 const cabinGlass = new THREE.MeshStandardMaterial({ color: '#193c43', metalness: 0.35, roughness: 0.28, emissive: '#a47e39', emissiveIntensity: 0.18 });

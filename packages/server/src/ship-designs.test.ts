@@ -17,8 +17,10 @@ for (const shipDesign of SHIP_DESIGN_IDS) it('launches and broadcasts ' + shipDe
   expect(toPublic(ship).shipDesign).toBe(shipDesign);
   expect(ship.ammo).toBe(SHIP_CLASSES.light_skiff.maxAmmo);
 });
-it('rejects unknown designs and defaults old clients safely',()=>{
-  for(const shipDesign of ['__proto__','unknown',123,null]) expect(validate({t:'launch',shipClass:'light_skiff',shipDesign}).ok).toBe(false);
+it('rejects malformed designs, falls back on unknown names and defaults old clients safely',()=>{
+  for(const shipDesign of [123,null,{}]) expect(validate({t:'launch',shipClass:'light_skiff',shipDesign}).ok).toBe(false);
+  // A design name this server does not know (e.g. from a newer client) launches with the default look.
+  for(const shipDesign of ['__proto__','unknown']) expect(validate({t:'launch',shipClass:'light_skiff',shipDesign})).toMatchObject({ok:true,msg:{shipDesign:'classic'}});
   const legacy=validate({t:'launch',shipClass:'light_skiff'});
   expect(legacy).toMatchObject({ok:true,msg:{shipDesign:'classic'}});
 });
