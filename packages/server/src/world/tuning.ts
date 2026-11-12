@@ -1,3 +1,4 @@
+import { SAILING_SPEED_BOOST } from '@ahoy/shared';
 // v2 gameplay tunables owned by the server gameplay lane (Agent G) that are not (yet) in balance.ts.
 // Every value here is a requested addition to balance.ts (suggested section: GAMEPLAY_TUNING) — see the G report.
 
@@ -15,8 +16,9 @@ export const GAMEPLAY = {
   jumpClearance: 1,
   /** An enemy ship with a hostile swimmer in the water within this radius (m, center to swimmer) is slowed... */
   swimmerSlowRadius: 35,
-  /** ...to this fraction of its normal top speed (so a boarder in the water can catch it and climb). */
-  swimmerSlowMult: 0.7,
+  /** ...to this fraction of its normal top speed (so a boarder in the water can catch it and climb). Divided by the
+   *  sailing speed boost so the slowed speed stays what it was tuned for (a swimmer can still catch the hull). */
+  swimmerSlowMult: 0.7 / SAILING_SPEED_BOOST,
   /** A swimmer heading toward an enemy hull within this radius (m) swims faster... */
   swimmerChaseRadius: 45,
   /** ...by this multiplier on BOARDING.swimSpeed (5 m/s -> 7 m/s). */

@@ -78,8 +78,9 @@ export function validate(data: unknown): ParseResult {
       if (data.t === 'craft_ship') return { ok: true, msg: { t: 'craft_ship', shipClass } };
       const npcCrew = data.npcCrew === undefined ? 0 : num(data.npcCrew);
       if (npcCrew === null || !Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= SHIP_CLASSES[shipClass].crewCapacity) return bad('npcCrew');
-      if (data.shipDesign !== undefined && !isShipDesign(data.shipDesign)) return bad('shipDesign');
-      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: data.shipDesign ?? 'classic' } };
+      // An unknown design (e.g. a newer client's design) falls back to the default instead of blocking the launch.
+      if (data.shipDesign !== undefined && typeof data.shipDesign !== 'string') return bad('shipDesign');
+      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: isShipDesign(data.shipDesign) ? data.shipDesign : 'classic' } };
     }
     case 'register':
     case 'login': {
