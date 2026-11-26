@@ -19,6 +19,7 @@ import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
 import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
+import { currentSky } from './islandlife';
 import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
@@ -315,7 +316,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
       animals.update({
         t, worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t,
-        focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality,
+        focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
@@ -339,7 +340,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     const pose = diving ? entities.ownSwimmerPose() : null;
     underwater.update({
       diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
-      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality,
+      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
     });
     fx.update(now, dt);
     renderer.render(scene, camera);

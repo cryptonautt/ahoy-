@@ -5,7 +5,7 @@
 // Models are built from the Mesher (world/mesher.ts) in body-local space (+Z forward, +X right, +Y up, feet on y = 0), one
 // merged geometry per part, shared per species. Meshes are pooled per species; the number drawn is capped per quality.
 import * as THREE from 'three';
-import { ANIMALS, animalsNear, type Animal, type AnimalId } from '@ahoy/shared';
+import { ANIMALS, animalsNear, type Animal, type AnimalId, type AtmosphereState } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { Mesher, hashStr } from './mesher';
 
@@ -191,6 +191,20 @@ export interface AnimCtx {
   near: number;
   /** Yaw of the player relative to the animal's heading (rad). */
   look: number;
+  /** 0 awake .. 1 fast asleep (head down, curled up); 0 .. 1 how hunched it is against the weather. */
+  rest?: number;
+  hunch?: number;
+}
+
+/** Scale factors for an animal that is asleep (squashed down) or hunched against the weather. Pure. */
+export function restScale(rest: number, hunch: number): { y: number; xz: number } {
+  const r = clamp(rest, 0, 1), h = clamp(hunch, 0, 1);
+  return { y: 1 - 0.42 * r - 0.12 * h, xz: 1 + 0.08 * r + 0.04 * h };
+}
+
+/** Move a 0..1 value toward a target at `rate` per second (state transitions never pop). Pure. */
+export function approach(cur: number, target: number, dt: number, rate: number): number {
+  return cur + (target - cur) * (1 - Math.exp(-rate * Math.max(0, dt)));
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -198,6 +212,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 /** Pose the model's limbs for this instant. Pure with respect to the scene: only touches this model's meshes. */
 export function animateModel(model: AnimalModel, c: AnimCtx): void {
   const sp = model.species, spec = model.spec;
+  const rest = c.rest ?? 0, hunch = c.hunch ?? 0;
   const walk = c.state === 'walk', fly = c.state === 'fly';
   const speed = ANIMALS[sp].speed;
   const w = 3 + speed * 5 + (c.near > 0.5 && sp === 'crab' ? 8 : 0);
@@ -220,8 +235,9 @@ export function animateModel(model: AnimalModel, c: AnimCtx): void {
         else if (sp === 'goat') pitch = c.state === 'idle' ? 0.4 * Math.max(0, Math.sin(c.t * 0.6 + c.seed * 7)) : 0;                       // grazing
         else if (sp === 'tortoise') pitch = Math.sin(c.t * 0.5 + c.seed * 3) * 0.12;
         else if (sp === 'seagull' || sp === 'parrot') pitch = Math.sin(c.t * 1.3 + c.seed * 6) * 0.1;
-        mesh.rotation.x = pitch;
-        mesh.rotation.y = clamp(c.look, -0.9, 0.9) * c.near; // turns to watch the player
+        // Asleep: head down on the chest; hunched: tucked in against the rain.
+        mesh.rotation.x = pitch * (1 - rest) + rest * 1.0 + hunch * 0.45;
+        mesh.rotation.y = clamp(c.look, -0.9, 0.9) * c.near * (1 - rest); // turns to watch the player (not when asleep)
         break;
       }
       case 'tail': {
@@ -232,7 +248,8 @@ export function animateModel(model: AnimalModel, c: AnimCtx): void {
       }
       case 'wing': {
         const side = p.side ?? 1;
-        if (fly) mesh.rotation.z = side * Math.sin(c.t * (sp === 'seagull' ? 3.6 : 16) + c.seed * 9) * (sp === 'seagull' ? 0.42 : 0.7); // flap (gentle glide for gulls)
+        if (rest > 0.5 || hunch > 0.5) mesh.rotation.z = -side * 0.12; // folded
+        else if (fly) mesh.rotation.z = side * Math.sin(c.t * (sp === 'seagull' ? 3.6 : 16) + c.seed * 9) * (sp === 'seagull' ? 0.42 : 0.7); // flap (gentle glide for gulls)
         else if (sp === 'chicken' && scared) mesh.rotation.z = side * (0.5 + Math.sin(c.t * 30) * 0.5); // flutter
         else mesh.rotation.z = -side * 0.12; // folded
         break;
@@ -263,6 +280,9 @@ interface Entry {
   from: { x: number; y: number; z: number; h: number };
   to: { x: number; y: number; z: number; h: number };
   state: Animal['state'];
+  asleep: boolean; sheltering: boolean;
+  /** Smoothed 0..1: how asleep / hunched it looks now, and how visible it is (fades in on arrival, out on leaving). */
+  rest: number; hunch: number; fade: number; leaving: boolean;
 }
 
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -276,6 +296,8 @@ export interface AnimalUpdate {
   /** The local player's body on foot or in the water, if any (animals react to it). */
   self: { x: number; z: number } | null;
   quality: Quality;
+  /** The shared sky: animals sleep, shelter and leave with it (animalAt's atmosphere argument). */
+  atmo?: AtmosphereState | null;
 }
 
 export class AnimalLayer {
@@ -285,6 +307,7 @@ export class AnimalLayer {
   private nextSample = -Infinity;
   private sampleAt = 0;
   private lastQuality: Quality = 'medium';
+  private lastT = 0;
 
   constructor(private scene: THREE.Scene) {
     this.group.name = 'island-animals';
@@ -303,6 +326,14 @@ export class AnimalLayer {
       this.sample(u);
     }
     const alpha = clamp((u.t - this.sampleAt) / SAMPLE_DT, 0, 1);
+    const dt = this.lastT ? Math.min(0.2, Math.max(0, u.t - this.lastT)) : 0;
+    this.lastT = u.t;
+    for (const [id, e] of this.active) {
+      e.rest = approach(e.rest, e.asleep ? 1 : 0, dt, 2.2);
+      e.hunch = approach(e.hunch, e.sheltering ? 1 : 0, dt, 2.2);
+      e.fade = clamp(e.fade + (e.leaving ? -dt / 0.7 : dt / 0.9), 0, 1);
+      if (e.leaving && e.fade <= 0) { this.release(e); this.active.delete(id); }
+    }
     for (const e of this.active.values()) {
       const f = e.from, to = e.to;
       const root = e.model.root;
@@ -310,18 +341,20 @@ export class AnimalLayer {
       const h = f.h + wrapPi(to.h - f.h) * alpha;
       root.position.set(x, y, z);
       root.rotation.y = h + e.model.spec.yawOffset;
+      const rs = restScale(e.rest, e.hunch), fe = e.fade * e.fade * (3 - 2 * e.fade), sc = e.model.spec.scale;
+      root.scale.set(sc * rs.xz * Math.max(0.001, fe), sc * rs.y * Math.max(0.001, fe), sc * rs.xz * Math.max(0.001, fe));
       let near = 0, look = 0;
       if (u.self) {
         const dx = u.self.x - x, dz = u.self.z - z, d = Math.hypot(dx, dz);
         if (d < SHY_RANGE) { near = 1 - d / SHY_RANGE; look = wrapPi(Math.atan2(dx, dz) - h); }
       }
       // Far animals keep their pose (cheap): only those within ~70 m animate their limbs.
-      if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.state, seed: e.seed, near, look });
+      if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.asleep || e.sheltering ? 'idle' : e.state, seed: e.seed, near: e.asleep ? 0 : near, look, rest: e.rest, hunch: e.hunch });
     }
   }
 
   private sample(u: AnimalUpdate): void {
-    const near = animalsNear(u.focus.x, u.focus.z, u.worldT, ANIMAL_RADIUS);
+    const near = animalsNear(u.focus.x, u.focus.z, u.worldT, ANIMAL_RADIUS, u.atmo ?? undefined);
     const show = selectVisible(near, u.focus.x, u.focus.z, u.quality);
     const keep = new Set<string>();
     let created = 0;
@@ -332,7 +365,7 @@ export class AnimalLayer {
         if (created >= 8) continue; // spread model creation over a few frames
         const model = this.take(a.species);
         created++;
-        e = { id: a.id, model, seed: hashStr(a.id), from: { x: a.x, y: a.y, z: a.z, h: a.heading }, to: { x: a.x, y: a.y, z: a.z, h: a.heading }, state: a.state };
+        e = { id: a.id, model, seed: hashStr(a.id), from: { x: a.x, y: a.y, z: a.z, h: a.heading }, to: { x: a.x, y: a.y, z: a.z, h: a.heading }, state: a.state, asleep: !!a.asleep, sheltering: !!a.sheltering, rest: a.asleep ? 1 : 0, hunch: a.sheltering ? 1 : 0, fade: 0, leaving: false };
         model.root.visible = true;
         this.group.add(model.root);
         this.active.set(a.id, e);
@@ -342,13 +375,11 @@ export class AnimalLayer {
         // A jump bigger than a stride means a new sample region (teleport / wrap): do not slide across the island.
         if (Math.hypot(e.to.x - e.from.x, e.to.z - e.from.z) > 6) e.from = { ...e.to };
         e.state = a.state;
+        e.asleep = !!a.asleep; e.sheltering = !!a.sheltering; e.leaving = false;
       }
     }
-    for (const [id, e] of this.active) {
-      if (keep.has(id)) continue;
-      this.release(e);
-      this.active.delete(id);
-    }
+    // Animals that vanish (a gull leaving at dusk, anything out of range) fade out instead of popping.
+    for (const e of this.active.values()) if (!keep.has(e.id)) e.leaving = true;
   }
 
   private take(sp: AnimalId): AnimalModel {

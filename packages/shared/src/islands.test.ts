@@ -82,3 +82,25 @@ describe('sea life', () => {
     expect(observableSpecies(0, 0, 0, 0)).toEqual(observableSpecies(0, 0, 0, 0));
   });
 });
+
+describe('wildlife seen from the surface', () => {
+  it('shows only reef dwellers, riding just under the waves, deterministically', async () => {
+    const { surfaceCreatures, surfaceSpecies, SURFACE_SPECIES, SURFACE_SIGHT, inIslandShallows, landAt } = await import('./index.js');
+    let found = 0;
+    for (const i of ISLANDS) {
+      const a = surfaceCreatures(i.x + i.radius * 1.1, i.z, 40, 120), b = surfaceCreatures(i.x + i.radius * 1.1, i.z, 40, 120);
+      expect(a).toEqual(b);
+      for (const c of a) { expect(SURFACE_SPECIES).toContain(c.species); expect(c.depth).toBeLessThanOrEqual(0.2); expect(landAt(c.x, c.z)).toBeNull(); }
+      found += a.length;
+    }
+    expect(found).toBeGreaterThan(5);
+    for (const i of ISLANDS) for (const s of surfaceSpecies(i.x + i.radius * 1.1, i.z, 40)) expect(SURFACE_SPECIES).toContain(s);
+    expect(SURFACE_SIGHT).toBeGreaterThan(5);
+    const center = ISLANDS[0];
+    expect(inIslandShallows(center.x, center.z)).toBe(false); // dry land
+  });
+  it('treats open sea as deep water, not shallows', async () => {
+    const { inIslandShallows } = await import('./index.js');
+    expect(inIslandShallows(-2000, -2000)).toBe(false);
+  });
+});

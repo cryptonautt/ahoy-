@@ -11,6 +11,7 @@ import './ui/theme.css';
 import './ui/responsive-lobby.css';
 import './ui/responsive-hud.css';
 import './ui/campaign.css';
+import './ui/clock.css';
 import './ui/dive.css';
 
 if (new URLSearchParams(location.search).get('cast') === '1') {

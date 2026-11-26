@@ -42,3 +42,12 @@ describe('underwater helpers', () => {
     expect(CREATURE_CAP.medium).toBeLessThan(CREATURE_CAP.high);
   });
 });
+
+describe('shallows wildlife', () => {
+  it('is off on low quality and capped on the others', async () => {
+    const { SHALLOWS_CAP } = await import('./underwater');
+    expect(SHALLOWS_CAP.low).toBe(0);
+    expect(SHALLOWS_CAP.medium).toBeGreaterThan(0);
+    expect(SHALLOWS_CAP.medium).toBeLessThanOrEqual(SHALLOWS_CAP.high);
+  });
+});

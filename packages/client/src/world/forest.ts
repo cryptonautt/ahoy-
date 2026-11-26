@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { islandLayout, type IslandDef, type Tree, type TreeKind } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { hashStr } from './mesher';
+import { applyWindSway, type WindUniforms } from './islandweather';
 
 /** Fraction of the layout's trees drawn per quality (the choice is deterministic per tree, so it never flickers). */
 export const FOREST_KEEP: Record<Quality, number> = { low: 0.4, medium: 0.75, high: 1 };
@@ -74,11 +75,13 @@ export interface ForestView {
   group: THREE.Group;
   counts: TreeCounts;
   instances: number;
+  /** Standard materials of trunks and foliage (for wetness and wind). */
+  materials: THREE.MeshStandardMaterial[];
   dispose(): void;
 }
 
 /** Build the forest of one island (island-local coordinates: the caller positions the group at the island centre). */
-export function buildForest(def: IslandDef, quality: Quality): ForestView {
+export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms): ForestView {
   const trees = forestPlan(def, quality);
   const counts = countByKind(trees);
   const group = new THREE.Group();
@@ -88,8 +91,11 @@ export function buildForest(def: IslandDef, quality: Quality): ForestView {
   const seg = quality === 'high' ? 7 : quality === 'medium' ? 6 : 5;
 
   const trunkGeo = own(new THREE.CylinderGeometry(0.1, 0.18, 1, seg).translate(0, 0.5, 0));
-  const trunkMat = own(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 }));
-  const leafMat = (side: THREE.Side = THREE.FrontSide) => own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side }));
+  const mats: THREE.MeshStandardMaterial[] = [];
+  // Every foliage material sways with the island wind (instanced vertex shader); trunks too, a little.
+  const track = (m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => { mats.push(m); if (wind) applyWindSway(m, wind); return own(m); };
+  const trunkMat = track(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 }));
+  const leafMat = (side: THREE.Side = THREE.FrontSide) => track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side }));
   const frondGeo = own(frondGeometry());
   const canopyGeo = own(new THREE.IcosahedronGeometry(1, quality === 'high' ? 1 : 0));
   const pineGeo = own(pineGeometry());
@@ -170,7 +176,7 @@ export function buildForest(def: IslandDef, quality: Quality): ForestView {
   for (const o of group.children) if (o instanceof THREE.InstancedMesh) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; }
 
   return {
-    group, counts, instances: trees.length,
+    group, counts, instances: trees.length, materials: mats,
     dispose() { for (const d of disposables) d.dispose(); group.removeFromParent(); },
   };
 }

@@ -7,6 +7,7 @@
 
 import { ISLANDS, groundY, hash, islandRel, shoreRadius, type IslandDef } from './islands.js';
 import { islandLayout, pushOutOfStructures } from './settlements.js';
+import type { AtmosphereState } from './atmosphere.js';
 
 export type AnimalId = 'chicken' | 'pig' | 'dog' | 'goat' | 'boar' | 'monkey' | 'parrot' | 'crab' | 'tortoise' | 'seagull';
 
@@ -53,6 +54,28 @@ export interface Animal {
   heading: number;
   /** What it is doing right now (for the client's animation). */
   state: 'idle' | 'walk' | 'fly';
+  /** Asleep (roosting, curled up, burrowed): it stays put. Only set when an atmosphere is given. */
+  asleep?: boolean;
+  /** Sheltering from rain or a storm. Only set when an atmosphere is given. */
+  sheltering?: boolean;
+  /** Not out at all (gulls leave the island at night and in storms). Filtered out by animalsNear. */
+  hidden?: boolean;
+}
+
+/** Whether a species is awake, sheltering, or away for the given sky. */
+export function animalMood(species: AnimalId, a: AtmosphereState): { awake: boolean; shelter: boolean; present: boolean } {
+  const day = a.daylight > 0.35, dark = a.daylight < 0.25;
+  const wet = a.rain > 0.45 || a.storm > 0.3;
+  let awake = true, present = true;
+  switch (species) {
+    case 'chicken': case 'pig': case 'goat': case 'monkey': case 'parrot': awake = day; break;
+    case 'tortoise': awake = !dark; break;
+    case 'dog': awake = true; break; // the harbor dog keeps watch all night
+    case 'boar': awake = a.daylight < 0.7; break; // crepuscular
+    case 'crab': awake = a.daylight < 0.55; break; // out at dusk and after dark, burrowed by day
+    case 'seagull': awake = true; present = a.daylight > 0.2 && a.storm < 0.6 && a.windStrength < 0.9; break;
+  }
+  return { awake, shelter: wet && present, present };
 }
 
 const TAU = Math.PI * 2;
@@ -120,7 +143,38 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
 }
 
 /** Where one animal is at time `t` (seconds). */
-export function animalAt(home: AnimalHome, t: number): Animal {
+/** Where a village animal waits out the weather: beside the nearest building's door; others stay under the trees. */
+function shelterSpot(home: AnimalHome): { x: number; z: number } {
+  const def = ISLANDS.find(i => i.id === home.islandId)!;
+  if (ANIMALS[home.species].habitat !== 'village') return { x: home.x, z: home.z };
+  let best: { x: number; z: number } | null = null, bd = Infinity;
+  for (const s of islandLayout(def).settlements) for (const b of s.buildings) {
+    if (!['house', 'longhouse', 'tavern', 'storehouse', 'boat_shed', 'hut'].includes(b.kind)) continue;
+    const d = Math.hypot(b.x - home.x, b.z - home.z);
+    if (d < bd) { bd = d; best = { x: b.x + Math.sin(b.yaw) * (b.d / 2 + 1.5) + Math.cos(b.yaw) * (b.w / 4), z: b.z + Math.cos(b.yaw) * (b.d / 2 + 1.5) - Math.sin(b.yaw) * (b.w / 4) }; }
+  }
+  if (best && groundY(best.x, best.z) >= 0.35 && !pushOutOfStructures(best.x, best.z, 0.4).blocked) return best;
+  return { x: home.x, z: home.z };
+}
+
+export function animalAt(home: AnimalHome, t: number, atmo?: AtmosphereState): Animal {
+  if (atmo) {
+    const mood = animalMood(home.species, atmo);
+    const sp0 = ANIMALS[home.species];
+    if (!mood.present) { const a = animalAt(home, t); return { ...a, hidden: true }; }
+    if (!sp0.flies && (!mood.awake || mood.shelter)) {
+      // Asleep at home, or tucked in out of the weather: stands still.
+      const at = mood.shelter ? shelterSpot(home) : { x: home.x, z: home.z };
+      let x = at.x, z = at.z;
+      if (groundY(x, z) < 0.35 || pushOutOfStructures(x, z, 0.4).blocked) { const q = pushOutOfStructures(home.x, home.z, 0.6); x = q.x; z = q.z; }
+      return { id: home.id, species: home.species, islandId: home.islandId, x, y: groundY(x, z), z, heading: home.phase, state: 'idle', asleep: !mood.awake, sheltering: mood.shelter };
+    }
+    if (sp0.flies && (!mood.awake || mood.shelter)) {
+      // A parrot roosts (perched, low) or a storm drives it into the trees.
+      const x = home.x, z = home.z;
+      return { id: home.id, species: home.species, islandId: home.islandId, x, y: groundY(x, z) + 3, z, heading: home.phase, state: 'idle', asleep: !mood.awake, sheltering: mood.shelter };
+    }
+  }
   const sp = ANIMALS[home.species];
   const def = ISLANDS.find(i => i.id === home.islandId)!;
   const a = home.phase + t * (home.speed / Math.max(2, home.radius));
@@ -152,14 +206,14 @@ export function animalAt(home: AnimalHome, t: number): Animal {
 }
 
 /** Animals within `radius` metres of (x, z) at time `t` (seconds). */
-export function animalsNear(x: number, z: number, t: number, radius = 80): Animal[] {
+export function animalsNear(x: number, z: number, t: number, radius = 80, atmo?: AtmosphereState): Animal[] {
   const out: Animal[] = [];
   for (const def of ISLANDS) {
     if (islandRel(def, x, z) > 2.8) continue;
     for (const home of islandHomes(def)) {
       if (Math.abs(home.x - x) > radius + home.radius * 2 + 40 || Math.abs(home.z - z) > radius + home.radius * 2 + 40) continue;
-      const a = animalAt(home, t);
-      if (Math.hypot(a.x - x, a.z - z) <= radius) out.push(a);
+      const a = animalAt(home, t, atmo);
+      if (!a.hidden && Math.hypot(a.x - x, a.z - z) <= radius) out.push(a);
     }
   }
   return out;
@@ -169,8 +223,8 @@ export function animalsNear(x: number, z: number, t: number, radius = 80): Anima
 export const SPOT_RANGE = 14;
 
 /** Species a walker at (x, z) can currently see within SPOT_RANGE. */
-export function spottableAnimals(x: number, z: number, t: number): AnimalId[] {
+export function spottableAnimals(x: number, z: number, t: number, atmo?: AtmosphereState): AnimalId[] {
   const seen = new Set<AnimalId>();
-  for (const a of animalsNear(x, z, t, SPOT_RANGE)) seen.add(a.species);
+  for (const a of animalsNear(x, z, t, SPOT_RANGE, atmo)) seen.add(a.species);
   return [...seen];
 }

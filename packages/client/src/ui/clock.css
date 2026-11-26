@@ -1,0 +1,22 @@
+/* HUD clock: time of day, phase icon, weather and wind arrow, just left of the minimap column. */
+.ahoy-ui .clk {
+  position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: calc(262px + env(safe-area-inset-right, 0px));
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 8px; pointer-events: none; z-index: 12;
+  background: var(--surf, rgba(7, 18, 30, 0.86)); border: 1px solid var(--surf-line-dim, rgba(236, 201, 110, 0.22)); border-radius: 8px;
+  color: var(--label, #f6edd6); font-family: var(--ui-font, system-ui);
+}
+.ahoy-ui .clk[hidden] { display: none; }
+.ahoy-ui .clk-icon { display: inline-flex; color: var(--accent, #ecc96e); }
+.ahoy-ui .clk[data-phase='moon'] .clk-icon { color: #b8c8ee; }
+.ahoy-ui .clk-main { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.ahoy-ui .clk-row { display: flex; gap: 8px; align-items: baseline; }
+.ahoy-ui .clk-time { font-weight: 800; font-size: 0.95rem; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+.ahoy-ui .clk-place { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent, #ecc96e); white-space: nowrap; }
+.ahoy-ui .clk-place:empty { display: none; }
+.ahoy-ui .clk-wx { font-size: 0.72rem; color: var(--label-dim, #b9b09a); white-space: nowrap; }
+.ahoy-ui .clk-arrow { display: inline-block; font-size: 1rem; color: var(--accent, #ecc96e); transition: transform 0.6s ease; }
+.ahoy-ui .trade-rates { margin: 2px 0 6px; padding: 3px 8px; border-left: 3px solid var(--accent, #ecc96e); background: rgba(236, 201, 110, 0.08); }
+@media (max-width: 760px) {
+  .ahoy-ui .clk { right: calc(min(190px, 46vw) + 20px + env(safe-area-inset-right, 0px)); top: 8px; padding: 3px 7px; }
+  .ahoy-ui .clk-wx { display: none; }
+}

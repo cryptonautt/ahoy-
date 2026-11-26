@@ -287,6 +287,34 @@ export function creaturesNear(x: number, z: number, t: number, radius = 60): Cre
   return out;
 }
 
+// ───────── The surface and the shallows ─────────
+
+/** Wildlife that can be seen from the surface (through clear, shallow water): the reef dwellers. Dolphins and sharks have their own ambient renderer. */
+export const SURFACE_SPECIES: readonly SpeciesId[] = ['reef_fish', 'angelfish', 'turtle', 'jellyfish', 'manta_ray'];
+/** How far (m) a swimmer, wader or sailor can make out creatures swimming just below the surface. */
+export const SURFACE_SIGHT = 12;
+/** Island shallows: water this shallow (m) near an island is a safe place to swim. */
+export const SHALLOWS_DEPTH = 3;
+
+/** Creatures near enough to the surface to be seen from above, drawn rising to just under the waves. Deterministic like creaturesNear. */
+export function surfaceCreatures(x: number, z: number, t: number, radius = 60): Creature[] {
+  return creaturesNear(x, z, t, radius)
+    .filter(c => SURFACE_SPECIES.includes(c.species))
+    .map(c => ({ ...c, depth: Math.min(c.depth, 0.2) }));
+}
+
+/** Species visible from the surface within SURFACE_SIGHT of (x, z), shown regardless of how deep they really swim. */
+export function surfaceSpecies(x: number, z: number, t: number): SpeciesId[] {
+  const seen = new Set<SpeciesId>();
+  for (const c of surfaceCreatures(x, z, t, SURFACE_SIGHT)) seen.add(c.species);
+  return [...seen];
+}
+
+/** Knee-to-chest-deep water beside an island: swimmers here tire no one, and the sharks keep to deeper water. */
+export function inIslandShallows(x: number, z: number): boolean {
+  return !landAt(x, z) && seabedDepth(x, z) <= SHALLOWS_DEPTH && islandNear(x, z, 1.6) !== null;
+}
+
 /** Species a diver at (x, z, depth) can currently observe (within DIVE.observeRange). */
 export function observableSpecies(x: number, z: number, depth: number, t: number): SpeciesId[] {
   const seen = new Set<SpeciesId>();

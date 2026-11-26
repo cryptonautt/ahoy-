@@ -2,7 +2,7 @@
 // abandoning, sink payouts, and v2 progression (XP / reputation) via the World's GameplayBridge.
 import {
   AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPAIR, REPUTATION, SHIP_CLASSES, WAR,
-  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
+  addCargo, atmosphereAt, marketRates, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
   type PrizeShip, type RepairKind, type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
@@ -320,9 +320,15 @@ function merchantInRange(game: Game, player: Player, ship: ServerShip, merchantI
 
 const ITEM_LABEL: Record<MerchantItem, string> = { ammo: 'ammo', food: 'food', materials: 'materials', repair_kit: 'repair kit' };
 
+/** The village market's rates for the current sky; merchant ships keep the plain rates. */
+function ratesFor(game: Game, merchantId: string): { buy: number; sell: number; label: string } {
+  return merchantId.startsWith('dock_') ? marketRates(atmosphereAt(game.now())) : { buy: 1, sell: 1, label: '' };
+}
+
 function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, item: MerchantItem, qty: number): void {
   const m = merchantInRange(game, player, ship, merchantId);
   if (!m) return;
+  const rates = ratesFor(game, merchantId);
   const fail = (message: string) => game.sendTo(player, { t: 'trade_result', ok: false, message });
   const price = MERCHANT_PRICES[item];
   const cls = SHIP_CLASSES[ship.shipClass];
@@ -335,7 +341,7 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
     case 'materials': n = Math.min(n, Math.floor((cls.cargoCapacity - cargoUsed(ship.cargo)) / price.amount)); if (n <= 0) return fail('Your hold is full'); break;
     case 'repair_kit': break; // spec §2: kits are stored aboard (no hold space) and spent by an Overhaul
   }
-  const cost = n * price.price;
+  const cost = Math.ceil(n * price.price * rates.buy);
   const bank = player.profile.gold;
   const purse = Math.floor(ship.purse);
   if (purse + bank < cost) return fail(`Not enough gold: ${n} ${ITEM_LABEL[item]} costs ${cost} (purse ${purse}, bank ${bank})`);
@@ -358,18 +364,19 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
   const clamped = n < qty ? ` — only ${n} of ${qty} available/needed` : '';
   const stored = item === 'repair_kit' ? ` — stored aboard (${ship.repairKits} kit${ship.repairKits === 1 ? '' : 's'}; an Overhaul uses one)` : '';
   game.campaign.onTrade(ship, 'buy');
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}${rates.label ? ` — ${rates.label}` : ''}` });
 }
 
 function sell(game: Game, player: Player, ship: ServerShip, merchantId: string, item: CargoKind, qty: number): void {
   if (!merchantInRange(game, player, ship, merchantId)) return;
+  const rates = ratesFor(game, merchantId);
   const n = Math.min(qty, ship.cargo[item]);
   if (n <= 0) { game.sendTo(player, { t: 'trade_result', ok: false, message: `You have no ${item.replace('_', ' ')} to sell` }); return; }
-  const value = merchantSellValue(item, n);
+  const value = Math.floor(merchantSellValue(item, n) * rates.sell);
   ship.cargo[item] -= n;
   ship.purse += value;
   game.campaign.onTrade(ship, 'sell');
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)${rates.label ? ` — ${rates.label}` : ''}` });
 }
 
 /** Perfect-centre SABOTAGE prizes: sell one for the offer rolled when it was taken. The prize leaves the list BEFORE
@@ -382,9 +389,11 @@ function sellPrize(game: Game, player: Player, ship: ServerShip, merchantId: str
   if (i < 0) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'That ship has already been sold' }); return; }
   const [prize] = list.splice(i, 1);
   player.profile.prizeShips = list;
-  ship.purse += prize.offer;
+  const prizeRates = ratesFor(game, merchantId);
+  const prizeOffer = Math.floor(prize.offer * prizeRates.sell);
+  ship.purse += prizeOffer;
   game.profileChanged(player);
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold the captured ${SHIP_CLASSES[prize.shipClass].displayName} "${prize.name}" for ${prize.offer} gold (added to the ship's purse)` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold the captured ${SHIP_CLASSES[prize.shipClass].displayName} "${prize.name}" for ${prizeOffer} gold (added to the ship's purse)` });
 }
 
 /** world/seize.ts finished taking a ship: register it in the player's profile (online or not). */

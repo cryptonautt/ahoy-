@@ -9,7 +9,7 @@ import {
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands, DOCK, ISLANDS, berthFor, marketId, nearestPier, pierOf, villageOf, wrapAngle, type DockInfo, type DockSide,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands, DOCK, ISLANDS, berthFor, marketId, nearestPier, pierOf, villageOf, wrapAngle, type DockInfo, type DockSide, atmosphereAt, mooringWeatherBlock,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { minDistToHarbor, pick, rand, randId, randomOpenWater, round, type Rng } from '../util.js';
@@ -220,6 +220,8 @@ export class World {
     const dist = berth ? Math.hypot(ship.x - berth.x, ship.z - berth.z) : near.dist;
     if (ship.dock) return { islandId: near.def.id, side, reason: 'Already moored', dist };
     if (!side || !berth) return { islandId: near.def.id, side: null, reason: 'The pier is full', dist };
+    const weather = mooringWeatherBlock(atmosphereAt(this.lastNow));
+    if (weather) return { islandId: near.def.id, side, reason: weather, dist };
     if (dist > DOCK.range) return { islandId: near.def.id, side, reason: `Sail closer to the pier (${Math.round(dist)} m, need ${DOCK.range})`, dist };
     if (Math.abs(ship.speed) > DOCK.maxSpeed) return { islandId: near.def.id, side, reason: `Slow down to ${DOCK.maxSpeed} m/s or less to moor`, dist };
     return { islandId: near.def.id, side, reason: null, dist };

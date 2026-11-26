@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { BOARDING, DOCK, ISLANDS, PROTOCOL_VERSION, TICK_RATE, berthFor, islandById, landAt, marketId, onPier, pierOf } from '@ahoy/shared';
+import { BOARDING, DOCK, ISLANDS, atmosphereAt, marketRates, PROTOCOL_VERSION, TICK_RATE, berthFor, islandById, landAt, marketId, onPier, pierOf } from '@ahoy/shared';
 import { Game } from '../game.js';
 
-function setup(shipClass: 'light_skiff' | 'storm_brig' = 'light_skiff') {
-  let now = 1_800_000_000_000, seed = 9;
+function setup(shipClass: 'light_skiff' | 'storm_brig' = 'light_skiff', startMs = 1_800_000_000_000) {
+  let now = startMs, seed = 9;
   const rng = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
   const game = new Game({ now: () => now, rng, log: () => {} });
   const steps = (sec: number) => { for (let i = 0; i < sec * TICK_RATE; i++) { now += 1000 / TICK_RATE; game.step(); } };
@@ -149,5 +149,63 @@ describe('the village market', () => {
     t.ship.x = b.x - 15; t.ship.speed = 0;
     t.steps(0.3);
     expect(t.lastYou().dock).toMatchObject({ state: 'near', village: 'Saltwick' });
+  });
+});
+
+/** The first millisecond at or after `from` where the shared sky satisfies `pred` (30 s steps). */
+function findSky(pred: (a: ReturnType<typeof atmosphereAt>) => boolean, from = 1_800_000_000_000): number {
+  for (let ms = from; ms < from + 14 * 24 * 60 * 60 * 1000; ms += 30_000) if (pred(atmosphereAt(ms))) return ms;
+  throw new Error('no such sky found');
+}
+
+describe('weather and the time of day at the pier', () => {
+  it('refuses to moor in a storm but moors in the same spot in fair weather', () => {
+    const storm = findSky(a => a.storm > 0.9 && a.windStrength > 0.5);
+    const t = setup('light_skiff', storm);
+    const b = berthFor(isl, 'light_skiff', 1)!;
+    t.ship.x = b.x - 15; t.ship.z = b.z; t.ship.speed = 0;
+    t.send({ t: 'dock', on: true });
+    expect(t.err()).toMatch(/swell/i);
+    expect(t.ship.dock).toBeFalsy();
+    const fair = findSky(a => a.storm < 0.05 && a.windStrength < 0.5);
+    const f = setup('light_skiff', fair);
+    f.ship.x = b.x - 15; f.ship.z = b.z; f.ship.speed = 0;
+    f.send({ t: 'dock', on: true });
+    expect(f.ship.dock?.phase).toBe('mooring');
+  });
+
+  it('charges night rates at the village market and day rates by day', () => {
+    const dayMs = findSky(a => a.daylight > 0.9 && a.storm < 0.1);
+    const nightMs = findSky(a => a.daylight < 0.1 && a.storm < 0.1);
+    const spend = (ms: number) => {
+      const t = setup('light_skiff', ms);
+      const b = berthFor(isl, 'light_skiff', 1)!;
+      t.ship.x = b.x - 10; t.ship.z = b.z; t.ship.speed = 0;
+      t.send({ t: 'dock', on: true }); t.steps(6);
+      t.ship.ammo = 0; t.ship.purse = 1000;
+      t.send({ t: 'trade', merchantId: marketId(isl.id), op: 'buy', item: 'ammo', qty: 2 });
+      return { spent: 1000 - t.ship.purse, msg: [...t.msgs].reverse().find(m => m.t === 'trade_result').message as string };
+    };
+    const day = spend(dayMs), night = spend(nightMs);
+    expect(day.spent).toBeGreaterThan(0);
+    expect(night.spent).toBeGreaterThan(day.spent);
+    expect(night.msg).toMatch(/Night rates/);
+    expect(day.msg).toMatch(/Day rates/);
+    expect(marketRates(atmosphereAt(nightMs)).buy).toBe(1.25);
+  });
+
+  it('sells cargo for less after dark', () => {
+    const dayMs = findSky(a => a.daylight > 0.9 && a.storm < 0.1);
+    const nightMs = findSky(a => a.daylight < 0.1 && a.storm < 0.1);
+    const earn = (ms: number) => {
+      const t = setup('light_skiff', ms);
+      const b = berthFor(isl, 'light_skiff', 1)!;
+      t.ship.x = b.x - 10; t.ship.z = b.z; t.ship.speed = 0;
+      t.send({ t: 'dock', on: true }); t.steps(6);
+      t.ship.cargo.trade_goods = 8; t.ship.purse = 0;
+      t.send({ t: 'trade', merchantId: marketId(isl.id), op: 'sell', item: 'trade_goods', qty: 8 });
+      return t.ship.purse;
+    };
+    expect(earn(nightMs)).toBeLessThan(earn(dayMs));
   });
 });
