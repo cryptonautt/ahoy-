@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
-import { SHIP_CLASSES } from '@ahoy/shared';
+import { SHIP_CLASSES, groundY } from '@ahoy/shared';
 import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR, type CameraObstacle } from './camera';
 import { CAMERA_STATES, nextCameraState, shipStateFor, swimStateFor, type CameraState } from './camera-states';
 import { Effects } from './effects';
@@ -15,7 +15,9 @@ import { EntityManager } from './entities';
 import { HarborLayer, LobbyShip } from './harbors';
 import { SailingInput } from './input';
 import { Labels } from './labels';
+import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
+import { Underwater } from './underwater';
 import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
@@ -65,6 +67,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const sky = new Sky(scene);
   sky.createEnvironment(renderer, scene);
   const ocean = new Ocean(scene);
+  // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
+  const islands = new IslandLayer(scene);
+  islands.setQuality(quality.quality);
+  const underwater = new Underwater(scene);
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
@@ -160,6 +166,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     renderer.shadowMap.enabled = p.shadowSize > 0;
     sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
+    islands.setQuality(quality.quality);
     fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
@@ -289,7 +296,17 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
     if (camera.fov !== scaleFov) setFxScale();
 
+    // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
+    const ownSwim = store.mode === 'sea' ? store.snapshot?.you?.swimmer : undefined;
+    const diving = !!ownSwim?.diving;
+    if (store.mode === 'sea') {
+      const floor = groundY(camera.position.x, camera.position.z) + 0.8;
+      if (!diving && camera.position.y < floor && floor > 0) camera.position.y = floor;
+    }
+    underwater.clampCamera(camera, diving);
+
     ocean.update(t, rig.focus.x, rig.focus.z);
+    islands.update(t, rig.focus);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
@@ -307,6 +324,12 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
     atmosphere.update(dt, t, camera);
     sky.update(t, camera);
+    // Underwater look: after the atmosphere (which rewrites fog and background every frame), before the render.
+    const pose = diving ? entities.ownSwimmerPose() : null;
+    underwater.update({
+      diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
+      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality,
+    });
     fx.update(now, dt);
     renderer.render(scene, camera);
     labels.render(camera, width, height);

@@ -90,6 +90,11 @@ export interface SwimmerPublic {
   climbRemainingSec: number;
   /** Packed Appearance of the swimmer. */
   look: number;
+  /** Standing on an island's dry land (walking, not swimming). Absent = false. */
+  ashore?: boolean;
+  /** Diving under the surface, and how deep (m). Absent = at the surface. */
+  diving?: boolean;
+  depth?: number;
   /** Spec §1: the shark hunting this swimmer, if any (rules/shark.ts sharkPose places it relative to the swimmer). */
   shark?: { stage: 'circling' | 'attack'; sec: number; seed: number };
 }

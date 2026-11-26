@@ -65,7 +65,9 @@ export type Place =
   | { harbor: number }
   | { nearest: 'wreck' | 'merchant' | 'npc' | 'extract' }
   /** The n-th (1–3) OTHER faction's harbor, in faction order. Stay outside its radius: rivals' harbors hurt. */
-  | { rival: number };
+  | { rival: number }
+  /** The centre of an island (see islands.ts). */
+  | { island: string };
 
 /** A story ship the stage spawns (an NPC with a name and a will to fight you). Never respawns once sunk. */
 export interface SpawnSpec {
@@ -84,6 +86,9 @@ export interface SpawnSpec {
 
 export type ObjectiveKind =
   | 'reach'      // be within `r` metres of `place`
+  | 'landfall'   // stand on the dry land of the island at `place` (jump overboard with F and swim ashore)
+  | 'dive'       // dive (V) to the seabed treasure at `place` and take it
+  | 'observe'    // while diving, see `n` different kinds of sea life
   | 'fish'       // catch `n` things
   | 'salvage'    // salvage `n` units of wreck loot
   | 'sell'       // sell cargo to a merchant `n` times
@@ -92,7 +97,7 @@ export type ObjectiveKind =
   | 'defeat'     // sink every story ship this objective spawned (or `evade` them: stay > evadeDist away for evadeSec)
   | 'repair'     // finish `n` hull repairs (auto-done if the hull is already sound)
   | 'survive'    // stay afloat at sea for `sec` seconds
-  | 'hold'       // stay within `r` metres of `place` for `sec` seconds (the clock only runs while inside)
+  | 'hold'       // stay within `r` metres of `place` for `sec` seconds (the clock only runs while inside); with `ashore`, stand on that island's land instead
   | 'board'      // climb aboard a story ship
   | 'sabotage'   // plant `n` sabotage effects on a story ship
   | 'loot'       // the Crown comes up: `n` treasure is added to your hold the moment this objective starts
@@ -107,6 +112,8 @@ export interface Objective {
   r?: number;
   place?: Place;
   /** defeat only: also complete by staying farther than this from every story ship for `evadeSec`. */
+  /** hold only: the clock runs while YOU are standing on the island at `place` (not your ship). */
+  ashore?: boolean;
   evadeDist?: number;
   evadeSec?: number;
   /** Story ships to spawn when this objective begins (each can have its own delay). */
@@ -117,7 +124,7 @@ export interface Objective {
 }
 
 /** What an optional sub-mission counts. `hull` (n = % of max hull) and `time` (n = seconds) are judged when you extract. */
-export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time';
+export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time' | 'species' | 'dive';
 
 export interface SubMission {
   /** Unique within the stage ('a', 'b', 'c'). */
@@ -132,7 +139,7 @@ export interface SubMission {
 
 export const SUB_KIND_LABEL: Record<SubKind, string> = {
   fish: 'catches', salvage: 'salvaged', sink: 'sunk', sell: 'sales', buy: 'purchases', repair: 'repairs', board: 'boardings',
-  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds',
+  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds', species: 'species', dive: 'seconds diving',
 };
 
 export const ACTS: Record<1 | 2 | 3 | 4 | 5, { title: string; stages: string }> = {
@@ -409,6 +416,12 @@ export const STAGES: StageDef[] = [
     objectives: [
       { kind: 'salvage', n: 12, place: { nearest: 'wreck' }, text: 'Salvage wrecks for supplies ({n})',
         hailStart: H(WREN, 'The Saltborn waste nothing. Strip the wrecks. Your hold will thank you.') },
+      { kind: 'landfall', place: { island: 'saltborn_cay' }, text: 'Swim ashore on Saltborn Cay (F to jump overboard)',
+        hailStart: H(WREN, 'Saltborn Cay is the pale crescent west of the centre. Anchor off the beach, jump (F) and swim in.'),
+        hailDone: H(WREN, 'Feel that? Warm sand and no deck underfoot. The Saltborn live for this.') },
+      { kind: 'hold', ashore: true, place: { island: 'saltborn_cay' }, sec: 20, text: 'Forage the beach for supplies ({n})',
+        hailStart: H(WREN, 'Stay on the sand and gather what the tide leaves. Twenty seconds will do.'),
+        hailDone: H(WREN, 'Good. Now back to your ship (R) before the sharks learn your name.') },
       { kind: 'fish', n: 4, text: 'Catch fish to fill your stores ({n})',
         hailStart: H(WREN, 'An empty belly is a slow ship. Fish while you sail slow.') },
       { kind: 'survive', sec: 90, text: 'Weather the long water ({n})',
@@ -418,7 +431,7 @@ export const STAGES: StageDef[] = [
     ],
     subs: [
       S('a', 'fish', 8, 'Catch eight fish', 45, { id: 'fishing', xp: 40 }),
-      S('b', 'salvage', 20, 'Salvage twenty units in all', 55, { id: 'repair', xp: 30 }),
+      S('b', 'dive', 20, 'Spend twenty seconds underwater off the cay (V)', 55, { id: 'fishing', xp: 30 }),
       S('c', 'sink', 2, 'Sink two smugglers', 45, { id: 'gunnery', xp: 25 }),
     ],
     outro: [
@@ -509,15 +522,19 @@ export const STAGES: StageDef[] = [
         hailDone: H(MARROW, 'Four wrecks. Four bearers. I bury none of them, lad. I only mark them.') },
       { kind: 'salvage', n: 10, place: { nearest: 'wreck' }, text: 'Gather the bearers\' keepsakes ({n})',
         hailStart: H(MARROW, 'Pick through the wrecks. Each of them carried something to keep them company.') },
-      { kind: 'fish', n: 5, text: 'Feed the sleeping water ({n})',
-        hailStart: H(MARROW, 'An old fisher\'s trick. Drop a catch for the dead. The water likes that, and keeps its peace.') },
+      { kind: 'dive', place: { x: -355, z: 388 }, r: 6, text: 'Dive (V) to the first bearer\'s grave and take his keepsake',
+        hailStart: H(MARROW, 'The first of them lies in the shallows by Sleeper\'s Isle. Jump (F), swim over the marker, then press V to dive.'),
+        hailDone: H(MARROW, 'His keepsake, lad. Carry it kindly. He lost everything to hold that key.') },
+      { kind: 'observe', n: 3, text: 'Watch the sleeping water\'s wildlife while diving ({n} kinds)',
+        hailStart: H(MARROW, 'The dead are never alone down there. Stay under and watch who keeps them company.'),
+        hailDone: H(MARROW, 'Fish, turtles, rays: the sea looks after its own. Up you come now, and back to the ship (R).') },
       { kind: 'defeat', text: 'Drive off the Stormcaller\'s scouts',
         spawn: [{ name: 'Storm Scout', rel: 0, count: 3, ahead: 300, hail: H(STORM, 'The graveyard is not for you, Captain. Not yet.') }],
         hailStart: H(MARROW, 'Scouts! They follow the key. Guard the water, lad.'),
         hailDone: H(MARROW, 'There. Now you know. Whatever you choose at the end, choose it knowing them.') },
     ],
     subs: [
-      S('a', 'fish', 10, 'Catch ten fish for the dead', 55, { id: 'fishing', xp: 40 }),
+      S('a', 'species', 5, 'See five kinds of sea life while diving', 60, { id: 'fishing', xp: 40 }),
       S('b', 'salvage', 16, 'Salvage sixteen keepsakes', 60, { id: 'repair', xp: 30 }),
       S('c', 'sink', 3, 'Sink three ships', 60, { id: 'gunnery', xp: 30 }),
     ],
@@ -621,9 +638,11 @@ export const STAGES: StageDef[] = [
         hailStart: H(GULLET, 'Second rumour: a floating cache in the eastern deep. Someone is guarding it.') },
       { kind: 'defeat', text: 'Beat the second rumour\'s guards',
         hailDone: H(GULLET, 'Two for two! My sources are never wrong. Mostly.') },
-      { kind: 'hold', place: { x: RUMOUR_SITES[2].x, z: RUMOUR_SITES[2].z }, r: 110, sec: 25, text: 'Listen to the third rumour ({n})',
-        hailStart: H(GULLET, 'The third rumour is not a place. It is a sound. Hold still and listen for the key\'s hum.'),
-        hailDone: H(GULLET, 'There! It hums toward the south. The ring-tide is returning. Slowly, but it is.') },
+      { kind: 'landfall', place: { island: 'rumour_rock' }, text: 'Swim ashore on Rumour Rock',
+        hailStart: H(GULLET, 'The third rumour is not a place on the water. It is a rock that listens. Swim ashore and climb it.') },
+      { kind: 'hold', ashore: true, place: { island: 'rumour_rock' }, sec: 25, text: 'Stand on Rumour Rock and listen ({n})',
+        hailStart: H(GULLET, 'Hold still on the rock and listen for the key\'s hum.'),
+        hailDone: H(GULLET, 'There! It hums toward the south. The ring-tide is returning. Slowly, but it is. Back to your ship (R)!') },
     ],
     subs: [
       S('a', 'sink', 4, 'Sink four ships', 65, { id: 'gunnery', xp: 40 }),
@@ -722,6 +741,12 @@ export const STAGES: StageDef[] = [
         hailStart: H(WREN, 'Out here the sea is the only larder. Catch what you can.') },
       { kind: 'salvage', n: 10, place: { nearest: 'wreck' }, text: 'Salvage wrecks for supplies ({n})',
         hailStart: H(WREN, 'The old wrecks hold rope, tar and timber. Strip them.') },
+      { kind: 'landfall', place: { island: 'lone_palm' }, text: 'Make landfall on Lone Palm',
+        hailStart: H(WREN, 'Lone Palm lies east of centre. Reach it, jump (F) and swim to the single tall palm.'),
+        hailDone: H(WREN, 'Fresh water under the sand, if you dig. Rest here a moment.') },
+      { kind: 'observe', n: 4, text: 'Dive the coral shelf and see four kinds of sea life ({n})',
+        hailStart: H(WREN, 'The shelf around Lone Palm is the richest water on the map. Slip in, dive (V) and watch.'),
+        hailDone: H(WREN, 'You read the water like a Saltborn. Up and back to your ship (R).') },
       { kind: 'survive', sec: 120, text: 'Hold out against the long water ({n})',
         spawn: [
           { name: 'Salt Marauder', rel: 0, count: 2, ahead: 320, afterSec: 30 },
@@ -733,7 +758,7 @@ export const STAGES: StageDef[] = [
     subs: [
       S('a', 'fish', 12, 'Catch twelve fish', 65, { id: 'fishing', xp: 60 }),
       S('b', 'salvage', 20, 'Salvage twenty units', 65, { id: 'repair', xp: 40 }),
-      S('c', 'jump', 1, 'Dive in for a swim in the long water', 45, { id: 'boarding', xp: 30 }),
+      S('c', 'species', 6, 'See six kinds of sea life', 55, { id: 'fishing', xp: 40 }),
     ],
     outro: [
       P(WREN, 'The hum pointed true. The ring-tide is a week nearer than I thought. Maybe two.'),
@@ -1005,8 +1030,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Follow the marker to the blockade line. Vance spawns when you arrive.', 'Fight: broadside her flagship. Or run: sail away at full speed and keep your distance until the timer in the tracker fills.', 'Head to your harbor or an extraction light and press X.'],
   },
   7: {
-    tips: ['Fish and salvage both fill your hold. Sell or bank before it is full.', 'Keep station 5 manned while fishing and your food store will stay topped up.', 'The smugglers arrive 30 seconds into the last step. Keep your guns loaded.'],
-    steps: ['Follow the marker to a wreck and park beside it. You need twelve units.', 'Slow down, press 5 and fish until the counter hits 4.', 'Stay afloat for 90 seconds. Smugglers arrive at the 30-second mark: fight them off with Q/E.', 'Return to your harbor and press X.'],
+    tips: ['Fish and salvage both fill your hold. Sell or bank before it is full.', 'To go ashore: park off Saltborn Cay, press F to jump overboard, swim to the beach. On land you walk and are safe from sharks. Press R to swim back to your ship.', 'Dive for the sub-mission: swim over water at least 3 m deep and press V. Your air lasts 40 seconds, so surface in time.', 'The smugglers arrive 30 seconds into the last step. Keep your guns loaded.'],
+    steps: ['Follow the marker to a wreck and park beside it. You need twelve units.', 'Sail beside Saltborn Cay, press F to jump overboard and swim onto the sand.', 'Stay on the beach for 20 seconds. The clock only runs while you stand on the island.', 'Return to your ship (R), slow down, press 5 and fish until the counter hits 4.', 'Stay afloat for 90 seconds. Smugglers arrive at the 30-second mark: fight them off with Q/E.', 'Return to your harbor and press X.'],
   },
   8: {
     tips: ['Press F while near the enemy hull to jump overboard, swim to it and climb. Pressing F again near the hull climbs aboard.', 'On the deck use keys 1–5 for boarding actions. Break something (helm, mast, cannons) to sabotage the ship.', 'Beware of sharks if you stay in the water too long, and of the crew throwing you off.', 'R returns you to your own ship if you get in trouble.'],
@@ -1017,8 +1042,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Follow the marker across the map. Raiders will catch you; fire as they come alongside.', 'The second wave spawns when you arrive. Sink all three.', 'Sail to a harbor or extraction light and press X.'],
   },
   10: {
-    tips: ['The graveyard is a marker on the map; the tracker shows its distance.', 'Salvage the nearest wrecks first: they glow on the map.', 'Keep the guns loaded for the scouts at the end.'],
-    steps: ['Follow the marker to the graveyard.', 'Park beside a wreck and let salvage tick up to ten units.', 'Slow down, press 5 and fish five.', 'Three Stormcaller scouts arrive. Sink them with broadsides.', 'Return to your harbor and press X.'],
+    tips: ['The graveyard is a marker on the map; Sleeper\'s Isle is beside it. The first bearer\'s grave is in its shallows.', 'Jump overboard (F), swim to the marker over the shallow water and press V to dive. Your air lasts 40 seconds; surface to refill it.', 'Different creatures live at different depths: reef fish and turtles on the shelf, rays and jellyfish a little deeper, sharks and dolphins in open water.', 'Keep the guns loaded for the scouts at the end.'],
+    steps: ['Follow the marker to the graveyard.', 'Park beside a wreck and let salvage tick up to ten units.', 'Jump (F), swim over the marker beside Sleeper\'s Isle and dive (V). The keepsake sits on the seabed; swim right over it.', 'Stay underwater and look around: you need three different kinds of sea life. Surface (V) for air if you run low.', 'Return to your ship (R). Three Stormcaller scouts arrive; sink them with broadsides.', 'Return to your harbor and press X.'],
   },
   11: {
     tips: ['Thieves come in two waves, the second 20 seconds after the first. Do not leave the circle.', 'Sell surplus to merchants to make room, and buy ammo at the same time for the sub-missions.', 'Hold the circle even while fighting: the clock only runs while you are inside.'],
@@ -1029,8 +1054,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Sail to the centre of the map (marker).', 'Find a merchant and buy twice (ammo or food).', 'Follow the marker to the far corner. Two toll cutters appear on the way.', 'Sink both cutters.', 'Find a merchant at the far end and sell twice.', 'Head home and press X.'],
   },
   13: {
-    tips: ['Each rumour site is a marker on the map. Go there first, then deal with whatever spawns.', 'The last rumour needs you to hold still inside the ring for 25 seconds.', 'Loot chests from sunk raiders count for the sub-mission.'],
-    steps: ['Sail to the first marker. Two raiders spawn a few seconds later.', 'Sink both raiders.', 'Sail to the second marker; three raiders spawn.', 'Sink the three raiders.', 'Sail to the last marker and stay in the ring for 25 seconds.', 'Head home and press X.'],
+    tips: ['Each rumour site is a marker on the map. Go there first, then deal with whatever spawns.', 'Rumour Rock is an island: park beside it, press F, swim ashore and walk up the slope. The clock only runs while you stand on land.', 'Loot chests from sunk raiders count for the sub-mission.'],
+    steps: ['Sail to the first marker. Two raiders spawn a few seconds later.', 'Sink both raiders.', 'Sail to the second marker; three raiders spawn.', 'Sink the three raiders.', 'Park beside Rumour Rock, press F and swim ashore.', 'Stay on the rock for 25 seconds, listening.', 'Return to your ship (R), head home and press X.'],
   },
   14: {
     tips: ['Raiders come in two waves at the yard; the second 25 seconds after the first.', 'Stay inside the ring and keep repairing with H, or the hull will not survive.', 'Buy materials as well as salvaging to speed the first two steps.'],
@@ -1041,8 +1066,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Sail to the marker. Vance waits there.', 'Sink Vance\'s flagship in the duel.', 'Three Admiralty warships arrive. Sink them all.', 'Head home and press X.'],
   },
   16: {
-    tips: ['You start far from home with little. Fish and salvage first, and keep your food store full.', 'The marauders arrive in two groups, at 30 and 80 seconds. Keep ammo.', 'Fish steadily at station 5 and keep the sail down while fishing.'],
-    steps: ['Slow down, press 5 and fish six.', 'Sail to the nearest wreck and salvage ten units.', 'Hold out for two minutes. Marauders arrive twice; fight them off with Q/E.', 'The home marker points the way. Sail there, slow down and press X.'],
+    tips: ['You start far from home with little. Fish and salvage first, and keep your food store full.', 'Lone Palm\'s coral shelf is the best place on the map for sea life. Dive with V; your air lasts 40 seconds.', 'The marauders arrive in two groups, at 30 and 80 seconds. Keep ammo.', 'Fish steadily at station 5 and keep the sail down while fishing.'],
+    steps: ['Slow down, press 5 and fish six.', 'Sail to the nearest wreck and salvage ten units.', 'Sail to Lone Palm, press F to jump overboard and swim onto the beach.', 'Swim back into the shallows and dive (V). Watch for four different kinds of sea life.', 'Return to your ship (R). Hold out for two minutes; marauders arrive twice.', 'The home marker points the way. Sail there, slow down and press X.'],
   },
   17: {
     tips: ['Black Pearl is a bigger ship than yours. Do not fight her broadside to broadside: swim over instead.', 'Her two guards will shoot at you, so sink or avoid them while you swim.', 'Press F to jump and swim; F again near her hull climbs.'],

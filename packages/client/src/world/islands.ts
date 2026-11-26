@@ -1,0 +1,286 @@
+// Islands: every ISLAND in the shared world definition (shared/src/islands.ts) as a vertex-coloured heightfield
+// built from the SAME groundY() the server uses for shores, collision and diving, so the beach you see is the beach
+// the rules judge. Also: a turquoise shallows ring, an animated shoreline foam ring, instanced palms and rocks.
+// Optional upgrade: if /models/islands/<id>.glb exists (tools/blender/make_island.py) it replaces the procedural
+// terrain and palms for that island; a missing file is ignored silently.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ISLANDS, groundY, noise2, palmSpots, shoreRadius, type IslandDef } from '@ahoy/shared';
+import type { Quality } from '../state/store';
+
+/** Grid spacing (m) of the terrain mesh per quality. */
+export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
+/** The terrain grid reaches this many mean radii from the centre (the shelf fades into the sea beyond). */
+const REACH = 2.1;
+/** Seabed below this is clamped (the opaque ocean hides it anyway) and triangles wholly beneath it are dropped. */
+const FLOOR = -3.5;
+
+const SAND_WET = new THREE.Color('#b9a57b');
+const SAND = new THREE.Color('#e6d3a1');
+const GRASS_LOW = new THREE.Color('#6f9a45');
+const GRASS_HIGH = new THREE.Color('#4a7a38');
+const ROCK = new THREE.Color('#847b70');
+const ROCK_DARK = new THREE.Color('#5d564e');
+const SEABED = new THREE.Color('#9fb88f');
+
+/**
+ * Colour of a terrain point from its height above the sea (m), the island's peak and the surface slope (0 = flat,
+ * 1 = vertical). Pure, so it can be unit-tested. Writes into `out` and returns it.
+ */
+export function terrainColor(y: number, peak: number, slope: number, noise: number, out = new THREE.Color()): THREE.Color {
+  if (y < 0) return out.copy(SEABED).lerp(SAND_WET, THREE.MathUtils.clamp(1 + y / 2.5, 0, 1));
+  if (slope > 0.62 || y > peak * 0.78) return out.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6);
+  if (y < 0.55) return out.copy(SAND_WET).lerp(SAND, THREE.MathUtils.clamp(y / 0.55, 0, 1));
+  if (y < 1.7) return out.copy(SAND).lerp(GRASS_LOW, THREE.MathUtils.clamp((y - 1.0) / 0.7, 0, 1));
+  const t = THREE.MathUtils.clamp(y / (peak * 0.7), 0, 1);
+  return out.copy(GRASS_LOW).lerp(GRASS_HIGH, t).lerp(ROCK, THREE.MathUtils.clamp((slope - 0.35) * 2, 0, 0.7)).multiplyScalar(0.9 + noise * 0.2);
+}
+
+/** Heightfield geometry around an island, in island-local coordinates (origin = island centre). */
+export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry {
+  const half = def.radius * 1.22 * REACH;
+  const n = Math.max(8, Math.ceil((half * 2) / step));
+  const size = (half * 2) / n;
+  const verts = (n + 1) * (n + 1);
+  const pos = new Float32Array(verts * 3);
+  const col = new Float32Array(verts * 3);
+  const heights = new Float32Array(verts);
+  for (let iz = 0; iz <= n; iz++) {
+    for (let ix = 0; ix <= n; ix++) {
+      const i = iz * (n + 1) + ix;
+      const lx = -half + ix * size, lz = -half + iz * size;
+      const y = groundY(def.x + lx, def.z + lz);
+      heights[i] = y;
+      pos[i * 3] = lx; pos[i * 3 + 1] = Math.max(FLOOR, y); pos[i * 3 + 2] = lz;
+    }
+  }
+  const c = new THREE.Color();
+  for (let iz = 0; iz <= n; iz++) {
+    for (let ix = 0; ix <= n; ix++) {
+      const i = iz * (n + 1) + ix;
+      const l = heights[iz * (n + 1) + Math.max(0, ix - 1)], r = heights[iz * (n + 1) + Math.min(n, ix + 1)];
+      const u = heights[Math.max(0, iz - 1) * (n + 1) + ix], d = heights[Math.min(n, iz + 1) * (n + 1) + ix];
+      const slope = Math.min(1, Math.hypot(r - l, d - u) / (2 * size) / 1.4);
+      terrainColor(heights[i], def.peak, slope, noise2((def.x + pos[i * 3]) / 9, (def.z + pos[i * 3 + 2]) / 9, def.seed + 31), c);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+  }
+  const idx: number[] = [];
+  for (let iz = 0; iz < n; iz++) {
+    for (let ix = 0; ix < n; ix++) {
+      const a = iz * (n + 1) + ix, b = a + 1, cc = a + n + 1, dd = cc + 1;
+      if (heights[a] < FLOOR && heights[b] < FLOOR && heights[cc] < FLOOR && heights[dd] < FLOOR) continue;
+      if ((ix + iz) & 1) idx.push(a, cc, b, b, cc, dd); else idx.push(a, cc, dd, a, dd, b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** A translucent annulus around the shoreline with per-vertex alpha: turquoise shallows, or white foam. */
+function buildRing(def: IslandDef, rel: number[], alpha: number[], rgb: THREE.Color, y: number, segs = 96): THREE.Mesh {
+  const rings = rel.length;
+  const pos = new Float32Array(rings * segs * 3), col = new Float32Array(rings * segs * 4);
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < segs; s++) {
+      const a = (s / segs) * Math.PI * 2, rad = shoreRadius(def, a) * rel[r];
+      const i = r * segs + s;
+      pos[i * 3] = Math.cos(a) * rad; pos[i * 3 + 1] = y; pos[i * 3 + 2] = Math.sin(a) * rad;
+      col[i * 4] = rgb.r; col[i * 4 + 1] = rgb.g; col[i * 4 + 2] = rgb.b; col[i * 4 + 3] = alpha[r];
+    }
+  }
+  const idx: number[] = [];
+  for (let r = 0; r < rings - 1; r++) for (let s = 0; s < segs; s++) {
+    const a = r * segs + s, b = r * segs + (s + 1) % segs, c = (r + 1) * segs + s, d = (r + 1) * segs + (s + 1) % segs;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  m.renderOrder = 2;
+  m.userData.skipAutoShadow = true;
+  return m;
+}
+
+/** A palm frond fan (six drooping leaves) built once and instanced per palm. */
+function frondGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const leaves = 7;
+  for (let k = 0; k < leaves; k++) {
+    const a = (k / leaves) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+    const len = 2.6, w = 0.45;
+    // Root, mid (raised), tip (drooping), left/right of mid.
+    const mx = ca * len * 0.55, mz = sa * len * 0.55, tx = ca * len, tz = sa * len;
+    const px = -sa * w, pz = ca * w;
+    pos.push(0, 0, 0, mx + px, 0.35, mz + pz, mx - px, 0.35, mz - pz);
+    pos.push(mx + px, 0.35, mz + pz, tx, -0.55, tz, mx - px, 0.35, mz - pz);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+interface IslandView {
+  def: IslandDef;
+  group: THREE.Group;
+  terrain: THREE.Mesh;
+  extras: THREE.Object3D[];
+  foam: THREE.Mesh;
+  shallows: THREE.Mesh;
+  quality: Quality;
+}
+
+export class IslandLayer {
+  private views = new Map<string, IslandView>();
+  private quality: Quality = 'medium';
+  private built = false;
+  private frond = frondGeometry();
+  private trunk = new THREE.CylinderGeometry(0.16, 0.3, 1, 6).translate(0, 0.5, 0);
+  private rock = new THREE.DodecahedronGeometry(1, 0);
+  private matTerrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  private matTrunk = new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 });
+  private matFrond = new THREE.MeshStandardMaterial({ color: '#3f8a3c', roughness: 0.9, side: THREE.DoubleSide });
+  private matRock = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 1, flatShading: true });
+  private glbTried = new Set<string>();
+
+  constructor(private scene: THREE.Scene) {}
+
+  setQuality(q: Quality): void {
+    if (q === this.quality && this.built) return;
+    this.quality = q;
+    this.rebuild();
+  }
+
+  /** (Re)create every island at the current quality. */
+  private rebuild(): void {
+    for (const v of this.views.values()) this.disposeView(v);
+    this.views.clear();
+    for (const def of ISLANDS) this.views.set(def.id, this.build(def));
+    this.built = true;
+    for (const def of ISLANDS) void this.tryGlb(def);
+  }
+
+  private disposeView(v: IslandView): void {
+    v.group.removeFromParent();
+    v.terrain.geometry.dispose();
+    v.shallows.geometry.dispose(); (v.shallows.material as THREE.Material).dispose();
+    v.foam.geometry.dispose(); (v.foam.material as THREE.Material).dispose();
+    for (const e of v.extras) if (e instanceof THREE.InstancedMesh) e.dispose();
+  }
+
+  private build(def: IslandDef): IslandView {
+    const group = new THREE.Group();
+    group.position.set(def.x, 0, def.z);
+    group.name = `island:${def.id}`;
+
+    const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP[this.quality]), this.matTerrain);
+    terrain.receiveShadow = true;
+    terrain.userData.skipAutoShadow = true;
+    group.add(terrain);
+
+    const shallows = buildRing(def, [0.9, 1.05, 1.4, 1.8, 2.3], [0.55, 0.5, 0.32, 0.14, 0], new THREE.Color('#3fe0cc'), 0.22);
+    const foam = buildRing(def, [0.96, 1.02, 1.1], [0, 0.85, 0], new THREE.Color('#ffffff'), 0.3);
+    group.add(shallows, foam);
+
+    const extras: THREE.Object3D[] = [];
+    const palms = palmSpots(def, this.quality === 'low' ? 8 : 14);
+    if (palms.length) {
+      const trunks = new THREE.InstancedMesh(this.trunk, this.matTrunk, palms.length);
+      const fronds = new THREE.InstancedMesh(this.frond, this.matFrond, palms.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      palms.forEach((pm, i) => {
+        const lean = (noise2(pm.x / 5, pm.z / 5, def.seed) - 0.5) * 0.35;
+        q.setFromAxisAngle(up, noise2(pm.z, pm.x, def.seed) * 6.28).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean));
+        p.set(pm.x - def.x, groundY(pm.x, pm.z) - 0.1, pm.z - def.z);
+        m.compose(p, q, s.set(1, pm.h, 1)); trunks.setMatrixAt(i, m);
+        p.y += pm.h * Math.cos(lean);
+        p.x += Math.sin(lean) * pm.h * 0.3;
+        m.compose(p, q, s.set(1, 1, 1)); fronds.setMatrixAt(i, m);
+      });
+      trunks.castShadow = fronds.castShadow = false;
+      trunks.userData.skipAutoShadow = fronds.userData.skipAutoShadow = true;
+      trunks.frustumCulled = fronds.frustumCulled = false;
+      group.add(trunks, fronds);
+      extras.push(trunks, fronds);
+    }
+    const rocks = this.rockInstances(def);
+    if (rocks) { group.add(rocks); extras.push(rocks); }
+
+    this.scene.add(group);
+    return { def, group, terrain, extras, foam, shallows, quality: this.quality };
+  }
+
+  /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
+  private rockInstances(def: IslandDef): THREE.InstancedMesh | null {
+    const spots: { x: number; z: number; s: number }[] = [];
+    for (let i = 0; i < 70 && spots.length < 16; i++) {
+      const a = noise2(i * 3.7, 1.3, def.seed) * Math.PI * 2 * 3 % (Math.PI * 2);
+      const r = 0.55 + noise2(i * 1.9, 7.7, def.seed) * 0.5;
+      const x = def.x + Math.cos(a) * shoreRadius(def, a) * r, z = def.z + Math.sin(a) * shoreRadius(def, a) * r;
+      const g = groundY(x, z);
+      if (g < 0.1 || g > def.peak * 0.95) continue;
+      spots.push({ x, z, s: 0.6 + noise2(i, 4.1, def.seed) * 1.8 });
+    }
+    if (!spots.length) return null;
+    const mesh = new THREE.InstancedMesh(this.rock, this.matRock, spots.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    spots.forEach((sp, i) => {
+      e.set(sp.x * 0.37, sp.z * 0.61, 0);
+      q.setFromEuler(e);
+      m.compose(new THREE.Vector3(sp.x - def.x, groundY(sp.x, sp.z) + sp.s * 0.2, sp.z - def.z), q, new THREE.Vector3(sp.s, sp.s * 0.7, sp.s));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.frustumCulled = false;
+    mesh.userData.skipAutoShadow = true;
+    return mesh;
+  }
+
+  /**
+   * Swap in a Blender-made model if one is published. Vite's dev server answers unknown paths with index.html (HTTP 200),
+   * so the file's magic number is checked ("glTF") before parsing; anything else is silently ignored.
+   */
+  private async tryGlb(def: IslandDef): Promise<void> {
+    if (this.glbTried.has(def.id) || typeof fetch === 'undefined') return;
+    this.glbTried.add(def.id);
+    try {
+      const res = await fetch(`/models/islands/${def.id}.glb`);
+      if (!res.ok) return;
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength < 12 || new TextDecoder().decode(buf.slice(0, 4)) !== 'glTF') return;
+      const gltf = await new GLTFLoader().parseAsync(buf, '');
+      const v = this.views.get(def.id);
+      if (!v) return;
+      gltf.scene.traverse(o => { if (o instanceof THREE.Mesh) { o.userData.skipAutoShadow = true; o.receiveShadow = true; } });
+      v.terrain.visible = false;
+      for (const e of v.extras) e.visible = false;
+      v.group.add(gltf.scene);
+    } catch { /* optional asset: keep the procedural island */ }
+  }
+
+  /** Animate the foam; `focus` is the camera focus (islands far beyond the fog are skipped). */
+  update(t: number, focus: THREE.Vector3): void {
+    for (const v of this.views.values()) {
+      const near = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < 2600;
+      v.group.visible = near;
+      if (!near) continue;
+      const mat = v.foam.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.55 + 0.35 * Math.sin(t * 1.3 + v.def.seed);
+      const k = 1 + 0.012 * Math.sin(t * 0.9 + v.def.seed);
+      v.foam.scale.set(k, 1, k);
+    }
+  }
+
+  dispose(): void {
+    for (const v of this.views.values()) this.disposeView(v);
+    this.views.clear();
+  }
+}

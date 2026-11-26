@@ -9,10 +9,10 @@ import {
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
-import { minDistToHarbor, pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
+import { minDistToHarbor, pick, rand, randId, randomOpenWater, round, type Rng } from '../util.js';
 import { fireBattery, projectilePublic, stepProjectile, type FireResult, type Projectile } from './combat.js';
 import {
   chestPublic, createChest, createMerchant, createWreck, createZone, fullStock, merchantPublic, placeMerchant, placeWreck,
@@ -27,7 +27,7 @@ import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
 import {
-  inWater, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
+  inWater, isDiving, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
 } from './swimmers.js';
 import { heistView, stepHeists } from './heist.js';
 import { isSeizing, seizePublic, stepSeizes } from './seize.js';
@@ -62,6 +62,8 @@ export interface WorldPublicView {
   wrecks: WreckPublic[]; extractions: ExtractionPublic[]; swimmers: SwimmerPublic[];
 }
 
+/** Running aground: how hard an island scrapes a hull. */
+const ISLAND_SCRAPE = { minSpeed: 4, damagePerMps: 3, speedKeep: 0.25 } as const;
 const NPC_NAMES = ['Black Gull', 'Rusty Eel', 'Quiet Moray', 'Salt Wraith', 'Grey Widow', 'Lucky Bilge', 'Night Heron', 'Crooked Mast'];
 
 /** Per-tick work force of a ship (humans weighted by skill bonus, NPCs by NPC_CREW.efficiency). */
@@ -181,6 +183,21 @@ export class World {
     npcNoticeShip(ship, opts.targetId);
     this.ships.set(ship.id, ship);
     return ship;
+  }
+
+  /** Ships cannot sail onto an island: push the hull back to the shoreline, kill most of its way and scrape the keel. */
+  private collideWithIslands(s: ServerShip): void {
+    if (s.sinking) return;
+    const half = SHIP_CLASSES[s.shipClass].length / 2;
+    const p = pushOffIslands(s.x, s.z, half);
+    if (p.overlap <= 0) return;
+    s.x = p.x; s.z = p.z;
+    const impact = Math.abs(s.speed);
+    if (impact > ISLAND_SCRAPE.minSpeed) {
+      s.hull = Math.max(0, s.hull - (impact - ISLAND_SCRAPE.minSpeed) * ISLAND_SCRAPE.damagePerMps);
+      this.emit({ e: 'hit', shipId: s.id, x: round(s.x), z: round(s.z), damage: (impact - ISLAND_SCRAPE.minSpeed) * ISLAND_SCRAPE.damagePerMps });
+    }
+    s.speed *= ISLAND_SCRAPE.speedKeep;
   }
 
   /** Open water NPC_AI.spawnNearMin..spawnNearMax from a player ship (inside the world, clear of harbors), or null. */
@@ -405,6 +422,7 @@ export class World {
       s.outOfAmmoTimer = Math.max(0, s.outOfAmmoTimer - dt);
       const helm = s.isNpc || s.sinking ? null : this.helmsman(s);
       stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
+      this.collideWithIslands(s);
       if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
     }
 
@@ -464,6 +482,7 @@ export class World {
     for (const sw of this.swimmers.values()) {
       const ph = sw.state.phase;
       if (ph !== 'swimming' && ph !== 'climbing' && ph !== 'boarding') continue;
+      if (isDiving(sw)) continue; // a diver is out of sight
       swimmers.push({
         playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, phase: ph, speed: swimSpeedOf(this, sw),
         targetShipId: sw.state.targetShipId, acting: ph === 'boarding' && !!sw.action,
@@ -539,7 +558,7 @@ export class World {
 
   private applySwimmerHit(playerId: string, p: Projectile, x: number, z: number): void {
     const sw = this.swimmers.get(playerId);
-    if (!sw || !inWater(sw)) return;
+    if (!sw || !inWater(sw) || isDiving(sw)) return;
     const dmg = Math.round(p.damage * GAMEPLAY.swimmerDamageMult * 10) / 10;
     sw.pendingDamage += dmg;
     sw.lastHit = 'other';
