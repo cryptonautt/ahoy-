@@ -79,7 +79,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | 13 | **A Rumour with Teeth** (Gullet) | Two ambush sites to clear, then **swim ashore on Rumour Rock and stand on it for 25 s** to hear the hum | 4 sunk · 2 chests · half hull |
 | 14 | **The Iron Hull** (Brannock) | Salvage 16 → buy materials → defend the yard for 60 s. *Reward: Iron Frigate* | 2 repairs · 4 raiders · 60% hull |
 | 15 | **Honour Among Guns** (Vance) | Meet at the duelling ground → win the honour duel → fight the Admiralty beside her | 4 sunk · half hull · a chest |
-| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm and rest in Palmrest village** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 20 salvaged · 6 kinds of sea life |
+| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm, rest in Palmrest village and find 3 kinds of island animals** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 6 kinds of island animals · 6 kinds of sea life |
 
 ## Act V — The Drowned Crown (stages 17–20)
 
@@ -104,6 +104,7 @@ Ships cannot sail onto them: a hull is stopped at the shoreline and scraped if i
 - **Dive:** while swimming over water at least 2.5 m deep, press **V**. You sink to just above the seabed and see the underwater world. You have **40 seconds of air**; surface (V again) to refill it at 10 per second. Out of air you are forced up and take damage. Divers cannot be hit by cannons or spotted by smugglers.
 - **Sea life:** eight species (reef fish, angelfish, moon jellyfish, green turtles, manta rays, reef octopus, dolphins, reef sharks) live at different depths. Reefs near the islands are crowded and the open sea is sparse. Spotting each one is logged in the Wildlife Log.
 - **Villages and forests:** every island has a **forest**, one medium **village** (a plaza with a well, a tavern, a hall, about ten houses, market stalls, storehouses, a watchtower, a pier with a boat shed, and a lighthouse on the shore) and two or three small **hamlets** (a campfire ringed by huts, tents and fishing racks), joined by dirt paths. Buildings and tree trunks are solid when you walk ashore. The villages are Saltwick (Saltborn Cay), Hushwater (Sleeper's Isle), Palmrest (Lone Palm), Whisper Steps (Rumour Rock) and Turtle Cove (Crescent Bay). Stages 7 and 16 now send you inland to the village square.
+- **Island animals:** every island is alive, about 50 animals each. **Villages** have chickens, pigs, dogs and goats; the **forest** has wild boar, monkeys and scarlet parrots; the **beaches** have sand crabs and giant tortoises; goats graze the **heights**; **seagulls** wheel over the coast. Animals wander, stop, and stay out of the water, the buildings and the trees. Walk within a few strides of one to spot it; stage 16 asks you to find three kinds, and the Wildlife Log (L) keeps a field guide of every animal you discover.
 - **Seabed treasure:** chests rest on the seabed near some islands; the first bearer's keepsake (stage 10) is one of them.
 
 ## Sub-missions

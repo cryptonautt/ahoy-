@@ -18,6 +18,7 @@ import { Labels } from './labels';
 import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
 import { Underwater } from './underwater';
+import { AnimalLayer } from './animals';
 import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
@@ -71,6 +72,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
   const underwater = new Underwater(scene);
+  // Island animals (shared fauna.ts positions, animated here).
+  const animals = new AnimalLayer(scene);
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
@@ -307,6 +310,14 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
     ocean.update(t, rig.focus.x, rig.focus.z);
     islands.update(t, rig.focus);
+    {
+      // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      animals.update({
+        t, worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t,
+        focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality,
+      });
+    }
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.

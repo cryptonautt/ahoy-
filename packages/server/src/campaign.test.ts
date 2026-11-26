@@ -124,7 +124,7 @@ describe('campaign director', () => {
     expect(end.profile.campaign.cleared).toBe(0);
   });
 
-  it('can clear all ten stages in order, unlocking ships and the ending choice', () => {
+  it('can clear all twenty stages in order, unlocking ships and the ending choice', { timeout: 120_000 }, () => {
     const c = setup();
     const pid = c.last('welcome').playerId;
     const w = c.game.world;
@@ -164,6 +164,18 @@ describe('campaign director', () => {
             const p = o.place as { x: number; z: number }; const sw = body(); sw.state.x = p.x; sw.state.z = p.z; sw.wantDive = true;
             expect(seabedDepth(p.x, p.z)).toBeGreaterThan(2.5);
             for (let k = 0; k < 8; k++) { safe(); sw.state.hp = 30; c.steps(1); }
+            break;
+          }
+          case 'spot': {
+            // Walk about the village square, the beach and the highlands until enough kinds have been seen.
+            const sw = body(); const isl = ISLAND_FOR_STAGE[stage.id]; const v = villageOf(isl.id)!;
+            let k = 0;
+            while (c.game.campaign.runs.get(pid)?.idx === i && k < 600) {
+              const a = k * 0.7;
+              const ring = k % 3 === 0 ? { x: v.x + Math.cos(a) * v.radius * 0.7, z: v.z + Math.sin(a) * v.radius * 0.7 } : { x: isl.x + Math.cos(a) * shoreRadius(isl, a) * 0.93, z: isl.z + Math.sin(a) * shoreRadius(isl, a) * 0.93 };
+              sw.state.x = ring.x; sw.state.z = ring.z; sw.state.hp = 30; safe(); c.steps(0.6); k++;
+            }
+            expect(c.game.campaign.runs.get(pid)?.idx, `stage ${stage.id} spot`).not.toBe(i);
             break;
           }
           case 'observe': {

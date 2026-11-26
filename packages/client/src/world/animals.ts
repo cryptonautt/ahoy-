@@ -1,0 +1,375 @@
+// Island animals renderer. Draws the deterministic animals from shared fauna.ts (chickens, pigs, dogs, goats, boars, monkeys,
+// parrots, crabs, tortoises, seagulls) as small animated low-poly models. POSITIONS ARE NEVER SIMULATED HERE: the shared
+// animalAt() is the single source of truth (the server counts spotted animals from the very same function); this file only
+// samples it ~8 times a second, interpolates between samples, and animates limbs from the animal's state (idle/walk/fly).
+// Models are built from the Mesher (world/mesher.ts) in body-local space (+Z forward, +X right, +Y up, feet on y = 0), one
+// merged geometry per part, shared per species. Meshes are pooled per species; the number drawn is capped per quality.
+import * as THREE from 'three';
+import { ANIMALS, animalsNear, type Animal, type AnimalId } from '@ahoy/shared';
+import type { Quality } from '../state/store';
+import { Mesher, hashStr } from './mesher';
+
+/** Animals are drawn within this distance (m) of the camera focus. */
+export const ANIMAL_RADIUS = 120;
+/** Most animals drawn at once. Low quality draws only the gulls. */
+export const ANIMAL_CAP: Record<Quality, number> = { low: 6, medium: 30, high: 60 };
+/** Seconds between samples of the shared position function; the display interpolates between them. */
+export const SAMPLE_DT = 0.12;
+/** Animals this close (m) to the local player react: crabs scuttle, chickens flutter, heads turn. */
+export const SHY_RANGE = 6;
+
+// ───────── Selection (pure) ─────────
+
+/** Which of `animals` to draw: within range, nearest first, capped, and only gulls on low quality. */
+export function selectVisible(animals: readonly Animal[], fx: number, fz: number, quality: Quality, radius = ANIMAL_RADIUS): Animal[] {
+  const r2 = radius * radius;
+  const list: { a: Animal; d2: number }[] = [];
+  for (const a of animals) {
+    if (quality === 'low' && a.species !== 'seagull') continue;
+    const d2 = (a.x - fx) ** 2 + (a.z - fz) ** 2;
+    if (d2 <= r2) list.push({ a, d2 });
+  }
+  list.sort((p, q) => p.d2 - q.d2 || (p.a.id < q.a.id ? -1 : 1));
+  return list.slice(0, ANIMAL_CAP[quality]).map(p => p.a);
+}
+
+// ───────── Models ─────────
+
+type Anim = 'none' | 'leg' | 'head' | 'tail' | 'wing' | 'claw' | 'body';
+interface PartSpec {
+  anim: Anim;
+  /** Mesh position (the joint) in body space. */
+  pos: [number, number, number];
+  build: (m: Mesher) => void;
+  /** Gait phase offset (legs) / flap phase. */
+  phase?: number;
+  /** -1 left, +1 right (wings, claws). */
+  side?: number;
+}
+interface Spec {
+  parts: PartSpec[];
+  /** Body scale (1 = the sizes below, in metres). */
+  scale: number;
+  /** Extra yaw so the model travels the way the heading says (crabs go sideways). */
+  yawOffset: number;
+  /** Walk swing amplitude (rad). */
+  amp: number;
+}
+
+function shade(hex: string, f: number): string { const c = new THREE.Color(hex); c.multiplyScalar(f); return `#${c.getHexString()}`; }
+const lighten = (hex: string, t: number): string => `#${new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), t).getHexString()}`;
+
+/** A leg hanging from the hip: top at the joint (y 0), foot at y = -len. */
+const leg = (x: number, y: number, z: number, len: number, w: number, color: string, phase: number, foot = '#2a2420'): PartSpec => ({
+  anim: 'leg', pos: [x, y, z], phase, build: m => { m.box(0, -len * 0.82, 0, w, len * 0.82, w, color); m.box(0, -len, 0.01, w * 1.15, len * 0.18, w * 1.3, foot); },
+});
+const SK = (id: AnimalId) => ANIMALS[id].color;
+
+const SPECS: Record<AnimalId, Spec> = {
+  chicken: { scale: 1, yawOffset: 0, amp: 0.8, parts: [
+    { anim: 'body', pos: [0, 0.24, 0], build: m => { m.box(0, -0.1, 0, 0.2, 0.2, 0.32, SK('chicken'), lighten(SK('chicken'), 0.15)); m.box(0, -0.02, -0.19, 0.08, 0.14, 0.1, shade(SK('chicken'), 0.55)); m.box(0, -0.04, -0.23, 0.04, 0.18, 0.06, '#2f6aa8'); } },
+    { anim: 'head', pos: [0, 0.34, 0.14], build: m => { m.box(0, 0, 0.02, 0.1, 0.13, 0.1, lighten(SK('chicken'), 0.2)); m.box(0, 0.04, 0.09, 0.03, 0.03, 0.06, '#e8b12e'); m.box(0, 0.12, 0.01, 0.025, 0.05, 0.07, '#d32f2f'); m.box(0, -0.02, 0.07, 0.02, 0.04, 0.02, '#d32f2f'); } },
+    { anim: 'wing', pos: [-0.11, 0.26, 0], side: -1, build: m => m.box(-0.015, -0.1, 0, 0.03, 0.16, 0.22, shade(SK('chicken'), 0.8)) },
+    { anim: 'wing', pos: [0.11, 0.26, 0], side: 1, build: m => m.box(0.015, -0.1, 0, 0.03, 0.16, 0.22, shade(SK('chicken'), 0.8)) },
+    leg(-0.045, 0.16, 0, 0.16, 0.03, '#d9a233', 0), leg(0.045, 0.16, 0, 0.16, 0.03, '#d9a233', Math.PI),
+  ] },
+  pig: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
+    { anim: 'body', pos: [0, 0.34, 0], build: m => { m.box(0, -0.2, 0, 0.5, 0.42, 0.86, SK('pig'), lighten(SK('pig'), 0.1)); m.box(0, 0.05, -0.1, 0.4, 0.06, 0.4, shade(SK('pig'), 0.9)); } },
+    { anim: 'head', pos: [0, 0.4, 0.46], build: m => { m.box(0, -0.1, 0.1, 0.32, 0.32, 0.3, lighten(SK('pig'), 0.05)); m.box(0, -0.12, 0.28, 0.17, 0.14, 0.08, shade(SK('pig'), 0.78)); m.pyramid(-0.12, 0.06, 0.04, 0.09, 0.07, 0.1, shade(SK('pig'), 0.85)); m.pyramid(0.12, 0.06, 0.04, 0.09, 0.07, 0.1, shade(SK('pig'), 0.85)); } },
+    { anim: 'tail', pos: [0, 0.4, -0.44], build: m => { m.box(0, -0.02, -0.03, 0.03, 0.06, 0.06, shade(SK('pig'), 0.8)); } },
+    leg(-0.17, 0.2, 0.3, 0.2, 0.1, shade(SK('pig'), 0.9), 0, '#6b5648'), leg(0.17, 0.2, 0.3, 0.2, 0.1, shade(SK('pig'), 0.9), Math.PI, '#6b5648'),
+    leg(-0.17, 0.2, -0.3, 0.2, 0.1, shade(SK('pig'), 0.9), Math.PI, '#6b5648'), leg(0.17, 0.2, -0.3, 0.2, 0.1, shade(SK('pig'), 0.9), 0, '#6b5648'),
+  ] },
+  dog: { scale: 1, yawOffset: 0, amp: 0.9, parts: [
+    { anim: 'body', pos: [0, 0.42, 0], build: m => { m.box(0, -0.14, 0, 0.24, 0.28, 0.66, SK('dog'), lighten(SK('dog'), 0.08)); m.box(0, -0.12, 0.2, 0.26, 0.2, 0.2, '#f1e6d4'); } },
+    { anim: 'head', pos: [0, 0.6, 0.38], build: m => { m.box(0, 0, 0.04, 0.2, 0.2, 0.22, SK('dog')); m.box(0, -0.04, 0.2, 0.11, 0.1, 0.12, lighten(SK('dog'), 0.2)); m.box(0, -0.02, 0.26, 0.05, 0.04, 0.03, '#1b1512'); m.pyramid(-0.1, 0.08, 0.0, 0.07, 0.07, 0.12, shade(SK('dog'), 0.7)); m.pyramid(0.1, 0.08, 0.0, 0.07, 0.07, 0.12, shade(SK('dog'), 0.7)); } },
+    { anim: 'tail', pos: [0, 0.5, -0.34], build: m => { m.box(0, 0.0, -0.1, 0.05, 0.05, 0.22, lighten(SK('dog'), 0.1)); } },
+    leg(-0.09, 0.3, 0.24, 0.3, 0.07, SK('dog'), 0, '#e9dcc4'), leg(0.09, 0.3, 0.24, 0.3, 0.07, SK('dog'), Math.PI, '#e9dcc4'),
+    leg(-0.09, 0.3, -0.24, 0.3, 0.07, SK('dog'), Math.PI, '#e9dcc4'), leg(0.09, 0.3, -0.24, 0.3, 0.07, SK('dog'), 0, '#e9dcc4'),
+  ] },
+  goat: { scale: 1, yawOffset: 0, amp: 0.7, parts: [
+    { anim: 'body', pos: [0, 0.68, 0], build: m => { m.box(0, -0.2, 0, 0.34, 0.4, 0.78, SK('goat'), lighten(SK('goat'), 0.1)); } },
+    { anim: 'head', pos: [0, 0.92, 0.46], build: m => { m.box(0, 0, 0.05, 0.17, 0.2, 0.26, SK('goat')); m.box(0, -0.12, 0.1, 0.04, 0.1, 0.04, '#cfc3ae'); m.cone(-0.05, 0.1, -0.01, 0.025, 0.2, 5, '#4a3f35'); m.cone(0.05, 0.1, -0.01, 0.025, 0.2, 5, '#4a3f35'); m.pyramid(-0.12, 0.05, 0.0, 0.1, 0.05, 0.05, shade(SK('goat'), 0.85)); m.pyramid(0.12, 0.05, 0.0, 0.1, 0.05, 0.05, shade(SK('goat'), 0.85)); } },
+    { anim: 'tail', pos: [0, 0.74, -0.4], build: m => { m.box(0, 0.02, -0.03, 0.04, 0.1, 0.05, SK('goat')); } },
+    leg(-0.12, 0.5, 0.28, 0.5, 0.06, SK('goat'), 0, '#3a322b'), leg(0.12, 0.5, 0.28, 0.5, 0.06, SK('goat'), Math.PI, '#3a322b'),
+    leg(-0.12, 0.5, -0.28, 0.5, 0.06, SK('goat'), Math.PI, '#3a322b'), leg(0.12, 0.5, -0.28, 0.5, 0.06, SK('goat'), 0, '#3a322b'),
+  ] },
+  boar: { scale: 1, yawOffset: 0, amp: 0.7, parts: [
+    { anim: 'body', pos: [0, 0.52, 0], build: m => { m.box(0, -0.26, 0, 0.5, 0.52, 0.96, SK('boar'), shade(SK('boar'), 1.2)); for (let i = 0; i < 5; i++) m.pyramid(0, 0.26, 0.34 - i * 0.18, 0.06, 0.14, 0.14, '#2a211b'); } },
+    { anim: 'head', pos: [0, 0.56, 0.52], build: m => { m.box(0, -0.1, 0.12, 0.3, 0.3, 0.38, shade(SK('boar'), 1.1)); m.box(0, -0.14, 0.34, 0.14, 0.12, 0.1, '#2a211b'); m.pyramid(-0.1, -0.06, 0.34, 0.03, 0.03, 0.12, '#efe6d2'); m.pyramid(0.1, -0.06, 0.34, 0.03, 0.03, 0.12, '#efe6d2'); m.pyramid(-0.1, 0.05, 0.0, 0.08, 0.05, 0.08, '#2a211b'); m.pyramid(0.1, 0.05, 0.0, 0.08, 0.05, 0.08, '#2a211b'); } },
+    leg(-0.17, 0.28, 0.3, 0.28, 0.1, shade(SK('boar'), 0.9), 0, '#1d1612'), leg(0.17, 0.28, 0.3, 0.28, 0.1, shade(SK('boar'), 0.9), Math.PI, '#1d1612'),
+    leg(-0.17, 0.28, -0.3, 0.28, 0.1, shade(SK('boar'), 0.9), Math.PI, '#1d1612'), leg(0.17, 0.28, -0.3, 0.28, 0.1, shade(SK('boar'), 0.9), 0, '#1d1612'),
+  ] },
+  monkey: { scale: 1, yawOffset: 0, amp: 0.8, parts: [
+    { anim: 'body', pos: [0, 0.34, 0], build: m => { m.box(0, -0.16, 0, 0.22, 0.34, 0.2, SK('monkey'), lighten(SK('monkey'), 0.1)); m.box(0, -0.12, 0.1, 0.16, 0.24, 0.03, '#d8b98f'); } },
+    { anim: 'head', pos: [0, 0.54, 0.02], build: m => { m.box(0, 0, 0, 0.19, 0.19, 0.18, SK('monkey')); m.box(0, -0.03, 0.09, 0.12, 0.1, 0.04, '#d8b98f'); m.box(-0.11, 0, 0, 0.04, 0.07, 0.05, '#d8b98f'); m.box(0.11, 0, 0, 0.04, 0.07, 0.05, '#d8b98f'); } },
+    { anim: 'tail', pos: [0, 0.22, -0.1], build: m => { m.box(0, 0, -0.12, 0.04, 0.04, 0.26, SK('monkey')); m.box(0, 0.12, -0.26, 0.04, 0.24, 0.04, SK('monkey')); } },
+    { anim: 'leg', pos: [-0.13, 0.44, 0.02], phase: 0, build: m => m.box(0, -0.3, 0, 0.06, 0.3, 0.06, SK('monkey')) },
+    { anim: 'leg', pos: [0.13, 0.44, 0.02], phase: Math.PI, build: m => m.box(0, -0.3, 0, 0.06, 0.3, 0.06, SK('monkey')) },
+    leg(-0.06, 0.18, 0, 0.18, 0.08, shade(SK('monkey'), 0.9), Math.PI, '#4a3a27'), leg(0.06, 0.18, 0, 0.18, 0.08, shade(SK('monkey'), 0.9), 0, '#4a3a27'),
+  ] },
+  parrot: { scale: 1.1, yawOffset: 0, amp: 0.5, parts: [
+    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.06, 0, 0.1, 0.12, 0.2, SK('parrot'), lighten(SK('parrot'), 0.1)); m.box(0, -0.05, -0.17, 0.05, 0.03, 0.18, '#2f6aa8'); m.box(0, -0.04, -0.2, 0.03, 0.02, 0.14, '#e9c53a'); } },
+    { anim: 'head', pos: [0, 0.07, 0.11], build: m => { m.box(0, 0, 0.02, 0.09, 0.09, 0.09, SK('parrot')); m.box(0, -0.01, 0.08, 0.03, 0.05, 0.05, '#f2e7cc'); m.box(0, -0.04, 0.07, 0.02, 0.03, 0.03, '#2a2420'); } },
+    { anim: 'wing', pos: [-0.05, 0.03, 0], side: -1, build: m => { m.box(-0.14, -0.01, 0, 0.28, 0.015, 0.14, '#2f6aa8'); m.box(-0.14, 0, 0.0, 0.16, 0.014, 0.06, '#e9c53a'); } },
+    { anim: 'wing', pos: [0.05, 0.03, 0], side: 1, build: m => { m.box(0.14, -0.01, 0, 0.28, 0.015, 0.14, '#2f6aa8'); m.box(0.14, 0, 0.0, 0.16, 0.014, 0.06, '#e9c53a'); } },
+  ] },
+  crab: { scale: 1, yawOffset: -Math.PI / 2, amp: 0.7, parts: [
+    { anim: 'body', pos: [0, 0.07, 0], build: m => { m.box(0, 0, 0, 0.3, 0.08, 0.22, SK('crab'), lighten(SK('crab'), 0.12)); m.box(-0.07, 0.08, 0.1, 0.02, 0.06, 0.02, '#1a1411'); m.box(0.07, 0.08, 0.1, 0.02, 0.06, 0.02, '#1a1411'); } },
+    { anim: 'claw', pos: [-0.17, 0.08, 0.12], side: -1, build: m => { m.box(-0.03, 0, 0.06, 0.1, 0.05, 0.12, shade(SK('crab'), 1.1)); m.box(-0.07, 0, 0.14, 0.04, 0.04, 0.06, shade(SK('crab'), 0.8)); } },
+    { anim: 'claw', pos: [0.17, 0.08, 0.12], side: 1, build: m => { m.box(0.03, 0, 0.06, 0.1, 0.05, 0.12, shade(SK('crab'), 1.1)); m.box(0.07, 0, 0.14, 0.04, 0.04, 0.06, shade(SK('crab'), 0.8)); } },
+    ...[-1, 1].flatMap(sd => [-0.07, 0, 0.07].map((z, i): PartSpec => ({ anim: 'leg', pos: [sd * 0.15, 0.08, z], phase: i * 2.1 + (sd > 0 ? Math.PI : 0), side: sd, build: m => m.box(sd * 0.07, -0.04, 0, 0.14, 0.014, 0.015, shade(SK('crab'), 0.85)) }))),
+  ] },
+  tortoise: { scale: 1, yawOffset: 0, amp: 0.35, parts: [
+    { anim: 'body', pos: [0, 0.16, 0], build: m => { m.cyl(0, -0.1, 0, 0.45, 0.38, 0.14, 8, shade(SK('tortoise'), 0.85)); m.cyl(0, 0.04, 0, 0.38, 0.2, 0.16, 8, SK('tortoise'), true); m.cyl(0, 0.18, 0, 0.2, 0.06, 0.04, 8, shade(SK('tortoise'), 1.25), true); for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; m.box(Math.cos(a) * 0.27, 0.12, Math.sin(a) * 0.27, 0.06, 0.03, 0.06, shade(SK('tortoise'), 0.65)); } } },
+    { anim: 'head', pos: [0, 0.14, 0.4], build: m => { m.box(0, 0, 0.06, 0.1, 0.09, 0.2, '#9db06a'); m.box(0, 0.0, 0.17, 0.08, 0.08, 0.06, '#aebb7a'); m.box(0, 0.02, 0.2, 0.09, 0.02, 0.02, '#1a1411'); } },
+    leg(-0.28, 0.1, 0.22, 0.1, 0.12, '#8fa35e', 0, '#6f7f48'), leg(0.28, 0.1, 0.22, 0.1, 0.12, '#8fa35e', Math.PI, '#6f7f48'),
+    leg(-0.28, 0.1, -0.22, 0.1, 0.12, '#8fa35e', Math.PI, '#6f7f48'), leg(0.28, 0.1, -0.22, 0.1, 0.12, '#8fa35e', 0, '#6f7f48'),
+  ] },
+  seagull: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
+    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.06, 0, 0.14, 0.14, 0.4, '#f2f2ee', '#e3e6e8'); m.box(0, -0.04, -0.27, 0.09, 0.04, 0.16, '#f6f6f2'); } },
+    { anim: 'head', pos: [0, 0.05, 0.22], build: m => { m.box(0, 0, 0.02, 0.1, 0.1, 0.12, '#f6f6f2'); m.box(0, -0.01, 0.1, 0.03, 0.03, 0.09, '#f0b323'); m.box(0, -0.05, 0.12, 0.012, 0.02, 0.012, '#d23c2d'); } },
+    { anim: 'wing', pos: [-0.06, 0.02, 0.02], side: -1, build: m => { m.box(-0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(-0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
+    { anim: 'wing', pos: [0.06, 0.02, 0.02], side: 1, build: m => { m.box(0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
+  ] },
+};
+
+/** Every species has a model. */
+export const MODEL_SPECIES = Object.keys(SPECS) as AnimalId[];
+
+const geoCache = new Map<string, THREE.BufferGeometry>();
+function partGeometry(sp: AnimalId, i: number): THREE.BufferGeometry {
+  const key = `${sp}:${i}`;
+  let g = geoCache.get(key);
+  if (!g) { const m = new Mesher().base(0, 0, 0, 0); SPECS[sp].parts[i].build(m); g = m.toGeometry(); geoCache.set(key, g); }
+  return g;
+}
+let material: THREE.MeshLambertMaterial | null = null;
+function animalMaterial(): THREE.MeshLambertMaterial {
+  if (!material) material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  return material;
+}
+
+export interface AnimalModel {
+  species: AnimalId;
+  root: THREE.Group;
+  parts: { mesh: THREE.Mesh; spec: PartSpec; base: THREE.Euler }[];
+  spec: Spec;
+}
+
+/** Build one animal model (shared geometry and material; its own group and meshes). */
+export function buildAnimalModel(species: AnimalId): AnimalModel {
+  const spec = SPECS[species];
+  const root = new THREE.Group();
+  root.userData.skipAutoShadow = true;
+  const parts: AnimalModel['parts'] = spec.parts.map((p, i) => {
+    const mesh = new THREE.Mesh(partGeometry(species, i), animalMaterial());
+    mesh.position.set(...p.pos);
+    mesh.userData.skipAutoShadow = true;
+    mesh.frustumCulled = true;
+    root.add(mesh);
+    return { mesh, spec: p, base: mesh.rotation.clone() };
+  });
+  root.scale.setScalar(spec.scale);
+  return { species, root, parts, spec };
+}
+
+/** Triangle count of one model (for budgets and tests). */
+export function modelTriangles(species: AnimalId): number {
+  let n = 0;
+  for (let i = 0; i < SPECS[species].parts.length; i++) n += partGeometry(species, i).attributes.position.count / 3;
+  return n;
+}
+
+export interface AnimCtx {
+  /** Seconds (any monotonic clock). */
+  t: number;
+  state: Animal['state'];
+  /** Per-animal 0..1 so animals do not move in step. */
+  seed: number;
+  /** 0 (far) .. 1 (right next to the local player). */
+  near: number;
+  /** Yaw of the player relative to the animal's heading (rad). */
+  look: number;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Pose the model's limbs for this instant. Pure with respect to the scene: only touches this model's meshes. */
+export function animateModel(model: AnimalModel, c: AnimCtx): void {
+  const sp = model.species, spec = model.spec;
+  const walk = c.state === 'walk', fly = c.state === 'fly';
+  const speed = ANIMALS[sp].speed;
+  const w = 3 + speed * 5 + (c.near > 0.5 && sp === 'crab' ? 8 : 0);
+  const ph = c.t * w + c.seed * 20;
+  const scared = c.near > 0.4;
+  for (const { mesh, spec: p, base } of model.parts) {
+    mesh.rotation.copy(base);
+    switch (p.anim) {
+      case 'leg': {
+        const amp = walk ? spec.amp * (sp === 'crab' ? 0.5 : 1) : 0;
+        mesh.rotation.x = Math.sin(ph + (p.phase ?? 0)) * amp;
+        if (sp === 'crab' && walk) mesh.rotation.z = Math.sin(ph * 1.7 + (p.phase ?? 0)) * 0.25 * (p.side ?? 1);
+        if (sp === 'monkey' && c.state === 'idle') mesh.rotation.x = -0.6 + Math.sin(c.t * 4 + c.seed * 9) * 0.5 * (p.phase ? 1 : 0.3); // scratching
+        break;
+      }
+      case 'head': {
+        let pitch = 0;
+        if (sp === 'chicken') pitch = c.state === 'idle' ? Math.max(0, Math.sin(c.t * 3 + c.seed * 9)) * 0.9 : Math.sin(ph * 2) * 0.18; // peck / bob
+        else if (sp === 'pig' || sp === 'boar') pitch = c.state === 'idle' ? 0.35 + Math.sin(c.t * 2 + c.seed * 5) * 0.12 : 0;           // rooting
+        else if (sp === 'goat') pitch = c.state === 'idle' ? 0.4 * Math.max(0, Math.sin(c.t * 0.6 + c.seed * 7)) : 0;                       // grazing
+        else if (sp === 'tortoise') pitch = Math.sin(c.t * 0.5 + c.seed * 3) * 0.12;
+        else if (sp === 'seagull' || sp === 'parrot') pitch = Math.sin(c.t * 1.3 + c.seed * 6) * 0.1;
+        mesh.rotation.x = pitch;
+        mesh.rotation.y = clamp(c.look, -0.9, 0.9) * c.near; // turns to watch the player
+        break;
+      }
+      case 'tail': {
+        const rate = sp === 'dog' && c.state === 'idle' ? 11 : 5;
+        mesh.rotation.y = Math.sin(c.t * rate + c.seed * 4) * (sp === 'monkey' ? 0.25 : 0.5);
+        if (sp === 'dog') mesh.rotation.x = -0.35;
+        break;
+      }
+      case 'wing': {
+        const side = p.side ?? 1;
+        if (fly) mesh.rotation.z = side * Math.sin(c.t * (sp === 'seagull' ? 3.6 : 16) + c.seed * 9) * (sp === 'seagull' ? 0.42 : 0.7); // flap (gentle glide for gulls)
+        else if (sp === 'chicken' && scared) mesh.rotation.z = side * (0.5 + Math.sin(c.t * 30) * 0.5); // flutter
+        else mesh.rotation.z = -side * 0.12; // folded
+        break;
+      }
+      case 'claw': {
+        const side = p.side ?? 1;
+        mesh.rotation.x = -c.near * 0.9 + Math.sin(c.t * 7 + side) * 0.12 * c.near;
+        mesh.rotation.z = -side * c.near * 0.25;
+        break;
+      }
+      case 'body': {
+        mesh.position.y = p.pos[1] + (walk ? Math.abs(Math.sin(ph)) * 0.02 : sp === 'chicken' && scared ? Math.abs(Math.sin(c.t * 14)) * 0.08 : 0);
+        break;
+      }
+    }
+  }
+  // Gulls bank into their wide circle; parrots dip a little as they flit.
+  model.root.rotation.z = sp === 'seagull' ? -0.3 : 0;
+  model.root.rotation.x = sp === 'parrot' ? Math.sin(c.t * 5 + c.seed * 7) * 0.12 : 0;
+}
+
+// ───────── The layer ─────────
+
+interface Entry {
+  id: string;
+  model: AnimalModel;
+  seed: number;
+  from: { x: number; y: number; z: number; h: number };
+  to: { x: number; y: number; z: number; h: number };
+  state: Animal['state'];
+}
+
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+export interface AnimalUpdate {
+  /** Frame clock (seconds) for animation. */
+  t: number;
+  /** World clock (seconds) from the server snapshots, for the shared positions. */
+  worldT: number;
+  focus: { x: number; z: number };
+  /** The local player's body on foot or in the water, if any (animals react to it). */
+  self: { x: number; z: number } | null;
+  quality: Quality;
+}
+
+export class AnimalLayer {
+  private readonly group = new THREE.Group();
+  private active = new Map<string, Entry>();
+  private pool = new Map<AnimalId, AnimalModel[]>();
+  private nextSample = -Infinity;
+  private sampleAt = 0;
+  private lastQuality: Quality = 'medium';
+
+  constructor(private scene: THREE.Scene) {
+    this.group.name = 'island-animals';
+    scene.add(this.group);
+  }
+
+  /** How many animals are currently drawn (tests and budgets). */
+  get count(): number { return this.active.size; }
+  get visibleIds(): string[] { return [...this.active.keys()].sort(); }
+
+  update(u: AnimalUpdate): void {
+    if (u.quality !== this.lastQuality) { this.lastQuality = u.quality; this.nextSample = -Infinity; }
+    if (u.t >= this.nextSample) {
+      this.nextSample = u.t + SAMPLE_DT;
+      this.sampleAt = u.t;
+      this.sample(u);
+    }
+    const alpha = clamp((u.t - this.sampleAt) / SAMPLE_DT, 0, 1);
+    for (const e of this.active.values()) {
+      const f = e.from, to = e.to;
+      const root = e.model.root;
+      const x = f.x + (to.x - f.x) * alpha, y = f.y + (to.y - f.y) * alpha, z = f.z + (to.z - f.z) * alpha;
+      const h = f.h + wrapPi(to.h - f.h) * alpha;
+      root.position.set(x, y, z);
+      root.rotation.y = h + e.model.spec.yawOffset;
+      let near = 0, look = 0;
+      if (u.self) {
+        const dx = u.self.x - x, dz = u.self.z - z, d = Math.hypot(dx, dz);
+        if (d < SHY_RANGE) { near = 1 - d / SHY_RANGE; look = wrapPi(Math.atan2(dx, dz) - h); }
+      }
+      // Far animals keep their pose (cheap): only those within ~70 m animate their limbs.
+      if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.state, seed: e.seed, near, look });
+    }
+  }
+
+  private sample(u: AnimalUpdate): void {
+    const near = animalsNear(u.focus.x, u.focus.z, u.worldT, ANIMAL_RADIUS);
+    const show = selectVisible(near, u.focus.x, u.focus.z, u.quality);
+    const keep = new Set<string>();
+    let created = 0;
+    for (const a of show) {
+      keep.add(a.id);
+      let e = this.active.get(a.id);
+      if (!e) {
+        if (created >= 8) continue; // spread model creation over a few frames
+        const model = this.take(a.species);
+        created++;
+        e = { id: a.id, model, seed: hashStr(a.id), from: { x: a.x, y: a.y, z: a.z, h: a.heading }, to: { x: a.x, y: a.y, z: a.z, h: a.heading }, state: a.state };
+        model.root.visible = true;
+        this.group.add(model.root);
+        this.active.set(a.id, e);
+      } else {
+        e.from = { ...e.to };
+        e.to = { x: a.x, y: a.y, z: a.z, h: a.heading };
+        // A jump bigger than a stride means a new sample region (teleport / wrap): do not slide across the island.
+        if (Math.hypot(e.to.x - e.from.x, e.to.z - e.from.z) > 6) e.from = { ...e.to };
+        e.state = a.state;
+      }
+    }
+    for (const [id, e] of this.active) {
+      if (keep.has(id)) continue;
+      this.release(e);
+      this.active.delete(id);
+    }
+  }
+
+  private take(sp: AnimalId): AnimalModel {
+    const list = this.pool.get(sp);
+    return list?.pop() ?? buildAnimalModel(sp);
+  }
+
+  private release(e: Entry): void {
+    e.model.root.visible = false;
+    this.group.remove(e.model.root);
+    const list = this.pool.get(e.model.species) ?? [];
+    list.push(e.model);
+    this.pool.set(e.model.species, list);
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    this.active.clear();
+    this.pool.clear();
+    for (const g of geoCache.values()) g.dispose();
+    geoCache.clear();
+    material?.dispose(); material = null;
+  }
+}
