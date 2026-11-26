@@ -696,6 +696,9 @@ export class ShipVisual {
   private extras: THREE.Object3D[] = [];
   private sailLevel = 3;
   private sailTarget = 3;
+  /** 0..1: how calm the hull rides (1 = moored alongside a pier: far less pitch, roll and bob). */
+  private calm = 0;
+  private calmTarget = 0;
   private bobY = 0;
   private pitch = 0;
   private roll = 0;
@@ -793,6 +796,9 @@ export class ShipVisual {
     const t = Math.max(0, Math.min(1, localZ / this.length + 0.5));
     return (this.beam / 2) * halfWidth(t);
   }
+
+  /** Moored (or mooring) at a pier: ride calmly. */
+  setMoored(on: boolean): void { this.calmTarget = on ? 1 : 0; }
 
   /** Opacity of the whole ship (interest-range fade). Swaps to private material clones while < 1. */
   setFade(alpha: number): void {
@@ -913,9 +919,12 @@ export class ShipVisual {
     const hs = waveHeight(r.position.x - fx * half, r.position.z - fz * half, t);
     const hp = waveHeight(r.position.x + fz * side, r.position.z - fx * side, t);
     const hsb = waveHeight(r.position.x - fz * side, r.position.z + fx * side, t);
-    const tPitch = Math.atan2(hs - hb, half * 2) * 0.8;
-    const tRoll = Math.atan2(hp - hsb, side * 2) * 0.35 + heel;
-    const tY = (h0 * 0.6 + (hb + hs) * 0.2);
+    // Moored ships ride the swell far more gently (and do not heel into turns they are not making).
+    this.calm += (this.calmTarget - this.calm) * (1 - Math.exp(-dt * 1.5));
+    const wave = 1 - 0.7 * this.calm;
+    const tPitch = Math.atan2(hs - hb, half * 2) * 0.8 * wave;
+    const tRoll = Math.atan2(hp - hsb, side * 2) * 0.35 * wave + heel;
+    const tY = (h0 * 0.6 + (hb + hs) * 0.2) * (1 - 0.35 * this.calm);
     const kb = this.first ? 1 : 1 - Math.exp(-dt * 5);
     this.first = false;
     this.bobY += (tY - this.bobY) * kb;

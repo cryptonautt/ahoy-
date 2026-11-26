@@ -6,6 +6,7 @@ import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { BoardingPanel } from './boarding';
 import { CampaignUI } from './campaign';
 import { DiveUI } from './dive';
+import { DockUI } from './dock';
 import { Chat } from './chat';
 import { ConnectionOverlay } from './connection';
 import { isTypingTarget } from './dom';
@@ -44,6 +45,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   const campaign = new CampaignUI(store, net);
   const settlementToasts = new SettlementToasts(store);
   const dive = new DiveUI(store, net);
+  const dock = new DockUI(store, net);
   const minimap = new Minimap();
   const trade = new TradeWindow(store, net);
   const chat = new Chat(store, net);
@@ -64,7 +66,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   feed.onboardView = () => (boundOnboard ?? getOnboardApi())?.view === 'onboard';
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
-  root.append(lobby.el, hud.el, campaign.el, dive.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
+  root.append(lobby.el, hud.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);
   // The SABOTAGE key listens in the capture phase (ui/sabotage.ts); it stays quiet while a dialog is up.
@@ -90,6 +92,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     overlay.update(store);
     campaign.update();
     dive.update();
+    dock.update();
     feed.update();
     trade.update(); // handles auto open/close; closes itself outside 'sea'
     warModal.update();

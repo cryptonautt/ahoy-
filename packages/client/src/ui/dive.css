@@ -25,3 +25,12 @@
 @media (max-width: 760px) { .ahoy-ui .dive-meter { top: 38%; } .ahoy-ui .dive-log-btn { left: auto; right: 12px; } }
 
 .ahoy-ui .dive-log-sec { margin: 10px 0 4px; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--accent, #ecc96e); }
+
+/* Docking prompt and touch button (ui/dock.ts) */
+.ahoy-ui .dock-root { position: absolute; inset: 0; pointer-events: none; z-index: 38; font-family: var(--ui-font, system-ui); color: var(--label, #f6edd6); }
+.ahoy-ui .dock-root > * { pointer-events: auto; }
+.ahoy-ui .dock-root [hidden] { display: none !important; }
+.ahoy-ui .dock-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: var(--surf, #07121edb); border: 1px solid var(--surf-line-dim, #ecc96e38); font-size: .86rem; pointer-events: none; text-align: center; max-width: 86vw; }
+.ahoy-ui .dock-hint[data-tone='go'] { border-color: var(--surf-line, #ecc96e8c); color: var(--accent, #ecc96e); }
+.ahoy-ui .dock-hint[data-tone='warn'] { opacity: .8; font-size: .78rem; color: var(--label-dim, #b9b09a); }
+.ahoy-ui .dock-touch { all: unset; position: absolute; left: 14px; bottom: calc(286px + env(safe-area-inset-bottom, 0px)); width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; text-align: center; font-size: .6rem; font-weight: 800; letter-spacing: .06em; background: rgba(120, 84, 30, .8); border: 2px solid #f2c94c; color: #fff4d6; touch-action: manipulation; }

@@ -9,7 +9,7 @@ import {
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands, DOCK, ISLANDS, berthFor, marketId, nearestPier, pierOf, villageOf, wrapAngle, type DockInfo, type DockSide,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { minDistToHarbor, pick, rand, randId, randomOpenWater, round, type Rng } from '../util.js';
@@ -80,6 +80,9 @@ export class World {
   merchants: Merchant[] = [];
   chests: Chest[] = [];
   wrecks: Wreck[] = [];
+  /** Village markets at the island piers (docking.ts): static merchants a moored ship can trade with. */
+  dockMarkets = new Map<string, Merchant>();
+  private dockRestockIn = DOCK.marketRestockSec;
   zones: ExtractionZone[] = [];
   /** v2: players overboard (swimming / climbing / boarding / dead awaiting respawn), keyed by playerId. Plain data. */
   swimmers = new Map<string, Swimmer>();
@@ -116,6 +119,10 @@ export class World {
     for (let i = 0; i < EXTRACTION.temporaryCount; i++) this.zones.push(createZone(`x${i + 1}`, rng, this.avoidList(), (i + 1) / EXTRACTION.temporaryCount));
     for (let i = 0; i < WRECKS.count; i++) this.wrecks.push(createWreck(`w${i + 1}`, rng, this.avoidList()));
     for (let i = 0; i < NPC_SHIPS.count; i++) this.spawnNpc(now);
+    for (const isl of ISLANDS) {
+      const pier = pierOf(isl);
+      if (pier) this.dockMarkets.set(marketId(isl.id), { id: marketId(isl.id), x: pier.x, z: pier.z, heading: pier.yaw, relocatesIn: 999999, stock: fullStock() });
+    }
   }
 
   /** Install the progression bridge (idempotent: keeps the first one unless `force`). */
@@ -183,6 +190,88 @@ export class World {
     npcNoticeShip(ship, opts.targetId);
     this.ships.set(ship.id, ship);
     return ship;
+  }
+
+  // ───────── Docking (docking.ts) ─────────
+
+  /** The side of an island's pier a ship can use right now: the nearer free berth, or null if both are taken. */
+  freeBerthSide(ship: ServerShip, islandId: string): DockSide | null {
+    const isl = ISLANDS.find(i => i.id === islandId);
+    if (!isl) return null;
+    const taken = new Set<number>();
+    for (const o of this.ships.values()) if (o !== ship && !o.sinking && o.dock?.islandId === islandId) taken.add(o.dock.side);
+    let best: DockSide | null = null, bd = Infinity;
+    for (const side of [-1, 1] as DockSide[]) {
+      if (taken.has(side)) continue;
+      const b = berthFor(isl, ship.shipClass, side);
+      if (!b) continue;
+      const d = Math.hypot(ship.x - b.x, ship.z - b.z);
+      if (d < bd) { bd = d; best = side; }
+    }
+    return best;
+  }
+
+  /** Why this ship cannot moor right now (null = it can), and the pier it would use. */
+  dockCheck(ship: ServerShip): { islandId: string | null; side: DockSide | null; reason: string | null; dist: number } {
+    const near = nearestPier(ship.x, ship.z, DOCK.promptRange);
+    if (!near) return { islandId: null, side: null, reason: 'No pier nearby', dist: Infinity };
+    const side = this.freeBerthSide(ship, near.def.id);
+    const berth = side ? berthFor(near.def, ship.shipClass, side) : null;
+    const dist = berth ? Math.hypot(ship.x - berth.x, ship.z - berth.z) : near.dist;
+    if (ship.dock) return { islandId: near.def.id, side, reason: 'Already moored', dist };
+    if (!side || !berth) return { islandId: near.def.id, side: null, reason: 'The pier is full', dist };
+    if (dist > DOCK.range) return { islandId: near.def.id, side, reason: `Sail closer to the pier (${Math.round(dist)} m, need ${DOCK.range})`, dist };
+    if (Math.abs(ship.speed) > DOCK.maxSpeed) return { islandId: near.def.id, side, reason: `Slow down to ${DOCK.maxSpeed} m/s or less to moor`, dist };
+    return { islandId: near.def.id, side, reason: null, dist };
+  }
+
+  /** Start easing the ship into its berth. Returns an error message or null. */
+  moor(ship: ServerShip): string | null {
+    if (ship.sinking) return 'Your ship is sinking';
+    if (ship.dock) return 'You are already moored';
+    const c = this.dockCheck(ship);
+    if (c.reason || !c.islandId || !c.side) return c.reason ?? 'Cannot moor here';
+    ship.dock = { islandId: c.islandId, side: c.side, phase: 'mooring', t: 0, from: { x: ship.x, z: ship.z, heading: ship.heading } };
+    ship.sail = 0; ship.steer = 0;
+    return null;
+  }
+
+  /** Cast off: the ship drifts out, bow seaward. */
+  castOff(ship: ServerShip): string | null {
+    if (!ship.dock) return 'You are not moored';
+    ship.dock = null;
+    ship.speed = 1.5; ship.sail = 1; ship.steer = 0;
+    return null;
+  }
+
+  private stepDock(s: ServerShip, dt: number): void {
+    const d = s.dock!;
+    const isl = ISLANDS.find(i => i.id === d.islandId);
+    const berth = isl ? berthFor(isl, s.shipClass, d.side) : null;
+    s.sail = 0; s.steer = 0; s.speed = 0;
+    if (!berth) { s.dock = null; return; }
+    if (d.phase === 'mooring') {
+      d.t = Math.min(1, d.t + dt / DOCK.tieUpSec);
+      const e = d.t * d.t * (3 - 2 * d.t);
+      s.x = d.from.x + (berth.x - d.from.x) * e; s.z = d.from.z + (berth.z - d.from.z) * e;
+      s.heading = wrapAngle(d.from.heading + wrapAngle(berth.heading - d.from.heading) * e);
+      if (d.t >= 1) d.phase = 'moored';
+    } else { s.x = berth.x; s.z = berth.z; s.heading = berth.heading; }
+  }
+
+  /** The village market a moored ship can trade with (null unless it is moored). */
+  marketOf(ship: ServerShip): Merchant | null {
+    return ship.dock && ship.dock.phase === 'moored' ? this.dockMarkets.get(marketId(ship.dock.islandId)) ?? null : null;
+  }
+
+  /** Dock info for a ship's captain/crew HUD. */
+  dockInfoFor(ship: ServerShip): DockInfo | null {
+    if (ship.dock) {
+      return { islandId: ship.dock.islandId, village: villageOf(ship.dock.islandId)?.name ?? ship.dock.islandId, dist: 0, state: ship.dock.phase === 'moored' ? 'docked' : 'mooring' };
+    }
+    const c = this.dockCheck(ship);
+    if (!c.islandId) return null;
+    return { islandId: c.islandId, village: villageOf(c.islandId)?.name ?? c.islandId, dist: Math.round(c.dist), state: c.reason ? 'far' : 'near', ...(c.reason ? { reason: c.reason } : {}) };
   }
 
   /** Ships cannot sail onto an island: push the hull back to the shoreline, kill most of its way and scrape the keel. */
@@ -393,7 +482,9 @@ export class World {
       shipId: ship.id,
       station: me.station,
       ship: toPrivate(ship, { deck: id => privateDeck(this, id) }),
-      nearMerchantId: this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
+      nearMerchantId: this.marketOf(ship)?.id ?? this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
+      dock: this.dockInfoFor(ship),
+      dockMarket: (() => { const m = this.marketOf(ship); return m ? merchantPublic(m) : null; })(),
       inExtractZone: this.inExtractZone(ship),
       swimmer: sw ? { ...swimmerView(this, sw), ...heistView(this, sw) } : null,
       inspected,
@@ -421,8 +512,11 @@ export class World {
       for (const side of ['port', 'starboard', 'bow'] as const) s.reload[side] = Math.max(0, s.reload[side] - dt);
       s.outOfAmmoTimer = Math.max(0, s.outOfAmmoTimer - dt);
       const helm = s.isNpc || s.sinking ? null : this.helmsman(s);
-      stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
-      this.collideWithIslands(s);
+      if (s.dock) this.stepDock(s, dt);
+      else {
+        stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
+        this.collideWithIslands(s);
+      }
       if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
     }
 
@@ -790,6 +884,11 @@ export class World {
     for (const zn of this.zones) {
       zn.expiresIn -= dt;
       if (zn.expiresIn <= 0) placeZone(zn, this.rng, this.avoidList().filter(a => a.x !== zn.x || a.z !== zn.z));
+    }
+    this.dockRestockIn -= dt;
+    if (this.dockRestockIn <= 0) {
+      this.dockRestockIn = DOCK.marketRestockSec;
+      for (const m of this.dockMarkets.values()) { const full = fullStock(); for (const k of Object.keys(full) as (keyof typeof full)[]) m.stock[k] = Math.min(full[k], m.stock[k] + Math.ceil(full[k] / 3)); }
     }
     for (let i = this.npcRespawnTimers.length - 1; i >= 0; i--) {
       this.npcRespawnTimers[i] -= dt;

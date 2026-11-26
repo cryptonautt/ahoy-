@@ -21,12 +21,12 @@ import { forgetBorrowed } from './world/crew-gunnery.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
-  'assign_npc', 'jump_overboard', 'swim', 'dive', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
+  'assign_npc', 'jump_overboard', 'swim', 'dive', 'dock', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
   'repair_hull', 'sell_prize',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
-const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
+const ABOARD_ONLY = new Set(['dock', 'fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
 ABOARD_ONLY.add('repair_hull'); // spec §2: repairs are worked from aboard
 ABOARD_ONLY.add('sell_prize');
 /** While your boarding party is taking a ship (world/seize.ts) you are on the enemy deck: only chat-like streams and
@@ -124,7 +124,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'input':
       player.ackSeq = msg.seq;
       // v4 Phase C: only a helmsman at post steers (not while walking or still travelling to the wheel).
-      if (!overboard && me.station === 'helm' && w.isWorking(player.id, game.now())) { ship.steer = msg.steer; ship.sail = msg.sail; }
+      if (!overboard && !ship.dock && me.station === 'helm' && w.isWorking(player.id, game.now())) { ship.steer = msg.steer; ship.sail = msg.sail; }
       return true;
     case 'fire': {
       if (me.station !== 'helm' && me.station !== 'cannons') { game.error(player, 'Man the helm or the cannons to fire'); return true; }
@@ -165,6 +165,11 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'jump_overboard': fail(jumpOverboard(w, ship, me)); return true;
     case 'swim': setSwim(w, player.id, msg.dx, msg.dz); return true; // silently ignore when not swimming (10 Hz stream)
     case 'dive': fail(setDive(w, player.id, msg.on)); return true;
+    case 'dock':
+      if (ship.captainId !== player.id) { game.error(player, 'Only the captain can moor or cast off'); return true; }
+      fail(msg.on ? w.moor(ship) : w.castOff(ship));
+      if (!msg.on) crewNotice(game, ship, 'Cast off from the pier'); else if (ship.dock) crewNotice(game, ship, 'Mooring alongside the pier');
+      return true;
     case 'climb': fail(climb(w, player.id)); return true;
     case 'board_action': fail(setBoardAction(w, player.id, (msg.action ?? null) as BoardingAction | null)); return true;
     case 'return_to_ship': fail(returnToShip(w, player.id)); return true;
@@ -300,6 +305,12 @@ function setAutoFire(game: Game, player: Player, ship: ServerShip, on: boolean):
 // ───────── Trading (GDD §8.3) ─────────
 
 function merchantInRange(game: Game, player: Player, ship: ServerShip, merchantId: string) {
+  // The village market at a pier: only a ship moored there can trade with it.
+  if (merchantId.startsWith('dock_')) {
+    const dm = game.world.marketOf(ship);
+    if (!dm || dm.id !== merchantId) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'Moor at the pier to trade with the village market' }); return null; }
+    return dm;
+  }
   const m = game.world.merchants.find(x => x.id === merchantId);
   if (!m) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'No such merchant' }); return null; }
   const d2 = (m.x - ship.x) ** 2 + (m.z - ship.z) ** 2;

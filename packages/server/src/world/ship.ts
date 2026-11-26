@@ -80,6 +80,8 @@ export interface ServerShip {
   salvageAccum: number;
   /** Campaign story ship (server/src/campaign.ts): which stage run owns it. Never respawns when sunk. */
   story?: { playerId: string; stage: number };
+  /** Moored (or easing into a berth) at an island pier (docking.ts). */
+  dock?: { islandId: string; side: 1 | -1; phase: 'mooring' | 'moored'; t: number; from: { x: number; z: number; heading: number } } | null;
   harborHitTimer: number;
   outOfAmmoTimer: number;
   launchedAt: number;
@@ -314,6 +316,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
     ...(ship.isNpc ? {} : { autoFire: ship.autoFire !== false }),
+    ...(ship.dock ? { docked: { islandId: ship.dock.islandId, side: ship.dock.side, moored: ship.dock.phase === 'moored' } } : {}),
     ...(ship.isNpc && ship.npc ? { alert: alertState(ship.npc) } : {}),
     holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage
