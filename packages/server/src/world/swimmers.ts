@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -42,9 +42,20 @@ export interface Swimmer {
   /** While climbing: where the swimmer grabbed the target hull, in that ship's local frame (forward, right).
    *  The climber is carried with the hull so a moving ship cannot shake them off. */
   grip?: { f: number; r: number } | null;
+  /** Islands/diving. All optional so older swimmers (tests, saves) still work. */
+  wantDive?: boolean;
+  /** Metres below the surface (0 = on the surface). */
+  depth?: number;
+  /** Seconds of air left. */
+  breath?: number;
+  /** Standing on an island's dry land this tick. */
+  ashore?: boolean;
 }
 
-export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean; overboardSec: number };
+/** Underwater (below the surface by more than a hand's breadth): invisible to cannon fire and to NPC lookouts. */
+export function isDiving(sw: Swimmer): boolean { return (sw.depth ?? 0) > 0.4; }
+
+export type SwimmerView = SwimmerPublic & { carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean; overboardSec: number; breath: number; islandId: string | null };
 
 const isAllied = (ship: ServerShip, faction: FactionId) => !ship.isNpc && ship.faction === faction && !ship.sinking;
 const isEnemy = (ship: ServerShip, s: BoarderState) => ship.id !== s.homeShipId && ship.faction !== s.faction && !ship.sinking;
@@ -166,7 +177,7 @@ export function jumpOverboard(world: World, ship: ServerShip, me: CrewMember): s
   const b = createBoarder(me.playerId, ship.faction, ship.id, pos);
   const state = stepBoarder(b, 0, { kind: 'jump' }).state;
   clampToWorld(state);
-  world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0, carriedGold: 0, ...freshShark(world) });
+  world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0, carriedGold: 0, depth: 0, breath: DIVE.maxBreath, ...freshShark(world) });
   // Station is irrelevant while overboard; if they held the helm it is now empty (rudder centers, sail stays).
   if (me.station === 'helm') { me.station = 'cannons'; ship.steer = 0; }
   world.emit({ e: 'jumped', playerId: me.playerId, shipId: ship.id, x: round(state.x), z: round(state.z) });
@@ -180,6 +191,44 @@ export function setSwim(world: World, playerId: string, dx: number, dz: number):
   const len = Math.hypot(dx, dz);
   sw.dir = len > 1 ? { x: dx / len, z: dz / len } : { x: dx, z: dz };
   return null;
+}
+
+/** Dive under the surface (on) or come back up (off). The depth itself is stepped each tick (stepDive). */
+export function setDive(world: World, playerId: string, on: boolean): string | null {
+  const sw = world.swimmers.get(playerId);
+  if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
+  if (!on) { sw.wantDive = false; return null; }
+  if (sw.state.phase !== 'swimming') return 'You cannot dive from a ship\'s deck';
+  if (landAt(sw.state.x, sw.state.z)) return 'You cannot dive on dry land';
+  if (seabedDepth(sw.state.x, sw.state.z) < DIVE.minWater) return 'The water is too shallow to dive';
+  if ((sw.breath ?? DIVE.maxBreath) < 5) return 'Catch your breath at the surface first';
+  sw.wantDive = true; sw.returning = false;
+  return null;
+}
+
+/** One tick of diving: sink toward the seabed (or rise), spend or regain breath, drown when the air is gone. */
+function stepDive(sw: Swimmer, dt: number): void {
+  const s = sw.state;
+  let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
+  const bed = seabedDepth(s.x, s.z);
+  const ashore = !!landAt(s.x, s.z);
+  sw.ashore = ashore;
+  if (ashore || s.phase !== 'swimming' || bed < DIVE.minWater) sw.wantDive = false;
+  if (breath <= 0) sw.wantDive = false;
+  if (sw.wantDive) {
+    const target = Math.max(0.8, bed - DIVE.hoverAboveBed);
+    depth = depth < target ? Math.min(target, depth + DIVE.descendRate * dt) : Math.max(target, depth - DIVE.ascendRate * dt);
+  } else {
+    depth = Math.max(0, depth - DIVE.ascendRate * dt);
+  }
+  if (depth > 0.4) {
+    breath = Math.max(0, breath - dt);
+    if (breath <= 0) { sw.wantDive = false; sw.pendingDamage += DIVE.drownDps * dt; sw.lastHit = 'other'; }
+  } else {
+    breath = Math.min(DIVE.maxBreath, breath + DIVE.regenPerSec * dt);
+  }
+  sw.depth = Math.round(depth * 100) / 100;
+  sw.breath = Math.round(breath * 100) / 100;
 }
 
 export function climb(world: World, playerId: string): string | null {
@@ -319,7 +368,7 @@ function stepShark(world: World, sw: Swimmer, dt: number): void {
 /** Cannonball targets: swimmers in the water. */
 export function swimmerTargets(world: World): { playerId: string; x: number; z: number; faction: FactionId }[] {
   const out: { playerId: string; x: number; z: number; faction: FactionId }[] = [];
-  for (const sw of world.swimmers.values()) if (inWater(sw)) out.push({ playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, faction: sw.state.faction });
+  for (const sw of world.swimmers.values()) if (inWater(sw) && !isDiving(sw)) out.push({ playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, faction: sw.state.faction });
   return out;
 }
 
@@ -362,7 +411,8 @@ export function stepSwimmers(world: World, dt: number): void {
     }
     const damage = sw.pendingDamage;
     sw.pendingDamage = 0;
-    const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage });
+    if (sw.state.phase === 'swimming') stepDive(sw, dt); else { sw.depth = 0; sw.wantDive = false; sw.ashore = false; }
+    const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore });
     sw.state = res.state;
     clampToWorld(sw.state);
     if (sw.state.phase !== 'climbing') sw.grip = null;
@@ -380,7 +430,7 @@ export function stepSwimmers(world: World, dt: number): void {
     }
     if (sw.state.phase === 'swimming') {
       sw.action = null;
-      stepShark(world, sw, dt);
+      if (!sw.ashore && !isDiving(sw)) stepShark(world, sw, dt);
       if (sw.returning) {
         const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
         if (ally && tryReturnAboard(world, sw, ally)) continue;
@@ -430,6 +480,8 @@ export function swimmerPublic(sw: Swimmer, name = sw.name, look = defaultLook(sw
     phase: s.phase === 'climbing' || s.phase === 'boarding' ? s.phase : 'swimming',
     hp: round(Math.max(0, s.hp), 1), maxHp: BOARDING.maxHp, targetShipId: s.targetShipId, homeShipId: s.homeShipId,
     climbRemainingSec: s.phase === 'climbing' ? round(Math.max(0, s.climbRemainingSec), 2) : 0,
+    ...(sw.ashore ? { ashore: true } : {}),
+    ...(isDiving(sw) ? { diving: true, depth: round(sw.depth ?? 0, 1) } : {}),
     ...sharkField(sw),
   };
 }
@@ -448,6 +500,8 @@ export function swimmerView(world: World, sw: Swimmer): SwimmerView {
     actionProgressSec: round(sw.state.actionProgressSec, 2),
     canClimb: canClimb(world, sw),
     overboardSec: round(sw.overboardSec, 2),
+    breath: round(sw.breath ?? DIVE.maxBreath, 1),
+    islandId: islandNear(sw.state.x, sw.state.z, 1.2)?.id ?? null,
   };
 }
 

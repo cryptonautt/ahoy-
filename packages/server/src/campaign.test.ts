@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
+  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
   type CampaignRunPublic, type Place,
 } from '@ahoy/shared';
 import { Game } from './game.js';
+import { removeSwimmer } from './world/swimmers.js';
 
 function setup() {
   let now = 1_800_000_000_000;
@@ -21,6 +22,8 @@ function setup() {
   const profile = () => game.store.get(last('welcome').playerId)!;
   return { game, steps, send, last, all, profile, msgs };
 }
+
+const ISLAND_FOR_STAGE: Record<number, ReturnType<typeof islandById> & object> = { 10: islandById('sleepers_isle')!, 16: islandById('lone_palm')! };
 
 describe('campaign data', () => {
   it('has twenty consecutive stages, each with a cast spotlight, a captain in both storyboards and sub-missions', () => {
@@ -129,6 +132,7 @@ describe('campaign director', () => {
     const resolve = (p: Place | undefined, ship: { x: number; z: number }): { x: number; z: number } => {
       if (!p) return { x: ship.x, z: ship.z };
       if ('x' in p) return p;
+      if ('island' in p) { const i = islandById(p.island)!; return { x: i.x, z: i.z }; }
       if ('harbor' in p) return { x: HARBOR_POSITIONS[faction].x * p.harbor, z: HARBOR_POSITIONS[faction].z * p.harbor };
       if ('rival' in p) { const f = FACTION_IDS.filter(x => x !== faction)[p.rival - 1]; return HARBOR_POSITIONS[f]; }
       return { x: ship.x, z: ship.z };
@@ -146,10 +150,34 @@ describe('campaign director', () => {
         const o = objs[i];
         const me = ship();
         // Keep the hero alive and still while the test drives the objective.
+        // Islands & diving: get overboard, and move/dive the swimmer.
+        const body = () => {
+          if (!w.swimmers.get(pid)) { c.send({ t: 'jump_overboard' }); }
+          const sw = w.swimmers.get(pid)!; sw.state.hp = 30; sw.overboardSec = 0; return sw;
+        };
         const safe = () => { me.hull = me.maxHull; me.waterLevel = 0; me.holes = []; me.speed = 0; me.sail = 0; };
         switch (o.kind) {
           case 'reach': { const p = resolve(o.place, me); me.x = p.x; me.z = p.z; safe(); break; }
-          case 'hold': { const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
+          case 'hold': { if (o.ashore) { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; for (let s2 = 0; s2 < (o.sec ?? 0) + 2; s2++) { safe(); sw.state.hp = 30; c.steps(1); } break; } const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
+          case 'landfall': { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; safe(); c.steps(1); break; }
+          case 'dive': {
+            const p = o.place as { x: number; z: number }; const sw = body(); sw.state.x = p.x; sw.state.z = p.z; sw.wantDive = true;
+            expect(seabedDepth(p.x, p.z)).toBeGreaterThan(2.5);
+            for (let k = 0; k < 8; k++) { safe(); sw.state.hp = 30; c.steps(1); }
+            break;
+          }
+          case 'observe': {
+            const sw = body(); sw.wantDive = true;
+            const isl = ISLAND_FOR_STAGE[stage.id];
+            let k = 0;
+            while (c.game.campaign.runs.get(pid)?.idx === i && k < 400) {
+              const a = k * 0.45, r = shoreRadius(isl, a) * (1.35 + 0.3 * ((k % 5) / 5));
+              sw.state.x = isl.x + Math.cos(a) * r; sw.state.z = isl.z + Math.sin(a) * r; sw.wantDive = true; sw.state.hp = 30; sw.breath = 40;
+              safe(); c.steps(0.7); k++;
+            }
+            expect(c.game.campaign.runs.get(pid)?.idx, `stage ${stage.id} observe`).not.toBe(i);
+            break;
+          }
           case 'fish': w.emit({ e: 'fish_caught', shipId: me.id, kind: 'fish', amount: o.n ?? 1 }); break;
           case 'salvage': c.game.campaign.onSalvage(me, o.n ?? 1); break;
           case 'sell': case 'buy': for (let k = 0; k < (o.n ?? 1); k++) c.game.campaign.onTrade(me, o.kind); break;
@@ -168,6 +196,7 @@ describe('campaign director', () => {
           case 'sabotage': { const t = [...w.ships.values()].find(s => s.story && !s.sinking)!; for (let k = 0; k < (o.n ?? 1); k++) w.emit({ e: 'sabotage_planted', shipId: t.id, kind: 'helm', byPlayerId: pid }); break; }
           case 'loot': safe(); c.steps(5); expect(me.cargo.treasure).toBe(o.n); break;
           case 'extract': {
+            removeSwimmer(w, pid, false);
             const h = HARBOR_POSITIONS[faction]; me.x = h.x; me.z = h.z; safe();
             for (const s of [...w.ships.values()]) if (s.story) w.ships.delete(s.id);
             c.send({ t: 'extract' });
@@ -254,7 +283,7 @@ describe('sub-missions', () => {
     const w = c.game.world;
     c.send({ t: 'launch', shipClass: 'light_skiff', stage: 1 });
     const me = [...w.ships.values()].find(s => s.captainId === pid)!;
-    c.steps(160); // longer than the 150 s time sub
+    for (let k = 0; k < 160; k++) { me.hull = me.maxHull; me.waterLevel = 0; me.holes = []; me.x = HARBOR_POSITIONS.tide_reavers.x * 0.15; me.z = HARBOR_POSITIONS.tide_reavers.z * 0.15; c.steps(1); } // longer than the 150 s time sub
     const zone = w.zones[0];
     me.x = zone.x; me.z = zone.z; me.speed = 0; me.sail = 0;
     c.send({ t: 'extract' }); // objective unfinished: uncleared

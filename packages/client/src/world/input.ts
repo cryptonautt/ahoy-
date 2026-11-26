@@ -158,7 +158,8 @@ export class SailingInput {
     if (!this.atSea() || isEditable(document.activeElement)) return;
     const c = e.code;
     const overboard = !!this.swimmer();
-    if (c === 'KeyV') { if (!e.repeat) this.onboard?.toggle(); return; }
+    // V toggles the on-deck view; while overboard it is the dive key, handled by ui/dive.ts.
+    if (c === 'KeyV') { if (!e.repeat && !overboard) this.onboard?.toggle(); return; }
     if (RUN.has(c)) { this.held.add(c); if (this.walking()) this.updateWalk(); return; }
     if (MOVE_KEYS.has(c)) {
       const fresh = !this.held.has(c);

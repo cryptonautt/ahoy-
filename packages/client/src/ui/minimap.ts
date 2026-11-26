@@ -1,5 +1,5 @@
 // Corner minimap (canvas 2D). World X → canvas x, world Z → canvas y (overhead view, no flip).
-import { FACTIONS, type FactionId } from '@ahoy/shared';
+import { FACTIONS, ISLANDS, shoreRadius, type FactionId } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { h } from './dom';
 
@@ -65,6 +65,22 @@ export class Minimap {
       ctx.moveTo(0, v); ctx.lineTo(S, v);
     }
     ctx.stroke();
+
+    // Islands: a sandy blob in the true shoreline shape, with a shallow halo.
+    for (const isl of ISLANDS) {
+      const trace = (scale: number) => {
+        ctx.beginPath();
+        for (let i = 0; i <= 28; i++) {
+          const a = (i / 28) * Math.PI * 2, r = shoreRadius(isl, a) * scale * k;
+          const x = px(isl.x) + Math.cos(a) * r, y = pz(isl.z) + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      };
+      trace(1.5); ctx.fillStyle = 'rgba(80, 200, 190, 0.22)'; ctx.fill();
+      trace(1); ctx.fillStyle = '#c9b985'; ctx.fill();
+      ctx.strokeStyle = '#6f9a45'; ctx.lineWidth = 1; ctx.stroke();
+    }
 
     const you = snap.you;
     const me = you ? snap.ships.find((s) => s.id === you.shipId) : undefined;

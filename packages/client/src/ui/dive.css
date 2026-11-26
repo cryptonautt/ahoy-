@@ -1,0 +1,25 @@
+/* Diving UI: breath meter, hint, underwater tint, wildlife log, touch dive button. */
+.ahoy-ui .dive-root { position: absolute; inset: 0; pointer-events: none; z-index: 38; font-family: var(--ui-font, system-ui); color: var(--label, #f6edd6); }
+.ahoy-ui .dive-root > * { pointer-events: auto; }
+.ahoy-ui .dive-root [hidden] { display: none !important; }
+.ahoy-ui .dive-tint { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(20, 120, 140, 0) 45%, rgba(4, 40, 60, .45) 100%); mix-blend-mode: multiply; }
+.ahoy-ui .dive-meter { position: absolute; left: var(--edge, 12px); top: 46%; width: min(190px, 40vw); padding: 8px 10px; background: var(--surf, #07121edb); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 8px; }
+.ahoy-ui .dive-row { display: flex; justify-content: space-between; font-size: .66rem; letter-spacing: .12em; color: var(--accent, #ecc96e); }
+.ahoy-ui .dive-depth { color: var(--label, #f6edd6); letter-spacing: 0; }
+.ahoy-ui .dive-bar { margin: 6px 0 4px; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.ahoy-ui .dive-fill { height: 100%; background: #5fd0e0; transition: width .2s linear, background .3s; }
+.ahoy-ui .dive-fill[data-level='low'] { background: #f2c94c; }
+.ahoy-ui .dive-fill[data-level='critical'] { background: #ff5a4a; animation: dive-pulse .7s ease-in-out infinite alternate; }
+.ahoy-ui .dive-keys { font-size: .62rem; color: var(--label-dim, #b9b09a); }
+.ahoy-ui .dive-hint { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: var(--surf, #07121edb); border: 1px solid var(--surf-line-dim, #ecc96e38); font-size: .86rem; pointer-events: none; text-align: center; max-width: 86vw; }
+.ahoy-ui .dive-touch { all: unset; position: absolute; left: 14px; bottom: calc(210px + env(safe-area-inset-bottom, 0px)); width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; text-align: center; font-size: .62rem; font-weight: 800; letter-spacing: .06em; background: rgba(20, 90, 120, .75); border: 2px solid #8fe3f0; color: #e8fbff; touch-action: manipulation; }
+.ahoy-ui .dive-log-btn { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px)); left: calc(50% + 66px); }
+.ahoy-ui .dive-log { position: absolute; inset: 0; margin: auto; width: min(520px, 94vw); max-height: min(80vh, 640px); overflow-y: auto; padding: 14px 16px; background: var(--surf-hi, #12283cec); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 12px; }
+.ahoy-ui .dive-log-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--accent, #ecc96e); }
+.ahoy-ui .dive-log ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ahoy-ui .dive-log li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start; opacity: .6; }
+.ahoy-ui .dive-log li.is-found { opacity: 1; }
+.ahoy-ui .dive-log small { display: block; color: var(--label-dim, #b9b09a); line-height: 1.35; }
+.ahoy-ui .dive-dot { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; border: 1px solid rgba(255, 255, 255, .4); }
+@keyframes dive-pulse { from { opacity: 1; } to { opacity: .55; } }
+@media (max-width: 760px) { .ahoy-ui .dive-meter { top: 38%; } .ahoy-ui .dive-log-btn { left: auto; right: 12px; } }

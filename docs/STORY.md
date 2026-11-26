@@ -60,7 +60,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 |---|---|---|---|
 | 5 | **Holes Below the Waterline** (Brannock) | Defeat two raiders → mend the hull → test the patch under sail 30 s | 2 repairs · 3 sunk · 80% hull |
 | 6 | **Admiral on the Horizon** (Vance) | Reach the blockade → sink the Admiral's flagship **or** outrun her | 2 Ember ships · 60% hull · 6 min |
-| 7 | **Salt and Favours** (Wren) | Salvage 12 → fish 4 → survive 90 s of open water | 8 fish · 20 salvaged · 2 smugglers |
+| 7 | **Salt and Favours** (Wren) | Salvage 12 → **swim ashore on Saltborn Cay and forage 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
 | 8 | **Boarders** (Rook) | Swim to the Reaver's Fang → board → sabotage → sink her. *Reward: Storm Brig* | 3 sabotages · 2 swims · half hull |
 
 ## Act III — The Brig (stages 9–12)
@@ -68,7 +68,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | # | Chapter | Main objectives | Sub-missions |
 |---|---|---|---|
 | 9 | **The Storm Takes a Side** (Stormcaller) | Cross the ocean through an ambush → break her second wave | 5 sunk · 40% hull · one repair |
-| 10 | **Where the Water Sleeps** (Marrow) | Sail to the graveyard → gather keepsakes → feed the water (fish 5) → drive off scouts | 10 fish · 16 salvaged · 3 sunk |
+| 10 | **Where the Water Sleeps** (Marrow) | Sail to the graveyard → gather keepsakes → **dive to the first bearer's grave** → **watch 3 kinds of sea life while diving** → drive off scouts | 5 kinds of sea life · 16 salvaged · 3 sunk |
 | 11 | **The Ledger of the Breaking** (Vess) | Recover the ledger (salvage 12) → sell surplus → hold the harbor approach for 45 s against thieves | 4 sales · 2 purchases · 70% hull |
 | 12 | **The Other Half** (Fenn) | Crossroads → buy supplies → trade road ambush → sell at the far market. *Fenn gives you her half of the key.* | 4 buys · 4 sells · 2 toll cutters |
 
@@ -76,10 +76,10 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 
 | # | Chapter | Main objectives | Sub-missions |
 |---|---|---|---|
-| 13 | **A Rumour with Teeth** (Gullet) | Three rumours: two ambush sites to clear, then hold still and listen for the hum | 4 sunk · 2 chests · half hull |
+| 13 | **A Rumour with Teeth** (Gullet) | Two ambush sites to clear, then **swim ashore on Rumour Rock and stand on it for 25 s** to hear the hum | 4 sunk · 2 chests · half hull |
 | 14 | **The Iron Hull** (Brannock) | Salvage 16 → buy materials → defend the yard for 60 s. *Reward: Iron Frigate* | 2 repairs · 4 raiders · 60% hull |
 | 15 | **Honour Among Guns** (Vance) | Meet at the duelling ground → win the honour duel → fight the Admiralty beside her | 4 sunk · half hull · a chest |
-| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → survive 120 s → find your way home | 12 fish · 20 salvaged · a swim |
+| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 20 salvaged · 6 kinds of sea life |
 
 ## Act V — The Drowned Crown (stages 17–20)
 
@@ -94,6 +94,16 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 
 - **Keep the Crown** — *Crown-Bearer.* The fleets bow, or they plot. The war never ends, but it finally has a centre.
 - **Sink it again** — *Tide-Mender.* You and Fenn lower the Crown back into the deep. The ring-tide stirs, and for the first time in forty years the four fleets look at each other across calm water.
+
+## Islands and diving
+
+Five islands sit in the open sea: **Saltborn Cay**, **Sleeper's Isle**, **Lone Palm**, **Rumour Rock** and **Crescent Bay**.
+Ships cannot sail onto them: a hull is stopped at the shoreline and scraped if it hits fast.
+
+- **Go ashore:** park beside an island, press **F** to jump overboard and swim in. On dry land you walk, take no exposure damage and are safe from sharks. **R** swims you back to your ship.
+- **Dive:** while swimming over water at least 2.5 m deep, press **V**. You sink to just above the seabed and see the underwater world. You have **40 seconds of air**; surface (V again) to refill it at 10 per second. Out of air you are forced up and take damage. Divers cannot be hit by cannons or spotted by smugglers.
+- **Sea life:** eight species (reef fish, angelfish, moon jellyfish, green turtles, manta rays, reef octopus, dolphins, reef sharks) live at different depths. Reefs near the islands are crowded and the open sea is sparse. Spotting each one is logged in the Wildlife Log.
+- **Seabed treasure:** chests rest on the seabed near some islands; the first bearer's keepsake (stage 10) is one of them.
 
 ## Sub-missions
 
@@ -121,6 +131,7 @@ swim, finish with hull ≥ N%, finish within N seconds.
 | Lobby **Story** button → stage list (locked / cleared), storyboard with portraits, missions, sub-missions, reward, ship picker, Begin / Replay | `packages/client/src/ui/campaign.ts`, `campaign.css` | done |
 | At sea: objective tracker with a bearing arrow and distance, sub-mission progress, radio hail cards from the cast | same | done |
 | Stage-clear screen (outro storyboard, rewards, sub-mission payouts, unlocks), failure screen, ending choice after stage 20 | same | done |
+| Islands (shared terrain, ship collision, going ashore), diving (breath, depth, drowning, hidden from cannons/NPCs), deterministic sea life, seabed chests; island objectives `landfall` / `dive` / `observe` / hold-ashore | `packages/shared/src/islands.ts`, `server/src/world/swimmers.ts`, `server/src/campaign.ts` | done, covered by `islands.test.ts` |
 | Cast portraits (cropped from the reference sheets, ~22 KB each) | `packages/client/public/story/` | done |
 
 **Not yet verified:** the layout in a real browser. This environment has no browser, so the screens were checked by rendering them in a simulated DOM, not by eye. Look at the lobby Story button, the tracker at the top centre and the hail card above the bottom HUD on desktop and phone.

@@ -3,7 +3,7 @@
 // objective each tick, spawns story ships, sends hails + live progress to the captain, and on extraction decides
 // whether the stage is cleared and pays the reward. Clients never report progress; they only display it.
 import {
-  FACTION_IDS, HARBOR_POSITIONS, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
+  DIVE, FACTION_IDS, HARBOR_POSITIONS, SEABED_CHESTS, islandById, landAt, observableSpecies, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
   objectiveList, relativeClass, stageById, stageUnlocked,
   type CampaignEnding, type CampaignRunPublic, type GameEvent, type Hail, type Objective, type Place, type SpawnSpec,
   type StageDef, type StageResult, type SubKind,
@@ -47,6 +47,9 @@ interface Run {
   subDone: boolean[];
   /** Seconds since launch. */
   total: number;
+  /** Species seen while diving: this objective, and the whole voyage. */
+  seen: Set<string>;
+  seenAll: Set<string>;
 }
 
 export class CampaignDirector implements StoryTap {
@@ -63,7 +66,7 @@ export class CampaignDirector implements StoryTap {
     const run: Run = {
       playerId: player.id, shipId: ship.id, stage, objs: objectiveList(stage), idx: 0, objSec: 0, count: 0, clock: 0,
       pending: [], spawned: [], all: new Set(), huntClock: 0, sent: '', looted: false,
-      subCount: stage.subs.map(() => 0), subDone: stage.subs.map(() => false), total: 0,
+      subCount: stage.subs.map(() => 0), subDone: stage.subs.map(() => false), total: 0, seen: new Set(), seenAll: new Set(),
     };
     this.runs.set(player.id, run);
     this.begin(run, ship);
@@ -179,6 +182,7 @@ export class CampaignDirector implements StoryTap {
       const ship = w.ships.get(run.shipId);
       if (!ship || ship.sinking || ship.captainId !== run.playerId) { this.end(run.playerId); continue; }
       run.objSec += dt; run.total += dt;
+      this.watchDiver(run, dt);
       this.releaseSpawns(run, ship);
       this.hunt(run, ship, dt);
       let guard = 0;
@@ -189,6 +193,24 @@ export class CampaignDirector implements StoryTap {
     for (const s of w.ships.values()) if (s.story && !this.runs.has(s.story.playerId)) w.ships.delete(s.id);
   }
 
+  /** The player's body: the swimmer record while overboard (or ashore), else null. */
+  private swimmer(run: Run) { return this.game.world.swimmers.get(run.playerId) ?? null; }
+
+  /** Diving bookkeeping: time underwater and the species in view (for `observe` objectives and sub-missions). */
+  private watchDiver(run: Run, dt: number): void {
+    const sw = this.swimmer(run);
+    if (!sw || (sw.depth ?? 0) <= 0.4 || sw.state.phase === 'dead') return;
+    this.bump(run, 'dive', dt);
+    const t = this.game.now() / 1000;
+    for (const sp of observableSpecies(sw.state.x, sw.state.z, sw.depth ?? 0, t)) {
+      if (!run.seen.has(sp)) run.seen.add(sp);
+      if (!run.seenAll.has(sp)) {
+        run.seenAll.add(sp);
+        run.stage.subs.forEach((sub, i) => { if (sub.kind === 'species' && !run.subDone[i]) { run.subCount[i] = run.seenAll.size; if (run.seenAll.size >= sub.n) { run.subDone[i] = true; this.game.send(run.playerId, { t: 'sub_done', stage: run.stage.id, id: sub.id, text: sub.text, gold: sub.gold }); } } });
+      }
+    }
+  }
+
   /** Judge the current objective; returns true if it completed (the next objective began). */
   private judge(run: Run, ship: ServerShip, dt: number): boolean {
     const o = run.objs[run.idx];
@@ -196,12 +218,34 @@ export class CampaignDirector implements StoryTap {
     let done = false;
     switch (o.kind) {
       case 'reach': { const p = this.resolve(o.place, ship); done = !!p && dist(ship, p) <= (o.r ?? 80); break; }
+      case 'landfall': {
+        const sw = this.swimmer(run);
+        const isl = sw && sw.ashore ? landAt(sw.state.x, sw.state.z) : null;
+        done = !!isl && isl.id === (o.place && 'island' in o.place ? o.place.island : '');
+        break;
+      }
+      case 'dive': {
+        const sw = this.swimmer(run), p = this.resolve(o.place, ship);
+        if (sw && p && (sw.depth ?? 0) > 0.8 && Math.hypot(sw.state.x - p.x, sw.state.z - p.z) <= Math.max(o.r ?? DIVE.chestRange, DIVE.chestRange)) {
+          done = true;
+          const chest = SEABED_CHESTS.find(c => Math.hypot(c.x - p.x, c.z - p.z) < 3);
+          if (chest) ship.purse += chest.gold;
+        }
+        break;
+      }
+      case 'observe': done = run.seen.size >= (o.n ?? 1); break;
       case 'fish': case 'salvage': case 'sell': case 'buy': case 'sink': case 'board': case 'sabotage':
         done = run.count >= (o.n ?? 1); break;
       case 'repair':
         done = run.count >= (o.n ?? 1) || (ship.hull >= ship.maxHull - 0.5 && ship.holes.length === 0 && !ship.repairing); break;
       case 'survive': run.clock += dt; done = run.clock >= (o.sec ?? 60); break;
       case 'hold': {
+        if (o.ashore) {
+          const sw = this.swimmer(run);
+          const isl = sw && sw.ashore ? landAt(sw.state.x, sw.state.z) : null;
+          if (isl && o.place && 'island' in o.place && isl.id === o.place.island) run.clock += dt;
+          done = run.clock >= (o.sec ?? 30); break;
+        }
         const p = this.resolve(o.place, ship);
         if (p && dist(ship, p) <= (o.r ?? 100)) run.clock += dt;
         done = run.clock >= (o.sec ?? 30); break;
@@ -245,7 +289,7 @@ export class CampaignDirector implements StoryTap {
     // Spawns that had not appeared yet when the last objective ended still come, after the time they had left.
     const carried = run.pending.map(p => ({ spec: p.spec, at: Math.max(0, p.at - run.objSec) }));
     run.objSec = 0; run.count = 0; run.clock = 0; run.looted = false; run.spawned = inherit ? run.spawned : []; run.pending = carried;
-    run.sent = '';
+    run.sent = ''; run.seen = new Set();
     if (!o) return;
     for (const spec of o.spawn ?? []) run.pending.push({ spec, at: spec.afterSec ?? 0 });
     if (o.hailStart) this.say(run.playerId, run.stage.id, o.hailStart);
@@ -306,6 +350,7 @@ export class CampaignDirector implements StoryTap {
       const h = HARBOR_POSITIONS[f];
       return { x: h.x * place.harbor, z: h.z * place.harbor };
     }
+    if ('island' in place) { const isl = islandById(place.island); return isl ? { x: isl.x, z: isl.z } : null; }
     if ('rival' in place) {
       const rivals = FACTION_IDS.filter(f => f !== ship.faction);
       const f = rivals[Math.max(0, Math.min(rivals.length - 1, Math.round(place.rival) - 1))];
@@ -354,8 +399,8 @@ export class CampaignDirector implements StoryTap {
   private publish(run: Run, ship: ServerShip): void {
     const o = run.objs[run.idx];
     if (!o) return;
-    const goal = o.kind === 'survive' || o.kind === 'hold' ? (o.sec ?? 0) : ['fish', 'salvage', 'sell', 'buy', 'sink', 'repair', 'sabotage'].includes(o.kind) ? Math.ceil(o.n ?? 1) : 0;
-    const progress = o.kind === 'survive' || o.kind === 'hold' ? Math.floor(run.clock) : Math.min(goal, Math.floor(run.count));
+    const goal = o.kind === 'survive' || o.kind === 'hold' ? (o.sec ?? 0) : ['fish', 'salvage', 'sell', 'buy', 'sink', 'repair', 'sabotage', 'observe'].includes(o.kind) ? Math.ceil(o.n ?? 1) : 0;
+    const progress = o.kind === 'survive' || o.kind === 'hold' ? Math.floor(run.clock) : o.kind === 'observe' ? Math.min(goal, run.seen.size) : Math.min(goal, Math.floor(run.count));
     const m = this.mark(run, ship);
     const view: CampaignRunPublic = {
       stage: run.stage.id, objective: run.idx, progress, goal,

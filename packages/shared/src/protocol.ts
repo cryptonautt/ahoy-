@@ -62,6 +62,8 @@ export type ClientMessage =
   | { t: 'jump_overboard' }
   /** While swimming: desired swim direction (world X/Z, any length; zero = tread water). Send on change and ~10 Hz. */
   | { t: 'swim'; dx: number; dz: number }
+  /** While swimming (not ashore): dive under the surface (on) or come back up (off). Diving uses breath; see DIVE. */
+  | { t: 'dive'; on: boolean }
   /** While swimming within reach of an enemy hull: start climbing aboard. */
   | { t: 'climb' }
   /** While aboard an enemy ship: perform/continue a timed boarding action (null = stop). */
@@ -187,6 +189,10 @@ export interface YouState {
   /** Present while you are overboard (swimming / climbing / boarding an enemy). */
   swimmer: (SwimmerPublic & {
     carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean;
+    /** Islands/diving: seconds of air left (DIVE.maxBreath when at the surface or ashore). */
+    breath?: number;
+    /** The island you are standing on or swimming right beside (its id), if any. */
+    islandId?: string | null;
     /** Spec §1: seconds spent swimming this trip overboard (drives the shark timeline; see rules/shark.ts). */
     overboardSec?: number;
     /** Spec §3: stolen gold carried back to your ship (banked into its purse on return, dropped as a chest on death). */

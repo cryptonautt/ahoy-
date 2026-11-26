@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { HARBOR_POSITIONS, HARBOR_RADIUS, WORLD_SIZE, FACTION_IDS, dist2 } from '@ahoy/shared';
+import { HARBOR_POSITIONS, HARBOR_RADIUS, WORLD_SIZE, FACTION_IDS, dist2, clearOfIslands } from '@ahoy/shared';
 
 export type Rng = () => number;
 
@@ -38,6 +38,7 @@ export function randomOpenWater(rng: Rng, minHarborDist: number, edgeMargin = 12
     const x = rand(rng, -half, half), z = rand(rng, -half, half);
     if (minDistToHarbor(x, z) < Math.max(minHarborDist, HARBOR_RADIUS)) continue;
     if (avoid.some(a => dist2(x, z, a.x, a.z) < a.r * a.r)) continue;
+    if (!clearOfIslands(x, z, 70)) continue;
     return { x, z };
   }
   return best;

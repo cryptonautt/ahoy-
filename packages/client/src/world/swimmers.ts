@@ -5,7 +5,7 @@
 // Each gets a compact name + hp label; your own swimmer gets a gold ring, the kit's gold rim light and a gold label.
 // Positions are interpolated like ships; leaving/entering interest range fades (W5).
 import * as THREE from 'three';
-import { BOARDING, defaultLook, type FactionId, type SwimmerPublic } from '@ahoy/shared';
+import { BOARDING, defaultLook, groundY, type FactionId, type SwimmerPublic } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character } from './characters';
 import { FadeState } from './fade';
@@ -21,7 +21,7 @@ const CLIMB_FEET_BELOW_DECK = 2.0;
 /** The kit's climb pose expects the hull face ~0.3 m ahead of the root. */
 const CLIMB_STANDOFF = 0.3;
 
-type SwimPose = 'tread' | 'swim' | 'climb' | 'board' | 'work';
+type SwimPose = 'tread' | 'swim' | 'climb' | 'board' | 'work' | 'walk' | 'idle';
 
 function hashId(id: string): number { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return Math.abs(h); }
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -113,7 +113,14 @@ interface Entry {
   speed: number;
   lastX: number; lastZ: number;
   world: THREE.Vector3;
+  /** Smoothed height of the figure's root (ground when ashore, minus depth when diving, else the wave). */
+  y: number;
+  /** Ashore or diving last frame (the height is smoothed instead of snapped). */
+  special: boolean;
 }
+
+/** How fast (1/s) the figure's height follows the ground / the dive depth. */
+const HEIGHT_RATE = 9;
 
 export interface SwimmerContext {
   t: number; dt: number; now: number;
@@ -166,7 +173,7 @@ export class SwimmerLayer {
         this.scene.add(fig.root);
         e = {
           fig, data: s, faction: s.faction, fade: new FadeState(c.instant), phaseSince: c.now, facing: 0, speed: 0,
-          lastX: s.x, lastZ: s.z, world: new THREE.Vector3(s.x, 0, s.z),
+          lastX: s.x, lastZ: s.z, world: new THREE.Vector3(s.x, 0, s.z), y: 0, special: false,
         };
         this.entries.set(s.playerId, e);
       }
@@ -243,14 +250,20 @@ export class SwimmerLayer {
       const pose: SwimPose = s.phase === 'climbing' ? 'climb' : own && c.ownWorking ? 'work' : 'board';
       fig.animate(pose, c.t, c.dt);
     } else {
-      const wy = waveHeight(x, z, c.t);
-      root.position.set(x, wy, z);
+      // Height: the wave on the surface, the ground when ashore (standing), minus the depth when diving.
+      const special = !!s.ashore || !!s.diving;
+      const target = s.ashore ? groundY(x, z) : s.diving ? -(s.depth ?? 0) : waveHeight(x, z, c.t);
+      const rate = special || e.special ? HEIGHT_RATE : 60;
+      e.y = fade < 0.02 && !special ? target : e.y + (target - e.y) * (1 - Math.exp(-c.dt * rate));
+      e.special = special;
+      root.position.set(x, e.y, z);
       root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, e.facing);
       const moving = e.speed > 0.6 && s.phase === 'swimming';
-      fig.animate(moving ? 'swim' : 'tread', c.t, c.dt);
+      const pose: SwimPose = s.ashore ? (moving ? 'walk' : 'idle') : moving ? 'swim' : 'tread';
+      fig.animate(pose, c.t, c.dt);
     }
     e.world.copy(root.position);
-    if (s.phase === 'swimming' || !ref) e.world.y = waveHeight(x, z, c.t);
+    if ((s.phase === 'swimming' || !ref) && !(s.phase === 'climbing' || s.phase === 'boarding')) e.world.y = s.ashore || s.diving ? e.y : waveHeight(x, z, c.t);
 
     // Label (compact): name + hp bar.
     const kind = own ? 'own' : c.myFaction && s.faction === c.myFaction ? 'ally' : 'enemy';
