@@ -20,11 +20,11 @@ export interface IslandDef {
 }
 
 export const ISLANDS: readonly IslandDef[] = [
-  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 95, peak: 14, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
-  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 80, peak: 12, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
-  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 55, peak: 9, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
-  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 70, peak: 22, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
-  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 85, peak: 11, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
+  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 130, peak: 16, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
+  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 115, peak: 14, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
+  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 90, peak: 12, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
+  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 105, peak: 26, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
+  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 120, peak: 13, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
 ];
 
 export function islandById(id: string): IslandDef | undefined { return ISLANDS.find(i => i.id === id); }
@@ -34,7 +34,7 @@ export const LAND_MIN = 0.3;
 
 const smooth = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-function hash(x: number, z: number, s: number): number {
+export function hash(x: number, z: number, s: number): number {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul(s | 0, 2147483647);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -175,9 +175,9 @@ export const DIVE = {
 /** A treasure chest on the seabed (taken by diving close to it). */
 export interface SeabedChest { id: string; x: number; z: number; label: string; gold: number }
 export const SEABED_CHESTS: readonly SeabedChest[] = [
-  { id: 'first_bearer', x: -355, z: 388, label: 'The first bearer\'s keepsake', gold: 150 },
-  { id: 'lone_palm_pearl', x: 560, z: 330, label: 'A pearl as big as a fist', gold: 120 },
-  { id: 'bay_cache', x: 520, z: -218, label: 'A smuggler\'s sunken cache', gold: 140 },
+  { id: 'first_bearer', x: -306, z: 369, label: 'The first bearer\'s keepsake', gold: 150 },
+  { id: 'lone_palm_pearl', x: 560, z: 292, label: 'A pearl as big as a fist', gold: 120 },
+  { id: 'bay_cache', x: 456, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
 ];
 
 // ───────── Sea life ─────────

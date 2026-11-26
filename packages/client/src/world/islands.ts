@@ -1,12 +1,15 @@
 // Islands: every ISLAND in the shared world definition (shared/src/islands.ts) as a vertex-coloured heightfield
 // built from the SAME groundY() the server uses for shores, collision and diving, so the beach you see is the beach
-// the rules judge. Also: a turquoise shallows ring, an animated shoreline foam ring, instanced palms and rocks.
+// the rules judge. Also: a turquoise shallows ring, an animated shoreline foam ring, instanced rocks, the forest
+// (world/forest.ts) and the village, hamlets, paths and villagers (world/settlements.ts).
 // Optional upgrade: if /models/islands/<id>.glb exists (tools/blender/make_island.py) it replaces the procedural
 // terrain and palms for that island; a missing file is ignored silently.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { ISLANDS, groundY, noise2, palmSpots, shoreRadius, type IslandDef } from '@ahoy/shared';
+import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/shared';
 import type { Quality } from '../state/store';
+import { buildForest, type ForestView } from './forest';
+import { buildSettlementView, currentDaylight, type SettlementView } from './settlements';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
@@ -110,30 +113,13 @@ function buildRing(def: IslandDef, rel: number[], alpha: number[], rgb: THREE.Co
   return m;
 }
 
-/** A palm frond fan (six drooping leaves) built once and instanced per palm. */
-function frondGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const leaves = 7;
-  for (let k = 0; k < leaves; k++) {
-    const a = (k / leaves) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-    const len = 2.6, w = 0.45;
-    // Root, mid (raised), tip (drooping), left/right of mid.
-    const mx = ca * len * 0.55, mz = sa * len * 0.55, tx = ca * len, tz = sa * len;
-    const px = -sa * w, pz = ca * w;
-    pos.push(0, 0, 0, mx + px, 0.35, mz + pz, mx - px, 0.35, mz - pz);
-    pos.push(mx + px, 0.35, mz + pz, tx, -0.55, tz, mx - px, 0.35, mz - pz);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
 interface IslandView {
   def: IslandDef;
   group: THREE.Group;
   terrain: THREE.Mesh;
   extras: THREE.Object3D[];
+  forest: ForestView;
+  settle: SettlementView;
   foam: THREE.Mesh;
   shallows: THREE.Mesh;
   quality: Quality;
@@ -143,14 +129,11 @@ export class IslandLayer {
   private views = new Map<string, IslandView>();
   private quality: Quality = 'medium';
   private built = false;
-  private frond = frondGeometry();
-  private trunk = new THREE.CylinderGeometry(0.16, 0.3, 1, 6).translate(0, 0.5, 0);
   private rock = new THREE.DodecahedronGeometry(1, 0);
   private matTerrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  private matTrunk = new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 });
-  private matFrond = new THREE.MeshStandardMaterial({ color: '#3f8a3c', roughness: 0.9, side: THREE.DoubleSide });
   private matRock = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 1, flatShading: true });
   private glbTried = new Set<string>();
+  private lastT = 0;
 
   constructor(private scene: THREE.Scene) {}
 
@@ -175,6 +158,8 @@ export class IslandLayer {
     v.shallows.geometry.dispose(); (v.shallows.material as THREE.Material).dispose();
     v.foam.geometry.dispose(); (v.foam.material as THREE.Material).dispose();
     for (const e of v.extras) if (e instanceof THREE.InstancedMesh) e.dispose();
+    v.forest.dispose();
+    v.settle.dispose();
   }
 
   private build(def: IslandDef): IslandView {
@@ -192,31 +177,17 @@ export class IslandLayer {
     group.add(shallows, foam);
 
     const extras: THREE.Object3D[] = [];
-    const palms = palmSpots(def, this.quality === 'low' ? 8 : 14);
-    if (palms.length) {
-      const trunks = new THREE.InstancedMesh(this.trunk, this.matTrunk, palms.length);
-      const fronds = new THREE.InstancedMesh(this.frond, this.matFrond, palms.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-      palms.forEach((pm, i) => {
-        const lean = (noise2(pm.x / 5, pm.z / 5, def.seed) - 0.5) * 0.35;
-        q.setFromAxisAngle(up, noise2(pm.z, pm.x, def.seed) * 6.28).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean));
-        p.set(pm.x - def.x, groundY(pm.x, pm.z) - 0.1, pm.z - def.z);
-        m.compose(p, q, s.set(1, pm.h, 1)); trunks.setMatrixAt(i, m);
-        p.y += pm.h * Math.cos(lean);
-        p.x += Math.sin(lean) * pm.h * 0.3;
-        m.compose(p, q, s.set(1, 1, 1)); fronds.setMatrixAt(i, m);
-      });
-      trunks.castShadow = fronds.castShadow = false;
-      trunks.userData.skipAutoShadow = fronds.userData.skipAutoShadow = true;
-      trunks.frustumCulled = fronds.frustumCulled = false;
-      group.add(trunks, fronds);
-      extras.push(trunks, fronds);
-    }
     const rocks = this.rockInstances(def);
     if (rocks) { group.add(rocks); extras.push(rocks); }
 
+    // Forest, village, hamlets, paths and villagers sit on top of the terrain (they keep drawing over a GLB island: the
+    // Blender terrain follows the same shared height function).
+    const forest = buildForest(def, this.quality);
+    const settle = buildSettlementView(def, this.quality);
+    group.add(forest.group, settle.group);
+
     this.scene.add(group);
-    return { def, group, terrain, extras, foam, shallows, quality: this.quality };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
@@ -268,6 +239,9 @@ export class IslandLayer {
 
   /** Animate the foam; `focus` is the camera focus (islands far beyond the fog are skipped). */
   update(t: number, focus: THREE.Vector3): void {
+    const dt = this.lastT ? Math.min(0.1, Math.max(0, t - this.lastT)) : 0;
+    this.lastT = t;
+    const daylight = currentDaylight();
     for (const v of this.views.values()) {
       const near = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < 2600;
       v.group.visible = near;
@@ -276,6 +250,7 @@ export class IslandLayer {
       mat.opacity = 0.55 + 0.35 * Math.sin(t * 1.3 + v.def.seed);
       const k = 1 + 0.012 * Math.sin(t * 0.9 + v.def.seed);
       v.foam.scale.set(k, 1, k);
+      v.settle.update(t, dt, focus, daylight);
     }
   }
 

@@ -1,0 +1,371 @@
+// AHOY island settlements and forests. Pure and deterministic, like islands.ts: the server uses it to keep walkers out of
+// buildings and tree trunks, the client uses the SAME layout to build the village, the huts and the forest.
+//
+// Every island has: one medium VILLAGE (a plaza with a well, a tavern, a hall, ten-ish houses, market stalls, storehouses,
+// a watchtower, a pier with a boat shed and a lighthouse on the shore), two or three small HAMLETS (a campfire ringed by
+// huts, tents and fishing racks), dirt PATHS joining them, and a FOREST on every part of the land they do not occupy.
+
+import { ISLANDS, groundY, hash, islandRel, noise2, shoreRadius, type IslandDef } from './islands.js';
+
+export type BuildingKind =
+  | 'house' | 'longhouse' | 'tavern' | 'storehouse' | 'market_stall' | 'watchtower' | 'lighthouse' | 'dock' | 'boat_shed'
+  | 'well' | 'hut' | 'tent' | 'fishing_rack' | 'campfire';
+
+export interface Building {
+  id: string;
+  kind: BuildingKind;
+  x: number;
+  z: number;
+  /** Ground height at the centre (m above the sea): the client levels the building here. */
+  y: number;
+  /** Rotation about Y (radians; the front door faces (sin yaw, cos yaw)). */
+  yaw: number;
+  /** Footprint: width across the front (m) and depth front-to-back (m). */
+  w: number;
+  d: number;
+  /** Wall height (m); lighthouses and towers are tall. */
+  h: number;
+  roof: 'thatch' | 'tile' | 'plank' | 'none';
+}
+
+export type SettlementKind = 'village' | 'hamlet';
+export type VillagerRole = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder';
+
+export interface Villager { x: number; z: number; role: VillagerRole; yaw: number }
+export interface Path { points: { x: number; z: number }[]; width: number }
+
+export interface Settlement {
+  id: string;
+  islandId: string;
+  name: string;
+  kind: SettlementKind;
+  x: number;
+  z: number;
+  /** Radius (m) of the cleared ground around the centre. */
+  radius: number;
+  buildings: Building[];
+  villagers: Villager[];
+}
+
+export type TreeKind = 'palm' | 'broadleaf' | 'pine' | 'bush';
+export interface Tree { x: number; z: number; y: number; kind: TreeKind; h: number; /** Trunk radius (m): walkers cannot pass through it. */ r: number }
+
+export interface IslandLayout {
+  islandId: string;
+  settlements: Settlement[];
+  paths: Path[];
+  trees: Tree[];
+}
+
+// ───────── Names ─────────
+
+const VILLAGE_NAMES: Record<string, string> = {
+  saltborn_cay: 'Saltwick', sleepers_isle: 'Hushwater', lone_palm: 'Palmrest', rumour_rock: 'Whisper Steps', crescent_bay: 'Turtle Cove',
+};
+const HAMLET_NAMES: Record<string, string[]> = {
+  saltborn_cay: ['Driftwood Camp', 'Net Landing', 'Brine Hollow'],
+  sleepers_isle: ['Mourner\'s Rest', 'Still Landing', 'Lantern Camp'],
+  lone_palm: ['Coral Camp', 'Shellers\' Rest', 'Tidepool Landing'],
+  rumour_rock: ['Listener\'s Perch', 'Goat Steps', 'Windbreak'],
+  crescent_bay: ['Ray Landing', 'Shellback Camp', 'Pearl Divers\' Rest'],
+};
+
+// ───────── Layout ─────────
+
+const VILLAGE_RADIUS_FRAC = 0.36;
+const cache = new Map<string, IslandLayout>();
+
+const TAU = Math.PI * 2;
+function polar(def: IslandDef, angle: number, rel: number): { x: number; z: number } {
+  const r = shoreRadius(def, angle) * rel;
+  return { x: def.x + Math.cos(angle) * r, z: def.z + Math.sin(angle) * r };
+}
+
+/** How badly the ground in a disc of radius `r` departs from flat (m), and whether all of it is dry land. */
+function roughness(x: number, z: number, r: number): { dev: number; dry: boolean; y: number } {
+  const y0 = groundY(x, z);
+  let dev = 0, dry = y0 > 1.2;
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * TAU;
+    const g = groundY(x + Math.cos(a) * r, z + Math.sin(a) * r);
+    dev = Math.max(dev, Math.abs(g - y0));
+    if (g < 1.0) dry = false;
+  }
+  return { dev, dry, y: y0 };
+}
+
+/** Find the flattest dry site of radius `r` away from `avoid` circles; prefers rel in [relMin, relMax] of the shoreline. */
+function findSite(def: IslandDef, salt: number, r: number, relMin: number, relMax: number, avoid: { x: number; z: number; r: number }[]): { x: number; z: number } | null {
+  let best: { x: number; z: number; score: number } | null = null;
+  for (let k = 0; k < 160; k++) {
+    const a = hash(k, salt, def.seed) * TAU, rel = relMin + hash(k, salt + 1, def.seed) * (relMax - relMin);
+    const p = polar(def, a, rel);
+    if (avoid.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r + r + 6)) continue;
+    const g = roughness(p.x, p.z, r);
+    if (!g.dry) continue;
+    const score = g.dev + 0.02 * Math.abs(g.y - def.peak * 0.18);
+    if (!best || score < best.score) best = { x: p.x, z: p.z, score };
+  }
+  return best;
+}
+
+function mk(def: IslandDef, set: string, i: number, kind: BuildingKind, x: number, z: number, yaw: number, w: number, d: number, h: number, roof: Building['roof']): Building {
+  return { id: `${def.id}.${set}.${kind}${i}`, kind, x, z, y: groundY(x, z), yaw, w, d, h, roof };
+}
+
+/** Face the centre (the door side points at (cx, cz)). */
+const faceTo = (x: number, z: number, cx: number, cz: number): number => Math.atan2(cx - x, cz - z);
+
+function buildVillage(def: IslandDef, site: { x: number; z: number }, R: number, shoreAngle: number): Settlement {
+  const set = 'v';
+  const b: Building[] = [];
+  const { x: cx, z: cz } = site;
+  let n = 0;
+  const add = (kind: BuildingKind, x: number, z: number, yaw: number, w: number, d: number, h: number, roof: Building['roof']) => {
+    // Never build in the water or on top of another building.
+    if (groundY(x, z) < 0.9) return;
+    if (b.some(o => Math.hypot(x - o.x, z - o.z) < (Math.max(w, d) + Math.max(o.w, o.d)) * 0.5)) return;
+    b.push(mk(def, set, n++, kind, x, z, yaw, w, d, h, roof));
+  };
+  add('well', cx, cz, 0, 2.2, 2.2, 1.1, 'none');
+  // The tavern faces the plaza from the harbor side, the hall from the far side.
+  const ta = shoreAngle, ha = shoreAngle + Math.PI;
+  const tp = { x: cx + Math.cos(ta) * R * 0.5, z: cz + Math.sin(ta) * R * 0.5 };
+  add('tavern', tp.x, tp.z, faceTo(tp.x, tp.z, cx, cz), 10, 7.5, 3.4, 'tile');
+  const hp = { x: cx + Math.cos(ha) * R * 0.55, z: cz + Math.sin(ha) * R * 0.55 };
+  add('longhouse', hp.x, hp.z, faceTo(hp.x, hp.z, cx, cz), 15, 7, 3.2, 'thatch');
+  // Houses around the plaza, skipping the tavern / hall wedges.
+  const houses = 10;
+  for (let i = 0; i < houses; i++) {
+    const a = ((i + 0.5) / houses) * TAU + (hash(i, 1, def.seed) - 0.5) * 0.25;
+    if (Math.abs(Math.atan2(Math.sin(a - ta), Math.cos(a - ta))) < 0.4 || Math.abs(Math.atan2(Math.sin(a - ha), Math.cos(a - ha))) < 0.4) continue;
+    const r = R * (0.62 + 0.3 * hash(i, 2, def.seed));
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    const w = 5 + hash(i, 3, def.seed) * 2.5, d = 4.2 + hash(i, 4, def.seed) * 2;
+    add('house', x, z, faceTo(x, z, cx, cz) + (hash(i, 5, def.seed) - 0.5) * 0.3, w, d, 2.5 + hash(i, 6, def.seed) * 0.5, hash(i, 7, def.seed) < 0.5 ? 'thatch' : 'tile');
+  }
+  // Market stalls in a small ring around the well.
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.4, r = R * 0.22;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    add('market_stall', x, z, a + Math.PI / 2, 3.2, 2.2, 2.2, 'plank');
+  }
+  // Two storehouses and a watchtower at the edge.
+  for (let i = 0; i < 2; i++) {
+    const a = shoreAngle + 1.1 + i * 3.4, r = R * 0.95;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    add('storehouse', x, z, faceTo(x, z, cx, cz), 6.5, 5, 3, 'plank');
+  }
+  const wa = shoreAngle - 1.3;
+  const wp = { x: cx + Math.cos(wa) * R * 1.05, z: cz + Math.sin(wa) * R * 1.05 };
+  add('watchtower', wp.x, wp.z, faceTo(wp.x, wp.z, cx, cz), 3.4, 3.4, 9, 'plank');
+
+  // Villagers: stall keepers, a guard at the tower, an elder at the well, residents about the square.
+  const villagers: Villager[] = [{ x: cx + 1.8, z: cz + 0.6, role: 'elder', yaw: 1 }, { x: wp.x + 2.5, z: wp.z, role: 'guard', yaw: wp.x }];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.4, r = R * 0.22 + 2.4;
+    villagers.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, role: 'merchant', yaw: a + Math.PI });
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = hash(i, 11, def.seed) * TAU, r = R * (0.3 + 0.45 * hash(i, 12, def.seed));
+    villagers.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, role: i % 3 === 2 ? 'child' : 'villager', yaw: hash(i, 13, def.seed) * TAU });
+  }
+  return { id: `${def.id}.village`, islandId: def.id, name: VILLAGE_NAMES[def.id] ?? `${def.name} Village`, kind: 'village', x: cx, z: cz, radius: R, buildings: b, villagers };
+}
+
+function buildHamlet(def: IslandDef, index: number, site: { x: number; z: number }, R: number): Settlement {
+  const set = `h${index}`;
+  const b: Building[] = [];
+  const { x: cx, z: cz } = site;
+  let n = 0;
+  const add = (kind: BuildingKind, x: number, z: number, yaw: number, w: number, d: number, h: number, roof: Building['roof']) => { b.push(mk(def, set, n++, kind, x, z, yaw, w, d, h, roof)); };
+  add('campfire', cx, cz, 0, 1.6, 1.6, 0.4, 'none');
+  const huts = 3 + Math.floor(hash(index, 21, def.seed) * 3);
+  for (let i = 0; i < huts; i++) {
+    const a = (i / huts) * TAU + hash(i, index + 22, def.seed) * 0.6, r = R * (0.55 + 0.3 * hash(i, index + 23, def.seed));
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    const tent = hash(i, index + 24, def.seed) < 0.3;
+    add(tent ? 'tent' : 'hut', x, z, faceTo(x, z, cx, cz), tent ? 3.2 : 3.6, tent ? 3.6 : 3.4, tent ? 1.8 : 2.2, tent ? 'none' : 'thatch');
+  }
+  const ra = hash(index, 25, def.seed) * TAU;
+  add('fishing_rack', cx + Math.cos(ra) * R * 1.05, cz + Math.sin(ra) * R * 1.05, ra, 4, 1.4, 2, 'none');
+  const names = HAMLET_NAMES[def.id] ?? [];
+  const villagers: Villager[] = [{ x: cx + 1.6, z: cz - 0.8, role: 'fisher', yaw: 2 }];
+  if (huts > 3) villagers.push({ x: cx - 1.8, z: cz + 1.2, role: 'villager', yaw: 4 });
+  return { id: `${def.id}.hamlet${index}`, islandId: def.id, name: names[index] ?? `${def.name} Camp ${index + 1}`, kind: 'hamlet', x: cx, z: cz, radius: R, buildings: b, villagers };
+}
+
+function dockAndLighthouse(def: IslandDef, village: Settlement, shoreAngle: number): Building[] {
+  const out: Building[] = [];
+  // Pier: from the dry shore straight out to sea.
+  const sa = shoreAngle + 0.18;
+  const shore = polar(def, sa, 1);
+  const inland = polar(def, sa, 0.93);
+  const yaw = Math.atan2(shore.x - inland.x, shore.z - inland.z); // pointing out to sea
+  const len = 18;
+  const mid = { x: inland.x + Math.sin(yaw) * (len / 2 + 1), z: inland.z + Math.cos(yaw) * (len / 2 + 1) };
+  out.push({ id: `${def.id}.dock`, kind: 'dock', x: mid.x, z: mid.z, y: 0.7, yaw, w: 3.2, d: len, h: 0.4, roof: 'none' });
+  // The boat shed stands on dry ground a little way up the beach from the pier, to either side.
+  let shed: { x: number; z: number } | null = null;
+  for (const side of [-1, 1]) for (const rel of [0.86, 0.8, 0.74]) {
+    const p = polar(def, sa + side * 0.1, rel);
+    if (!shed && groundY(p.x, p.z) > 1.2) shed = p;
+  }
+  if (shed) out.push(mk(def, 'v', 90, 'boat_shed', shed.x, shed.z, yaw + Math.PI / 2, 7.5, 4.2, 2.6, 'plank'));
+  // Lighthouse on the shore a little way round the coast, on the highest nearby ground that is still dry.
+  let best = polar(def, shoreAngle - 0.55, 0.9), by = -Infinity;
+  for (let k = 0; k < 12; k++) {
+    const p = polar(def, shoreAngle - 0.4 - k * 0.07, 0.86 + 0.06 * (k % 3));
+    const g = groundY(p.x, p.z);
+    if (g > 1 && g > by) { by = g; best = p; }
+  }
+  out.push(mk(def, 'v', 91, 'lighthouse', best.x, best.z, 0, 4.4, 4.4, 15, 'tile'));
+  void village;
+  return out;
+}
+
+/** The compass angle (from the island centre) of the coast nearest the village, where the pier goes. */
+function coastAngle(def: IslandDef, site: { x: number; z: number }): number {
+  return Math.atan2(site.z - def.z, site.x - def.x);
+}
+
+/** Build (and cache) the full layout of one island. */
+export function islandLayout(def: IslandDef): IslandLayout {
+  const hit = cache.get(def.id);
+  if (hit) return hit;
+  const R = Math.max(24, Math.min(46, def.radius * VILLAGE_RADIUS_FRAC));
+  const site = findSite(def, 100, R, 0.25, 0.62, []) ?? polar(def, 0, 0.4);
+  const shoreAngle = coastAngle(def, site);
+  const village = buildVillage(def, site, R, shoreAngle);
+  village.buildings.push(...dockAndLighthouse(def, village, shoreAngle));
+  const settlements: Settlement[] = [village];
+  const avoid = [{ x: site.x, z: site.z, r: R * 1.2 }];
+  const hamlets = def.radius >= 110 ? 3 : 2;
+  const HR = 13;
+  for (let i = 0; i < hamlets; i++) {
+    const hs = findSite(def, 200 + i * 10, HR, 0.4, 0.8, avoid);
+    if (!hs) continue;
+    settlements.push(buildHamlet(def, i, hs, HR));
+    avoid.push({ x: hs.x, z: hs.z, r: HR * 1.2 });
+  }
+  // Dirt paths: plaza to pier, plaza to every hamlet (bent slightly so they wander).
+  const paths: Path[] = [];
+  const dock = village.buildings.find(b => b.kind === 'dock')!;
+  const link = (a: { x: number; z: number }, c: { x: number; z: number }, salt: number, width: number) => {
+    const mx = (a.x + c.x) / 2 + (hash(salt, 1, def.seed) - 0.5) * 14, mz = (a.z + c.z) / 2 + (hash(salt, 2, def.seed) - 0.5) * 14;
+    paths.push({ points: [{ x: a.x, z: a.z }, { x: mx, z: mz }, { x: c.x, z: c.z }], width });
+  };
+  link(village, { x: dock.x - Math.sin(dock.yaw) * dock.d * 0.4, z: dock.z - Math.cos(dock.yaw) * dock.d * 0.4 }, 1, 2.6);
+  settlements.slice(1).forEach((h, i) => link(village, h, 10 + i, 1.8));
+  // Forest everywhere else.
+  const trees = growForest(def, settlements, paths);
+  const layout: IslandLayout = { islandId: def.id, settlements, paths, trees };
+  cache.set(def.id, layout);
+  return layout;
+}
+
+function distToPath(x: number, z: number, path: Path): number {
+  let best = Infinity;
+  for (let i = 0; i + 1 < path.points.length; i++) {
+    const a = path.points[i], c = path.points[i + 1];
+    const dx = c.x - a.x, dz = c.z - a.z, l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+    best = Math.min(best, Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)));
+  }
+  return best;
+}
+
+function growForest(def: IslandDef, settlements: Settlement[], paths: Path[]): Tree[] {
+  const trees: Tree[] = [];
+  const target = Math.round(def.radius * def.radius * 0.03);
+  const clear = settlements.map(s => ({ x: s.x, z: s.z, r: s.radius + 5 }));
+  for (let k = 0; k < target * 10 && trees.length < target; k++) {
+    const a = hash(k, 301, def.seed) * TAU, rel = 0.12 + 0.88 * Math.sqrt(hash(k, 302, def.seed));
+    const p = polar(def, a, rel);
+    const y = groundY(p.x, p.z);
+    if (y < 0.55) continue;
+    // Forest patches: clumps of noise, thinner toward the beach and on the bare summit.
+    const patch = noise2(p.x / 38, p.z / 38, def.seed + 5);
+    if (patch < 0.38 && y > 2.5) continue;
+    if (y > def.peak * 0.82 && hash(k, 303, def.seed) < 0.85) continue;
+    if (clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r)) continue;
+    if (paths.some(pa => distToPath(p.x, p.z, pa) < pa.width + 1.8)) continue;
+    // Keep clear of every building and the pier.
+    let blocked = false;
+    for (const s of settlements) for (const b of s.buildings) if (Math.hypot(p.x - b.x, p.z - b.z) < Math.max(b.w, b.d) * 0.7 + 2.5) { blocked = true; break; }
+    if (blocked) continue;
+    const roll = hash(k, 304, def.seed);
+    let kind: TreeKind, h: number, r: number;
+    if (y < 2.8) { kind = roll < 0.75 ? 'palm' : 'bush'; h = kind === 'palm' ? 5.5 + hash(k, 305, def.seed) * 3.5 : 1.1 + roll; r = kind === 'palm' ? 0.28 : 0.4; }
+    else if (y < def.peak * 0.5) { kind = roll < 0.65 ? 'broadleaf' : roll < 0.8 ? 'palm' : 'bush'; h = kind === 'broadleaf' ? 6 + hash(k, 305, def.seed) * 4 : kind === 'palm' ? 6 + hash(k, 305, def.seed) * 3 : 1.2; r = kind === 'bush' ? 0.4 : 0.4; }
+    else { kind = roll < 0.7 ? 'pine' : 'bush'; h = kind === 'pine' ? 7 + hash(k, 305, def.seed) * 5 : 1.2; r = kind === 'pine' ? 0.35 : 0.4; }
+    trees.push({ x: p.x, z: p.z, y, kind, h, r });
+  }
+  return trees;
+}
+
+/** Layouts of every island. */
+export function allLayouts(): IslandLayout[] { return ISLANDS.map(islandLayout); }
+
+/** The village of an island. */
+export function villageOf(islandId: string): Settlement | undefined {
+  const def = ISLANDS.find(i => i.id === islandId);
+  return def ? islandLayout(def).settlements[0] : undefined;
+}
+
+/** The settlement (village or hamlet) whose cleared ground contains the point, if any. */
+export function settlementAt(x: number, z: number): Settlement | null {
+  for (const def of ISLANDS) {
+    if (islandRel(def, x, z) > 1.05) continue;
+    for (const s of islandLayout(def).settlements) if (Math.hypot(x - s.x, z - s.z) <= s.radius + 2) return s;
+  }
+  return null;
+}
+
+/** Buildings walkers cannot enter (the pier is walkable; wells, fires and fishing racks are low and ignored). */
+const SOLID: ReadonlySet<BuildingKind> = new Set(['house', 'longhouse', 'tavern', 'storehouse', 'market_stall', 'watchtower', 'lighthouse', 'boat_shed', 'hut']);
+
+/**
+ * Push a walker of the given body radius out of any building footprint or tree trunk. Returns the corrected position and
+ * whether anything was in the way. Buildings are oriented rectangles; trees are circles.
+ */
+export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: number; z: number; blocked: boolean } {
+  let blocked = false;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const def of ISLANDS) {
+      if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
+      const lay = islandLayout(def);
+      for (const s of lay.settlements) {
+        if (Math.hypot(x - s.x, z - s.z) > s.radius + 14) continue;
+        for (const b of s.buildings) {
+          if (!SOLID.has(b.kind)) continue;
+          const dx = x - b.x, dz = z - b.z;
+          if (Math.abs(dx) > Math.max(b.w, b.d) + radius || Math.abs(dz) > Math.max(b.w, b.d) + radius) continue;
+          // Into the building's frame: u across the front, v front-to-back.
+          const sin = Math.sin(b.yaw), cos = Math.cos(b.yaw);
+          const u = dx * cos - dz * sin, v = dx * sin + dz * cos;
+          const hw = b.w / 2 + radius, hd = b.d / 2 + radius;
+          if (Math.abs(u) < hw && Math.abs(v) < hd) {
+            blocked = true;
+            // Leave through the nearest side.
+            const pu = hw - Math.abs(u), pv = hd - Math.abs(v);
+            let nu = u, nv = v;
+            if (pu < pv) nu = Math.sign(u || 1) * hw; else nv = Math.sign(v || 1) * hd;
+            x = b.x + nu * cos + nv * sin; z = b.z - nu * sin + nv * cos;
+          }
+        }
+      }
+      for (const t of lay.trees) {
+        const dx = x - t.x, dz = z - t.z;
+        if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
+        const r = t.r + radius, d = Math.hypot(dx, dz);
+        if (d < r) {
+          blocked = true;
+          const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+          x = t.x + ux * r; z = t.z + uz * r;
+        }
+      }
+    }
+  }
+  return { x, z, blocked };
+}

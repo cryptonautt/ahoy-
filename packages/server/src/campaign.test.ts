@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
+  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, villageOf, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
   type CampaignRunPublic, type Place,
 } from '@ahoy/shared';
 import { Game } from './game.js';
@@ -158,7 +158,7 @@ describe('campaign director', () => {
         const safe = () => { me.hull = me.maxHull; me.waterLevel = 0; me.holes = []; me.speed = 0; me.sail = 0; };
         switch (o.kind) {
           case 'reach': { const p = resolve(o.place, me); me.x = p.x; me.z = p.z; safe(); break; }
-          case 'hold': { if (o.ashore) { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; for (let s2 = 0; s2 < (o.sec ?? 0) + 2; s2++) { safe(); sw.state.hp = 30; c.steps(1); } break; } const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
+          case 'hold': { if (o.ashore) { const pl = o.place as { island?: string; village?: string }; const at = pl.village ? villageOf(pl.village)! : islandById(pl.island!)!; const sw = body(); sw.state.x = at.x; sw.state.z = at.z; for (let s2 = 0; s2 < (o.sec ?? 0) + 2; s2++) { safe(); sw.state.hp = 30; c.steps(1); } break; } const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
           case 'landfall': { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; safe(); c.steps(1); break; }
           case 'dive': {
             const p = o.place as { x: number; z: number }; const sw = body(); sw.state.x = p.x; sw.state.z = p.z; sw.wantDive = true;
