@@ -18,3 +18,4 @@ export * from './campaign.js';
 export * from './islands.js';
 export * from './settlements.js';
 export * from './fauna.js';
+export * from './docking.js';

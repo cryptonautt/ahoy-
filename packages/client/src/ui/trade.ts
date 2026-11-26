@@ -10,6 +10,12 @@ import { CARGO_LABEL, ICONS, MERCHANT_ITEM_LABEL } from './content';
 
 const BUY_ITEMS = Object.keys(MERCHANT_PRICES) as MerchantItem[];
 
+/** Window title for the market you are trading with. A village market's id starts with `dock_` (shared docking.ts). Pure. */
+export function marketLabel(merchantId: string | null, village: string | undefined): { title: string; village: boolean } {
+  if (merchantId && merchantId.startsWith('dock_')) return { title: `${village ?? 'Village'} Market`, village: true };
+  return { title: 'Merchant', village: false };
+}
+
 interface Row {
   qty: number;
   qtyEl: HTMLElement;
@@ -27,6 +33,7 @@ export class TradeWindow {
   private merchantId: string | null = null;
   private purseEl: HTMLElement;
   private relocEl: HTMLElement;
+  private titleName: HTMLElement;
   private tabBuy: HTMLButtonElement;
   private tabSell: HTMLButtonElement;
   private tabPrizes: HTMLButtonElement;
@@ -44,6 +51,7 @@ export class TradeWindow {
   constructor(private store: Store, private net: Connection) {
     this.purseEl = h('strong', 'trade-purse-value', null, '0');
     this.relocEl = h('span', 'muted small');
+    this.titleName = h('span', null, null, 'Merchant');
     this.tabBuy = button('Buy', 'tab', () => this.setTab('buy'));
     this.tabSell = button('Sell', 'tab', () => this.setTab('sell'));
     this.tabPrizes = button('Captured ships', 'tab', () => this.setTab('prizes'));
@@ -82,7 +90,7 @@ export class TradeWindow {
     const closeBtn = button(html(ICONS.close), 'ui-icon-btn is-sm', () => this.setOpen(false), { 'aria-label': 'Close trade window', title: 'Close (T / Esc)' });
     this.el = h('div', 'trade panel interactive', { role: 'dialog', 'aria-label': 'Merchant trade' },
       h('div', 'panel-head', null,
-        h('span', 'panel-title', null, html(ICONS.coin), ' Merchant'),
+        h('span', 'panel-title', null, html(ICONS.coin), ' ', this.titleName),
         this.relocEl,
         closeBtn),
       h('div', 'trade-purse', null, 'Ship’s purse: ', this.purseEl, ' gold'),
@@ -202,7 +210,10 @@ export class TradeWindow {
     const purse = Math.floor(ship.purse);
     setText(this.purseEl, fmtInt(purse));
     const m = this.store.snapshot?.merchants.find((x) => x.id === this.merchantId);
-    setText(this.relocEl, m ? `moves in ${fmtDuration(m.relocatesIn)}` : '');
+    const label = marketLabel(this.merchantId, this.store.snapshot?.you?.dock?.village);
+    setText(this.titleName, label.title);
+    this.el.setAttribute('aria-label', label.title);
+    setText(this.relocEl, label.village ? 'moored at the pier' : m && Number.isFinite(m.relocatesIn) ? `moves in ${fmtDuration(m.relocatesIn)}` : '');
     const nPrizes = this.prizes().length;
     setText(this.tabPrizes, nPrizes ? `Captured ships (${nPrizes})` : 'Captured ships');
     if (this.tab === 'prizes') { this.renderPrizes(); return; }

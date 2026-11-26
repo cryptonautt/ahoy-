@@ -172,6 +172,8 @@ export interface ShipPublic {
   alert?: 'calm' | 'alert' | 'fleeing';
   /** Perfect-centre SABOTAGE: this ship is being seized by a boarding party (rules/seize.ts). Absent otherwise. */
   seize?: SeizePublic;
+  /** Moored (or mooring) alongside an island pier (docking.ts): the island, the side of the pier and whether it has arrived. */
+  docked?: { islandId: string; side: 1 | -1; moored: boolean };
 }
 
 /** A boarding party is taking this ship (set on the TARGET ship while the seize sequence runs). Every client turns it

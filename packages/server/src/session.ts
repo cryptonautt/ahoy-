@@ -214,6 +214,7 @@ export function validate(data: unknown): ParseResult {
       return kind ? { ok: true, msg: { t: 'repair_hull', kind } } : bad('kind');
     }
     case 'campaign_ending': return data.choice === 'keep' || data.choice === 'sink' ? { ok: true, msg: { t: 'campaign_ending', choice: data.choice } } : bad('choice');
+    case 'dock': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'dock', on: data.on } } : bad('on');
     case 'dive': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'dive', on: data.on } } : bad('on');
     case 'extract': return { ok: true, msg: { t: 'extract' } };
     case 'abandon': return { ok: true, msg: { t: 'abandon' } };

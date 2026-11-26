@@ -60,7 +60,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 |---|---|---|---|
 | 5 | **Holes Below the Waterline** (Brannock) | Defeat two raiders → mend the hull → test the patch under sail 30 s | 2 repairs · 3 sunk · 80% hull |
 | 6 | **Admiral on the Horizon** (Vance) | Reach the blockade → sink the Admiral's flagship **or** outrun her | 2 Ember ships · 60% hull · 6 min |
-| 7 | **Salt and Favours** (Wren) | Salvage 12 → **swim ashore on Saltborn Cay and stand in Saltwick's village square for 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
+| 7 | **Salt and Favours** (Wren) | Salvage 12 → **moor at Saltwick's pier and stand in the village square for 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
 | 8 | **Boarders** (Rook) | Swim to the Reaver's Fang → board → sabotage → sink her. *Reward: Storm Brig* | 3 sabotages · 2 swims · half hull |
 
 ## Act III — The Brig (stages 9–12)
@@ -70,7 +70,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | 9 | **The Storm Takes a Side** (Stormcaller) | Cross the ocean through an ambush → break her second wave | 5 sunk · 40% hull · one repair |
 | 10 | **Where the Water Sleeps** (Marrow) | Sail to the graveyard → gather keepsakes → **dive to the first bearer's grave** → **watch 3 kinds of sea life while diving** → drive off scouts | 5 kinds of sea life · 16 salvaged · 3 sunk |
 | 11 | **The Ledger of the Breaking** (Vess) | Recover the ledger (salvage 12) → sell surplus → hold the harbor approach for 45 s against thieves | 4 sales · 2 purchases · 70% hull |
-| 12 | **The Other Half** (Fenn) | Crossroads → buy supplies → trade road ambush → sell at the far market. *Fenn gives you her half of the key.* | 4 buys · 4 sells · 2 toll cutters |
+| 12 | **The Other Half** (Fenn) | Crossroads → buy supplies → trade road ambush → **moor at Turtle Cove's pier and sell at the village market**. *Fenn gives you her half of the key.* | 4 buys · 4 sells · 2 toll cutters |
 
 ## Act IV — The Frigate (stages 13–16)
 
@@ -105,6 +105,7 @@ Ships cannot sail onto them: a hull is stopped at the shoreline and scraped if i
 - **Sea life:** eight species (reef fish, angelfish, moon jellyfish, green turtles, manta rays, reef octopus, dolphins, reef sharks) live at different depths. Reefs near the islands are crowded and the open sea is sparse. Spotting each one is logged in the Wildlife Log.
 - **Villages and forests:** every island has a **forest**, one medium **village** (a plaza with a well, a tavern, a hall, about ten houses, market stalls, storehouses, a watchtower, a pier with a boat shed, and a lighthouse on the shore) and two or three small **hamlets** (a campfire ringed by huts, tents and fishing racks), joined by dirt paths. Buildings and tree trunks are solid when you walk ashore. The villages are Saltwick (Saltborn Cay), Hushwater (Sleeper's Isle), Palmrest (Lone Palm), Whisper Steps (Rumour Rock) and Turtle Cove (Crescent Bay). Stages 7 and 16 now send you inland to the village square.
 - **Island animals:** every island is alive, about 50 animals each. **Villages** have chickens, pigs, dogs and goats; the **forest** has wild boar, monkeys and scarlet parrots; the **beaches** have sand crabs and giant tortoises; goats graze the **heights**; **seagulls** wheel over the coast. Animals wander, stop, and stay out of the water, the buildings and the trees. Walk within a few strides of one to spot it; stage 16 asks you to find three kinds, and the Wildlife Log (L) keeps a field guide of every animal you discover.
+- **Docking:** every village has a **pier**. Slow below 4 m/s within 60 m of it and the captain presses **B** to moor: the ship eases into a berth on one side of the pier (two ships fit, one per side) and stops, with the helm locked. While moored, **F** steps the crew onto the pier planking (not into the sea), **T** trades with the **village market** (ammo, food, materials, repair kits; it restocks every 150 s and you can sell your cargo and captured ships there), and **B** casts off again. Only the captain can moor or cast off. Stage 7 moors at Saltwick's pier, and stage 12 moors at Turtle Cove to sell at its market.
 - **Seabed treasure:** chests rest on the seabed near some islands; the first bearer's keepsake (stage 10) is one of them.
 
 ## Sub-missions

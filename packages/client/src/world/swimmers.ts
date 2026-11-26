@@ -5,7 +5,8 @@
 // Each gets a compact name + hp label; your own swimmer gets a gold ring, the kit's gold rim light and a gold label.
 // Positions are interpolated like ships; leaving/entering interest range fades (W5).
 import * as THREE from 'three';
-import { BOARDING, defaultLook, groundY, type FactionId, type SwimmerPublic } from '@ahoy/shared';
+import { BOARDING, defaultLook, type FactionId, type SwimmerPublic } from '@ahoy/shared';
+import { standY } from './footing';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character } from './characters';
 import { FadeState } from './fade';
@@ -252,7 +253,7 @@ export class SwimmerLayer {
     } else {
       // Height: the wave on the surface, the ground when ashore (standing), minus the depth when diving.
       const special = !!s.ashore || !!s.diving;
-      const target = s.ashore ? groundY(x, z) : s.diving ? -(s.depth ?? 0) : waveHeight(x, z, c.t);
+      const target = s.ashore ? standY(x, z) : s.diving ? -(s.depth ?? 0) : waveHeight(x, z, c.t);
       const rate = special || e.special ? HEIGHT_RATE : 60;
       e.y = fade < 0.02 && !special ? target : e.y + (target - e.y) * (1 - Math.exp(-c.dt * rate));
       e.special = special;

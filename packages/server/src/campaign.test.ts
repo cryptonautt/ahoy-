@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, villageOf, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
+  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, villageOf, berthFor, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
   type CampaignRunPublic, type Place,
 } from '@ahoy/shared';
 import { Game } from './game.js';
@@ -159,6 +159,13 @@ describe('campaign director', () => {
         switch (o.kind) {
           case 'reach': { const p = resolve(o.place, me); me.x = p.x; me.z = p.z; safe(); break; }
           case 'hold': { if (o.ashore) { const pl = o.place as { island?: string; village?: string }; const at = pl.village ? villageOf(pl.village)! : islandById(pl.island!)!; const sw = body(); sw.state.x = at.x; sw.state.z = at.z; for (let s2 = 0; s2 < (o.sec ?? 0) + 2; s2++) { safe(); sw.state.hp = 30; c.steps(1); } break; } const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
+          case 'dock': {
+            const isl = islandById((o.place as { island: string }).island)!; const b = berthFor(isl, me.shipClass, 1)!;
+            me.x = b.x - 14; me.z = b.z; me.speed = 0; me.sail = 0;
+            c.send({ t: 'dock', on: true }); safe(); c.steps(5);
+            expect(me.dock?.phase, `stage ${stage.id} dock`).toBe('moored');
+            break;
+          }
           case 'landfall': { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; safe(); c.steps(1); break; }
           case 'dive': {
             const p = o.place as { x: number; z: number }; const sw = body(); sw.state.x = p.x; sw.state.z = p.z; sw.wantDive = true;
@@ -209,6 +216,7 @@ describe('campaign director', () => {
           case 'loot': safe(); c.steps(5); expect(me.cargo.treasure).toBe(o.n); break;
           case 'extract': {
             removeSwimmer(w, pid, false);
+            if (me.dock) w.castOff(me);
             const h = HARBOR_POSITIONS[faction]; me.x = h.x; me.z = h.z; safe();
             for (const s of [...w.ships.values()]) if (s.story) w.ships.delete(s.id);
             c.send({ t: 'extract' });

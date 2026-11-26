@@ -19,6 +19,7 @@ import { HullDamage, listRoll, sailTatter } from './hull-damage';
 import type { Labels } from './labels';
 import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
+import { MooringLayer } from './mooring';
 import { PALETTE } from './palette';
 import { SwimmerLayer, type ShipRef } from './swimmers';
 import { SharkAttackLayer, type HullObstacle, type MarineHunters } from './shark-attack';
@@ -94,6 +95,8 @@ export class EntityManager implements EffectsLookup {
   private sharks: SharkAttackLayer;
   /** Perfect-centre SABOTAGE: boarding parties taking ships (ShipPublic.seize). */
   private seizes: SeizeLayer;
+  /** Mooring lines, fenders, gangplanks and lanterns for ships tied up at a pier (world/mooring.ts). */
+  private mooring: MooringLayer;
   private balls: THREE.InstancedMesh;
   private prevIdx = new IndexCache();
   private m4 = new THREE.Matrix4();
@@ -132,6 +135,7 @@ export class EntityManager implements EffectsLookup {
     this.swimmers = new SwimmerLayer(scene, labels);
     this.sharks = new SharkAttackLayer();
     this.seizes = new SeizeLayer(scene);
+    this.mooring = new MooringLayer(scene);
   }
 
   /** The marine renderer draws the hunting sharks' bodies (world/fish.ts). */
@@ -284,6 +288,7 @@ export class EntityManager implements EffectsLookup {
       this.animateShip(e, now, t, dt, 0, myFaction, fx);
       if (e.fade.gone) this.removeShip(id);
     }
+    this.mooring.sync(this.ships.values(), t, dt);
   }
 
   private animateShip(e: ShipEntity, now: number, t: number, dt: number, angVel: number, myFaction: string | null, fx: Effects): void {

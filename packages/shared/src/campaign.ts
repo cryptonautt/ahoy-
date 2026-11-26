@@ -88,6 +88,7 @@ export interface SpawnSpec {
 
 export type ObjectiveKind =
   | 'reach'      // be within `r` metres of `place`
+  | 'dock'       // moor alongside the pier of the island at `place` (press B near it, slowly)
   | 'landfall'   // stand on the dry land of the island at `place` (jump overboard with F and swim ashore)
   | 'dive'       // dive (V) to the seabed treasure at `place` and take it
   | 'observe'    // while diving, see `n` different kinds of sea life
@@ -127,7 +128,7 @@ export interface Objective {
 }
 
 /** What an optional sub-mission counts. `hull` (n = % of max hull) and `time` (n = seconds) are judged when you extract. */
-export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time' | 'species' | 'dive' | 'animals';
+export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time' | 'species' | 'dive' | 'animals' | 'dock';
 
 export interface SubMission {
   /** Unique within the stage ('a', 'b', 'c'). */
@@ -142,7 +143,7 @@ export interface SubMission {
 
 export const SUB_KIND_LABEL: Record<SubKind, string> = {
   fish: 'catches', salvage: 'salvaged', sink: 'sunk', sell: 'sales', buy: 'purchases', repair: 'repairs', board: 'boardings',
-  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds', species: 'species', dive: 'seconds diving', animals: 'animals',
+  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds', species: 'species', dive: 'seconds diving', animals: 'animals', dock: 'moorings',
 };
 
 export const ACTS: Record<1 | 2 | 3 | 4 | 5, { title: string; stages: string }> = {
@@ -419,9 +420,9 @@ export const STAGES: StageDef[] = [
     objectives: [
       { kind: 'salvage', n: 12, place: { nearest: 'wreck' }, text: 'Salvage wrecks for supplies ({n})',
         hailStart: H(WREN, 'The Saltborn waste nothing. Strip the wrecks. Your hold will thank you.') },
-      { kind: 'landfall', place: { island: 'saltborn_cay' }, text: 'Swim ashore on Saltborn Cay (F to jump overboard)',
-        hailStart: H(WREN, 'Saltborn Cay is the pale crescent west of the centre. Anchor off the beach, jump (F) and swim in.'),
-        hailDone: H(WREN, 'Feel that? Warm sand and no deck underfoot. The Saltborn live for this.') },
+      { kind: 'dock', place: { island: 'saltborn_cay' }, text: 'Moor at Saltwick\'s pier (B, slowly)',
+        hailStart: H(WREN, 'Saltwick has a proper pier on the near shore of the cay. Slow right down beside it and press B to moor.'),
+        hailDone: H(WREN, 'Neat berthing. Now press F to step onto the pier and walk into the village.') },
       { kind: 'hold', ashore: true, place: { village: 'saltborn_cay' }, r: 40, sec: 20, text: 'Trade at Saltwick\'s market: stand in the village square ({n})',
         hailStart: H(WREN, 'Walk inland to Saltwick, the village in the middle of the cay. Stand by the well while the Saltborn trade.'),
         hailDone: H(WREN, 'Good. Now back to your ship (R) before the sharks learn your name.') },
@@ -574,7 +575,7 @@ export const STAGES: StageDef[] = [
     subs: [
       S('a', 'sell', 4, 'Make four sales', 55),
       S('b', 'buy', 2, 'Restock with two purchases', 45),
-      S('c', 'hull', 70, 'Keep 70% hull', 55),
+      S('c', 'dock', 1, 'Moor at a village pier (B)', 60),
     ],
     outro: [
       P(VESS, 'Four admirals. Four shares. The ledger does not lie, Captain, and neither do I.'),
@@ -604,7 +605,9 @@ export const STAGES: StageDef[] = [
       { kind: 'defeat', text: 'Break the toll blockade' ,
         hailStart: H(FENN, 'Clear them out. My ships cannot pass until you do.'),
         hailDone: H(FENN, 'The road is open. And you are exactly who I hoped you were.') },
-      { kind: 'sell', n: 2, place: { nearest: 'merchant' }, text: 'Sell your haul at the far market ({n})',
+      { kind: 'dock', place: { island: 'crescent_bay' }, text: 'Moor at Turtle Cove\'s pier to trade (B)',
+        hailStart: H(FENN, 'The far market is the village pier at Turtle Cove, on the east coast. Moor there; a ship that is tied up can trade with the village.') },
+      { kind: 'sell', n: 2, place: { island: 'crescent_bay' }, text: 'Sell your haul at the Turtle Cove market ({n})',
         hailStart: H(FENN, 'Sell what you carry. Honest trade closes the road.') },
     ],
     subs: [
@@ -1039,8 +1042,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Follow the marker to the blockade line. Vance spawns when you arrive.', 'Fight: broadside her flagship. Or run: sail away at full speed and keep your distance until the timer in the tracker fills.', 'Head to your harbor or an extraction light and press X.'],
   },
   7: {
-    tips: ['Fish and salvage both fill your hold. Sell or bank before it is full.', 'To go ashore: park off Saltborn Cay, press F to jump overboard, swim to the beach. On land you walk and are safe from sharks. Press R to swim back to your ship.', 'Dive for the sub-mission: swim over water at least 3 m deep and press V. Your air lasts 40 seconds, so surface in time.', 'The smugglers arrive 30 seconds into the last step. Keep your guns loaded.'],
-    steps: ['Follow the marker to a wreck and park beside it. You need twelve units.', 'Sail beside Saltborn Cay, press F to jump overboard and swim onto the sand.', 'Walk inland (W/A/S/D steer your swimmer) to the village of Saltwick and stand near the well for 20 seconds. Houses and trees are solid; follow the dirt path.', 'Return to your ship (R), slow down, press 5 and fish until the counter hits 4.', 'Stay afloat for 90 seconds. Smugglers arrive at the 30-second mark: fight them off with Q/E.', 'Return to your harbor and press X.'],
+    tips: ['Fish and salvage both fill your hold. Sell or bank before it is full.', 'To go ashore: park off Saltborn Cay, press F to jump overboard, swim to the beach. On land you walk and are safe from sharks. Press R to swim back to your ship.', 'Dive for the sub-mission: swim over water at least 3 m deep and press V. Your air lasts 40 seconds, so surface in time.', 'The smugglers arrive 30 seconds into the last step. Keep your guns loaded.', 'Mooring: slow below 4 m/s within 60 m of the pier and press B. Your ship eases into a berth beside the pier and stops. F steps you onto the pier; B again casts off. Only the captain can moor.'],
+    steps: ['Follow the marker to a wreck and park beside it. You need twelve units.', 'Sail to the pier on Saltborn Cay, slow right down and press B to moor. Then press F to step onto the pier.', 'Walk along the pier and inland (W/A/S/D steer your walker) to the village of Saltwick and stand near the well for 20 seconds. Houses and trees are solid; follow the dirt path.', 'Return to your ship (R), slow down, press 5 and fish until the counter hits 4.', 'Stay afloat for 90 seconds. Smugglers arrive at the 30-second mark: fight them off with Q/E.', 'Return to your harbor and press X.'],
   },
   8: {
     tips: ['Press F while near the enemy hull to jump overboard, swim to it and climb. Pressing F again near the hull climbs aboard.', 'On the deck use keys 1–5 for boarding actions. Break something (helm, mast, cannons) to sabotage the ship.', 'Beware of sharks if you stay in the water too long, and of the crew throwing you off.', 'R returns you to your own ship if you get in trouble.'],
@@ -1055,12 +1058,12 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Follow the marker to the graveyard.', 'Park beside a wreck and let salvage tick up to ten units.', 'Jump (F), swim over the marker beside Sleeper\'s Isle and dive (V). The keepsake sits on the seabed; swim right over it.', 'Stay underwater and look around: you need three different kinds of sea life. Surface (V) for air if you run low.', 'Return to your ship (R). Three Stormcaller scouts arrive; sink them with broadsides.', 'Return to your harbor and press X.'],
   },
   11: {
-    tips: ['Thieves come in two waves, the second 20 seconds after the first. Do not leave the circle.', 'Sell surplus to merchants to make room, and buy ammo at the same time for the sub-missions.', 'Hold the circle even while fighting: the clock only runs while you are inside.'],
+    tips: ['Thieves come in two waves, the second 20 seconds after the first. Do not leave the circle.', 'Sell surplus to merchants to make room, and buy ammo at the same time for the sub-missions.', 'Hold the circle even while fighting: the clock only runs while you are inside.', 'The moor sub-mission works at any village pier: press B slowly beside one.'],
     steps: ['Salvage wrecks until the counter reaches twelve.', 'Sail to a merchant (marker), press T and sell twice.', 'Sail to the marker near your harbor and stay inside the ring for 45 seconds. Fight from inside the ring.', 'Return to your harbor and press X.'],
   },
   12: {
-    tips: ['Merchants move around, so watch the marker.', 'The toll cutters spawn 25 seconds after you start the road run.', 'Keep a few trade goods or fish back to sell at the far market.'],
-    steps: ['Sail to the centre of the map (marker).', 'Find a merchant and buy twice (ammo or food).', 'Follow the marker to the far corner. Two toll cutters appear on the way.', 'Sink both cutters.', 'Find a merchant at the far end and sell twice.', 'Head home and press X.'],
+    tips: ['Merchants move around, so watch the marker.', 'The toll cutters spawn 25 seconds after you start the road run.', 'Keep a few trade goods or fish back to sell at the far market.', 'Mooring: slow below 4 m/s within 60 m of the pier and press B. Your ship eases into a berth beside the pier and stops. F steps you onto the pier; B again casts off. Only the captain can moor.', 'A moored ship can buy and sell at the village market with T, just like at a merchant ship.'],
+    steps: ['Sail to the centre of the map (marker).', 'Find a merchant and buy twice (ammo or food).', 'Follow the marker to the far corner. Two toll cutters appear on the way.', 'Sink both cutters.', 'Sail to Turtle Cove (Crescent Bay) and moor at its pier with B.', 'With the ship moored, press T and sell twice at the village market.', 'Head home and press X.'],
   },
   13: {
     tips: ['Each rumour site is a marker on the map. Go there first, then deal with whatever spawns.', 'Rumour Rock is an island: park beside it, press F, swim ashore and walk up the slope. The clock only runs while you stand on land.', 'Loot chests from sunk raiders count for the sub-mission.'],

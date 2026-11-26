@@ -62,6 +62,8 @@ export type ClientMessage =
   | { t: 'jump_overboard' }
   /** While swimming: desired swim direction (world X/Z, any length; zero = tread water). Send on change and ~10 Hz. */
   | { t: 'swim'; dx: number; dz: number }
+  /** Captain, at sea, near an island pier: moor alongside it (on) or cast off (off). See docking.ts. */
+  | { t: 'dock'; on: boolean }
   /** While swimming (not ashore): dive under the surface (on) or come back up (off). Diving uses breath; see DIVE. */
   | { t: 'dive'; on: boolean }
   /** While swimming within reach of an enemy hull: start climbing aboard. */
@@ -204,6 +206,10 @@ export interface YouState {
     /** Spec §3: your running SABOTAGE attempt: the meter and the server's elapsed time when this snapshot was built. */
     heist?: { shipId: string; periodSec: number; zoneCenter: number; zoneWidth: number; phase0: number; elapsedMs: number; difficulty: string } | null;
   }) | null;
+  /** Docking: the nearest island pier and whether you can moor (absent when none is near). */
+  dock?: import('./docking.js').DockInfo | null;
+  /** Docking: the village market you can trade with while moored (same shape as a merchant's public info). */
+  dockMarket?: import('./types.js').MerchantPublic | null;
   /** Latest inspection of an enemy ship you boarded (GDD §6.2). */
   inspected: InspectResult | null;
   /** v4 Phase C: your body on the deck. null while overboard (absent from older servers). */

@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear, pushOutOfStructures,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -173,7 +173,13 @@ export function jumpOverboard(world: World, ship: ServerShip, me: CrewMember): s
   if (ship.sinking) return 'Your ship is sinking';
   if (ship.isNpc || ship.faction === 'npc') return 'Cannot jump from this ship';
   if (world.swimmers.has(me.playerId)) return 'You are already overboard';
-  const pos = besideHull(ship);
+  // Moored at a pier: step ashore onto the planking instead of into the sea.
+  let pos = besideHull(ship);
+  if (ship.dock?.phase === 'moored') {
+    const isl = ISLANDS.find(i => i.id === ship.dock!.islandId);
+    const berth = isl ? berthFor(isl, ship.shipClass, ship.dock.side) : null;
+    if (berth) pos = { x: berth.landing.x, z: berth.landing.z };
+  }
   const b = createBoarder(me.playerId, ship.faction, ship.id, pos);
   const state = stepBoarder(b, 0, { kind: 'jump' }).state;
   clampToWorld(state);
@@ -199,7 +205,7 @@ export function setDive(world: World, playerId: string, on: boolean): string | n
   if (!sw || sw.state.phase === 'dead') return 'You are not swimming';
   if (!on) { sw.wantDive = false; return null; }
   if (sw.state.phase !== 'swimming') return 'You cannot dive from a ship\'s deck';
-  if (landAt(sw.state.x, sw.state.z)) return 'You cannot dive on dry land';
+  if (landAt(sw.state.x, sw.state.z) || onPier(sw.state.x, sw.state.z)) return 'You cannot dive from dry land or the pier: step off the edge into the water';
   if (seabedDepth(sw.state.x, sw.state.z) < DIVE.minWater) return 'The water is too shallow to dive';
   if ((sw.breath ?? DIVE.maxBreath) < 5) return 'Catch your breath at the surface first';
   sw.wantDive = true; sw.returning = false;
@@ -211,7 +217,7 @@ function stepDive(sw: Swimmer, dt: number): void {
   const s = sw.state;
   let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
   const bed = seabedDepth(s.x, s.z);
-  const ashore = !!landAt(s.x, s.z);
+  const ashore = !!landAt(s.x, s.z) || !!onPier(s.x, s.z);
   sw.ashore = ashore;
   if (ashore || s.phase !== 'swimming' || bed < DIVE.minWater) sw.wantDive = false;
   if (breath <= 0) sw.wantDive = false;
