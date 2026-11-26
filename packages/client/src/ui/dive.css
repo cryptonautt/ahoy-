@@ -23,3 +23,5 @@
 .ahoy-ui .dive-dot { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; border: 1px solid rgba(255, 255, 255, .4); }
 @keyframes dive-pulse { from { opacity: 1; } to { opacity: .55; } }
 @media (max-width: 760px) { .ahoy-ui .dive-meter { top: 38%; } .ahoy-ui .dive-log-btn { left: auto; right: 12px; } }
+
+.ahoy-ui .dive-log-sec { margin: 10px 0 4px; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--accent, #ecc96e); }

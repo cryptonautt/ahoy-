@@ -91,6 +91,7 @@ export type ObjectiveKind =
   | 'landfall'   // stand on the dry land of the island at `place` (jump overboard with F and swim ashore)
   | 'dive'       // dive (V) to the seabed treasure at `place` and take it
   | 'observe'    // while diving, see `n` different kinds of sea life
+  | 'spot'       // while walking on an island, see `n` different kinds of island animals
   | 'fish'       // catch `n` things
   | 'salvage'    // salvage `n` units of wreck loot
   | 'sell'       // sell cargo to a merchant `n` times
@@ -126,7 +127,7 @@ export interface Objective {
 }
 
 /** What an optional sub-mission counts. `hull` (n = % of max hull) and `time` (n = seconds) are judged when you extract. */
-export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time' | 'species' | 'dive';
+export type SubKind = 'fish' | 'salvage' | 'sink' | 'sell' | 'buy' | 'repair' | 'board' | 'sabotage' | 'chest' | 'jump' | 'hull' | 'time' | 'species' | 'dive' | 'animals';
 
 export interface SubMission {
   /** Unique within the stage ('a', 'b', 'c'). */
@@ -141,7 +142,7 @@ export interface SubMission {
 
 export const SUB_KIND_LABEL: Record<SubKind, string> = {
   fish: 'catches', salvage: 'salvaged', sink: 'sunk', sell: 'sales', buy: 'purchases', repair: 'repairs', board: 'boardings',
-  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds', species: 'species', dive: 'seconds diving',
+  sabotage: 'sabotaged', chest: 'chests', jump: 'swims', hull: 'hull %', time: 'seconds', species: 'species', dive: 'seconds diving', animals: 'animals',
 };
 
 export const ACTS: Record<1 | 2 | 3 | 4 | 5, { title: string; stages: string }> = {
@@ -749,6 +750,9 @@ export const STAGES: StageDef[] = [
       { kind: 'hold', ashore: true, place: { village: 'lone_palm' }, r: 40, sec: 15, text: 'Rest in Palmrest village and talk to the elder ({n})',
         hailStart: H(WREN, 'There is a village inland, Palmrest. Rest by its well and let the elder see you.'),
         hailDone: H(WREN, 'The elder says the tide has been strange lately. Now to the water.') },
+      { kind: 'spot', n: 3, text: 'Find three kinds of island animals ({n})',
+        hailStart: H(WREN, 'The island is alive. Walk the village and the beach: chickens, pigs, crabs, goats. Get within a few strides of three different kinds.'),
+        hailDone: H(WREN, 'Good eyes. The Saltborn say an island that feeds you is an island that likes you.') },
       { kind: 'observe', n: 4, text: 'Dive the coral shelf and see four kinds of sea life ({n})',
         hailStart: H(WREN, 'The shelf around Lone Palm is the richest water on the map. Slip in, dive (V) and watch.'),
         hailDone: H(WREN, 'You read the water like a Saltborn. Up and back to your ship (R).') },
@@ -762,7 +766,7 @@ export const STAGES: StageDef[] = [
     ],
     subs: [
       S('a', 'fish', 12, 'Catch twelve fish', 65, { id: 'fishing', xp: 60 }),
-      S('b', 'salvage', 20, 'Salvage twenty units', 65, { id: 'repair', xp: 40 }),
+      S('b', 'animals', 6, 'See six kinds of island animals', 65, { id: 'fishing', xp: 40 }),
       S('c', 'species', 6, 'See six kinds of sea life', 55, { id: 'fishing', xp: 40 }),
     ],
     outro: [
@@ -1071,8 +1075,8 @@ export const STAGE_HINTS: Record<number, StageHints> = {
     steps: ['Sail to the marker. Vance waits there.', 'Sink Vance\'s flagship in the duel.', 'Three Admiralty warships arrive. Sink them all.', 'Head home and press X.'],
   },
   16: {
-    tips: ['You start far from home with little. Fish and salvage first, and keep your food store full.', 'Lone Palm\'s coral shelf is the best place on the map for sea life. Dive with V; your air lasts 40 seconds.', 'The marauders arrive in two groups, at 30 and 80 seconds. Keep ammo.', 'Fish steadily at station 5 and keep the sail down while fishing.'],
-    steps: ['Slow down, press 5 and fish six.', 'Sail to the nearest wreck and salvage ten units.', 'Sail to Lone Palm, press F to jump overboard and swim onto the beach.', 'Walk inland to the village of Palmrest and rest near its well for 15 seconds.', 'Walk back to the shore and swim into the shallows, then dive (V). Watch for four different kinds of sea life.', 'Return to your ship (R). Hold out for two minutes; marauders arrive twice.', 'The home marker points the way. Sail there, slow down and press X.'],
+    tips: ['You start far from home with little. Fish and salvage first, and keep your food store full.', 'Lone Palm\'s coral shelf is the best place on the map for sea life. Dive with V; your air lasts 40 seconds.', 'The marauders arrive in two groups, at 30 and 80 seconds. Keep ammo.', 'Fish steadily at station 5 and keep the sail down while fishing.', 'Animals wander, so wait a moment if the square looks empty. Crabs and tortoises are on the beach, goats on the high ground, boars and monkeys in the forest.'],
+    steps: ['Slow down, press 5 and fish six.', 'Sail to the nearest wreck and salvage ten units.', 'Sail to Lone Palm, press F to jump overboard and swim onto the beach.', 'Walk inland to the village of Palmrest and rest near its well for 15 seconds.', 'Look around the village and the beach: get within a few strides of three different kinds of animals (chickens, pigs, dogs, crabs, goats, gulls...).', 'Walk back to the shore and swim into the shallows, then dive (V). Watch for four different kinds of sea life.', 'Return to your ship (R). Hold out for two minutes; marauders arrive twice.', 'The home marker points the way. Sail there, slow down and press X.'],
   },
   17: {
     tips: ['Black Pearl is a bigger ship than yours. Do not fight her broadside to broadside: swim over instead.', 'Her two guards will shoot at you, so sink or avoid them while you swim.', 'Press F to jump and swim; F again near her hull climbs.'],
