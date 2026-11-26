@@ -9,7 +9,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { buildForest, type ForestView } from './forest';
-import { buildSettlementView, currentDaylight, type SettlementView } from './settlements';
+import { buildSettlementView, type SettlementView } from './settlements';
+import { IslandWeatherFx } from './islandweather';
+import { currentSky, currentFlash, lampLevel } from './islandlife';
+import { LightPool, NightLife, type PooledSpot } from './nightlife';
+import { windVector } from './islandlife';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
@@ -123,6 +127,10 @@ interface IslandView {
   foam: THREE.Mesh;
   shallows: THREE.Mesh;
   quality: Quality;
+  /** Wind, wetness, rain splashes, mist, flags (world/islandweather.ts) and the village's night lamps (world/nightlife.ts). */
+  fx: IslandWeatherFx;
+  night: NightLife;
+  terrainMat: THREE.MeshStandardMaterial;
 }
 
 export class IslandLayer {
@@ -130,12 +138,17 @@ export class IslandLayer {
   private quality: Quality = 'medium';
   private built = false;
   private rock = new THREE.DodecahedronGeometry(1, 0);
-  private matTerrain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  private lights: LightPool | null = null;
   private matRock = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 1, flatShading: true });
   private glbTried = new Set<string>();
   private lastT = 0;
 
   constructor(private scene: THREE.Scene) {}
+
+  /** The shared pool of real lamp lights (a few, moved to the lamps nearest the camera). */
+  get lightPool(): LightPool | null { return this.lights; }
+  /** The island views, for tests and stats. */
+  get viewsById(): ReadonlyMap<string, IslandView> { return this.views; }
 
   setQuality(q: Quality): void {
     if (q === this.quality && this.built) return;
@@ -147,6 +160,8 @@ export class IslandLayer {
   private rebuild(): void {
     for (const v of this.views.values()) this.disposeView(v);
     this.views.clear();
+    this.lights?.dispose();
+    this.lights = new LightPool(this.scene, this.quality);
     for (const def of ISLANDS) this.views.set(def.id, this.build(def));
     this.built = true;
     for (const def of ISLANDS) void this.tryGlb(def);
@@ -160,6 +175,9 @@ export class IslandLayer {
     for (const e of v.extras) if (e instanceof THREE.InstancedMesh) e.dispose();
     v.forest.dispose();
     v.settle.dispose();
+    v.fx.dispose();
+    v.night.dispose();
+    v.terrainMat.dispose();
   }
 
   private build(def: IslandDef): IslandView {
@@ -167,7 +185,8 @@ export class IslandLayer {
     group.position.set(def.x, 0, def.z);
     group.name = `island:${def.id}`;
 
-    const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP[this.quality]), this.matTerrain);
+    const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP[this.quality]), terrainMat);
     terrain.receiveShadow = true;
     terrain.userData.skipAutoShadow = true;
     group.add(terrain);
@@ -182,12 +201,17 @@ export class IslandLayer {
 
     // Forest, village, hamlets, paths and villagers sit on top of the terrain (they keep drawing over a GLB island: the
     // Blender terrain follows the same shared height function).
-    const forest = buildForest(def, this.quality);
+    const fx = new IslandWeatherFx(def, this.quality);
+    const forest = buildForest(def, this.quality, fx.wind);
     const settle = buildSettlementView(def, this.quality);
-    group.add(forest.group, settle.group);
+    const night = new NightLife(def, this.quality);
+    fx.addWet(terrainMat);
+    for (const m of forest.materials) fx.addWet(m);
+    for (const m of settle.wetMaterials) fx.addWet(m);
+    group.add(forest.group, settle.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, terrainMat };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
@@ -237,11 +261,12 @@ export class IslandLayer {
     } catch { /* optional asset: keep the procedural island */ }
   }
 
-  /** Animate the foam; `focus` is the camera focus (islands far beyond the fog are skipped). */
+  /** Animate the foam, the weather and the night life; `focus` is the camera focus (islands far beyond the fog are skipped). */
   update(t: number, focus: THREE.Vector3): void {
     const dt = this.lastT ? Math.min(0.1, Math.max(0, t - this.lastT)) : 0;
     this.lastT = t;
-    const daylight = currentDaylight();
+    const sky = currentSky(), flash = currentFlash();
+    const spots: PooledSpot[] = [];
     for (const v of this.views.values()) {
       const near = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < 2600;
       v.group.visible = near;
@@ -250,12 +275,19 @@ export class IslandLayer {
       mat.opacity = 0.55 + 0.35 * Math.sin(t * 1.3 + v.def.seed);
       const k = 1 + 0.012 * Math.sin(t * 0.9 + v.def.seed);
       v.foam.scale.set(k, 1, k);
-      v.settle.update(t, dt, focus, daylight);
+      const close = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < v.def.radius * 3.2;
+      const w = v.fx.update(t, dt, focus, sky, flash, close);
+      const wv = windVector(w.windDirection);
+      v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });
+      v.night.update(t, dt, close, sky.daylight, w.rain, w.wind);
+      if (close && v.night.lampGlow > 0.02) spots.push(...v.night.lightSpots());
     }
+    this.lights?.update(spots, focus.x, focus.z, lampLevel(sky.daylight), t);
   }
 
   dispose(): void {
     for (const v of this.views.values()) this.disposeView(v);
     this.views.clear();
+    this.lights?.dispose(); this.lights = null;
   }
 }

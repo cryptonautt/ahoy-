@@ -3,7 +3,7 @@
 // objective each tick, spawns story ships, sends hails + live progress to the captain, and on extraction decides
 // whether the stage is cleared and pays the reward. Clients never report progress; they only display it.
 import {
-  DIVE, FACTION_IDS, HARBOR_POSITIONS, SEABED_CHESTS, islandById, landAt, observableSpecies, villageOf, spottableAnimals, onPier, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
+  DIVE, FACTION_IDS, HARBOR_POSITIONS, SEABED_CHESTS, islandById, landAt, observableSpecies, villageOf, spottableAnimals, onPier, atmosphereAt, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
   objectiveList, relativeClass, stageById, stageUnlocked,
   type CampaignEnding, type CampaignRunPublic, type GameEvent, type Hail, type Objective, type Place, type SpawnSpec,
   type StageDef, type StageResult, type SubKind,
@@ -188,7 +188,7 @@ export class CampaignDirector implements StoryTap {
       if (!ship || ship.sinking || ship.captainId !== run.playerId) { this.end(run.playerId); continue; }
       run.objSec += dt; run.total += dt;
       this.watchDiver(run, dt);
-      this.watchWalker(run);
+      this.watchWalker(run, dt);
       const moored = ship.dock?.phase === 'moored';
       if (moored && !run.wasMoored) this.bump(run, 'dock', 1);
       run.wasMoored = !!moored;
@@ -203,10 +203,14 @@ export class CampaignDirector implements StoryTap {
   }
 
   /** On foot ashore: which island animals are within a few strides (for `spot` objectives and `animals` sub-missions). */
-  private watchWalker(run: Run): void {
+  private watchWalker(run: Run, dtSec: number): void {
     const sw = this.swimmer(run);
     if (!sw || !sw.ashore || sw.state.phase !== 'swimming') return;
-    for (const sp of spottableAnimals(sw.state.x, sw.state.z, this.game.now() / 1000)) {
+    // After dark and in the rain the island looks different: count the time ashore for the weather sub-missions.
+    const sky = atmosphereAt(this.game.now());
+    if (sky.daylight < 0.25) this.bump(run, 'night', dtSec);
+    if (sky.rain > 0.45 || sky.storm > 0.3) this.bump(run, 'storm', dtSec);
+    for (const sp of spottableAnimals(sw.state.x, sw.state.z, this.game.now() / 1000, sky)) {
       run.spotted.add(sp);
       if (run.spottedAll.has(sp)) continue;
       run.spottedAll.add(sp);

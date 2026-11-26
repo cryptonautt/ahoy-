@@ -19,3 +19,4 @@ export * from './islands.js';
 export * from './settlements.js';
 export * from './fauna.js';
 export * from './docking.js';
+export * from './island-life.js';

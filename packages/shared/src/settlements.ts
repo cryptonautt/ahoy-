@@ -31,7 +31,22 @@ export interface Building {
 export type SettlementKind = 'village' | 'hamlet';
 export type VillagerRole = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder';
 
-export interface Villager { x: number; z: number; role: VillagerRole; yaw: number }
+export interface Villager {
+  x: number; z: number; role: VillagerRole; yaw: number;
+  /** The doorstep of the house or hut they live in: they sleep behind it, set out from it and come home to it. */
+  home?: { x: number; z: number };
+}
+
+/** The front doorstep of a building (1.2 m out from the door), where residents come and go. */
+export function doorOf(b: Building): { x: number; z: number } {
+  return { x: b.x + Math.sin(b.yaw) * (b.d / 2 + 1.2), z: b.z + Math.cos(b.yaw) * (b.d / 2 + 1.2) };
+}
+
+/** Beside a building's door (`lateral` m along the front), a little further out: a spot to stand and work. */
+function beside(b: Building, lateral: number): { x: number; z: number } {
+  const d = doorOf(b), c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
+  return { x: d.x + c * lateral + sn * 0.8, z: d.z - sn * lateral + c * 0.8 };
+}
 export interface Path { points: { x: number; z: number }[]; width: number }
 
 export interface Settlement {
@@ -170,6 +185,20 @@ function buildVillage(def: IslandDef, site: { x: number; z: number }, R: number,
     const a = hash(i, 11, def.seed) * TAU, r = R * (0.3 + 0.45 * hash(i, 12, def.seed));
     villagers.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, role: i % 3 === 2 ? 'child' : 'villager', yaw: hash(i, 13, def.seed) * TAU });
   }
+  // More residents: staff at the tavern, hall and storehouses, and a second household member in most houses.
+  const work: { b: Building; lat: number; role: VillagerRole }[] = [];
+  for (const k of b) {
+    if (k.kind === 'tavern') work.push({ b: k, lat: -2.2, role: 'villager' }, { b: k, lat: 2.4, role: 'villager' });
+    if (k.kind === 'longhouse') work.push({ b: k, lat: 1.5, role: 'villager' });
+    if (k.kind === 'storehouse') work.push({ b: k, lat: 1.8, role: 'villager' }, { b: k, lat: -1.8, role: 'villager' });
+  }
+  for (const w of work) { const q = beside(w.b, w.lat); villagers.push({ x: q.x, z: q.z, role: w.role, yaw: w.b.yaw }); }
+  const homes = b.filter(k => k.kind === 'house');
+  homes.forEach((h, i) => {
+    if (hash(i, 14, def.seed) < 0.7) { const q = doorOf(h); villagers.push({ x: q.x + 2, z: q.z + 1, role: i % 2 ? 'child' : 'villager', yaw: h.yaw + Math.PI }); }
+  });
+  // Everyone lives somewhere: the households are dealt out across the houses (the elder and the guard get one too).
+  if (homes.length) villagers.forEach((v, i) => { v.home = doorOf(homes[i % homes.length]); });
   return { id: `${def.id}.village`, islandId: def.id, name: VILLAGE_NAMES[def.id] ?? `${def.name} Village`, kind: 'village', x: cx, z: cz, radius: R, buildings: b, villagers };
 }
 
@@ -192,6 +221,15 @@ function buildHamlet(def: IslandDef, index: number, site: { x: number; z: number
   const names = HAMLET_NAMES[def.id] ?? [];
   const villagers: Villager[] = [{ x: cx + 1.6, z: cz - 0.8, role: 'fisher', yaw: 2 }];
   if (huts > 3) villagers.push({ x: cx - 1.8, z: cz + 1.2, role: 'villager', yaw: 4 });
+  // A resident or two for each hut, who tend the fire and mend nets by the rack, and sleep in their hut.
+  const dwellings = b.filter(k => k.kind === 'hut' || k.kind === 'tent');
+  const rack = b.find(k => k.kind === 'fishing_rack');
+  dwellings.forEach((h, i) => {
+    if (i === 0) return; // the fisher above lives in the first hut
+    const q = doorOf(h);
+    villagers.push(i % 3 === 2 ? { x: q.x + 1.2, z: q.z + 0.6, role: 'child', yaw: h.yaw + Math.PI } : rack && i % 2 ? { x: rack.x + 1.6, z: rack.z + 1.2, role: 'fisher', yaw: rack.yaw } : { x: cx + Math.cos(i * 2.1) * 2.4, z: cz + Math.sin(i * 2.1) * 2.4, role: 'villager', yaw: i });
+  });
+  villagers.forEach((v, i) => { if (dwellings.length) v.home = doorOf(dwellings[i % dwellings.length]); });
   return { id: `${def.id}.hamlet${index}`, islandId: def.id, name: names[index] ?? `${def.name} Camp ${index + 1}`, kind: 'hamlet', x: cx, z: cz, radius: R, buildings: b, villagers };
 }
 
@@ -238,6 +276,16 @@ export function islandLayout(def: IslandDef): IslandLayout {
   const shoreAngle = coastAngle(def, site);
   const village = buildVillage(def, site, R, shoreAngle);
   village.buildings.push(...dockAndLighthouse(def, village, shoreAngle));
+  // Two fishers work the beach by the pier: they set out from their houses at dawn.
+  const pier = village.buildings.find(b => b.kind === 'dock');
+  if (pier) {
+    const start = { x: pier.x - Math.sin(pier.yaw) * (pier.d / 2 + 0.5), z: pier.z - Math.cos(pier.yaw) * (pier.d / 2 + 0.5) };
+    const houses = village.buildings.filter(b => b.kind === 'house').sort((a, c) => Math.hypot(a.x - pier.x, a.z - pier.z) - Math.hypot(c.x - pier.x, c.z - pier.z));
+    [-1, 1].forEach((side, i) => {
+      const x = start.x + Math.cos(pier.yaw) * side * 3.2, z = start.z - Math.sin(pier.yaw) * side * 3.2;
+      if (groundY(x, z) > 1.0) village.villagers.push({ x, z, role: 'fisher', yaw: pier.yaw, home: houses.length ? doorOf(houses[i % houses.length]) : undefined });
+    });
+  }
   const settlements: Settlement[] = [village];
   const avoid = [{ x: site.x, z: site.z, r: R * 1.2 }];
   const hamlets = def.radius >= 110 ? 3 : 2;

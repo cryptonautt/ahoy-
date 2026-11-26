@@ -2,7 +2,7 @@
 // (species you have seen, remembered per device) and a touch dive button. The server judges diving (DIVE in shared
 // islands.ts); this file only sends `{ t: 'dive' }` and shows what the snapshot says.
 // Keys: V dive / surface (while overboard; on a ship V is still the on-deck view), L wildlife log.
-import { ANIMALS, ANIMAL_IDS, DIVE, SPECIES, SPECIES_IDS, islandNear, observableSpecies, seabedDepth, spottableAnimals, type AnimalId, type SpeciesId } from '@ahoy/shared';
+import { ANIMALS, ANIMAL_IDS, DIVE, SPECIES, SPECIES_IDS, islandNear, inIslandShallows, observableSpecies, seabedDepth, surfaceSpecies, spottableAnimals, type AnimalId, type SpeciesId } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { button, h, setHidden } from './dom';
@@ -108,13 +108,13 @@ export class DiveUI {
     this.net.send({ t: 'dive', on: !sw.diving });
   }
 
-  private discover(x: number, z: number, depth: number): void {
+  private discover(x: number, z: number, depth: number, surface = false): void {
     const now = performance.now();
     if (now < this.nextDiscover) return;
     this.nextDiscover = now + DISCOVER_EVERY_MS;
     const snap = this.store.snapshot;
     const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
-    for (const id of newSpecies(this.known, observableSpecies(x, z, depth, worldT))) {
+    for (const id of newSpecies(this.known, surface ? surfaceSpecies(x, z, worldT) : observableSpecies(x, z, depth, worldT))) {
       this.known.add(id);
       this.store.toast(`New species: ${SPECIES[id].name}. ${SPECIES[id].blurb}`, 'good');
       this.lastLogKey = '';
@@ -172,6 +172,7 @@ export class DiveUI {
     if (sw && !sw.ashore) {
       const water = seabedDepth(sw.x, sw.z);
       if (diving) hint = b4(snap?.you?.swimmer?.breath) ? 'Low on air: press V to surface!' : 'Press V to surface';
+      else if (inIslandShallows(sw.x, sw.z)) hint = water >= DIVE.minWater ? 'Safe island shallows: swim, or press V to dive' : 'Safe island shallows: look for fish and turtles';
       else if (water >= DIVE.minWater && (snap?.you?.swimmer?.breath ?? DIVE.maxBreath) >= 5) hint = 'Press V to dive and look for wildlife';
       else if (water < DIVE.minWater) hint = 'Too shallow to dive here';
     } else if (sw?.ashore) hint = isl ? `Ashore on ${isl.name}` : 'Ashore';
@@ -179,7 +180,11 @@ export class DiveUI {
     setHidden(this.hint, !hint);
 
     if (sw?.diving) this.discover(sw.x, sw.z, sw.depth ?? 0);
-    else if (sw?.ashore) this.spot(sw.x, sw.z);
+    else if (sw) {
+      // At the surface or wading: reef life can be seen through the shallows without diving.
+      this.discover(sw.x, sw.z, 0, true);
+      if (sw.ashore) this.spot(sw.x, sw.z);
+    }
     this.renderLog();
   }
 

@@ -189,7 +189,7 @@ export class SeaLife {
   setQuality(q: Quality): void { this.cap = CREATURE_CAP[q]; }
 
   /** Show `list` (already filtered to the creatures worth drawing) at time `t` (seconds). `from` sorts by distance. */
-  update(list: Creature[], t: number, from: { x: number; z: number }): void {
+  update(list: Creature[], t: number, from: { x: number; z: number }, surfaceY?: (x: number, z: number) => number): void {
     this.frame++;
     const sorted = list.length > this.cap
       ? [...list].sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z)).slice(0, this.cap)
@@ -203,7 +203,7 @@ export class SeaLife {
         this.views.set(c.id, v);
       }
       v.seen = this.frame;
-      v.built.root.position.set(c.x, -c.depth, c.z);
+      v.built.root.position.set(c.x, surfaceY ? surfaceY(c.x, c.z) - c.depth : -c.depth, c.z);
       v.built.root.rotation.y = c.heading;
       v.built.animate(t, v.seed);
     }

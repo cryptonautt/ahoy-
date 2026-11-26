@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -418,7 +418,7 @@ export function stepSwimmers(world: World, dt: number): void {
     const damage = sw.pendingDamage;
     sw.pendingDamage = 0;
     if (sw.state.phase === 'swimming') stepDive(sw, dt); else { sw.depth = 0; sw.wantDive = false; sw.ashore = false; }
-    const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore });
+    const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore || inIslandShallows(sw.state.x, sw.state.z) });
     sw.state = res.state;
     clampToWorld(sw.state);
     // Walking ashore: houses, huts and tree trunks are solid.
@@ -438,7 +438,7 @@ export function stepSwimmers(world: World, dt: number): void {
     }
     if (sw.state.phase === 'swimming') {
       sw.action = null;
-      if (!sw.ashore && !isDiving(sw)) stepShark(world, sw, dt);
+      if (!sw.ashore && !inIslandShallows(sw.state.x, sw.state.z) && !isDiving(sw)) stepShark(world, sw, dt);
       if (sw.returning) {
         const ally = nearestInReach(world, sw.state, s => isAllied(s, sw.state.faction));
         if (ally && tryReturnAboard(world, sw, ally)) continue;

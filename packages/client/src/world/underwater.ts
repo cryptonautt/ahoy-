@@ -5,9 +5,15 @@
 // Cost control: the seabed and the plants are rebuilt only when the diver crosses an 8 m cell; instances are capped
 // per quality; creatures are capped in sealife.ts.
 import * as THREE from 'three';
-import { SEABED_CHESTS, creaturesNear, groundY, seabedDepth } from '@ahoy/shared';
+import { SEABED_CHESTS, creaturesNear, groundY, seabedDepth, surfaceCreatures } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { SeaLife } from './sealife';
+import { waveHeight } from './waves';
+
+/** Creatures drawn at the surface (seen from above the water) per quality. */
+export const SHALLOWS_CAP: Record<Quality, number> = { low: 0, medium: 12, high: 22 };
+/** The surface creatures are shown within this distance (m) of the viewer. */
+export const SHALLOWS_RADIUS = 50;
 import { terrainColor } from './islands';
 
 const SHALLOW_FOG = new THREE.Color('#2aa6b0');
@@ -95,11 +101,15 @@ export interface UnderwaterFrame {
   /** Client time (s) for animation; server-synced time (s) for the creatures. */
   t: number; worldT: number; dt: number;
   quality: Quality;
+  /** Not diving, in the sea: draw the wildlife that can be seen from the surface. */
+  surface?: boolean;
 }
 
 export class Underwater {
   readonly group = new THREE.Group();
   readonly life: SeaLife;
+  /** Wildlife seen from above the water (swimming at the surface, wading, or sailing over a reef). */
+  readonly shallows: SeaLife;
   private fog = new THREE.Color();
   private active = false;
   private quality: Quality | null = null;
@@ -131,6 +141,8 @@ export class Underwater {
 
   constructor(private scene: THREE.Scene) {
     this.life = new SeaLife(scene);
+    this.shallows = new SeaLife(scene);
+    this.shallows.setVisible(true);
     this.group.visible = false;
     this.group.name = 'underwater';
 
@@ -223,6 +235,7 @@ export class Underwater {
     const on = f.diving && cam.y < -0.2;
     if (f.quality !== this.quality) { this.quality = f.quality; this.setQuality(f.quality); }
     if (on !== this.active) this.setActive(on);
+    this.updateShallows(f, !on);
     if (!on) return;
 
     // Fog / background: written after the atmosphere update, which rewrites them every frame when we are not active.
@@ -244,6 +257,14 @@ export class Underwater {
     this.updateBubbles(cam, f.dt);
     this.updateChests(cam, f.t);
     this.life.update(creaturesNear(f.x, f.z, f.worldT, 70), f.worldT, f);
+  }
+
+  /** Reef dwellers rising near the surface, seen from a boat, a beach or the water; hidden when diving (the full sea life shows then). */
+  private updateShallows(f: UnderwaterFrame, show: boolean): void {
+    const cap = SHALLOWS_CAP[f.quality];
+    if (!show || !f.surface || cap === 0) { this.shallows.update([], f.worldT, f); return; }
+    this.shallows.cap = cap;
+    this.shallows.update(surfaceCreatures(f.x, f.z, f.worldT, SHALLOWS_RADIUS), f.worldT, f, (x, z) => waveHeight(x, z, f.t));
   }
 
   private setQuality(q: Quality): void {

@@ -7,17 +7,19 @@
 // paths); fire / smoke / beacon are a handful of additive sprites. Detail scales with the graphics quality.
 import * as THREE from 'three';
 import {
-  groundY, islandLayout, npcLook, type Building, type BuildingKind, type IslandDef, type Path, type Settlement, type Villager,
+  groundY, islandLayout, npcLook, villagerRoutine, type AtmosphereState, type Building, type BuildingKind, type IslandDef, type Path,
+  type Settlement, type Villager, type VillagerRoutine,
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
 import { Mesher, hashStr } from './mesher';
+import { routineFade } from './islandlife';
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
 export type Detail = 0 | 1 | 2;
 export const DETAIL: Record<Quality, Detail> = { low: 0, medium: 1, high: 2 };
 /** Villagers instantiated at once (nearest first) per quality. */
-export const VILLAGER_CAP: Record<Quality, number> = { low: 0, medium: 10, high: 22 };
+export const VILLAGER_CAP: Record<Quality, number> = { low: 0, medium: 16, high: 34 };
 /** Villagers appear inside this distance (m) of the camera focus and vanish beyond the second. */
 export const VILLAGER_NEAR = 140, VILLAGER_FAR = 175;
 
@@ -371,7 +373,13 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 
 // ───────── Villagers ─────────
 
-interface VillagerSlot { id: string; v: Villager; settlement: Settlement; char: Character | null; y: number; pose: Pose; scale: number }
+interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
+interface VillagerSlot {
+  id: string; v: Villager; settlement: Settlement; index: number;
+  char: Character | null; y: number; pose: Pose; scale: number;
+  /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
+  x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
+}
 
 const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave' };
 
@@ -381,43 +389,147 @@ export function villagerPose(id: string, role: Villager['role']): Pose {
   return ROLE_POSE[role];
 }
 
+/** The pose for what a villager is doing right now (the shared routine's activity). Pure. */
+export function activityPose(id: string, role: Villager['role'], activity: VillagerRoutine['activity']): Pose {
+  switch (activity) {
+    case 'trade': return 'trade';
+    case 'guard': return 'idle';
+    case 'drink': case 'rest': return 'idle';
+    case 'play': return 'cheer';
+    case 'chat': return hashStr(id, 7) < 0.5 ? 'wave' : 'idle';
+    case 'work': return role === 'child' ? 'cheer' : role === 'fisher' ? 'haul' : 'work';
+    default: return villagerPose(id, role);
+  }
+}
+
+/** Villagers walk to their post at this pace (m/s). */
+export const VILLAGER_WALK = 1.4;
+
+/** Step a position toward a target at `speed`; returns the new position and whether it moved. Pure. */
+export function stepToward(x: number, z: number, tx: number, tz: number, speed: number, dt: number): { x: number; z: number; moved: boolean } {
+  const dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz);
+  if (d < 0.08) return { x: tx, z: tz, moved: false };
+  // A huge jump (a first sighting, the clock was set) snaps instead of striding across the island.
+  if (d > 90) return { x: tx, z: tz, moved: false };
+  const step = Math.min(d, speed * dt);
+  return { x: x + (dx / d) * step, z: z + (dz / d) * step, moved: true };
+}
+
+let lanternGeo: THREE.BufferGeometry | null = null, lanternMat: THREE.MeshBasicMaterial | null = null, mugGeo: THREE.BufferGeometry | null = null, mugMat: THREE.MeshStandardMaterial | null = null;
+function makeLantern(): THREE.Group {
+  lanternGeo ??= new THREE.BoxGeometry(0.12, 0.18, 0.12);
+  lanternMat ??= new THREE.MeshBasicMaterial({ color: '#ffdf8a' });
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(lanternGeo, lanternMat); body.userData.skipAutoShadow = true;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#ffd27a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.8 }));
+  glow.scale.setScalar(1.3);
+  g.add(body, glow);
+  g.position.set(0.34, 0.92, 0.2); // approximate hand height; the characters' hands are not tracked
+  return g;
+}
+function makeMug(): THREE.Mesh {
+  mugGeo ??= new THREE.CylinderGeometry(0.045, 0.04, 0.1, 6);
+  mugMat ??= new THREE.MeshStandardMaterial({ color: '#8a6a3a', roughness: 0.8 });
+  const m = new THREE.Mesh(mugGeo, mugMat);
+  m.position.set(0.3, 1.08, 0.26); m.userData.skipAutoShadow = true;
+  return m;
+}
+
 export class VillagerCrowd {
   private slots: VillagerSlot[] = [];
   private nCreated = 0;
+  private sky: AtmosphereState | null = null;
   constructor(private group: THREE.Group, private def: IslandDef, settlements: readonly Settlement[], private quality: Quality) {
     for (const s of settlements) s.villagers.forEach((v, i) => {
       const id = `${s.id}.v${i}`;
-      this.slots.push({ id, v, settlement: s, char: null, y: groundY(v.x, v.z), pose: villagerPose(id, v.role), scale: v.role === 'child' ? 0.64 : 1 });
+      this.slots.push({ id, v, settlement: s, index: i, char: null, y: groundY(v.x, v.z), pose: villagerPose(id, v.role), scale: v.role === 'child' ? 0.64 : 1, x: v.x, z: v.z, yaw: v.yaw, fade: 1, props: null });
     });
   }
   get active(): number { return this.slots.filter(s => s.char).length; }
   get total(): number { return this.slots.length; }
+  /** Villagers out and about right now (present in the current routine, fully or partly faded in). */
+  get out(): number { return this.slots.filter(s => s.fade > 0.02).length; }
 
-  update(dt: number, t: number, focus: THREE.Vector3): void {
+  private routineOf(s: VillagerSlot): VillagerRoutine | null {
+    return this.sky ? villagerRoutine(s.settlement, s.v, s.index, this.sky) : null;
+  }
+
+  update(dt: number, t: number, focus: THREE.Vector3, sky?: AtmosphereState | null): void {
+    const firstSky = !this.sky && !!sky;
+    this.sky = sky ?? null;
     const cap = VILLAGER_CAP[this.quality];
     if (cap === 0 && this.active === 0) return;
-    const dist = (s: VillagerSlot) => Math.hypot(s.v.x - focus.x, s.v.z - focus.z);
+    const dist = (s: VillagerSlot) => Math.hypot(s.x - focus.x, s.z - focus.z);
+    // The routines first, so a villager whose time has come to go indoors fades out before they are removed.
+    const routines = new Map<VillagerSlot, VillagerRoutine | null>();
+    for (const s of this.slots) {
+      const near = dist(s) < VILLAGER_FAR + 40;
+      if (!near && !s.char) {
+        // Out of sight: keep the slot where it will be (no walking), so it is right when you come back.
+        const r = this.routineOf(s);
+        if (r) { s.x = r.x; s.z = r.z; s.yaw = r.yaw; s.fade = r.present ? 1 : 0; }
+        continue;
+      }
+      const r = this.routineOf(s);
+      routines.set(s, r);
+      if (firstSky && r) { s.x = r.x; s.z = r.z; s.yaw = r.yaw; s.fade = r.present ? 1 : 0; }
+    }
     for (const s of this.slots) if (s.char && (cap === 0 || dist(s) > VILLAGER_FAR)) this.remove(s);
     if (cap > 0) {
       let active = this.active, created = 0;
-      const near = this.slots.filter(s => !s.char && dist(s) < VILLAGER_NEAR).sort((a, b) => dist(a) - dist(b));
+      const near = this.slots.filter(s => !s.char && dist(s) < VILLAGER_NEAR && (s.fade > 0.02 || routines.get(s)?.present !== false)).sort((a, b) => dist(a) - dist(b));
       for (const s of near) { if (active >= cap || created >= 2) break; this.add(s); active++; created++; }
     }
-    for (const s of this.slots) s.char?.update(dt, t);
+    for (const s of this.slots) {
+      if (!s.char) continue;
+      const r = routines.get(s) ?? null;
+      const present = r ? r.present : true;
+      s.fade = routineFade(s.fade, present, dt);
+      if (!present && s.fade <= 0.02) { s.fade = 0; this.remove(s); continue; }
+      let pose = s.pose;
+      if (r) {
+        const m = stepToward(s.x, s.z, r.x, r.z, VILLAGER_WALK, dt);
+        s.x = m.x; s.z = m.z;
+        if (m.moved) { s.yaw = Math.atan2(r.x - s.x, r.z - s.z); pose = 'walk'; }
+        else { const dy = Math.atan2(Math.sin(r.yaw - s.yaw), Math.cos(r.yaw - s.yaw)); s.yaw += dy * Math.min(1, dt * 4); pose = activityPose(s.id, s.v.role, r.activity); }
+        this.setProps(s, r);
+      }
+      s.y = Math.max(groundY(s.x, s.z), 0.2);
+      const e = s.fade * s.fade * (3 - 2 * s.fade);
+      s.char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
+      s.char.root.rotation.y = s.yaw;
+      s.char.root.scale.setScalar(s.scale * (0.001 + 0.999 * e));
+      s.char.root.visible = e > 0.01;
+      if (pose !== s.pose) { s.pose = pose; s.char.setPose(pose); }
+      s.char.update(dt, t);
+    }
+  }
+
+  /** The lantern a villager carries after dark and the mug of an evening drinker. */
+  private setProps(s: VillagerSlot, r: VillagerRoutine): void {
+    const want = { lantern: r.lamp && r.activity !== 'drink', mug: r.activity === 'drink' };
+    const props = s.props ??= { lantern: null, mug: null };
+    if (want.lantern && !props.lantern) { props.lantern = makeLantern(); s.char!.root.add(props.lantern); }
+    if (!want.lantern && props.lantern) { props.lantern.removeFromParent(); props.lantern = null; }
+    if (want.mug && !props.mug) { props.mug = makeMug(); s.char!.root.add(props.mug); }
+    if (!want.mug && props.mug) { props.mug.removeFromParent(); props.mug = null; }
   }
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
     const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality });
-    char.root.position.set(s.v.x - this.def.x, s.y, s.v.z - this.def.z);
-    char.root.rotation.y = s.v.yaw;
+    char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
+    char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);
     char.setPose(s.pose);
     this.group.add(char.root);
     s.char = char; this.nCreated++;
   }
 
-  private remove(s: VillagerSlot): void { s.char?.dispose(); s.char = null; }
+  private remove(s: VillagerSlot): void {
+    if (s.props) { s.props.lantern?.removeFromParent(); s.props.mug?.removeFromParent(); s.props = null; }
+    s.char?.dispose(); s.char = null;
+  }
 
   dispose(): void { for (const s of this.slots) this.remove(s); }
   get created(): number { return this.nCreated; }
@@ -429,7 +541,10 @@ export class VillagerCrowd {
 
 export interface SettlementView {
   group: THREE.Group;
-  update(t: number, dt: number, focus: THREE.Vector3, daylight: number): void;
+  /** `ctx.sky` runs the villagers' daily routines; `ctx.wind` (unit x/z, strength 0..1) blows the smoke downwind. */
+  update(t: number, dt: number, focus: THREE.Vector3, daylight: number, ctx?: { sky?: AtmosphereState | null; wind?: { x: number; z: number; strength: number } }): void;
+  /** Materials that darken when it rains (buildings and paths). */
+  wetMaterials: THREE.MeshStandardMaterial[];
   dispose(): void;
   stats: { triangles: number; buildings: number; fires: number; smokes: number; beacons: number; villagers: number };
   crowd: VillagerCrowd;
@@ -447,6 +562,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
   const windows = new THREE.Mesh(b.windows, winMat);
   windows.userData.skipAutoShadow = true;
   const pathMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const solidMat = solid.material as THREE.MeshStandardMaterial;
   const paths = new THREE.Mesh(b.paths, pathMat);
   paths.receiveShadow = true; paths.userData.skipAutoShadow = true;
   group.add(solid, windows, paths);
@@ -483,12 +599,13 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
   const away = new THREE.Vector3(1e9, 0, 1e9);
 
   return {
-    group, crowd,
+    group, crowd, wetMaterials: [solidMat, pathMat],
     stats: { triangles: b.triangles, buildings: b.buildings, fires: b.fires.length, smokes: fx.smoke.length, beacons: b.beacons.length, villagers: crowd.total },
-    update(t, dt, focus, daylight) {
+    update(t, dt, focus, daylight, ctx) {
       group.getWorldPosition(world);
       const near = Math.hypot(world.x - focus.x, world.z - focus.z) < def.radius * 3.2;
-      if (!near) { crowd.update(dt, t, away); return; }
+      if (!near) { crowd.update(dt, t, away, ctx?.sky); return; }
+      const wind = ctx?.wind ?? { x: 0.8, z: 0.3, strength: 0.3 };
       const night = 1 - smooth(0.12, 0.6, daylight);
       winMat.color.copy(dayCol).lerp(nightCol, night);
       fireMat.opacity = 0.55 + 0.45 * night;
@@ -499,7 +616,9 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
       for (const m of fx.smoke) {
         const k = (t * 0.28 + m.phase) % 1;
         m.s.visible = true;
-        m.s.position.set(m.base.x + k * 1.4, m.base.y + k * 4.5, m.base.z + k * 0.6);
+        // Smoke leans downwind: the stronger the wind, the flatter and longer the plume.
+        const lean = 1.4 + 9 * wind.strength;
+        m.s.position.set(m.base.x + wind.x * k * lean, m.base.y + k * (4.5 - 2 * wind.strength), m.base.z + wind.z * k * lean);
         m.s.scale.setScalar(0.6 + k * 2.6);
         // Fade in and out: opacity is shared, so shrink instead of fading out per sprite.
         if (k > 0.85) m.s.scale.multiplyScalar((1 - k) / 0.15);
@@ -511,7 +630,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
         beamMat.opacity = 0.2 * night;
         bc.beams.forEach((beam, k) => { beam.visible = night > 0.05; beam.rotation.y = t * 0.55 + k * Math.PI; });
       }
-      crowd.update(dt, t, focus);
+      crowd.update(dt, t, focus, ctx?.sky);
     },
     dispose() {
       crowd.dispose();
