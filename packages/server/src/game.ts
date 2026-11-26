@@ -9,6 +9,7 @@ import { SERVER } from './config.js';
 import { handleLobbyMessage } from './lobby.js';
 import { settleWarIfDue } from './war.js';
 import { Accounts } from './accounts.js';
+import { CampaignDirector } from './campaign.js';
 import { VoyagePersistence } from './persistence.js';
 import { ProfileStore } from './profiles.js';
 import { parseRaw, validate } from './session.js';
@@ -64,6 +65,8 @@ export class Game {
   readonly accounts: Accounts;
   readonly persistence: VoyagePersistence;
   readonly world: World;
+  /** Campaign "The Drowned Crown": objective judge, story ships and rewards. */
+  readonly campaign: CampaignDirector;
   readonly players = new Map<string, Player>();
   readonly rng: Rng;
   readonly now: () => number;
@@ -91,7 +94,9 @@ export class Game {
     this.accounts = new Accounts(opts.dataDir ?? null);
     this.persistence = new VoyagePersistence(opts.dataDir ?? null);
     this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId),
-      onHullRepaired: (ship, done) => onHullRepaired(this, ship, done), onPrizeTaken: (playerId, prize) => onPrizeTaken(this, playerId, prize) }, this.now());
+      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => onPrizeTaken(this, playerId, prize) }, this.now());
+    this.campaign = new CampaignDirector(this);
+    this.world.story = this.campaign;
     this.persistence.restore(this);
     bindGameplay(this);
   }
@@ -127,6 +132,7 @@ export class Game {
     settleWarIfDue(this);
     this.ticks++;
     this.world.step(dt, now);
+    this.campaign.tick(dt);
 
     // Disconnect protection (GDD §18.4): a captain who stays away too long abandons the ship.
     for (const ship of [...this.world.ships.values()]) {

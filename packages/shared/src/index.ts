@@ -14,3 +14,4 @@ export * from './deck/index.js';
 export * from './rules/shark.js';
 export * from './rules/heist.js';
 export * from './rules/seize.js';
+export * from './campaign.js';
