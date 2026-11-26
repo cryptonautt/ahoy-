@@ -345,6 +345,7 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
   const paid = fromBank > 0 ? (fromPurse > 0 ? ` (${fromPurse} from purse, ${fromBank} from your bank)` : ' (from your bank)') : '';
   const clamped = n < qty ? ` — only ${n} of ${qty} available/needed` : '';
   const stored = item === 'repair_kit' ? ` — stored aboard (${ship.repairKits} kit${ship.repairKits === 1 ? '' : 's'}; an Overhaul uses one)` : '';
+  game.campaign.onTrade(ship, 'buy');
   game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}` });
 }
 
@@ -355,6 +356,7 @@ function sell(game: Game, player: Player, ship: ServerShip, merchantId: string, 
   const value = merchantSellValue(item, n);
   ship.cargo[item] -= n;
   ship.purse += value;
+  game.campaign.onTrade(ship, 'sell');
   game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)` });
 }
 
@@ -393,6 +395,8 @@ function extract(game: Game, player: Player, ship: ServerShip): void {
   if (Math.abs(ship.speed) >= EXTRACTION.maxSpeed) { game.error(player, `Slow down below ${EXTRACTION.maxSpeed} m/s to extract`); return; }
 
   const now = game.now();
+  // Campaign: judge the stage (and pay its reward) BEFORE the crew leave, so their profiles already hold it.
+  const stageResult = game.campaign.onExtract(ship);
   const payout = extractionPayout(ship.purse, ship.cargo, ship.shipClass);
   const crew = [...ship.crew];
   const goldShares = splitLoot(payout.gold, crew.length);
@@ -420,6 +424,7 @@ function extract(game: Game, player: Player, ship: ServerShip): void {
       outcome: 'extracted', goldBanked: goldShares[i], materialsBanked: matShares[i], cargoLostValue: 0,
       durationSec: Math.round((now - p.voyageStartedAt) / 1000),
       shipClass: ship.shipClass, rewardMult: payout.rewardMult, bonusGold: bonusShares[i],
+      ...(stageResult && c.playerId === ship.captainId ? { stage: stageResult } : {}),
     });
   });
   game.log(`${ship.id} extracted: ${payout.gold} gold (×${payout.rewardMult} ${ship.shipClass}), ${payout.materials} materials across ${crew.length} crew`);

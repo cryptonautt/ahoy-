@@ -50,6 +50,13 @@ export interface WorldHooks {
   onPrizeTaken?(playerId: string, prize: PrizeShip): void;
 }
 
+/** Campaign seam (server/src/campaign.ts): the director watches every event and salvage tick. Optional. */
+export interface StoryTap {
+  onEvent(e: GameEvent): void;
+  /** `units` of wreck loot just came aboard `ship`. */
+  onSalvage(ship: ServerShip, units: number): void;
+}
+
 export interface WorldPublicView {
   ships: ShipPublic[]; projectiles: ProjectilePublic[]; merchants: MerchantPublic[]; chests: ChestPublic[];
   wrecks: WreckPublic[]; extractions: ExtractionPublic[]; swimmers: SwimmerPublic[];
@@ -85,6 +92,8 @@ export class World {
   /** v2: buffered XP / reputation (flushed through `gameplay`). */
   ledger = new ProgressLedger();
   gameplay: GameplayBridge | null;
+  /** Campaign director tap (null = no campaign). */
+  story: StoryTap | null = null;
   /** Events accumulated since the last snapshot broadcast. */
   events: GameEvent[] = [];
   tick = 0;
@@ -150,6 +159,30 @@ export class World {
     return ship;
   }
 
+  /**
+   * Campaign: spawn a named, relentless NPC ship at (x, z) that hunts `targetId` (never flees, never respawns).
+   * `story` marks it for the director; its cargo is a normal smuggler's so sinking it pays out like any other.
+   */
+  spawnStoryShip(opts: { name: string; shipClass: ShipClassId; x: number; z: number; playerId: string; stage: number; targetId: string; now: number }): ServerShip {
+    const cls = opts.shipClass;
+    const half = WORLD_SIZE / 2 - 80;
+    const x = Math.max(-half, Math.min(half, opts.x)), z = Math.max(-half, Math.min(half, opts.z));
+    const brain = newNpcBrain(this.rng);
+    brain.temperament = { ...brain.temperament!, courage: 99, fleeHullFrac: 0, pauses: false, pauseGapSec: Infinity, vigilance: 3 };
+    brain.pauseIn = Infinity;
+    const ship = createShip({
+      id: randId('npc_', 4), name: opts.name, faction: 'npc', shipClass: cls, x, z,
+      heading: Math.atan2(-x, -z), ammo: SHIP_CLASSES[cls].maxAmmo, maxAmmo: SHIP_CLASSES[cls].maxAmmo, now: opts.now, npc: brain,
+    });
+    ship.story = { playerId: opts.playerId, stage: opts.stage };
+    ship.sail = SERVER.npcAttackSail;
+    const cargo = NPC_AI.classes[cls].cargo;
+    for (const k of Object.keys(cargo) as CargoKind[]) addCargo(ship.cargo, k, cargo[k] ?? 0, SHIP_CLASSES[cls].cargoCapacity);
+    npcNoticeShip(ship, opts.targetId);
+    this.ships.set(ship.id, ship);
+    return ship;
+  }
+
   /** Open water NPC_AI.spawnNearMin..spawnNearMax from a player ship (inside the world, clear of harbors), or null. */
   private spotNear(anchor: ServerShip): { x: number; z: number } | null {
     const half = WORLD_SIZE / 2 - 150;
@@ -165,7 +198,7 @@ export class World {
 
   addShip(ship: ServerShip): void { this.ships.set(ship.id, ship); }
 
-  emit(e: GameEvent): void { this.events.push(e); }
+  emit(e: GameEvent): void { this.events.push(e); this.story?.onEvent(e); }
 
   // ───────── v2 helpers ─────────
 
@@ -257,7 +290,7 @@ export class World {
   retireShip(ship: ServerShip): void {
     this.dropSwimmersOf(ship);
     this.ships.delete(ship.id);
-    if (ship.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+    if (ship.isNpc && !ship.story) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
     this.hooks.onShipRemoved?.(ship);
   }
 
@@ -406,7 +439,7 @@ export class World {
         s.sinkTimer -= dt;
         if (s.sinkTimer <= 0) {
           this.ships.delete(s.id);
-          if (s.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+          if (s.isNpc && !s.story) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
           this.hooks.onShipRemoved?.(s);
         }
         continue;
@@ -644,6 +677,7 @@ export class World {
         const take = Math.min(w.remaining, WRECKS.salvagePerSec * dt);
         w.remaining -= take;
         s.salvageAccum += take * WRECKS.lootValueUnits;
+        this.story?.onSalvage(s, take * WRECKS.lootValueUnits);
         while (s.salvageAccum >= 1) {
           s.salvageAccum -= 1;
           const kind: CargoKind = this.rng() < SERVER.salvageMaterialsFraction ? 'materials' : 'trade_goods';

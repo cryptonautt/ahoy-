@@ -78,6 +78,8 @@ export interface ServerShip {
   lastAttackedAt: number;
   fishTimer: number;
   salvageAccum: number;
+  /** Campaign story ship (server/src/campaign.ts): which stage run owns it. Never respawns when sunk. */
+  story?: { playerId: string; stage: number };
   harborHitTimer: number;
   outOfAmmoTimer: number;
   launchedAt: number;

@@ -32,7 +32,8 @@ export type ClientMessage =
   | { t: 'craft_ship'; shipClass: ShipClassId }
   /** Lobby: launch a voyage as captain of one of your owned ships. `npcCrew` NPC sailors are hired with banked gold
    *  (NPC_CREW.hireCost each, at most crewCapacity - 1) — GDD §12. */
-  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number; shipDesign?: import('./ship-designs.js').ShipDesignId }
+  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number; shipDesign?: import('./ship-designs.js').ShipDesignId;
+      /** Campaign: launch this stage (1–10) instead of a free voyage. Must be unlocked. */ stage?: number }
   /** Lobby: create an account for this profile (name 3–20 chars [A-Za-z0-9_], password 8–128 chars). */
   | { t: 'register'; username: string; password: string }
   /** Lobby: log into an existing account from any device. On success the server sends a fresh `welcome`. */
@@ -41,6 +42,8 @@ export type ClientMessage =
   | { t: 'tutorial_done' }
   /** Lobby: change your captain's appearance (packed Appearance; server validates with isValidLook). */
   | { t: 'set_appearance'; look: number }
+  /** Lobby: after clearing the final stage, choose the ending (keep or sink the Crown). */
+  | { t: 'campaign_ending'; choice: import('./campaign.js').CampaignEnding }
   /** Lobby: join an allied ship at sea as crew (GDD §13.1). */
   | { t: 'join_crew'; shipId: string }
   /** At sea: continuous control input. Sent at ~10–20 Hz while at sea, or on change. Only the helm station's input moves the ship. */
@@ -150,6 +153,12 @@ export type GameEvent =
 export type ServerMessage =
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
   | { t: 'profile'; profile: PlayerProfile }
+  /** Campaign: your live stage progress (null = no stage running). Sent when it changes. */
+  | { t: 'campaign_run'; run: import('./campaign.js').CampaignRunPublic | null }
+  /** Campaign: a character speaks to you at sea (a hail). */
+  /** Campaign: you completed an optional sub-mission (its gold is paid when the stage is cleared). */
+  | { t: 'sub_done'; stage: number; id: string; text: string; gold: number }
+  | { t: 'story'; who: import('./campaign.js').CastId; text: string; stage: number }
   /** Lobby info: allied ships at sea that have free crew slots. */
   | { t: 'lobby'; war: WarInfo; joinableShips: { shipId: string; name: string; shipClass: ShipClassId; crew: number; crewCapacity: number }[] }
   /** Sent when your voyage begins (you are now aboard shipId). */

@@ -1,7 +1,7 @@
 import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
 // Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
 // The store never decides game outcomes; it only mirrors what the server sent.
-import type { GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
+import type { CampaignRunPublic, CastId, GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
 import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
 import { sanitizeHudLayout, type HudLayoutPrefs } from '../world/hud-layout';
 import { DEFAULT_SABOTAGE_KEY, sanitizeKey } from '../ui/keybind';
@@ -68,6 +68,18 @@ export class Store {
   worldSize = 2400;
   lobby: LobbyInfo | null = null;
   lastVoyage: VoyageResult | null = null;
+  /** Campaign: live stage progress from the server (null = no stage running). */
+  campaignRun: CampaignRunPublic | null = null;
+  /** Campaign: a stage the player launched and has not finished yet (to tell a failed run from a free voyage). */
+  pendingStage: number | null = null;
+  /** Campaign: radio hails received at sea; the UI shows and drains them. */
+  hails: { who: CastId; text: string; stage: number; at: number }[] = [];
+  /** Campaign: the result of a stage run, shown on the clear screen until dismissed. */
+  stageClear: VoyageResult | null = null;
+  /** Campaign: a stage that was launched and ended without a result (sunk, abandoned, captured). */
+  stageFailed: number | null = null;
+  dismissStageClear() { this.stageClear = null; this.emit(); }
+  dismissStageFailed() { this.stageFailed = null; this.emit(); }
   /** Latest two snapshots, for interpolation. `snapshot` is the newest. */
   snapshot: Snapshot | null = null;
   prevSnapshot: Snapshot | null = null;
@@ -140,6 +152,11 @@ export class Store {
       case 'voyage_end':
         this.mode = 'lobby';
         this.lastVoyage = msg.result;
+        if (msg.result.stage) this.stageClear = msg.result;
+        else if (this.pendingStage !== null) this.stageFailed = this.pendingStage;
+        this.pendingStage = null;
+        this.campaignRun = null;
+        this.hails = [];
         if (msg.result.outcome === 'extracted') this.toast(extractionToast(msg.result), 'good');
         this.profile = msg.profile;
         this.snapshot = this.prevSnapshot = null;
@@ -165,6 +182,12 @@ export class Store {
         this.war = msg.war;
         this.profile = msg.profile;
         break;
+      case 'campaign_run': this.campaignRun = msg.run; break;
+      case 'story':
+        this.hails.push({ who: msg.who, text: msg.text, stage: msg.stage, at: performance.now() });
+        if (this.hails.length > 6) this.hails.shift();
+        break;
+      case 'sub_done': this.toast(`Sub-mission complete: ${msg.text} (+${msg.gold}g when the stage is cleared)`, 'good'); return;
       case 'trade_result': this.toast(msg.message, msg.ok ? 'good' : 'error'); return;
       case 'error': this.toast(msg.message, 'error'); return;
       case 'chat':

@@ -1,7 +1,7 @@
 import { isShipDesign } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
-  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, isValidLook,
+  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
   type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
 } from '@ahoy/shared';
 import { SERVER } from './config.js';
@@ -80,7 +80,12 @@ export function validate(data: unknown): ParseResult {
       if (npcCrew === null || !Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= SHIP_CLASSES[shipClass].crewCapacity) return bad('npcCrew');
       // An unknown design (e.g. a newer client's design) falls back to the default instead of blocking the launch.
       if (data.shipDesign !== undefined && typeof data.shipDesign !== 'string') return bad('shipDesign');
-      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: isShipDesign(data.shipDesign) ? data.shipDesign : 'classic' } };
+      let stage: number | undefined;
+      if (data.stage !== undefined) {
+        stage = num(data.stage) ?? undefined;
+        if (stage === undefined || !Number.isInteger(stage) || stage < 1 || stage > STAGE_COUNT) return bad('stage');
+      }
+      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: isShipDesign(data.shipDesign) ? data.shipDesign : 'classic', ...(stage !== undefined ? { stage } : {}) } };
     }
     case 'register':
     case 'login': {
@@ -208,6 +213,7 @@ export function validate(data: unknown): ParseResult {
       const kind = oneOf(data.kind, REPAIR_KINDS);
       return kind ? { ok: true, msg: { t: 'repair_hull', kind } } : bad('kind');
     }
+    case 'campaign_ending': return data.choice === 'keep' || data.choice === 'sink' ? { ok: true, msg: { t: 'campaign_ending', choice: data.choice } } : bad('choice');
     case 'extract': return { ok: true, msg: { t: 'extract' } };
     case 'abandon': return { ok: true, msg: { t: 'abandon' } };
     case 'chat': {

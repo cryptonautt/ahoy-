@@ -280,6 +280,8 @@ export interface PlayerProfile {
   /** Ships seized with a perfect-centre SABOTAGE, sellable to any merchant at sea. Reset each war (like gold).
    *  Optional: older servers / saves lack it. */
   prizeShips?: PrizeShip[];
+  /** Campaign "The Drowned Crown" progress. Permanent (survives wars). Optional: older saves lack it. */
+  campaign?: import('./campaign.js').CampaignProgress;
 }
 
 export interface FactionScore { faction: FactionId; score: number; players: number }
@@ -308,6 +310,8 @@ export interface VoyageResult {
   shipClass?: ShipClassId;
   rewardMult?: number;
   bonusGold?: number;
+  /** Set when this voyage was a campaign stage run. */
+  stage?: import('./campaign.js').StageResult;
 }
 
 export function emptyCargo(): Cargo {

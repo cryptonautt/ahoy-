@@ -10,6 +10,7 @@ import './ui/styles.css';
 import './ui/theme.css';
 import './ui/responsive-lobby.css';
 import './ui/responsive-hud.css';
+import './ui/campaign.css';
 
 if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/characters/viewer').then(m => m.createCastViewer());
