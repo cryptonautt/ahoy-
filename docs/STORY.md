@@ -60,7 +60,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 |---|---|---|---|
 | 5 | **Holes Below the Waterline** (Brannock) | Defeat two raiders → mend the hull → test the patch under sail 30 s | 2 repairs · 3 sunk · 80% hull |
 | 6 | **Admiral on the Horizon** (Vance) | Reach the blockade → sink the Admiral's flagship **or** outrun her | 2 Ember ships · 60% hull · 6 min |
-| 7 | **Salt and Favours** (Wren) | Salvage 12 → **swim ashore on Saltborn Cay and forage 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
+| 7 | **Salt and Favours** (Wren) | Salvage 12 → **swim ashore on Saltborn Cay and stand in Saltwick's village square for 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
 | 8 | **Boarders** (Rook) | Swim to the Reaver's Fang → board → sabotage → sink her. *Reward: Storm Brig* | 3 sabotages · 2 swims · half hull |
 
 ## Act III — The Brig (stages 9–12)
@@ -79,7 +79,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | 13 | **A Rumour with Teeth** (Gullet) | Two ambush sites to clear, then **swim ashore on Rumour Rock and stand on it for 25 s** to hear the hum | 4 sunk · 2 chests · half hull |
 | 14 | **The Iron Hull** (Brannock) | Salvage 16 → buy materials → defend the yard for 60 s. *Reward: Iron Frigate* | 2 repairs · 4 raiders · 60% hull |
 | 15 | **Honour Among Guns** (Vance) | Meet at the duelling ground → win the honour duel → fight the Admiralty beside her | 4 sunk · half hull · a chest |
-| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 20 salvaged · 6 kinds of sea life |
+| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm and rest in Palmrest village** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 20 salvaged · 6 kinds of sea life |
 
 ## Act V — The Drowned Crown (stages 17–20)
 
@@ -103,6 +103,7 @@ Ships cannot sail onto them: a hull is stopped at the shoreline and scraped if i
 - **Go ashore:** park beside an island, press **F** to jump overboard and swim in. On dry land you walk, take no exposure damage and are safe from sharks. **R** swims you back to your ship.
 - **Dive:** while swimming over water at least 2.5 m deep, press **V**. You sink to just above the seabed and see the underwater world. You have **40 seconds of air**; surface (V again) to refill it at 10 per second. Out of air you are forced up and take damage. Divers cannot be hit by cannons or spotted by smugglers.
 - **Sea life:** eight species (reef fish, angelfish, moon jellyfish, green turtles, manta rays, reef octopus, dolphins, reef sharks) live at different depths. Reefs near the islands are crowded and the open sea is sparse. Spotting each one is logged in the Wildlife Log.
+- **Villages and forests:** every island has a **forest**, one medium **village** (a plaza with a well, a tavern, a hall, about ten houses, market stalls, storehouses, a watchtower, a pier with a boat shed, and a lighthouse on the shore) and two or three small **hamlets** (a campfire ringed by huts, tents and fishing racks), joined by dirt paths. Buildings and tree trunks are solid when you walk ashore. The villages are Saltwick (Saltborn Cay), Hushwater (Sleeper's Isle), Palmrest (Lone Palm), Whisper Steps (Rumour Rock) and Turtle Cove (Crescent Bay). Stages 7 and 16 now send you inland to the village square.
 - **Seabed treasure:** chests rest on the seabed near some islands; the first bearer's keepsake (stage 10) is one of them.
 
 ## Sub-missions

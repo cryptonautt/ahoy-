@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, landAt, seabedDepth, islandNear, pushOutOfStructures,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -415,6 +415,8 @@ export function stepSwimmers(world: World, dt: number): void {
     const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore });
     sw.state = res.state;
     clampToWorld(sw.state);
+    // Walking ashore: houses, huts and tree trunks are solid.
+    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; }
     if (sw.state.phase !== 'climbing') sw.grip = null;
 
     if (sw.state.phase === 'dead') {

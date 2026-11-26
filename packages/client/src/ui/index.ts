@@ -21,6 +21,7 @@ import { TradeWindow } from './trade';
 import { WarEndedModal } from './war';
 import { Wardrobe } from './wardrobe';
 import { SabotageUI } from './sabotage';
+import { SettlementToasts } from './settlements';
 
 /** Handle returned by createUI (v4 Phase C): bind the on-board API explicitly, open the cargo panel ("F: Open hold"). */
 export interface UIHandle {
@@ -41,6 +42,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   const lobby = new Lobby(store, net, modal, overlay, { openSettings: () => settings.setOpen(true), wardrobe });
   wardrobe.onToggle = (open) => lobby.setWardrobeOpen(open);
   const campaign = new CampaignUI(store, net);
+  const settlementToasts = new SettlementToasts(store);
   const dive = new DiveUI(store, net);
   const minimap = new Minimap();
   const trade = new TradeWindow(store, net);
@@ -99,6 +101,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     } else {
       hud.update();
       boarding.update();
+      settlementToasts.update();
       sabotage.update();
       npc.update();
       skills.update();

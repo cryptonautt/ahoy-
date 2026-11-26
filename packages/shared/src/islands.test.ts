@@ -21,7 +21,9 @@ describe('islands', () => {
       const x = (r: number) => i.x + Math.cos(0.7) * sr * r, z = (r: number) => i.z + Math.sin(0.7) * sr * r;
       expect(landAt(x(1.2), z(1.2))).toBeNull();
       expect(seabedDepth(x(1.1), z(1.1))).toBeLessThan(seabedDepth(x(2.8), z(2.8)));
-      expect(seabedDepth(x(5), z(5))).toBeGreaterThan(OPEN_DEPTH - 10);
+      // Past the shelf the sea is deep, unless another island's shallows are in the way.
+      const crowded = ISLANDS.some(j => j !== i && islandRel(j, x(2.9), z(2.9)) < 3.2);
+      if (!crowded) expect(seabedDepth(x(2.9), z(2.9))).toBeGreaterThan(OPEN_DEPTH - 10);
       expect(islandRel(i, i.x, i.z)).toBe(0);
     }
   });

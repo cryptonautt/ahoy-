@@ -1,5 +1,5 @@
 // Corner minimap (canvas 2D). World X → canvas x, world Z → canvas y (overhead view, no flip).
-import { FACTIONS, ISLANDS, shoreRadius, type FactionId } from '@ahoy/shared';
+import { FACTIONS, ISLANDS, islandLayout, shoreRadius, type FactionId } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { h } from './dom';
 
@@ -13,10 +13,19 @@ export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private cssSize = 0;
   private dpr = 1;
+  /** Settlement markers drawn last frame (canvas px), for the hover tooltip. */
+  private marks: { x: number; y: number; name: string; village: boolean }[] = [];
 
   constructor() {
     this.canvas = h('canvas', 'minimap-canvas', { 'aria-label': 'Minimap' });
     this.ctx = this.canvas.getContext('2d')!;
+    this.canvas.addEventListener('mousemove', (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      let best = '', bd = 81;
+      for (const m of this.marks) { const d = (m.x - x) ** 2 + (m.y - y) ** 2; if (d < bd) { bd = d; best = `${m.name} (${m.village ? 'village' : 'hamlet'})`; } }
+      if (this.canvas.title !== best) this.canvas.title = best;
+    });
     this.el = h('div', 'minimap panel', null, this.canvas,
       h('div', 'minimap-legend', null,
         h('span', 'lg lg-ally', null, 'Ally'),
@@ -80,6 +89,21 @@ export class Minimap {
       trace(1.5); ctx.fillStyle = 'rgba(80, 200, 190, 0.22)'; ctx.fill();
       trace(1); ctx.fillStyle = '#c9b985'; ctx.fill();
       ctx.strokeStyle = '#6f9a45'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    // Settlements: a little house for each village (named when the map is big enough), a dot for each hamlet.
+    this.marks = [];
+    for (const isl of ISLANDS) {
+      for (const st of islandLayout(isl).settlements) {
+        const x = px(st.x), y = pz(st.z), village = st.kind === 'village';
+        this.marks.push({ x, y, name: st.name, village });
+        if (village) {
+          ctx.fillStyle = '#f3e3b8'; ctx.fillRect(x - 2.2, y - 1, 4.4, 3.2);
+          ctx.fillStyle = '#b4503a'; ctx.beginPath(); ctx.moveTo(x - 3, y - 1); ctx.lineTo(x, y - 3.8); ctx.lineTo(x + 3, y - 1); ctx.closePath(); ctx.fill();
+          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
+        } else {
+          ctx.fillStyle = '#e8c88a'; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
     }
 
     const you = snap.you;
