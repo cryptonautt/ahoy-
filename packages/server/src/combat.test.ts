@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPONS } from '@ahoy/shared';
-import { CombatSystem, COMBAT_SERVER, worldCombatHost, type CombatHost, type CombatantView } from './combat.js';
+import { saltbornLayout } from '@ahoy/shared';
+import { CombatSystem, spawnEncounters, COMBAT_SERVER, worldCombatHost, type CombatHost, type CombatantView } from './combat.js';
 
 function fake() {
   const players = new Map<string, CombatantView>();
@@ -136,6 +137,26 @@ describe('enemies hurt players through the host', () => {
     c.handle('p', { t: 'combat_switch', seq: 1, weapon: 'deagle_t1' }); c.handle('p', { t: 'combat_reload', seq: 2 }); tick(c, 3.5);
     c.handle('p', { t: 'combat_switch', seq: 3, weapon: 'cutlass_t1' }); c.handle('p', { t: 'combat_switch', seq: 4, weapon: 'deagle_t1' });
     expect(c.status('p')).toMatchObject({ mag: 7, reserve: 0 });
+  });
+});
+
+describe('spawnEncounters', () => {
+  it('spawns the Saltborn encounters (3 scavengers, 2 raiders) and skips cleared ones', () => {
+    const f = fake(); const L = saltbornLayout();
+    const c = new CombatSystem(f.host); expect(spawnEncounters(c, L.encounters)).toBe(5); expect(c.enemyCount()).toBe(5);
+    expect(c.enemy('enc_cove_scavengers:2')?.def.id).toBe('scavenger'); expect(c.enemy('enc_ridge_raiders:1')?.def.id).toBe('raider');
+    const d = new CombatSystem(f.host); const cleared = L.encounters.find((e) => e.id === 'enc_ridge_raiders')!.flag;
+    expect(spawnEncounters(d, L.encounters, (flag) => flag === cleared)).toBe(3); expect(d.enemy('enc_ridge_raiders:0')).toBeUndefined();
+  });
+  it('clearing a spawned encounter reports it with its flag', () => {
+    const f = fake(); const L = saltbornLayout(); const got: unknown[] = [];
+    const c = new CombatSystem(f.host, 1, { onEncounterCleared: (p, id, flag) => got.push([p, id, flag]) });
+    spawnEncounters(c, L.encounters.filter((e) => e.id === 'enc_ridge_raiders'));
+    const [a, b] = [c.enemy('enc_ridge_raiders:0')!, c.enemy('enc_ridge_raiders:1')!];
+    f.add('p', a.ai.pos.x, a.ai.pos.z - 1); f.unlocked.dagger = 1; c.handle('p', { t: 'combat_switch', seq: 1, weapon: 'dagger_t1' });
+    for (const e of [a, b]) { e.self.hp = 0; e.lastAttacker = 'p'; e.participants.add('p'); }
+    tick(c, 0.2);
+    expect(got).toEqual([[['p'], 'enc_ridge_raiders', L.encounters.find((e) => e.id === 'enc_ridge_raiders')!.flag]]);
   });
 });
 

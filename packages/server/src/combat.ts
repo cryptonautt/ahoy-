@@ -322,3 +322,22 @@ export function worldCombatHost(world: World, land: LandLike, occluded: (a: Vec2
     occluded,
   };
 }
+
+/** Structural slice of saltborn Encounter (shared/src/saltborn/zones.ts) so any island layout can feed combat. */
+export interface EncounterLike { id: string; flag: string; x?: number; z?: number; spawns: readonly { archetype: EnemyArchetypeId; x: number; z: number }[] }
+/**
+ * Spawn every enemy of each encounter whose world flag is not already set (the persisted truth that it was cleared).
+ * Ids are `${encounterId}:${i}`; enemies face the encounter's centre so they do not start with their backs turned.
+ * Returns the number of enemies spawned.
+ */
+export function spawnEncounters(sys: CombatSystem, encounters: readonly EncounterLike[], isCleared: (flag: string) => boolean = () => false): number {
+  let n = 0;
+  for (const e of encounters) {
+    if (isCleared(e.flag)) continue;
+    e.spawns.forEach((s, i) => {
+      const heading = e.x !== undefined && e.z !== undefined && (s.x !== e.x || s.z !== e.z) ? Math.atan2(e.x - s.x, e.z - s.z) : 0;
+      sys.spawn({ id: `${e.id}:${i}`, archetype: s.archetype, x: s.x, z: s.z, heading, encounterId: e.id, flag: e.flag }); n++;
+    });
+  }
+  return n;
+}
