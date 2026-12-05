@@ -31,6 +31,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
     npc: id => NPC_NAMES.get(id) ?? id,
   });
   ui.onClose = () => setTalking(false);
+  ui.onJournal = open => { const o = getOnFoot()?.overlay; if (open) o?.openModal('journal'); else o?.closeModal('journal'); };
   world.register(interactRegistry);
   setQuestWorld(world);   // the 3D layer (world/quest-props.ts) reads it
   root.append(ui.el);
@@ -61,6 +62,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'KeyJ') { ui.toggleJournal(); e.preventDefault(); }
     else if (e.key === 'Escape' && ui.dialogueOpen) { ui.close(); e.preventDefault(); }
+    else if (e.key === 'Escape' && ui.journalOpen) { ui.toggleJournal(); e.preventDefault(); }
   });
   return { el: ui.el, world, ui };
 }
