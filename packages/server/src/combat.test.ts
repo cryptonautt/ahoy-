@@ -89,7 +89,7 @@ describe('CombatSystem intents', () => {
     c.handle('p', atk('dagger_t1', 0));
     const ev = tick(c, 0.2);
     const died = ev.filter((e) => e.t === 'combat_enemy_died');
-    expect(died).toHaveLength(1); expect(died[0]).toMatchObject({ enemyId: 'v', lootTable: 'loot_enemy_scavenger', killerId: 'p' });
+    expect(died).toHaveLength(1); expect(died[0]).toMatchObject({ enemyId: 'v', lootTable: 'enemy.wreck_raider', killerId: 'p' });
     tick(c, 20); expect(c.enemyCount()).toBe(0);
   });
 });
