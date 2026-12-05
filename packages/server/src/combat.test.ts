@@ -139,6 +139,28 @@ describe('enemies hurt players through the host', () => {
   });
 });
 
+describe('hooks', () => {
+  it('reports kills with participants and clears an encounter once, when the last enemy dies', () => {
+    const f = fake(); const kills: unknown[] = [], cleared: unknown[] = [];
+    const c = new CombatSystem(f.host, 1, { onKill: (k, a, id, p) => kills.push([k, a, id, p]), onEncounterCleared: (p, e, flag) => cleared.push([p, e, flag]) });
+    f.add('p', 0, 0); f.add('q', 0.5, 0); f.unlocked.dagger = 1;
+    c.handle('p', { t: 'combat_switch', seq: 1, weapon: 'dagger_t1' });
+    c.spawn({ id: 'a', archetype: 'scavenger', x: 0, z: 1, variant: { hp: 4 }, encounterId: 'enc1', flag: 'flag_x' });
+    c.spawn({ id: 'b', archetype: 'raider', x: 0.3, z: 1.1, variant: { hp: 4 }, encounterId: 'enc1', flag: 'flag_x' });
+    c.handle('p', atk('dagger_t1', 0)); tick(c, 0.3);
+    expect(kills).toHaveLength(2); expect(kills[0]).toEqual(['p', expect.stringMatching(/scavenger|raider/), expect.any(String), ['p']]);
+    expect(cleared).toEqual([[['p'], 'enc1', 'flag_x']]);
+    tick(c, 1); expect(cleared).toHaveLength(1);
+    expect(c.clearedEncounters()).toEqual(['enc1']);
+  });
+  it('a kill with no encounter only fires onKill', () => {
+    const f = fake(); let n = 0, m = 0; const c = new CombatSystem(f.host, 1, { onKill: () => n++, onEncounterCleared: () => m++ });
+    f.add('p', 0, 0); f.unlocked.dagger = 1; c.handle('p', { t: 'combat_switch', seq: 1, weapon: 'dagger_t1' });
+    c.spawn({ id: 'a', archetype: 'scavenger', x: 0, z: 1, variant: { hp: 1 } }); c.handle('p', atk('dagger_t1', 0)); tick(c, 0.3);
+    expect(n).toBe(1); expect(m).toBe(0);
+  });
+});
+
 describe('worldCombatHost adapter', () => {
   it('reads swimmers, queues damage, and goes through the land store', () => {
     const sw = { state: { x: 3, z: 4, hp: 30, phase: 'swimming' }, ashore: true, respawnIn: 0, pendingDamage: 0, lastHit: null as string | null };
@@ -150,7 +172,10 @@ describe('worldCombatHost adapter', () => {
     expect(host.getCombatant('nobody')).toBeNull();
     host.damagePlayer('p', 4); expect(sw.pendingDamage).toBe(4);
     host.damagePlayer('p', -1); expect(sw.pendingDamage).toBe(4);
-    expect(host.unlockedTier('p', 'cutlass')).toBe(2); expect(host.unlockedTier('p', 'dagger')).toBe(0);
+    expect(host.unlockedTier('p', 'cutlass')).toBe(2);
+    (prog as { items?: Record<string, number> }).items = { dagger_t1: 1, deagle_t3: 1, cutlass_t1: 1 };
+    expect(host.unlockedTier('p', 'dagger')).toBe(1); expect(host.unlockedTier('p', 'deagle')).toBe(3); expect(host.unlockedTier('p', 'cutlass')).toBe(2);
+    (prog as { items?: Record<string, number> }).items = undefined; expect(host.unlockedTier('p', 'dagger')).toBe(0);
     host.setEquipped('p', 'cutlass_t2'); expect(prog.equipped).toBe('cutlass_t2');
     expect(host.spendItem('p', 'ammo_pistol', 3)).toBe(true); expect(spent).toEqual([[{ item: 'ammo_pistol', qty: 3 }]]);
     sw.respawnIn = 5; expect(host.getCombatant('p')?.alive).toBe(false);

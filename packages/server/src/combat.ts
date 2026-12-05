@@ -46,8 +46,15 @@ export interface CombatHost {
 }
 
 interface PlayerCombat { def: Defender; ws: WeaponState; states: Map<WeaponId, WeaponState>; weapon: WeaponDef; magKind: string; riposteLeft: number; intentWindow: number[]; hpSeen: number }
-export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number }
-interface Enemy { id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
+export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number; /** Groups enemies into an encounter for the cleared hook. */ encounterId?: string; /** Flag the encounter sets when cleared (passed through to the hook). */ flag?: string }
+/** Optional callbacks so quests/progression can react without combat importing them. */
+export interface CombatHooks {
+  /** An enemy died; `killerId` is the last player to damage it (null: status/unknown). `participants` = every player who hurt it. */
+  onKill?(killerId: string | null, archetype: EnemyArchetypeId, enemyId: string, participants: string[]): void;
+  /** The last living enemy of an encounter died. */
+  onEncounterCleared?(participants: string[], encounterId: string, flag: string | undefined): void;
+}
+interface Enemy { participants: Set<string>; id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
 
 /** Ranged weapons start empty: every round must come from the item store, so ammo accounting stays exact. */
 const freshState = (w: WeaponDef): WeaponState => { const s = newWeaponState(w); if (w.kind === 'ranged') s.mag = 0; return s; };
@@ -61,7 +68,8 @@ export class CombatSystem {
   private noises: { x: number; z: number; r: number }[] = [];
   private rng: Rng;
   private clock = 0;
-  constructor(private host: CombatHost, seed = 1) { this.rng = makeRng(seed); }
+  constructor(private host: CombatHost, seed = 1, private hooks: CombatHooks = {}) { this.rng = makeRng(seed); }
+  private cleared = new Set<string>();
 
   // ───────── enemies ─────────
   spawn(s: EnemySpawn): void {
@@ -69,7 +77,7 @@ export class CombatSystem {
     const def = { ...base, ...s.variant, id: base.id, perception: { ...base.perception, ...s.variant?.perception } };
     const ai = newEnemyAi({ x: s.x, z: s.z }, s.heading ?? 0);
     const self = newDefender({ maxHp: def.hp, armor: def.armor, poise: def.poise, shielded: def.shielded, pos: ai.pos, heading: ai.heading });
-    this.enemies.set(s.id, { id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
+    this.enemies.set(s.id, { participants: new Set(), id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
   }
   enemyCount(): number { return this.enemies.size; }
   enemy(id: string): Enemy | undefined { return this.enemies.get(id); }
@@ -165,7 +173,7 @@ export class CombatSystem {
     if (e.self.hp <= 0) return;
     const r = resolveHit(e.self, hit, this.rng);
     if (!r.hit) return;
-    e.lastAttacker = attackerId;
+    e.lastAttacker = attackerId; e.participants.add(attackerId);
     if (r.hit && !r.blocked && w.status) applyStatus(e.self.statuses, w);
     this.events.push({ t: 'combat_hit', attackerId, targetId: e.id, targetKind: 'enemy', damage: round1(r.damage), crit: r.crit, blocked: r.blocked, parried: r.parried, guardBroken: r.guardBroken, staggered: r.staggered, knockback: r.knockback, killed: r.killed, weapon: w.id });
     if (r.knockback > 0 && !r.blocked && e.self.hp > 0) { const a = bearing(hit.from, e.ai.pos); e.ai.pos.x += Math.sin(a) * Math.min(r.knockback, 4); e.ai.pos.z += Math.cos(a) * Math.min(r.knockback, 4); }
@@ -218,6 +226,7 @@ export class CombatSystem {
       if (e.ai.state !== 'dead') {
         stepEnemy(e.ai, e.def, e.self, dt, { target: null, occluded: false, noises: [] }, this.rng);
         this.events.push({ t: 'combat_enemy_died', enemyId: e.id, archetype: e.def.id, lootTable: e.def.lootTable, x: e.ai.pos.x, z: e.ai.pos.z, killerId: e.lastAttacker });
+        this.afterDeath(e);
       }
       e.deadFor += dt;
       if (e.deadFor >= (e.spawn.respawnSec ?? COMBAT_SERVER.corpseSec)) {
@@ -241,6 +250,22 @@ export class CombatSystem {
     if (ev.startedAttack) this.events.push({ t: 'combat_telegraph', enemyId: e.id, attackId: ev.startedAttack.id, kind: ev.startedAttack.kind, windupSec: ev.startedAttack.windupSec, reach: ev.startedAttack.reach, halfArc: ev.startedAttack.halfArc });
     if (ev.strike) this.enemyStrike(e, ev.strike, all);
   }
+  private afterDeath(e: Enemy): void {
+    const who = [...e.participants];
+    this.hooks.onKill?.(e.lastAttacker, e.def.id, e.id, who);
+    const enc = e.spawn.encounterId;
+    if (!enc || this.cleared.has(enc)) return;
+    for (const o of this.enemies.values()) if (o !== e && o.spawn.encounterId === enc && o.self.hp > 0) return;
+    // Everyone who helped with any enemy of this encounter shares the credit.
+    const all = new Set<string>(who);
+    for (const o of this.enemies.values()) if (o.spawn.encounterId === enc) for (const p of o.participants) all.add(p);
+    this.cleared.add(enc);
+    this.hooks.onEncounterCleared?.([...all], enc, e.spawn.flag);
+  }
+  /** Re-arm an encounter (e.g. after a world reset) so it can be cleared again. */
+  resetEncounter(encounterId: string): void { this.cleared.delete(encounterId); }
+  /** Encounter ids already cleared this session (the persisted truth is the world flag). */
+  clearedEncounters(): string[] { return [...this.cleared]; }
   private alertAllies(src: Enemy, at: Vec2): void {
     for (const o of this.enemies.values()) {
       if (o === src || o.self.hp <= 0 || o.ai.state !== 'idle') continue;
@@ -272,7 +297,7 @@ import type { World } from './world/world.js';
 export interface LandLike {
   itemCount(playerId: string, item: ItemId): number;
   spend(playerId: string, cost: { item: ItemId; qty: number }[]): boolean;
-  progress(playerId: string): { weaponTiers: Partial<Record<string, number>>; equipped?: WeaponId };
+  progress(playerId: string): { weaponTiers: Partial<Record<string, number>>; equipped?: WeaponId; items?: Record<string, number> };
 }
 /** Ashore players are swimmers today; swap this one function if on-foot state moves. */
 export function worldCombatHost(world: World, land: LandLike, occluded: (a: Vec2, b: Vec2) => boolean = () => false): CombatHost {
@@ -286,7 +311,12 @@ export function worldCombatHost(world: World, land: LandLike, occluded: (a: Vec2
     damagePlayer: (id, amount) => { const sw = world.swimmers.get(id); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
     itemCount: (id, item) => land.itemCount(id, item),
     spendItem: (id, item, qty) => land.spend(id, [{ item, qty }]),
-    unlockedTier: (id, family) => land.progress(id).weaponTiers[family] ?? 0,
+    // Ownership = the recorded tier, or the best `${family}_t${n}` weapon item the player holds (wreck loot grants items).
+    unlockedTier: (id, family) => {
+      const p = land.progress(id); let best = p.weaponTiers[family] ?? 0;
+      for (let t = 4; t > best; t--) if ((p.items?.[`${family}_t${t}`] ?? 0) > 0) { best = t; break; }
+      return best;
+    },
     equipped: (id) => land.progress(id).equipped,
     setEquipped: (id, w) => { land.progress(id).equipped = w; },
     occluded,
