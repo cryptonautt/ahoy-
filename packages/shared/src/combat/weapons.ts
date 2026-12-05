@@ -6,6 +6,7 @@ import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId, type ItemId, type WeaponFamily
 export type StatusKind = 'bleed' | 'venom' | 'flame';
 export interface StatusSpec { kind: StatusKind; /** damage per second per stack */ dps: number; durationSec: number; maxStacks: number }
 export type AmmoKind = 'standard' | 'piercing' | 'shrapnel';
+export const AMMO_KINDS: readonly AmmoKind[] = ['standard', 'piercing', 'shrapnel'];
 
 export interface WeaponDef {
   id: WeaponId; family: WeaponFamily; tier: WeaponTier; name: string;

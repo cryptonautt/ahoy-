@@ -1,6 +1,7 @@
 // Pure, deterministic combat rules (house pattern: constants + step functions + RangeError validation; the host
 // supplies authoritative inputs). The server runs these; the client may run the same code to predict.
 import type { WeaponDef } from './weapons.js';
+import type { Vec2 } from '../types.js';
 import type { EnemyAttack, EnemyDef } from './enemies.js';
 
 export const COMBAT = {
@@ -19,7 +20,6 @@ export const COMBAT = {
   statusTickSec: 0.5,
 } as const;
 
-export interface Vec2 { x: number; z: number }
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.z - b.z);
 const angDiff = (a: number, b: number) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
 /** Heading convention: 0 = +Z, positive toward +X (matches characters). */
