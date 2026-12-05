@@ -2,7 +2,7 @@ import { isShipDesign } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
   CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
-  type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
+  parseLandMessage, type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
 } from '@ahoy/shared';
 import { SERVER } from './config.js';
 import { clamp } from './util.js';
@@ -228,6 +228,10 @@ export function validate(data: unknown): ParseResult {
     case 'ping': {
       const now = num(data.now);
       return now === null ? bad('now') : { ok: true, msg: { t: 'ping', now } };
+    }
+    case 'disembark': case 'reboard': case 'sprint': {
+      const m = parseLandMessage(data);
+      return m ? { ok: true, msg: m } : bad('land message');
     }
     default:
       return { ok: false, error: 'Unknown message type' };
