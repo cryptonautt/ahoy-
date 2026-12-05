@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WEAPONS } from '../../shared/src/combat/index.js';
+import { WEAPONS } from '@ahoy/shared';
 import { CombatSystem, COMBAT_SERVER, worldCombatHost, type CombatHost, type CombatantView } from './combat.js';
 
 function fake() {
