@@ -7,6 +7,7 @@ import { QuestWorld, setQuestWorld } from '../world/quest-world';
 import { interactRegistry } from '../world/interact';
 import { getOnFoot } from '../world/onfoot';
 import { QuestUI } from './quest-ui';
+import { opensNotice } from './journal-model';
 import './quest.css';
 
 const QUEST_MSGS = new Set(['dialogue', 'quest_state', 'land_world', 'quest_result']);
@@ -40,6 +41,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
     if (!QUEST_MSGS.has(m.t)) return;
     const q = m as QuestS2C;
     world.onMessage(q);
+    if (q.t === 'dialogue') { const n = opensNotice(q.view?.opens); if (n) store.toast(n, 'info'); }
     if (q.t === 'quest_result' && !q.ok) store.toast(q.message, 'error');
   });
 
