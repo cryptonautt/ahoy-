@@ -100,7 +100,9 @@ export type ClientMessage =
   /** Spec §2: start a hull repair on your ship using stored materials / repair kits (REPAIR in balance.ts). */
   | { t: 'repair_hull'; kind: import('./types.js').RepairKind }
   /** Spec §4: turn your ship's NPC auto-shooting on or off (any crew member aboard; takes effect immediately). */
-  | { t: 'set_auto_fire'; on: boolean };
+  | { t: 'set_auto_fire'; on: boolean }
+  /** Sea-to-land flow (land-protocol.ts): disembark / reboard / sprint. */
+  | import('./land-protocol.js').LandC2S;
 
 // ───────────────────────── Server → Client ─────────────────────────
 
