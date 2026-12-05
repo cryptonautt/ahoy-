@@ -65,6 +65,21 @@ export const BIOMES: readonly IslandBiome[] = [
     zones: [{ id: 'crescent_reef', name: 'Turtle Reef', loot: 'zone.reef_shallows', enemies: [{ archetype: 'scavenger', max: 3 }] }],
     hazards: [], activities: ['sunken cache', 'fishing'] },
 ];
+/** Where each zone that has runtime meaning (hazards, gates, the boss arena) stands: an offset from the island centre, in metres. */
+export const ZONE_OFFSETS: Record<ZoneId, { dx: number; dz: number; r: number }> = {
+  sleepers_tidepools: { dx: -40, dz: 30, r: 18 },
+  sleepers_wreck: { dx: 30, dz: 30, r: 20 },
+  sleepers_captains_deck: { dx: 0, dz: -30, r: 14 },
+  rumour_ash_beach: { dx: -20, dz: 10, r: 16 },
+  rumour_forge_ridge: { dx: 15, dz: -35, r: 14 },
+};
+export const BOSS_ARENA_ZONE: ZoneId = 'sleepers_captains_deck';
+export interface ZoneSite { zone: ZoneId; islandId: string; x: number; z: number; r: number }
+export function zoneSite(zone: ZoneId): ZoneSite | null {
+  const o = ZONE_OFFSETS[zone]; const b = BIOMES.find(x => x.zones.some(z => z.id === zone));
+  const isle = b && ISLANDS.find(i => i.id === b.islandId);
+  return o && isle ? { zone, islandId: isle.id, x: isle.x + o.dx, z: isle.z + o.dz, r: o.r } : null;
+}
 export const biomeOf = (islandId: string): IslandBiome | undefined => BIOMES.find(b => b.islandId === islandId);
 
 // ───────── Gates (keys/relics/flags) ─────────
@@ -136,6 +151,10 @@ export function validateBiomeData(): string[] {
     if (!zones.has(g.zone)) e.push(`${g.id}: unknown zone`);
     if (g.key && !ITEM_BY_ID.has(g.key)) e.push(`${g.id}: unknown key ${g.key}`);
   }
+  for (const bi of BIOMES) for (const h of bi.hazards) if (h.dps > 0 && !zoneSite(h.zone)) e.push(`hazard ${h.kind} in ${h.zone} has no zone site`);
+  for (const g of GATES) if (!zoneSite(g.zone)) e.push(`${g.id}: zone has no site`);
+  if (!zoneSite(BOSS_ARENA_ZONE)) e.push('boss arena has no site');
+  for (const z of Object.keys(ZONE_OFFSETS)) { const s = zoneSite(z); if (!s || landAt(s.x, s.z)?.id !== s.islandId) e.push(`${z}: site is not on its island's land`); }
   const d = seabedDepth(FETCH_QUEST.x, FETCH_QUEST.z);
   if (landAt(FETCH_QUEST.x, FETCH_QUEST.z)) e.push('fetch quest: target is on land');
   if (d < DIVE.minWater) e.push('fetch quest: target too shallow to dive');
