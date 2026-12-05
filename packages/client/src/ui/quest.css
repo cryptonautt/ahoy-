@@ -23,3 +23,10 @@
 .ahoy-ui .npc-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .ahoy-ui .npc-choices button { min-height: 44px; padding: 6px 14px; }
 .ahoy-ui .quest-toast { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: var(--surf, #07121edb); border: 1px solid var(--surf-line, #ecc96e8c); font-size: .86rem; pointer-events: none; text-align: center; max-width: 86vw; }
+/* Light text on the dark surface (the shared .parchment class sets dark ink, which was unreadable here). */
+.ahoy-ui .quest-journal, .ahoy-ui .npc-dialogue { color: var(--label, #f6edd6); box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+.ahoy-ui .quest-root button { min-height: 40px; }
+/* Touch landscape: keep the dialogue between the left (stick, VIEW/AUTO) and right (button cluster) control zones. */
+@media (orientation: landscape) and (pointer: coarse) {
+  .ahoy-ui .npc-dialogue { left: 214px; right: 206px; width: auto; transform: none; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); max-height: 60vh; overflow-y: auto; }
+}

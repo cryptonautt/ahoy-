@@ -79,3 +79,7 @@ export class QuestWorld {
   /** The visible world-change flags the renderer should react to (repaired stage, cleared cove...). */
   worldChanged(flag: string): boolean { return this.isFlag(flag); }
 }
+
+let currentQuestWorld: QuestWorld | null = null;
+export function setQuestWorld(w: QuestWorld | null): void { currentQuestWorld = w; }
+export function getQuestWorld(): QuestWorld | null { return currentQuestWorld; }

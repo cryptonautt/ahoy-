@@ -10,8 +10,8 @@ type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialog
 export class QuestUI {
   readonly el: HTMLElement;
   private tracker = h('div', 'quest-tracker');
-  private journal = h('div', 'quest-journal panel parchment', { role: 'dialog', 'aria-label': 'Quest journal' });
-  private box = h('div', 'npc-dialogue panel parchment', { role: 'dialog', 'aria-live': 'polite' });
+  private journal = h('div', 'quest-journal', { role: 'dialog', 'aria-label': 'Quest journal' });
+  private box = h('div', 'npc-dialogue', { role: 'dialog', 'aria-live': 'polite' });
   private toast = h('div', 'quest-toast');
   private toastTimer = 0;
   private npc: string | null = null;
