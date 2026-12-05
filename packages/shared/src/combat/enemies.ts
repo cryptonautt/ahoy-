@@ -37,6 +37,7 @@ export interface EnemyDef {
   retreatHpFrac: number;
   /** Only damaged from the front by melee / piercing (sentinel shield). */
   shielded: boolean;
+  /** Default drop table id (owned by islands-mod/items.ts LOOT_TABLES); zones override it per island via enemyVariant. */
   lootTable: string;
   /** Look kit for the procedural character (mapped outside Appearance packing). */
   kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean };
@@ -48,21 +49,21 @@ const A = (a: Partial<EnemyAttack> & Pick<EnemyAttack, 'id' | 'kind' | 'windupSe
 const P = (sight: number, hear: number, reactSec = 0.6, fov = 2.2, loseSec = 6): Perception => ({ sightRange: sight, fov, hearRange: hear, loseSec, reactSec });
 
 export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
-  scavenger: { id: 'scavenger', name: 'Scavenger', hp: 40, armor: 0, poise: 4, moveSpeed: 1.6, chaseSpeed: 3.2, perception: P(12, 8, 0.8), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0.25, shielded: false, lootTable: 'loot_enemy_scavenger', xpTier: 1,
+  scavenger: { id: 'scavenger', name: 'Scavenger', hp: 40, armor: 0, poise: 4, moveSpeed: 1.6, chaseSpeed: 3.2, perception: P(12, 8, 0.8), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0.25, shielded: false, lootTable: 'enemy.wreck_raider', xpTier: 1,
     attacks: [A({ id: 'jab', kind: 'melee', windupSec: 0.5, reach: 1.6, damage: 8 })], kit: { build: 1, scale: 1, hat: 'bandana', coat: 'patched', prop: 'cutlass', mask: false } },
-  raider: { id: 'raider', name: 'Raider', hp: 60, armor: 0.1, poise: 6, moveSpeed: 2, chaseSpeed: 4.4, perception: P(14, 10, 0.5), blockChance: 0.1, evadeChance: 0.1, preferredDist: 0, flanks: false, callRadius: 8, retreatHpFrac: 0, shielded: false, lootTable: 'loot_enemy_raider', xpTier: 2,
+  raider: { id: 'raider', name: 'Raider', hp: 60, armor: 0.1, poise: 6, moveSpeed: 2, chaseSpeed: 4.4, perception: P(14, 10, 0.5), blockChance: 0.1, evadeChance: 0.1, preferredDist: 0, flanks: false, callRadius: 8, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.wreck_raider', xpTier: 2,
     attacks: [A({ id: 'slash', kind: 'melee', windupSec: 0.45, reach: 1.8, damage: 11 }), A({ id: 'lunge', kind: 'melee', windupSec: 0.7, reach: 3.2, minDist: 2, damage: 14, knockback: 1 })], kit: { build: 0, scale: 1, hat: 'hood', coat: 'light', prop: 'cutlass', mask: true } },
-  stalker: { id: 'stalker', name: 'Stalker', hp: 45, armor: 0, poise: 3, moveSpeed: 2.4, chaseSpeed: 5, perception: P(18, 12, 0.4, 2.6), blockChance: 0, evadeChance: 0.3, preferredDist: 0, flanks: true, callRadius: 0, retreatHpFrac: 0.4, shielded: false, lootTable: 'loot_enemy_stalker', xpTier: 2,
+  stalker: { id: 'stalker', name: 'Stalker', hp: 45, armor: 0, poise: 3, moveSpeed: 2.4, chaseSpeed: 5, perception: P(18, 12, 0.4, 2.6), blockChance: 0, evadeChance: 0.3, preferredDist: 0, flanks: true, callRadius: 0, retreatHpFrac: 0.4, shielded: false, lootTable: 'enemy.mire_stalker', xpTier: 2,
     attacks: [A({ id: 'ambush_stab', kind: 'melee', windupSec: 0.4, reach: 1.5, damage: 16, staggerPower: 1 })], kit: { build: 0, scale: 0.97, hat: 'hood', coat: 'light', prop: 'dagger', mask: true } },
-  ranged: { id: 'ranged', name: 'Ranged Pirate', hp: 40, armor: 0, poise: 3, moveSpeed: 1.8, chaseSpeed: 3, perception: P(22, 14, 0.7), blockChance: 0, evadeChance: 0.15, preferredDist: 10, flanks: false, callRadius: 10, retreatHpFrac: 0.3, shielded: false, lootTable: 'loot_enemy_ranged', xpTier: 2,
+  ranged: { id: 'ranged', name: 'Ranged Pirate', hp: 40, armor: 0, poise: 3, moveSpeed: 1.8, chaseSpeed: 3, perception: P(22, 14, 0.7), blockChance: 0, evadeChance: 0.15, preferredDist: 10, flanks: false, callRadius: 10, retreatHpFrac: 0.3, shielded: false, lootTable: 'enemy.wreck_raider', xpTier: 2,
     attacks: [A({ id: 'pistol_shot', kind: 'ranged', windupSec: 0.9, activeSec: 0.1, recoverSec: 1.4, reach: 18, minDist: 4, maxDist: 18, halfArc: 0.08, damage: 12, staggerPower: 2, knockback: 0.8, parryable: false })], kit: { build: 1, scale: 1, hat: 'tricorn', coat: 'longcoat', prop: 'pistol', mask: false } },
-  brute: { id: 'brute', name: 'Brute', hp: 180, armor: 0.25, poise: 14, moveSpeed: 1.2, chaseSpeed: 2.4, perception: P(10, 8, 1.0, 2), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'loot_enemy_brute', xpTier: 3,
+  brute: { id: 'brute', name: 'Brute', hp: 180, armor: 0.25, poise: 14, moveSpeed: 1.2, chaseSpeed: 2.4, perception: P(10, 8, 1.0, 2), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.ember_raider', xpTier: 3,
     attacks: [A({ id: 'overhead', kind: 'melee', windupSec: 1.2, activeSec: 0.25, recoverSec: 1.2, reach: 2.4, halfArc: 0.9, damage: 28, staggerPower: 10, knockback: 2.5, parryable: false }), A({ id: 'sweep', kind: 'melee', windupSec: 0.9, recoverSec: 1, reach: 2.6, halfArc: 1.3, damage: 18, staggerPower: 6, knockback: 1.5 })], kit: { build: 2, scale: 1.25, hat: 'none', coat: 'armor', prop: 'hammer', mask: false } },
-  sentinel: { id: 'sentinel', name: 'Sentinel', hp: 120, armor: 0.5, poise: 12, moveSpeed: 1.1, chaseSpeed: 2.2, perception: P(14, 6, 1.0, 1.6), blockChance: 0.5, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 6, retreatHpFrac: 0, shielded: true, lootTable: 'loot_enemy_sentinel', xpTier: 3,
+  sentinel: { id: 'sentinel', name: 'Sentinel', hp: 120, armor: 0.5, poise: 12, moveSpeed: 1.1, chaseSpeed: 2.2, perception: P(14, 6, 1.0, 1.6), blockChance: 0.5, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 6, retreatHpFrac: 0, shielded: true, lootTable: 'enemy.ember_raider', xpTier: 3,
     attacks: [A({ id: 'shield_bash', kind: 'melee', windupSec: 0.8, reach: 1.9, damage: 14, staggerPower: 8, knockback: 2 })], kit: { build: 2, scale: 1.15, hat: 'helm', coat: 'armor', prop: 'cutlass', mask: false } },
-  beast: { id: 'beast', name: 'Beast', hp: 50, armor: 0, poise: 5, moveSpeed: 2.6, chaseSpeed: 5.5, perception: P(16, 14, 0.3, 3), blockChance: 0, evadeChance: 0.2, preferredDist: 0, flanks: true, callRadius: 12, retreatHpFrac: 0.2, shielded: false, lootTable: 'loot_enemy_beast', xpTier: 1,
+  beast: { id: 'beast', name: 'Beast', hp: 50, armor: 0, poise: 5, moveSpeed: 2.6, chaseSpeed: 5.5, perception: P(16, 14, 0.3, 3), blockChance: 0, evadeChance: 0.2, preferredDist: 0, flanks: true, callRadius: 12, retreatHpFrac: 0.2, shielded: false, lootTable: 'enemy.mire_stalker', xpTier: 1,
     attacks: [A({ id: 'bite', kind: 'melee', windupSec: 0.4, reach: 1.4, damage: 9 }), A({ id: 'pounce', kind: 'pounce', windupSec: 0.8, activeSec: 0.4, reach: 5, minDist: 3, damage: 15, staggerPower: 5, knockback: 1.5 })], kit: { build: 1, scale: 0.9, hat: 'none', coat: 'hide', prop: 'none', mask: false } },
-  elite: { id: 'elite', name: 'Champion', hp: 240, armor: 0.3, poise: 16, moveSpeed: 2, chaseSpeed: 4, perception: P(18, 12, 0.5, 2.4), blockChance: 0.3, evadeChance: 0.2, preferredDist: 0, flanks: false, callRadius: 14, retreatHpFrac: 0, shielded: false, lootTable: 'loot_enemy_elite', xpTier: 3,
+  elite: { id: 'elite', name: 'Champion', hp: 240, armor: 0.3, poise: 16, moveSpeed: 2, chaseSpeed: 4, perception: P(18, 12, 0.5, 2.4), blockChance: 0.3, evadeChance: 0.2, preferredDist: 0, flanks: false, callRadius: 14, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.ember_raider', xpTier: 3,
     attacks: [A({ id: 'combo_a', kind: 'melee', windupSec: 0.5, reach: 2, damage: 14 }), A({ id: 'rend', kind: 'melee', windupSec: 1.1, recoverSec: 1, reach: 2.4, halfArc: 1, damage: 30, staggerPower: 10, knockback: 2, parryable: false }), A({ id: 'dash', kind: 'charge', windupSec: 0.9, activeSec: 0.5, reach: 6, minDist: 4, damage: 18, staggerPower: 6, knockback: 2 })], kit: { build: 2, scale: 1.15, hat: 'tricorn', coat: 'longcoat', prop: 'cutlass', mask: false } },
 };
 
@@ -87,7 +88,7 @@ export function validateEnemy(e: EnemyDef): string[] {
     if (a.maxDist < a.minDist) x.push(`${e.id}.${a.id}: maxDist < minDist`);
     if (a.damage >= 25 && a.windupSec < 1) x.push(`${e.id}.${a.id}: heavy hit (>=25) needs windup >= 1s`);
   }
-  if (!e.lootTable.startsWith('loot_')) x.push(`${e.id}.lootTable must start with loot_`);
+  if (!/^[a-z_]+\.[a-z_]+$/.test(e.lootTable)) x.push(`${e.id}.lootTable must look like scope.name`);
   return x;
 }
 export function validateEnemyTable(t: Readonly<Record<EnemyArchetypeId, EnemyDef>> = ENEMIES): string[] {

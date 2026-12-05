@@ -4,12 +4,13 @@
 // Nothing here is persisted except what the host writes back (equipped weapon, spent ammo).
 import {
   ENEMIES, WEAPONS, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
-  parryStagger, resolveHit, setGuard, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
+  parryStagger, resolveHit, setGuard, weaponTiming, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
 } from '@ahoy/shared';
 import type { EnemyArchetypeId, ItemId, WeaponId } from '../../shared/src/mod/contract.js';
 import type { Vec2 } from '../../shared/src/types.js';
+import { landAt, pushOutOfStructures } from '@ahoy/shared';
 
 /** Enemy damage is balanced against ~100 HP; boarders have BOARDING.maxHp (30). Tuned here, not scattered. */
 export const COMBAT_SERVER = {
@@ -43,11 +44,20 @@ export interface CombatHost {
   setEquipped(id: string, weapon: WeaponId): void;
   /** True when the straight line between two points is blocked (walls, huts, trees). */
   occluded(a: Vec2, b: Vec2): boolean;
+  /** Dry, unobstructed ground an enemy may stand on (not sea, not inside huts or trunks). */
+  standable(x: number, z: number): boolean;
 }
 
 interface PlayerCombat { def: Defender; ws: WeaponState; states: Map<WeaponId, WeaponState>; weapon: WeaponDef; magKind: string; riposteLeft: number; intentWindow: number[]; hpSeen: number }
-export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number }
-interface Enemy { id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
+export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number; /** Leash: enemies drop a target farther than this from their home and walk back. */ radius?: number; /** Groups enemies into an encounter for the cleared hook. */ encounterId?: string; /** Flag the encounter sets when cleared (passed through to the hook). */ flag?: string }
+/** Optional callbacks so quests/progression can react without combat importing them. */
+export interface CombatHooks {
+  /** An enemy died; `killerId` is the last player to damage it (null: status/unknown). `participants` = every player who hurt it. */
+  onKill?(killerId: string | null, archetype: EnemyArchetypeId, enemyId: string, participants: string[]): void;
+  /** The last living enemy of an encounter died. */
+  onEncounterCleared?(participants: string[], encounterId: string, flag: string | undefined): void;
+}
+interface Enemy { participants: Set<string>; id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
 
 /** Ranged weapons start empty: every round must come from the item store, so ammo accounting stays exact. */
 const freshState = (w: WeaponDef): WeaponState => { const s = newWeaponState(w); if (w.kind === 'ranged') s.mag = 0; return s; };
@@ -63,7 +73,10 @@ export class CombatSystem {
   private noises: { x: number; z: number; r: number }[] = [];
   private rng: Rng;
   private clock = 0;
-  constructor(private host: CombatHost, seed = 1) { this.rng = makeRng(seed); }
+  constructor(private host: CombatHost, seed = 1, private hooks: CombatHooks = {}) { this.rng = makeRng(seed); }
+  private cleared = new Set<string>();
+  /** Melee swings whose blade has not landed yet: resolved at the clip's impact time, like the visible animation. */
+  private strikes: { at: number; id: string; comboIndex: number; riposte: boolean; aim: number; ammo?: 'standard' | 'piercing' | 'shrapnel' }[] = [];
 
   // ───────── enemies ─────────
   spawn(s: EnemySpawn): void {
@@ -71,7 +84,7 @@ export class CombatSystem {
     const def = { ...base, ...s.variant, id: base.id, perception: { ...base.perception, ...s.variant?.perception } };
     const ai = newEnemyAi({ x: s.x, z: s.z }, s.heading ?? 0);
     const self = newDefender({ maxHp: def.hp, armor: def.armor, poise: def.poise, shielded: def.shielded, pos: ai.pos, heading: ai.heading });
-    this.enemies.set(s.id, { id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
+    this.enemies.set(s.id, { participants: new Set(), id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
   }
   enemyCount(): number { return this.enemies.size; }
   enemy(id: string): Enemy | undefined { return this.enemies.get(id); }
@@ -89,7 +102,7 @@ export class CombatSystem {
     const p = this.players.get(id); const c = this.host.getCombatant(id); if (!p || !c) return null;
     return { t: 'combat_state', playerId: id, hp: c.hp, stamina: Math.floor(p.def.stamina.value), mag: p.ws.mag, reserve: this.host.itemCount(id, p.weapon.ammoItem ?? ''), weapon: p.weapon.id, guarding: p.def.guarding };
   }
-  forget(id: string): void { this.players.delete(id); }
+  forget(id: string): void { this.players.delete(id); this.strikes = this.strikes.filter((x) => x.id !== id); }
 
   // ───────── player intents ─────────
   private player(id: string): PlayerCombat {
@@ -155,19 +168,36 @@ export class CombatSystem {
         const from = { x: c.x, z: c.z };
         this.noises.push({ ...from, r: w.kind === 'ranged' ? COMBAT_SERVER.noiseGun : COMBAT_SERVER.noiseMelee });
         const riposte = p.riposteLeft > 0 && w.kind === 'melee'; if (riposte) p.riposteLeft = 0;
-        const hit = weaponHit(w, from, r.comboIndex, { riposte, ammo: w.kind === 'ranged' ? (p.magKind as 'standard' | 'piercing' | 'shrapnel') : undefined });
-        if (w.kind === 'melee') this.meleeStrike(id, p, from, intent.aim, hit);
-        else this.shoot(id, p, from, intent.aim, hit);
+        const ammo = w.kind === 'ranged' ? (p.magKind as 'standard' | 'piercing' | 'shrapnel') : undefined;
+        const impact = weaponTiming(w, r.comboIndex).impactSec;
+        // The blade lands when the animation's cut does, not when the button was pressed.
+        if (impact > 0) this.strikes.push({ at: this.clock + impact, id, comboIndex: r.comboIndex, riposte, aim: intent.aim });
+        else this.resolveSwing(id, p, from, intent.aim, r.comboIndex, riposte, ammo);
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
       }
     }
   }
 
+  private resolveSwing(id: string, p: PlayerCombat, from: Vec2, aim: number, comboIndex: number, riposte: boolean, ammo?: 'standard' | 'piercing' | 'shrapnel'): void {
+    const hit = weaponHit(p.weapon, from, comboIndex, { riposte, ammo });
+    if (p.weapon.kind === 'melee') this.meleeStrike(id, p, from, aim, hit); else this.shoot(id, p, from, aim, hit);
+  }
+  /** Land the swings that have reached their impact time; a swing interrupted by stagger/death/leaving land never lands. */
+  private flushStrikes(): void {
+    if (this.strikes.length === 0) return;
+    const due = this.strikes.filter((x) => x.at <= this.clock); if (due.length === 0) return;
+    this.strikes = this.strikes.filter((x) => x.at > this.clock);
+    for (const st of due) {
+      const p = this.players.get(st.id), c = this.host.getCombatant(st.id);
+      if (!p || !c || !c.alive || !c.ashore || p.def.staggerLeft > 0) continue;
+      this.resolveSwing(st.id, p, { x: c.x, z: c.z }, st.aim, st.comboIndex, st.riposte);
+    }
+  }
   private hitEnemy(attackerId: string, e: Enemy, hit: HitInput, w: WeaponDef): void {
     if (e.self.hp <= 0) return;
     const r = resolveHit(e.self, hit, this.rng);
     if (!r.hit) return;
-    e.lastAttacker = attackerId;
+    e.lastAttacker = attackerId; e.participants.add(attackerId);
     if (r.hit && !r.blocked && w.status) applyStatus(e.self.statuses, w);
     this.events.push({ t: 'combat_hit', attackerId, targetId: e.id, targetKind: 'enemy', damage: round1(r.damage), crit: r.crit, blocked: r.blocked, parried: r.parried, guardBroken: r.guardBroken, staggered: r.staggered, knockback: r.knockback, killed: r.killed, weapon: w.id });
     if (r.knockback > 0 && !r.blocked && e.self.hp > 0) { const a = bearing(hit.from, e.ai.pos); e.ai.pos.x += Math.sin(a) * Math.min(r.knockback, 4); e.ai.pos.z += Math.cos(a) * Math.min(r.knockback, 4); }
@@ -218,6 +248,7 @@ export class CombatSystem {
       p.riposteLeft = Math.max(0, p.riposteLeft - dt);
       if (!c.alive || !c.ashore) { setGuard(p.def, false); }
     }
+    this.flushStrikes();
     const noises = this.noises; this.noises = [];
     for (const e of [...this.enemies.values()]) this.stepOne(e, dt, all, noises);
     return this.drain();
@@ -228,6 +259,7 @@ export class CombatSystem {
       if (e.ai.state !== 'dead') {
         stepEnemy(e.ai, e.def, e.self, dt, { target: null, occluded: false, noises: [] }, this.rng);
         this.events.push({ t: 'combat_enemy_died', enemyId: e.id, archetype: e.def.id, lootTable: e.def.lootTable, x: e.ai.pos.x, z: e.ai.pos.z, killerId: e.lastAttacker });
+        this.afterDeath(e);
       }
       e.deadFor += dt;
       if (e.deadFor >= (e.spawn.respawnSec ?? COMBAT_SERVER.corpseSec)) {
@@ -239,17 +271,48 @@ export class CombatSystem {
     stepDefender(e.self, dt);
     // nearest valid target (alive, ashore, tolerates players vanishing: getCombatant may return null)
     let tgt: CombatantView | null = null, td = Infinity;
+    const leash = e.spawn.radius;
     for (const c of all) {
       const d = Math.hypot(c.x - e.ai.pos.x, c.z - e.ai.pos.z);
+      // Encounter leash: a target kited beyond the encounter's radius from home is dropped.
+      if (leash !== undefined && Math.hypot(c.x - e.ai.home.x, c.z - e.ai.home.z) > leash) continue;
       if (d < td && d <= COMBAT_SERVER.interestRadius) { tgt = c; td = d; }
     }
+    if (leash !== undefined && !tgt && Math.hypot(e.ai.pos.x - e.ai.home.x, e.ai.pos.z - e.ai.home.z) > leash * 1.2 && ['approach', 'reposition', 'alert', 'investigate', 'block', 'retreat'].includes(e.ai.state)) { e.ai.state = 'return'; e.ai.timer = 0; e.ai.lastKnown = null; setGuard(e.self, false); }
+    const prev = { x: e.ai.pos.x, z: e.ai.pos.z };
     const occluded = tgt ? this.host.occluded(e.ai.pos, tgt) : false;
     const heard = noises.filter((n) => Math.hypot(n.x - e.ai.pos.x, n.z - e.ai.pos.z) <= Math.min(n.r, e.def.perception.hearRange * 1.5)).map((n) => ({ x: n.x, z: n.z }));
     const ev = stepEnemy(e.ai, e.def, e.self, dt, { target: tgt ? { x: tgt.x, z: tgt.z } : null, occluded, noises: heard }, this.rng);
+    this.keepOnGround(e, prev);
     e.target = tgt?.id ?? null;
     if (ev.calledAllies) this.alertAllies(e, ev.calledAllies);
     if (ev.startedAttack) this.events.push({ t: 'combat_telegraph', enemyId: e.id, attackId: ev.startedAttack.id, kind: ev.startedAttack.kind, windupSec: ev.startedAttack.windupSec, reach: ev.startedAttack.reach, halfArc: ev.startedAttack.halfArc });
     if (ev.strike) this.enemyStrike(e, ev.strike, all);
+  }
+  private afterDeath(e: Enemy): void {
+    const who = [...e.participants];
+    this.hooks.onKill?.(e.lastAttacker, e.def.id, e.id, who);
+    const enc = e.spawn.encounterId;
+    if (!enc || this.cleared.has(enc)) return;
+    for (const o of this.enemies.values()) if (o !== e && o.spawn.encounterId === enc && o.self.hp > 0) return;
+    // Everyone who helped with any enemy of this encounter shares the credit.
+    const all = new Set<string>(who);
+    for (const o of this.enemies.values()) if (o.spawn.encounterId === enc) for (const p of o.participants) all.add(p);
+    this.cleared.add(enc);
+    this.hooks.onEncounterCleared?.([...all], enc, e.spawn.flag);
+  }
+  /** Re-arm an encounter (e.g. after a world reset) so it can be cleared again. */
+  resetEncounter(encounterId: string): void { this.cleared.delete(encounterId); }
+  /** Encounter ids already cleared this session (the persisted truth is the world flag). */
+  clearedEncounters(): string[] { return [...this.cleared]; }
+  /** Enemies never walk into the sea or through huts/trunks: slide along an axis, else stay put. Already-bad ground is left alone. */
+  private keepOnGround(e: Enemy, prev: Vec2): void {
+    const p = e.ai.pos;
+    if (p.x === prev.x && p.z === prev.z) return;
+    if (this.host.standable(p.x, p.z) || !this.host.standable(prev.x, prev.z)) return;
+    if (this.host.standable(p.x, prev.z)) { p.z = prev.z; return; }
+    if (this.host.standable(prev.x, p.z)) { p.x = prev.x; return; }
+    p.x = prev.x; p.z = prev.z;
   }
   private alertAllies(src: Enemy, at: Vec2): void {
     for (const o of this.enemies.values()) {
@@ -282,10 +345,19 @@ import type { World } from './world/world.js';
 export interface LandLike {
   itemCount(playerId: string, item: ItemId): number;
   spend(playerId: string, cost: { item: ItemId; qty: number }[]): boolean;
-  progress(playerId: string): { weaponTiers: Partial<Record<string, number>>; equipped?: WeaponId };
+  progress(playerId: string): { weaponTiers: Partial<Record<string, number>>; equipped?: WeaponId; items?: Record<string, number> };
 }
 /** Ashore players are swimmers today; swap this one function if on-foot state moves. */
-export function worldCombatHost(world: World, land: LandLike, occluded: (a: Vec2, b: Vec2) => boolean = () => false): CombatHost {
+/** Default terrain: dry island ground clear of buildings and trunks; sight lines blocked by the same structures. */
+export const islandTerrain = {
+  standable: (x: number, z: number): boolean => !!landAt(x, z) && !pushOutOfStructures(x, z, 0.45).blocked,
+  occluded: (a: Vec2, b: Vec2): boolean => {
+    const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(d / 0.75));
+    for (let i = 1; i < n; i++) { const t = i / n; if (pushOutOfStructures(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, 0.05).blocked) return true; }
+    return false;
+  },
+};
+export function worldCombatHost(world: World, land: LandLike, terrain: { standable(x: number, z: number): boolean; occluded(a: Vec2, b: Vec2): boolean } = islandTerrain): CombatHost {
   const view = (id: string): CombatantView | null => {
     const sw = world.swimmers.get(id); if (!sw) return null;
     return { id, x: sw.state.x, z: sw.state.z, hp: sw.state.hp, maxHp: 30, alive: sw.state.phase !== 'dead' && sw.state.hp > 0 && sw.respawnIn <= 0, ashore: !!sw.ashore };
@@ -296,9 +368,33 @@ export function worldCombatHost(world: World, land: LandLike, occluded: (a: Vec2
     damagePlayer: (id, amount) => { const sw = world.swimmers.get(id); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
     itemCount: (id, item) => land.itemCount(id, item),
     spendItem: (id, item, qty) => land.spend(id, [{ item, qty }]),
-    unlockedTier: (id, family) => land.progress(id).weaponTiers[family] ?? 0,
+    // Ownership = the recorded tier, or the best `${family}_t${n}` weapon item the player holds (wreck loot grants items).
+    unlockedTier: (id, family) => {
+      const p = land.progress(id); let best = p.weaponTiers[family] ?? 0;
+      for (let t = 4; t > best; t--) if ((p.items?.[`${family}_t${t}`] ?? 0) > 0) { best = t; break; }
+      return best;
+    },
     equipped: (id) => land.progress(id).equipped,
     setEquipped: (id, w) => { land.progress(id).equipped = w; },
-    occluded,
+    occluded: terrain.occluded, standable: terrain.standable,
   };
+}
+
+/** Structural slice of saltborn Encounter (shared/src/saltborn/zones.ts) so any island layout can feed combat. */
+export interface EncounterLike { id: string; flag: string; x?: number; z?: number; radius?: number; spawns: readonly { archetype: EnemyArchetypeId; x: number; z: number }[] }
+/**
+ * Spawn every enemy of each encounter whose world flag is not already set (the persisted truth that it was cleared).
+ * Ids are `${encounterId}:${i}`; enemies face the encounter's centre so they do not start with their backs turned.
+ * Returns the number of enemies spawned.
+ */
+export function spawnEncounters(sys: CombatSystem, encounters: readonly EncounterLike[], isCleared: (flag: string) => boolean = () => false): number {
+  let n = 0;
+  for (const e of encounters) {
+    if (isCleared(e.flag)) continue;
+    e.spawns.forEach((s, i) => {
+      const heading = e.x !== undefined && e.z !== undefined && (s.x !== e.x || s.z !== e.z) ? Math.atan2(e.x - s.x, e.z - s.z) : 0;
+      sys.spawn({ id: `${e.id}:${i}`, archetype: s.archetype, x: s.x, z: s.z, heading, encounterId: e.id, flag: e.flag, radius: e.radius }); n++;
+    });
+  }
+  return n;
 }

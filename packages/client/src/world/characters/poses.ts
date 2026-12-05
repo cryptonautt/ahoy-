@@ -54,6 +54,8 @@ export interface PoseCtx {
   /** This figure's animation rate (T advances `rate`× wall time). Gaits shorten their stride by it so planted feet
    *  match a root moving at the nominal WALK_SPEED / RUN_SPEED. Default 1. */
   rate?: number;
+  /** Weapon held by the combat poses (default cutlass). */
+  weapon?: PropId;
 }
 
 // ───────── helpers ─────────
@@ -147,7 +149,12 @@ export const POSE_LOOP: Record<Pose, number> = {
   idle: 12, helm: 12, cannons: 6.5, repair: 4, bail: 3.3, fishing: 11, trade: 12, wave: 4,
   tread: 12, swim: 3, climb: 2.4, board: 12, work: 5, walk: 1.1,
   run: 0.68, attack: 3, hurt: 2.4, defeated: 6, cheer: 3, haul: 2.4,
+  // Combat clips: 1 T unit = 1 s. A one-shot is driven with u = elapsed / duration, so these only set the loop used by
+  // guard/aim holds; every clip starts and ends in the fight stance.
+  guard: 3, parry: 1, slash: 1, stab: 1, lunge: 1, aim: 3, shoot: 1, reload: 1, stagger: 1, fall: 1,
 };
+/** Frame (0..1) a held one-shot freezes at. */
+export const HOLD_U: Partial<Record<Pose, number>> = { fall: 0.55 };
 
 /** Calm breathing (4 s cycle in the 12 s idle loop): quicker inhale, slower exhale. Range ≈ −1..1. */
 const breath = (w: number) => Math.sin(3 * w + 0.45 * Math.sin(3 * w));
@@ -899,10 +906,142 @@ function haul(P: PoseState, c: PoseCtx): void {
   else { P.propL = 'rope'; P.propLDir.set(0, 1, ROPE.lean).normalize(); P.propLUp.set(0, 0, -1); }
 }
 
+
+// ───────── land combat ─────────
+// Clips are functions of their own phase u in [0,1): u = 0 and u = 1 are both the fight stance, so a clip can chain
+// into itself or into guard/aim without a pop. Right (-X) hand holds the weapon. Heading: yaw + toward +X.
+export const SLASH_KEYS = [
+  [0.00, -0.2, 1.25, 0.35, 0.0, 0.6, 0.0, 0.0],
+  [0.26, -0.42, 1.82, -0.06, 0.3, 1.25, -0.55, -0.1],   // wind-up: high and behind (the telegraph)
+  [0.40, 0.05, 1.45, 0.58, -0.2, 0.2, 0.55, 0.22],       // the cut
+  [0.54, 0.45, 1.12, 0.5, -1.0, -0.3, 0.85, 0.26],       // follow-through across the body
+  [0.78, 0.1, 1.2, 0.4, -0.2, 0.5, 0.2, 0.06],
+];
+export const STAB_KEYS = [
+  [0.00, -0.15, 1.3, 0.28, 0.0, 0.1, 0.0],
+  [0.18, -0.2, 1.3, 0.06, 0.0, 0.1, -0.2],   // draw back
+  [0.34, -0.12, 1.32, 0.64, 0.0, 0.0, 1.0],  // thrust
+  [0.55, -0.12, 1.32, 0.58, 0.0, 0.0, 0.8],
+  [0.82, -0.15, 1.3, 0.3, 0.0, 0.1, 0.1],
+];
+const fightFeet = (P: PoseState, d: BuildDims, step = 0): void => {
+  P.legR.target.set(-d.hw - 0.06, Y.ankle, 0.24 + step); P.legR.pole.set(-0.3, 0, 1);
+  P.legL.target.set(d.hw + 0.1, Y.ankle, -0.2); P.legL.pole.set(0.5, 0, 1); P.legL.pitch = 0;
+};
+/** Free (left) arm held up in a loose guard, tucked toward the chest. */
+function freeArm(P: PoseState, x = 0.3, y = 1.15, z = 0.28): void {
+  P.armL.ik = true; P.armL.target.set(x, y, z); P.armL.pole.set(1, -0.5, -0.4); P.armL.hand.set(0, 0, 0);
+}
+function weaponProp(P: PoseState, c: PoseCtx, def: PropId): PropId { const w = c.weapon ?? def; P.propR = w; return w; }
+
+function guardPose(P: PoseState, c: PoseCtx): void {
+  const { d, T } = c; stand(P, d);
+  const u = frac(T / POSE_LOOP.guard), w = TAU * u;
+  fightFeet(P, d);
+  P.hipsPos.set(-0.02, Y.hips - 0.08 + 0.008 * Math.sin(w), 0.03);
+  P.hips.set(0.06, 0.25, 0); P.spine.set(0.08, 0.2, 0); P.chest.set(0.06 + 0.012 * Math.sin(w), 0.12, 0); P.head.set(-0.1, -0.3, 0);
+  P.armR.ik = true; P.armR.target.set(-0.1, 1.4 + 0.012 * Math.sin(w), 0.42); P.armR.pole.set(-1, -0.5, -0.5); P.armR.hand.set(0, 0, 0);
+  weaponProp(P, c, 'cutlass'); aimDir(P.propDir, P.propUp, 0.45, 1.15); // blade up and across the body
+  freeArm(P);
+}
+function parry(P: PoseState, c: PoseCtx): void {
+  guardPose(P, { ...c, T: 0 });
+  const u = frac(c.T / POSE_LOOP.parry), k = bump(u, 0.08, 0.75, 0.14);
+  P.armR.target.set(-0.1 - 0.5 * k, 1.4 - 0.05 * k, 0.42 + 0.12 * k);
+  aimDir(P.propDir, P.propUp, 0.45 - 1.5 * k, 1.15 - 0.55 * k);
+  P.spine.y += -0.35 * k; P.hips.y += -0.1 * k; P.head.y += 0.3 * k;
+}
+function slash(P: PoseState, c: PoseCtx): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.slash), k = spline(u, SLASH_KEYS, KV);
+  fightFeet(P, d, 0.1 * k[6]);
+  P.hipsPos.set(-0.02, Y.hips - 0.08, 0.03 + 0.2 * k[7]);
+  P.hips.set(0.06, 0.22 + 0.3 * k[6], 0); P.spine.set(0.08 + 0.3 * k[7], 0.5 * k[6], 0); P.chest.set(0.05, 0.5 * k[6], 0);
+  P.head.set(-0.1, -0.3 - 0.75 * k[6], 0);
+  P.armR.ik = true; P.armR.target.set(k[0], k[1], k[2]); P.armR.pole.set(-1, -0.5, -0.5); P.armR.hand.set(0, 0, 0);
+  weaponProp(P, c, 'cutlass'); aimDir(P.propDir, P.propUp, k[3], k[4]);
+  P.armL.ik = false; P.armL.upper.set(0.25 + 0.3 * k[6], 0, 0.75 - 0.3 * k[6]); P.armL.elbow = -0.6; P.armL.hand.set(0.2, 0, 0.3);
+}
+function strike(P: PoseState, c: PoseCtx, lunge: number): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.stab), k = spline(u, STAB_KEYS, KV);
+  fightFeet(P, d, lunge * Math.max(0, k[5]));
+  P.hipsPos.set(-0.02, Y.hips - 0.08 - 0.05 * lunge * Math.max(0, k[5]), 0.03 + lunge * k[5]);
+  P.hips.set(0.06 + 0.1 * k[5] * lunge, 0.22, 0); P.spine.set(0.08 + 0.25 * k[5] * lunge + 0.1 * k[5], 0.15, 0); P.chest.set(0.05, 0.1, 0); P.head.set(-0.1 - 0.15 * k[5], -0.25, 0);
+  P.armR.ik = true; P.armR.target.set(k[0], k[1], k[2]); P.armR.pole.set(-1, -0.5, -0.5); P.armR.hand.set(0, 0, 0);
+  weaponProp(P, c, 'dagger'); aimDir(P.propDir, P.propUp, k[3], k[4]);
+  freeArm(P, 0.3 - 0.1 * k[5], 1.15, 0.28 - 0.1 * k[5]);
+}
+const stab = (P: PoseState, c: PoseCtx) => strike(P, c, 0.05);
+const lunge = (P: PoseState, c: PoseCtx) => strike(P, c, 0.3);
+
+/** One-handed sidearm held out at eye height; the free arm back for balance. */
+function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
+  const { d } = c; stand(P, d);
+  P.legR.target.set(-d.hw - 0.08, Y.ankle, 0.16); P.legR.pole.set(-0.3, 0, 1);
+  P.legL.target.set(d.hw + 0.12, Y.ankle, -0.14); P.legL.pole.set(0.5, 0, 1); P.legL.pitch = 0;
+  P.hipsPos.set(-0.02, Y.hips - 0.05, 0.02);
+  P.hips.set(0.04, 0.18, 0); P.spine.set(0.05, 0.12, 0); P.chest.set(0.04 + 0.01 * sway, 0.1, 0); P.head.set(-0.04, -0.22, 0);
+  P.armR.ik = true; P.armR.target.set(-0.12, 1.5 + 0.01 * sway, 0.55); P.armR.pole.set(-1, -0.4, -0.5); P.armR.hand.set(0, 0, 0);
+  weaponProp(P, c, 'pistol'); P.propDir.set(0, 0.02, 1).normalize(); P.propUp.set(0, 1, -0.02);
+  P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3);
+}
+function aim(P: PoseState, c: PoseCtx): void { pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim))); }
+function shoot(P: PoseState, c: PoseCtx): void {
+  pistolStance(P, c, 0);
+  const u = frac(c.T / POSE_LOOP.shoot);
+  const kick = u < 0.1 ? ss(u / 0.1) : 1 - ss((u - 0.1) / 0.55); // snap up, settle back
+  P.armR.target.set(-0.12, 1.5 + 0.12 * kick, 0.55 - 0.14 * kick);
+  pitchDir(P, 0.02 + 0.55 * kick);
+  P.spine.x -= 0.16 * kick; P.chest.x -= 0.08 * kick; P.hipsPos.z -= 0.06 * kick; P.head.x -= 0.1 * kick;
+  P.armL.upper.x -= 0.3 * kick;
+}
+function reload(P: PoseState, c: PoseCtx): void {
+  pistolStance(P, c, 0);
+  const u = frac(c.T / POSE_LOOP.reload);
+  const down = bump(u, 0.08, 0.86, 0.14), grab = bump(u, 0.24, 0.7, 0.1);
+  const jolt = bump(u, 0.46, 0.56, 0.03);
+  P.armR.target.set(-0.1 + 0.06 * down, 1.5 - 0.42 * down - 0.03 * jolt, 0.55 - 0.2 * down);
+  pitchDir(P, 0.02 + 0.85 * down - 0.1 * jolt);
+  P.head.x += 0.38 * down; P.spine.x += 0.1 * down;
+  // Left hand comes across to the butt of the grip, slaps the magazine home.
+  P.armL.ik = true; P.armL.target.set(-0.02 + 0.2 * (1 - grab), 1.1 - 0.02 * grab - 0.05 * jolt, 0.42 - 0.1 * (1 - grab)); P.armL.pole.set(1, -0.6, -0.3);
+  P.armL.hand.set(0.1, 0, 0.2);
+  if (grab < 0.01) { P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3); }
+}
+function stagger(P: PoseState, c: PoseCtx): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.stagger), f = bump(u, 0, 1, 0.3) * (0.4 + 0.6 * bump(u, 0.05, 0.55, 0.1));
+  fightFeet(P, d, -0.3 * f);
+  P.legL.target.z = -0.2 - 0.12 * f;
+  P.hipsPos.set(-0.02, Y.hips - 0.08 - 0.03 * f, 0.03 - 0.16 * f);
+  P.hips.set(0.06 - 0.12 * f, 0.22 - 0.25 * f, 0.08 * f); P.spine.set(0.08 - 0.45 * f, 0.15, 0.1 * f); P.chest.set(0.05 - 0.2 * f, 0.1, 0); P.head.set(-0.1 - 0.35 * f, -0.2, 0.12 * f);
+  weaponProp(P, c, 'cutlass'); pitchDir(P, 0.2 + 0.4 * f, -0.25 * f);
+  P.armR.ik = false; P.armR.upper.set(0.3 - 0.9 * f, 0, -(0.1 + 0.7 * f)); P.armR.elbow = -0.5 + 0.2 * f; P.armR.hand.set(0, 0, 0);
+  P.armL.ik = false; P.armL.upper.set(0.3 - 0.7 * f, 0, 0.1 + 0.8 * f); P.armL.elbow = -0.4; P.armL.hand.set(0.1, 0, 0);
+}
+/** Knockdown / death: knocked off the feet, lies face-up (held at HOLD_U), then (if not held) climbs back to the stance. */
+function fall(P: PoseState, c: PoseCtx): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.fall);
+  const down = win(u, 0.0, 0.3) * (1 - win(u, 0.78, 1));
+  fightFeet(P, d, -0.1 * down);
+  P.hipsPos.set(-0.02, lerp(Y.hips - 0.08, 0.2, down), lerp(0.03, -0.2, down));
+  P.hips.set(0.06 - 1.5 * down, 0.22 * (1 - down), 0.08 * down); P.spine.set(0.05, 0.1 * (1 - down), 0); P.chest.set(0.05, 0.1 * (1 - down), 0); P.head.set(-0.1 + 0.4 * down, -0.2 * (1 - down), 0.2 * down);
+  // Legs straight out along the ground, arms flung wide.
+  const spread = down;
+  P.legR.target.set(-d.hw - 0.06 - 0.06 * spread, Y.ankle + 0.02 * down, lerp(0.24, 0.9, spread)); P.legR.pole.set(-0.3, 0.3 * down, 1);
+  P.legL.target.set(d.hw + 0.1 + 0.06 * spread, Y.ankle + 0.02 * down, lerp(-0.2, 0.85, spread)); P.legL.pole.set(0.5, 0.3 * down, 1);
+  weaponProp(P, c, 'cutlass'); pitchDir(P, 0.1, -0.6 * down);
+  P.armR.ik = false; P.armR.upper.set(0.3, 0, -(0.1 + 1.0 * down)); P.armR.elbow = -0.2; P.armR.hand.set(0, 0, 0);
+  P.armL.ik = false; P.armL.upper.set(0.3, 0, 0.1 + 1.1 * down); P.armL.elbow = -0.2; P.armL.hand.set(0, 0, 0);
+}
+
 export const POSES: Record<Pose, (P: PoseState, c: PoseCtx) => void> = {
   walk,
   idle, helm, cannons, repair, bail, fishing, trade, wave, tread, swim, climb, board, work,
   run, attack, hurt, defeated, cheer, haul,
+  guard: guardPose, parry, slash, stab, lunge, aim, shoot, reload, stagger, fall,
 };
 
 /** Poses whose root y = 0 is the water surface (not the deck). */
