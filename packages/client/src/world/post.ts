@@ -150,6 +150,8 @@ uniform float chroma;
 uniform float dofOn;
 uniform float dofFocus;
 uniform float dofMaxPx;
+uniform float shard;
+uniform float ripple;
 varying vec2 vUv;
 
 #include <tonemapping_pars_fragment>
@@ -172,22 +174,31 @@ float hash( vec2 p ) {
 }
 
 void main() {
-	vec2 centered = vUv - 0.5;
+	vec2 suv = vUv;
+	if ( ripple >= 0.0 ) {
+		// Shard transition: a ring spreads from the centre and bends the picture as it passes.
+		vec2 d = ( vUv - 0.5 ) * vec2( resolution.x / resolution.y, 1.0 );
+		float r = length( d );
+		float front = ripple * 1.1;
+		float band = exp( - pow( ( r - front ) * 9.0, 2.0 ) ) * sin( ( r - front ) * 70.0 ) * ( 1.0 - ripple );
+		suv += normalize( d + 1e-5 ) * band * 0.035 / vec2( resolution.x / resolution.y, 1.0 );
+	}
+	vec2 centered = suv - 0.5;
 	float aspect = resolution.x / resolution.y;
 	float edge = length( centered * vec2( aspect, 1.0 ) ) / length( vec2( aspect, 1.0 ) * 0.5 ); // 0 centre .. 1 corner
 	vec3 col;
 	if ( dofOn > 0.5 ) {
 		// Gather depth of field. A tap counts only if its own blur radius reaches this pixel, so the sharp captain
 		// does not bleed a halo into the blurred background.
-		float c0 = cocPx( viewDist( vUv ) );
-		col = texture2D( tScene, vUv ).rgb;
+		float c0 = cocPx( viewDist( suv ) );
+		col = texture2D( tScene, suv ).rgb;
 		if ( c0 > 0.6 ) {
 			float wsum = 1.0;
 			for ( int i = 0; i < 20; i ++ ) {
 				float fi = float( i ) + 0.5;
 				float r = sqrt( fi / 20.0 ) * c0;
 				float a = fi * 2.39996;
-				vec2 uv = vUv + vec2( cos( a ), sin( a ) ) * r / resolution;
+				vec2 uv = suv + vec2( cos( a ), sin( a ) ) * r / resolution;
 				float w = smoothstep( r - 1.0, r + 0.5, cocPx( viewDist( uv ) ) );
 				col += texture2D( tScene, uv ).rgb * w;
 				wsum += w;
@@ -196,20 +207,30 @@ void main() {
 		}
 	} else if ( chroma > 0.0 ) {
 		vec2 o = centered * edge * edge * chroma;
-		col = vec3( texture2D( tScene, vUv + o ).r, texture2D( tScene, vUv ).g, texture2D( tScene, vUv - o ).b );
+		col = vec3( texture2D( tScene, suv + o ).r, texture2D( tScene, suv ).g, texture2D( tScene, suv - o ).b );
 	} else {
-		col = texture2D( tScene, vUv ).rgb;
+		col = texture2D( tScene, suv ).rgb;
 	}
 	if ( aoStrength > 0.0 ) {
-		float fade = 1.0 - smoothstep( 50.0, 130.0, viewDist( vUv ) );
-		col *= mix( 1.0, texture2D( tAO, vUv ).r, aoStrength * fade );
+		float fade = 1.0 - smoothstep( 50.0, 130.0, viewDist( suv ) );
+		col *= mix( 1.0, texture2D( tAO, suv ).r, aoStrength * fade );
 	}
-	col += texture2D( tBloom, vUv ).rgb * bloomStrength;
+	col += texture2D( tBloom, suv ).rgb * bloomStrength;
 	col = ahoyGrade( NeutralToneMapping( col ) );
+	if ( shard > 0.0 ) {
+		// The key's memory: drain the colour to a teal-shadow / gold-highlight duotone, lift the blacks, add a flicker.
+		float sl = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+		float sp = pow( clamp( sl, 0.0, 1.0 ), 0.8 );
+		vec3 duo = mix( vec3( 0.05, 0.16, 0.19 ), vec3( 0.96, 0.78, 0.42 ), smoothstep( 0.04, 0.85, sp ) );
+		duo += vec3( 0.02, 0.035, 0.035 );
+		float flick = 0.96 + 0.04 * sin( floor( time * 12.0 ) * 12.9898 );
+		col = mix( col, duo * flick, shard * 0.92 );
+	}
 	vec4 o = sRGBTransferOETF( vec4( col, 1.0 ) );
-	o.rgb *= 1.0 - vignette * smoothstep( 0.42, 1.05, edge );
+	o.rgb *= 1.0 - ( vignette + shard * 0.34 ) * smoothstep( 0.30 + 0.12 * ( 1.0 - shard ), 1.05, edge );
 	float l = dot( o.rgb, vec3( 0.299, 0.587, 0.114 ) );
-	o.rgb += ( hash( gl_FragCoord.xy + fract( time * 7.31 ) * 917.0 ) - 0.5 ) * grain * ( 0.35 + 2.6 * l * ( 1.0 - l ) );
+	float gt = shard > 0.0 ? floor( time * 12.0 ) / 12.0 : time; // grain held at 12 fps in a shard: a film-stock feel
+	o.rgb += ( hash( gl_FragCoord.xy + fract( gt * 7.31 ) * 917.0 ) - 0.5 ) * ( grain + shard * 0.05 ) * ( 0.35 + 2.6 * l * ( 1.0 - l ) );
 	gl_FragColor = vec4( o.rgb, 1.0 );
 }`;
 
@@ -288,6 +309,9 @@ export interface PostFrame {
   /** World point the camera is framing (lobby: the captain) — the depth-of-field focus. */
   focus: THREE.Vector3;
   time: number;
+  /** Cutscene look: 0..1 shard strength and the ripple transition progress (-1 = off). */
+  shard: number;
+  ripple: number;
 }
 
 class HighStack {
@@ -322,6 +346,7 @@ class HighStack {
         cameraNear: { value: 0.5 }, cameraFar: { value: 6000 }, time: { value: 0 }, toneMappingExposure: { value: 1 },
         bloomStrength: { value: 0.1 }, aoStrength: { value: 0.75 }, vignette: { value: 0.24 }, grain: { value: 0.022 },
         chroma: { value: 0.0035 }, dofOn: { value: 0 }, dofFocus: { value: 10 }, dofMaxPx: { value: 0 },
+        shard: { value: 0 }, ripple: { value: -1 },
       },
     });
     this.quad = new FullScreenQuad(this.output);
@@ -354,6 +379,8 @@ class HighStack {
       u.cameraNear.value = camera.near;
       u.cameraFar.value = camera.far;
       u.time.value = frame.time;
+      u.shard.value = frame.shard;
+      u.ripple.value = frame.ripple;
       u.toneMappingExposure.value = renderer.toneMappingExposure;
       u.dofOn.value = this.dof > 0 ? 1 : 0;
       u.dofFocus.value = Math.max(1, camera.position.distanceTo(frame.focus));
@@ -397,6 +424,9 @@ export class PostFx {
 
   setQuality(q: Quality): void { this.quality = q; }
 
+  /** True when the shard look is drawn by the output shader (high quality). Otherwise the world applies a CSS filter. */
+  get shardInShader(): boolean { return this.mode === 'stack'; }
+
   private desired(): Mode {
     if ((window as unknown as { __ahoyPostOff?: boolean }).__ahoyPostOff) return 'direct';
     if (this.quality === 'high' && this.hdrOk) return 'stack';
@@ -439,6 +469,8 @@ export interface PostFxDeps {
   focus: () => THREE.Vector3;
   /** Effect delay (ms) so camera jolts land with the visible muzzle flash / hit. */
   delayMs: () => number;
+  /** Cutscene look for this frame, and whether combat camera shake should be suspended while one plays. */
+  cutscene?: () => { shard: number; ripple: number; active: boolean };
 }
 
 /**
@@ -469,10 +501,11 @@ export function installPostFx(d: PostFxDeps): PostFx {
     last = now;
     if (store.mode !== lastMode) { lastMode = store.mode; camFx.clear(); }
     const focus = d.focus();
+    const cut = d.cutscene?.() ?? { shard: 0, ripple: -1, active: false };
     camFx.update(now, dt);
-    camFx.apply(c, focus);
+    if (!cut.active) camFx.apply(c, focus);
     try {
-      post.render(() => original(s, c), c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000 });
+      post.render(() => original(s, c), c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000, shard: cut.shard, ripple: cut.ripple });
     } finally {
       camFx.restore(c);
       inside = false;
