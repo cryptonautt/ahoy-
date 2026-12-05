@@ -22,6 +22,9 @@ export const SNAPSHOT_RATE = 10;
 // ───────────────────────── Client → Server ─────────────────────────
 
 export type ClientMessage =
+  | import('./quests/protocol.js').QuestC2S
+  | import('./combat/protocol.js').CombatIntent
+  | import('./islands-mod/protocol.js').IslandsClientMsg
   /** First message after connecting. `token` lets a returning player reclaim their profile. */
   | { t: 'hello'; v: number; name: string; token?: string }
   /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
@@ -157,6 +160,12 @@ export type GameEvent =
   | { e: 'npc_flee'; shipId: string; threatShipId: string };
 
 export type ServerMessage =
+  | import('./quests/protocol.js').QuestS2C
+  | import('./combat/protocol.js').CombatResult
+  | import('./combat/protocol.js').CombatEvent
+  | import('./combat/protocol.js').StatusEvent
+  | import('./islands-mod/protocol.js').IslandsServerMsg
+  | import('./mod/wire.js').ModS2C
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
   | { t: 'profile'; profile: PlayerProfile }
   /** Campaign: your live stage progress (null = no stage running). Sent when it changes. */
