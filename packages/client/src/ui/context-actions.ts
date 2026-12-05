@@ -19,6 +19,8 @@ export interface ContextAction {
   icon?: string;
   /** Runs on tap / click. */
   onPress: () => void;
+  /** Optional (touch): runs once when the finger lifts / leaves after onPress, for HOLD actions (sprint, guard). */
+  onRelease?: () => void;
   /** Shown only while this returns true (errors count as false). */
   visible: () => boolean;
 }

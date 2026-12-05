@@ -825,7 +825,10 @@ export class TouchControls {
         b.classList.add('pressed');
         contextActions().find((x) => x.id === a.id)?.onPress();
       });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => b.classList.remove('pressed'));
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => {
+        if (b.classList.contains('pressed')) contextActions().find((x) => x.id === a.id)?.onRelease?.();
+        b.classList.remove('pressed');
+      });
       return b;
     }));
   }

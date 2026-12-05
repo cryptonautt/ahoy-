@@ -9,6 +9,7 @@ import {
   type ClientMessage, type FootState, type Interactable, type InteractRegistry, type ShipPublic, type Walker,
 } from '@ahoy/shared';
 import type { Store } from '../state/store';
+import { registerContextAction } from '../ui/context-actions';
 
 export interface OnFootApi {
   readonly state: FootState;
@@ -179,6 +180,12 @@ export class OnFootController implements OnFootApi {
     const up = (e: KeyboardEvent) => { if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setSprint(false); };
     const blur = () => this.setSprint(false);
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+    // Touch: a hold-to-run button in the contextual-action slot (only with touch controls up, only on foot).
+    const offRun = registerContextAction({
+      id: 'land:run', label: 'Run', icon: '🏃',
+      onPress: () => this.setSprint(true), onRelease: () => this.setSprint(false),
+      visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls === 'on',
+    });
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); };
   }
 }
