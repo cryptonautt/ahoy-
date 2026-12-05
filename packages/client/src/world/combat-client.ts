@@ -12,7 +12,7 @@ import { CombatHud, hudItems, type Project } from './combat-hud';
 import { EnemyViews } from './enemies-view';
 
 export interface CombatClientOpts {
-  quality: Quality; localId: string;
+  quality: Quality; /** The local player id (a getter, since it is unknown until the welcome message). */ localId: string | (() => string);
   send(i: CombatIntent): void;
   /** The local player's figure (null when not rendered). */
   local(): Character | null;
@@ -50,7 +50,7 @@ export class CombatClient {
   onResult(r: CombatResult): void { this.controller.onResult(r); }
   onEnemies(views: readonly EnemyView[]): void { this.enemies.sync(views); }
   onEvents(evs: readonly CombatEvent[]): void {
-    const me = this.o.localId;
+    const me = typeof this.o.localId === 'function' ? this.o.localId() : this.o.localId;
     for (const ev of evs) {
       this.enemies.onEvent(ev);
       if (ev.t !== 'combat_hit') continue;
