@@ -39,6 +39,15 @@ describe('merchants', () => {
     expect(r.ok && r.value.gold).toBe(1000 + 2 * sellPrice(first, 'crab_shell'));
     expect(r.ok && r.value.land.items.crab_shell).toBeUndefined();
   });
+  it('first merchant offers Tier II recipes early (spec 13.2) and recipes are never rationed', () => {
+    const early = visibleStock(first, ctx({ level: 3 })).map(l => l.item);
+    expect(early).toContain('recipe_cutlass_t2');
+    expect(visibleStock(first, ctx({ level: 1 })).map(l => l.item)).not.toContain('recipe_cutlass_t2');
+    // remaining 0 (someone else bought the "last" one) still lets this player buy it
+    expect(buyItem(first, 'recipe_cutlass_t2', 1, 0, ctx({ level: 3 })).ok).toBe(true);
+    const owned = { ...emptyLandProgress(), items: { recipe_cutlass_t2: 1 } };
+    expect(buyItem(first, 'recipe_cutlass_t2', 1, 0, ctx({ level: 3 }, owned))).toMatchObject({ reason: 'already owned' });
+  });
   it('merchants only buy what they list', () => { expect(sellPrice(merchantById('merch_lonepalm')!, 'crab_shell')).toBe(0); });
   it('upgrades step one tier, consume cost, require blueprint, and respect the smith ceiling', () => {
     const base = { ...emptyLandProgress(), weaponTiers: { cutlass: 1 as const }, equipped: 'cutlass_t1', items: { recipe_cutlass_t2: 1, scrap_iron: 4 } };

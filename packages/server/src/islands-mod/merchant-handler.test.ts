@@ -22,4 +22,11 @@ describe('merchant handler', () => {
     const r = handleMerchantMsg({ t: 'isl_shop_open', merchantId: 'merch_saltborn' }, facts(), new Map());
     expect(r.reply.t === 'isl_shop' && r.reply.lines.map(l => l.item)).not.toContain('scrap_iron');
   });
+  it('recipes do not deplete shared stock', () => {
+    const s: StockState = new Map();
+    const r = handleMerchantMsg({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'recipe_dagger_t2', qty: 1 }, facts({ gold: 1000, level: 3 }), s);
+    expect(r.reply).toMatchObject({ ok: true });
+    expect(s.get('merch_saltborn')?.has('recipe_dagger_t2') ?? false).toBe(false);
+    expect(handleMerchantMsg({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'recipe_dagger_t2', qty: 1 }, facts({ gold: 1000, level: 3 }), s).reply).toMatchObject({ ok: true });
+  });
 });

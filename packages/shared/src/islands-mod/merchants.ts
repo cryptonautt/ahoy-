@@ -44,7 +44,8 @@ const L = (item: ItemId, price: number, stock: number, unlock?: Unlock): StockLi
 
 export const MERCHANTS: readonly MerchantDef[] = [
   { id: 'merch_saltborn', islandId: 'saltborn_cay', name: 'Net Landing Trader', buys: ['fish', 'forage', 'creature_drop', 'material'], upgradeCeiling: 2,
-    stock: [L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 })] },
+    stock: [L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 }),
+      ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 2)}`, 150, 1, { level: 3 }))] },
   { id: 'merch_sleepers', islandId: 'sleepers_isle', name: 'Wreck Broker', buys: ['material', 'treasure', 'creature_drop'], upgradeCeiling: 3,
     stock: [L('ration', 5, 10), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('tempered_steel', 40, 4, { flags: ['flag_wreck_captain_down'] }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 3)}`, 400, 1, { flags: ['flag_wreck_captain_down'], items: [`recipe_${weaponId(f, 2)}`] }))] },
@@ -62,6 +63,9 @@ export const merchantById = (id: string): MerchantDef | undefined => MERCHANTS.f
 
 /** Player facts a merchant judges. The server fills this from the profile + LandProgress. */
 export interface BuyerCtx { gold: number; materials: number; level: number; reputation: number; land: LandProgress }
+
+/** Single-stack persistent unlocks (recipes) have unlimited supply per player; the already-owned guard stops repeats. */
+export const isUnlimitedLine = (item: ItemId): boolean => { const d = ITEM_BY_ID.get(item); return !!d && d.persistent === true && d.stack === 1; };
 
 export function unlockMet(u: Unlock | undefined, c: BuyerCtx): boolean {
   if (!u) return true;
@@ -83,15 +87,17 @@ export function buyItem(m: MerchantDef, item: ItemId, qty: number, remaining: nu
   if (!Number.isInteger(qty) || qty < 1 || qty > 99) return { ok: false, reason: 'bad quantity' };
   const line = m.stock.find(l => l.item === item);
   if (!line || !unlockMet(line.unlock, c)) return { ok: false, reason: 'not for sale' };
-  if (qty > remaining) return { ok: false, reason: 'out of stock' };
   const def = ITEM_BY_ID.get(item);
   if (!def) return { ok: false, reason: 'unknown item' };
+  // Permanent per-player unlocks (recipes, blueprints) are never rationed: one player's purchase must not lock out others.
+  const unlimited = isUnlimitedLine(item);
+  if (!unlimited && qty > remaining) return { ok: false, reason: 'out of stock' };
   const have = c.land.items[item] ?? 0;
   if (def.stack === 1 && have >= 1) return { ok: false, reason: 'already owned' };
   if (have + qty > def.stack) return { ok: false, reason: 'stack full' };
   const cost = line.price * qty;
   if (c.gold < cost) return { ok: false, reason: 'not enough gold' };
-  return { ok: true, value: { gold: c.gold - cost, remaining: remaining - qty, land: { ...c.land, items: { ...c.land.items, [item]: have + qty } } } };
+  return { ok: true, value: { gold: c.gold - cost, remaining: unlimited ? remaining : remaining - qty, land: { ...c.land, items: { ...c.land.items, [item]: have + qty } } } };
 }
 
 /** Sell value of one unit at a merchant, in gold. Protected quest items are refused (spec §20.2). */

@@ -23,6 +23,8 @@ export interface ItemDef {
   protected?: boolean;
   /** Persists through death/sinking (keys, relics, blueprints). */
   persistent?: boolean;
+  /** Passive effect read by the rules while the relic is held (spec §18 boon). */
+  effect?: { breathMult?: number; currentResist?: number };
 }
 
 const I = (d: ItemDef): ItemDef => d;
@@ -62,7 +64,7 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'wreck_manifest', name: 'Wreck Manifest', desc: 'A cargo manifest that names the captain\'s vault.', category: 'quest', stack: 1, sell: 0, protected: true }),
   I({ id: 'key_wreck_vault', name: 'Wreck Captain\'s Key', desc: 'Opens the sunken captain\'s vault.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'key_forge_gate', name: 'Cinder Seal', desc: 'Opens the forge ridge gate.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
-  I({ id: 'relic_tide_charm', name: 'Tidecaller\'s Charm', desc: 'Passive: breath lasts longer.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'relic_tide_charm', name: 'Tidecaller\'s Charm', desc: 'Passive: breath lasts a quarter longer and currents pull less.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true, effect: { breathMult: 1.25, currentResist: 0.5 } }),
 ];
 
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEMS.map(i => [i.id, i]));
@@ -89,8 +91,6 @@ export interface LootTable {
   entries: LootEntry[];
   /** Always granted in addition (boss / quest rewards). */
   guaranteed?: { item: string; qty: number }[];
-  /** World flags set when the table is granted (boss/quest rewards, via contract RewardBundle.flags). */
-  flags?: string[];
 }
 
 const E = (item: string, weight: number, min = 1, max = min): LootEntry => ({ item, weight, min, max });
@@ -107,8 +107,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
   { id: 'island.rumour_rock', source: 'island', rolls: 1, nothing: 0.5, entries: [E('obsidian_shard', 3), E('tempered_steel', 1), E('herb_bundle', 2)] },
   { id: 'quest.fetch_rudder_pin', source: 'quest', rolls: 0, entries: [], guaranteed: [{ item: 'wreck_manifest', qty: 1 }, { item: 'healing_tonic', qty: 2 }] },
   { id: 'boss.wreck_captain', source: 'boss', rolls: 3, entries: [E('tempered_steel', 4, 2, 4), E('gold_idol', 2), E('forge_ember', 1), E('trade_crate', 3, 1, 2)],
-    flags: ['flag_wreck_captain_down', ...WEAPON_FAMILIES.map(f => `flag_forge_${f}_t4`)],
-    guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
+    guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, { item: 'relic_tide_charm', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));
