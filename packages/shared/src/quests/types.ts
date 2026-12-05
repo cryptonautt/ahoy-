@@ -22,12 +22,12 @@ export const OBJECTIVE_KINDS = [
   'return',    // return to an NPC (turn-in)        target = NpcId
   'discover',  // discover landmark / hidden route  target = landmark id
 ] as const;
-export type ObjectiveKind = typeof OBJECTIVE_KINDS[number];
+export type QuestObjectiveKind = typeof OBJECTIVE_KINDS[number];
 
 export interface ObjectiveDef {
   /** Unique within the quest. */
   id: string;
-  kind: ObjectiveKind;
+  kind: QuestObjectiveKind;
   target: string;
   /** How many events are needed (default 1). */
   count?: number;
@@ -77,7 +77,7 @@ export type QuestStatus = 'unavailable' | 'available' | 'active' | 'completed' |
 // ───────── Events & effects ─────────
 
 /** Something that happened in the world to one player. Server validates before feeding it in. */
-export interface QuestEvent { kind: ObjectiveKind; target: string; qty?: number }
+export interface QuestEvent { kind: QuestObjectiveKind; target: string; qty?: number }
 
 export type QuestEffect =
   | { t: 'quest_started'; quest: QuestId }
@@ -88,7 +88,8 @@ export type QuestEffect =
   | { t: 'quest_abandoned'; quest: QuestId }
   | { t: 'gold'; amount: number }
   | { t: 'item'; item: ItemId; qty: number }
-  | { t: 'flag'; flag: WorldFlagId }
+  /** `world` = a quest worldChange (shared, visible to all); otherwise a private per-player flag. */
+  | { t: 'flag'; flag: WorldFlagId; world?: boolean }
   | { t: 'unlock'; id: string }
   | { t: 'rejected'; reason: string };
 

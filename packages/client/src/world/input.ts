@@ -83,6 +83,8 @@ export class SailingInput {
   private wasOverboard = false;
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
+  /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
+  onFoot: { interact(): boolean } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -336,6 +338,8 @@ export class SailingInput {
   primaryAction(): void {
     const ctx = this.context;
     if (ctx.aboard && this.onboard?.view === 'onboard') { this.onboard.press(true); return; }
+    // One winner (spec §19): go ashore / climb aboard / any registered interactable beats the legacy jump and climb.
+    if (this.onFoot?.interact()) return;
     if (ctx.canJump) {
       // Let go of the wheel first so the ship doesn't keep turning without you.
       this.keySteer = 0; this.touchSteer = 0;

@@ -15,6 +15,8 @@ export class LandStore {
     if (!p) { p = emptyLandProgress(); this.players.set(playerId, p); }
     return p;
   }
+  /** Replace a player's progress (used by pure-engine hosts that return a new state). */
+  setProgress(playerId: string, p: LandProgress): void { this.players.set(playerId, p); }
   has(playerId: string): boolean { return this.players.has(playerId); }
   itemCount(playerId: string, item: ItemId): number { return this.progress(playerId).items[item] ?? 0; }
 
