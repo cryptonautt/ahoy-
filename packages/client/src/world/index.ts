@@ -34,6 +34,10 @@ import { PALETTE } from './palette';
 import { QualityManager, type QualityPreset } from './quality';
 import { Sky } from './sky';
 import { TouchControls } from './touch';
+import { director, DEMO_CUTSCENE, type Cutscene } from './cutscene';
+import { CutsceneStage } from './cutscene-stage';
+import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes';
+import { CutsceneOverlay } from '../ui/cutscene';
 
 const FOV = 55;
 const NEAR = 0.5;
@@ -198,9 +202,67 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // ── post-processing hook (game-aa) ──
   // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
-  void import('./post').then(({ installPostFx }) => installPostFx({
+  let postFx: { shardInShader: boolean } | null = null;
+  void import('./post').then(({ installPostFx }) => { postFx = installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
-  }));
+    cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
+  }); });
+  // ── cutscenes (docs/CUTSCENES.md) ──
+  // The director drives the render camera while a cutscene plays; the overlay draws bars, captions and the skip hint.
+  // Try it: ?cutscene=demo, or window.__ahoyCutscene('intro-1' | 'clear-3' | 'demo') in the console (ignores the seen list).
+  const cutsceneUi = new CutsceneOverlay();
+  try { director.setReducedMotion(!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { /* keep motion */ }
+  const stage = new CutsceneStage(scene);
+  director.onDone(() => stage.end());
+  /** Your ship at sea (standing height = your own feet on deck), or the captain on the lobby quay. */
+  const anchorNow = () => {
+    const own = store.mode === 'sea' ? entities.ownPose() : null;
+    if (own) return { x: own.x, z: own.z, heading: own.heading ?? 0, y: entities.ownFigurePose()?.y ?? 1 };
+    const sub = lobbyShip.focus.subject;
+    return { x: sub?.x ?? rig.focus.x, z: sub?.z ?? rig.focus.z, heading: lobbyShip.focus.yaw ?? 0, y: sub?.y ?? 1 };
+  };
+  const playCut = (cs: Cutscene) => {
+    const a = anchorNow();
+    director.play(cs, a);
+    stage.begin(cs, a, a.y);
+  };
+  const playDemo = () => playCut(DEMO_CUTSCENE);
+  // Story triggers: a stage's intro plays once when the voyage starts, its clear cutscene once on the first clear.
+  // Both wait for the world to be ready (your ship at sea / the harbour in the lobby), then play once per device.
+  let pendingCut: { cs: Cutscene; mode: 'sea' | 'lobby'; since: number } | null = null;
+  let introStage = 0;
+  const queueCut = (cs: Cutscene | null, mode: 'sea' | 'lobby') => {
+    if (!cs || seenCutscenes().has(cs.id)) return;
+    pendingCut = { cs, mode, since: performance.now() };
+  };
+  store.subscribe(() => {
+    const run = store.campaignRun;
+    if (run && store.mode === 'sea' && run.stage !== introStage) { introStage = run.stage; queueCut(introFor(run.stage), 'sea'); }
+    if (!run && store.mode === 'lobby') introStage = 0;
+    const r = store.stageClear?.stage;
+    if (r && r.cleared && r.firstClear && (!pendingCut || pendingCut.cs.id !== `clear-${r.stage}`)) queueCut(clearFor(r.stage), 'lobby');
+  });
+  const tickPending = () => {
+    const pc = pendingCut;
+    if (!pc || director.active) return;
+    if (store.mode !== pc.mode || performance.now() - pc.since > 15000) { if (store.mode !== pc.mode && performance.now() - pc.since < 15000) return; pendingCut = null; return; }
+    if (pc.mode === 'sea' && !entities.ownPose()) return;
+    if (pc.mode === 'lobby' && performance.now() - pc.since < 600) return; // let the harbour render a moment first
+    pendingCut = null;
+    markCutsceneSeen(pc.cs.id);
+    playCut(pc.cs);
+  };
+  (window as unknown as { __ahoyCutscene?: (id?: string) => void }).__ahoyCutscene = (id?: string) => {
+    if (!id || id === 'demo') { playDemo(); return; }
+    const m = /^(intro|clear)-(\d+)$/.exec(id);
+    const cs = m ? (m[1] === 'intro' ? introFor(+m[2]) : clearFor(+m[2])) : null;
+    if (cs) playCut(cs);
+  };
+  (window as unknown as { __ahoyCutsceneSeek?: (t: number) => void }).__ahoyCutsceneSeek = (t: number) => director.seek(t);
+  (window as unknown as { __ahoyCutsceneDebug?: () => unknown }).__ahoyCutsceneDebug = () => ({ pose: director.pose, state: director.state(), shot: director.shotIndex, cam: camera.position.toArray(), stage: stage.debug() });
+  const autoCut = new URLSearchParams(location.search).get('cutscene');
+  if (autoCut) setTimeout(() => (window as unknown as { __ahoyCutscene: (id?: string) => void }).__ahoyCutscene(autoCut), 2500);
+  // ── end cutscenes ──
   // ── end post-processing hook (game-aa) ──
 
   const start = performance.now();
@@ -306,10 +368,30 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     const fov = extFov + (ONBOARD_FOV - extFov) * w;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
     const far = FAR + (ONBOARD_FAR - FAR) * w;
-    if (camera.fov !== fov || camera.near !== near || camera.far !== far) {
-      camera.fov = fov; camera.near = near; camera.far = far;
+    // Cutscene camera: takes over the pose and FOV after every rig and blend has run.
+    tickPending();
+    cutsceneUi.update(dt);
+    director.update(dt);
+    stage.update(director.shotIndex, director.elapsedSec, (i) => director.shotStart(i));
+    const cutscene = director.active;
+    if (cutscene) {
+      const p = director.pose;
+      camera.position.set(p.position.x, p.position.y, p.position.z);
+      camera.lookAt(p.lookAt.x, p.lookAt.y, p.lookAt.z);
+    }
+    const fovNow = cutscene ? director.pose.fov : fov;
+    const nearNow = cutscene ? 0.3 : near;
+    const farNow = cutscene ? FAR : far;
+    if (camera.fov !== fovNow || camera.near !== nearNow || camera.far !== farNow) {
+      camera.fov = fovNow; camera.near = nearNow; camera.far = farNow;
       camera.updateProjectionMatrix();
     }
+    // Shard look below high quality (no output shader): a CSS filter on the canvas host instead.
+    const cs = director.state();
+    const cssShard = cs.shard > 0.01 && !(postFx as { shardInShader: boolean } | null)?.shardInShader;
+    host.style.filter = cssShard
+      ? `grayscale(${(cs.shard * 0.85).toFixed(2)}) sepia(${(cs.shard * 0.7).toFixed(2)}) hue-rotate(${(-8 * cs.shard).toFixed(1)}deg) contrast(${(1 + cs.shard * 0.12).toFixed(2)}) brightness(${(1 - cs.shard * 0.1).toFixed(2)})`
+      : '';
     if (camera.fov !== scaleFov) setFxScale();
 
     // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
