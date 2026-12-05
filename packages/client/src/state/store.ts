@@ -132,7 +132,12 @@ export class Store {
     this.emit();
   }
 
+  private extra = new Set<(m: ServerMessage) => void>();
+  /** Subscribe to every server message (feature modules such as quests keep their own state). Returns unsubscribe. */
+  onMessage(cb: (m: ServerMessage) => void): () => void { this.extra.add(cb); return () => { this.extra.delete(cb); }; }
+
   handle(msg: ServerMessage): void {
+    for (const cb of this.extra) cb(msg);
     switch (msg.t) {
       case 'welcome':
         this.status = 'connected';

@@ -15,6 +15,9 @@ export class QuestUI {
   private toast = h('div', 'quest-toast');
   private toastTimer = 0;
   private npc: string | null = null;
+  /** Host hook: the conversation closed (resume movement). */
+  onClose: () => void = () => {};
+  get dialogueOpen(): boolean { return !this.box.hidden; }
 
   constructor(private readonly world: QuestWorld, private readonly names: { item(id: string): string; npc(id: string): string }) {
     this.journal.hidden = this.box.hidden = this.toast.hidden = this.tracker.hidden = true;
@@ -33,14 +36,14 @@ export class QuestUI {
   }
 
   showDialogue(view: DialogueView | null): void {
-    if (!view || (!view.text && !view.choices.length)) { this.box.hidden = true; this.npc = null; return; }
+    if (!view || (!view.text && !view.choices.length)) { this.box.hidden = true; this.npc = null; this.onClose(); return; }
     this.npc = view.npc;
     const choices = view.choices.map(c => button(c.text, 'npc-choice', () => this.world.choose(view.npc, view.node, c.index)));
     if (!choices.length) choices.push(button('Goodbye', 'npc-choice', () => this.close()));
     this.box.replaceChildren(h('div', 'npc-name', null, this.names.npc(view.npc)), h('div', 'npc-text', null, view.text), h('div', 'npc-choices', null, ...choices));
     this.box.hidden = false;
   }
-  close(): void { if (this.npc) this.world.endTalk(this.npc); this.box.hidden = true; this.npc = null; }
+  close(): void { if (this.npc) this.world.endTalk(this.npc); this.box.hidden = true; this.npc = null; this.onClose(); }
 
   /** Short toasts for the effects the server just reported. */
   announce(effects: QuestEffect[]): void {
