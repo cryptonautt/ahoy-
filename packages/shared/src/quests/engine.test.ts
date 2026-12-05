@@ -104,4 +104,21 @@ describe('quest engine', () => {
     expect(hasMet(p, 'npc_x')).toBe(true);
     expect(p.flags).toHaveLength(1);
   });
+  it('searching, visiting and clearing BEFORE accepting still count once accepted', () => {
+    const d = indexQuests([{ id: 'q_e', name: 'E', summary: '', objectives: [
+      { id: 's', kind: 'search', target: 'c1', text: '' }, { id: 'v', kind: 'visit', target: 'z1', text: '' },
+      { id: 'k', kind: 'clear', target: 'enc1', text: '' }, { id: 'r', kind: 'return', target: 'npc', after: ['s', 'v', 'k'], text: '' }], rewards: {} }]);
+    let s = applyEvent(d, emptyLandProgress(), { kind: 'search', target: 'c1' }).state;
+    s = applyEvent(d, s, { kind: 'visit', target: 'z1' }).state;
+    s = applyEvent(d, s, { kind: 'clear', target: 'enc1' }).state;
+    s = acceptQuest(d, s, 'q_e').state;
+    expect(s.objectives.q_e).toEqual([1, 1, 1, 0]);
+    s = applyEvent(d, s, { kind: 'return', target: 'npc' }).state;
+    expect(s.quests.q_e).toBe('completed');
+  });
+  it('only worldChanges flags are marked world-visible', () => {
+    const fx = claimQuest(defs, finishA(), 'q_a').effects.filter(e => e.t === 'flag') as { flag: string; world?: boolean }[];
+    expect(fx.find(f => f.flag === 'flag_r')!.world).toBe(false);
+    expect(fx.find(f => f.flag === 'flag_world')!.world).toBe(true);
+  });
 });

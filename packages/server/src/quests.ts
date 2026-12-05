@@ -6,7 +6,7 @@ import {
   type DialogueDef, type IslandWorldState, type LandProgress, type NpcDef, type QuestC2S, type QuestDef, type QuestEffect,
   type QuestEvent, type QuestS2C,
 } from '@ahoy/shared';
-import { SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout } from '@ahoy/shared';
+import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout } from '@ahoy/shared';
 
 export interface QuestCtx {
   progress(pid: string): LandProgress;
@@ -60,13 +60,18 @@ export class QuestService {
     const r = grantItem(this.defs, this.ctx.progress(pid), item, qty);
     this.commit(pid, r.state, r.effects);
   }
-  /** An encounter was cleared by someone: persist it in shared world state and tell the quests of the clearer. */
-  encounterCleared(pid: string, encounterId: string, flag?: string): void {
+  /**
+   * An encounter was cleared. Shared state records it (for respawn/presence, owned by combat/ahoy-2c); objective credit is
+   * per player, so pass every participant: a late joiner still gets their own `clear` when they take part.
+   */
+  encounterCleared(pids: string | string[], encounterId: string, flag?: string): void {
     const w = this.ctx.world;
     if (!w.clearedEncounters.includes(encounterId)) w.clearedEncounters.push(encounterId);
     if (flag) this.setWorldFlag(flag);
-    this.report(pid, { kind: 'clear', target: encounterId });
+    for (const pid of Array.isArray(pids) ? pids : [pids]) this.report(pid, { kind: 'clear', target: encounterId });
   }
+  /** The player's ship left Saltborn Cay (host calls this on departure); feeds the final `visit` objective. */
+  departed(pid: string): void { this.report(pid, { kind: 'visit', target: DEPART }); }
 
   handle(pid: string, m: QuestC2S): void {
     const reply = (ok: boolean, message: string) => this.ctx.send(pid, { t: 'quest_result', ok, message });
@@ -130,9 +135,9 @@ export class QuestService {
       case 'enter_zone': {
         const z = this.zones.get(m.zone);
         if (!z || !near(z, z.radius + ZONE_SLACK)) return reply(false, 'You are not there.');
-        const kind = z.id.endsWith('broken_hull') || z.id.endsWith('cove') ? 'discover' : 'visit';
+        // Reaching a zone both visits and discovers it; quests pick whichever kind they use.
         this.report(pid, { kind: 'visit', target: z.id });
-        if (kind === 'discover') this.report(pid, { kind: 'discover', target: z.id });
+        this.report(pid, { kind: 'discover', target: z.id });
         return;
       }
     }
@@ -158,7 +163,7 @@ export class QuestService {
     this.ctx.setProgress(pid, state);
     for (const e of effects) {
       if (e.t === 'gold') this.ctx.addGold(pid, e.amount);
-      else if (e.t === 'flag' && !e.flag.startsWith('met:')) this.setWorldFlag(e.flag);
+      else if (e.t === 'flag' && e.world) this.setWorldFlag(e.flag);   // only quest worldChanges are shared; reward flags stay private
     }
     const rej = effects.find(e => e.t === 'rejected');
     if (rej && notifyReject) this.ctx.send(pid, { t: 'quest_result', ok: false, message: (rej as { reason: string }).reason });

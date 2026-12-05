@@ -96,13 +96,22 @@ function start(defs: QuestDefs, p: LandProgress, id: QuestId): Step {
   s.quests[id] = 'active';
   s.objectives[id] = q.objectives.map(() => 0);
   const effects: QuestEffect[] = [{ t: 'quest_started', quest: id }];
-  // Items already held count toward collect/find objectives opened later: pick up what the player already has.
-  q.objectives.forEach((o, i) => {
-    if ((o.kind === 'collect' || o.kind === 'find') && !(o.after?.length)) {
-      const have = Math.min(need(o), itemCount(s, o.target));
-      if (have > 0) s.objectives[id]![i] = have;
-    }
-  });
+  // Things the player already did before accepting count (spec §15: optional discoveries in any order): items held,
+  // containers searched, zones reached, encounters cleared. Repeat passes so `after` chains seed in order.
+  for (let pass = 0; pass < q.objectives.length; pass++) {
+    let changed = false;
+    q.objectives.forEach((o, i) => {
+      if (objectiveDone(s, q, i)) return;
+      if (!(o.after ?? []).every(aid => { const j = q.objectives.findIndex(x => x.id === aid); return j >= 0 && objectiveDone(s, q, j); })) return;
+      let have = 0;
+      if (o.kind === 'collect' || o.kind === 'find') have = Math.min(need(o), itemCount(s, o.target));
+      else if (o.kind === 'search') have = s.claimedRewards.includes(`container:${o.target}`) ? 1 : 0;
+      else if (o.kind === 'visit' || o.kind === 'discover') have = s.flags.includes(`visited:${o.target}`) ? 1 : 0;
+      else if (o.kind === 'clear') have = s.flags.includes(`cleared:${o.target}`) ? 1 : 0;
+      if (have > 0) { s.objectives[id]![i] = have; changed = true; }
+    });
+    if (!changed) break;
+  }
   const done = settle(defs, s, id);
   return { state: done.state, effects: [...effects, ...done.effects] };
 }
@@ -145,6 +154,11 @@ export function applyEvent(defs: QuestDefs, p: LandProgress, ev: QuestEvent): St
   let state = clone(p);
   const effects: QuestEffect[] = [];
   const qty = Math.max(1, Math.floor(ev.qty ?? 1));
+  // Remember one-off facts even when no quest is listening yet, so a quest accepted later can credit them.
+  const mark = ev.kind === 'search' ? `container:${ev.target}` : null;
+  if (mark && !state.claimedRewards.includes(mark)) state.claimedRewards.push(mark);
+  const fl = ev.kind === 'visit' || ev.kind === 'discover' ? `visited:${ev.target}` : ev.kind === 'clear' ? `cleared:${ev.target}` : null;
+  if (fl && !state.flags.includes(fl)) state.flags.push(fl);
   for (const q of defs.values()) {
     if (state.quests[q.id] !== 'active') continue;
     for (const o of openObjectives(state, q)) {
@@ -196,14 +210,14 @@ export function claimQuest(defs: QuestDefs, p: LandProgress, id: QuestId): Step 
   state.quests[id] = 'claimed';
   state.claimedRewards.push(key);
   const effects: QuestEffect[] = [{ t: 'quest_claimed', quest: id }];
-  const addFlag = (f: WorldFlagId) => {
+  const addFlag = (f: WorldFlagId, world: boolean) => {
     if (state.flags.includes(f)) return;
     state.flags.push(f);
-    effects.push({ t: 'flag', flag: f });
+    effects.push({ t: 'flag', flag: f, world });
   };
   if (q.rewards.gold) effects.push({ t: 'gold', amount: q.rewards.gold });
-  for (const f of q.rewards.flags ?? []) addFlag(f);
-  for (const f of q.worldChanges ?? []) addFlag(f);
+  for (const f of q.rewards.flags ?? []) addFlag(f, false);
+  for (const f of q.worldChanges ?? []) addFlag(f, true);
   for (const u of q.rewards.unlocks ?? []) effects.push({ t: 'unlock', id: u });
   for (const it of q.rewards.items ?? []) {
     const r = grantItem(defs, state, it.item, it.qty);   // items may satisfy other quests' collect objectives

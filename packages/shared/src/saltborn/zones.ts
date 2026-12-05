@@ -96,7 +96,8 @@ export function saltbornLayout(): SaltbornLayout {
     { id: ZONE.netLanding, name: 'Net Landing', x: netLanding.x, z: netLanding.z, radius: netLanding.radius, blurb: 'Nets, skiffs and a harbor master with opinions.' },
     { id: ZONE.village, name: 'Saltwick', x: village.x, z: village.z, radius: village.radius, blurb: 'Market square, tavern and the safest ground on the cay.' },
     { id: ZONE.scrub, name: 'Palm Scrub', x: scrub.x, z: scrub.z, radius: 16, blurb: 'Tide pools, herbs and old tracks toward the wreck.' },
-    { id: ZONE.cove, name: "Smuggler's Cove", x: cove.x, z: cove.z, radius: 18, blurb: 'A broken hull in a hidden cove.' },
+    { id: ZONE.cove, name: "Smuggler's Cove", x: cove.x, z: cove.z, radius: 18, blurb: 'A cove the locals avoid.' },
+    { id: ZONE.wreck, name: 'Broken Hull', x: cove.x, z: cove.z, radius: 12, blurb: 'The storm-broken hull and its cargo.' },
     { id: ZONE.ridge, name: 'Watchtower Ridge', x: ridge.x, z: ridge.z, radius: 14, blurb: 'A ruined lookout over the cay.' },
   ];
 

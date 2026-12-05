@@ -15,6 +15,8 @@ export const SALTBORN_DIALOGUE: DialogueDef[] = [
     { when: [st(QUEST.dock, 'completed')], text: 'She holds! Ships can tie up again.',
       choices: [{ text: 'Glad to help.', actions: [{ t: 'claim', quest: QUEST.dock }] }] },
     { when: [st(QUEST.dock, 'active')], text: 'Four lengths of driftwood off the shore and the stage is sound.' },
+    { when: [st(QUEST.wreck, 'completed')], text: 'So that is what the storm left. Keep the steel, you will need it. Here is your share.',
+      choices: [{ text: 'Thanks.', actions: [{ t: 'claim', quest: QUEST.wreck }] }] },
     { when: [st(QUEST.wreck, 'available')], text: 'A hull broke up in Smuggler\'s Cove last storm. Nobody has had the nerve to pick through it.',
       choices: [{ text: 'I will take a look.', actions: [{ t: 'accept', quest: QUEST.wreck }] }, bye] },
     { when: [st(QUEST.wreck, 'active')], text: 'Follow the shore east. Search every crate and barrel.' },
