@@ -1,5 +1,7 @@
 // Game: owns the world, profiles and connected players. Socket-agnostic — inject `send`/`close` per connection.
 // Construction has no side effects (no timers, no disk) unless `dataDir` is given (then profiles are loaded from it).
+import { LandStore } from './land-store.js';
+import { IslandMod } from './island-mod.js';
 import {
   DECK, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, MAX_CHAT_LEN, MAX_PLAYER_NAME, MERCHANT, PROTOCOL_VERSION,
   SNAPSHOT_RATE, TICK_RATE, WORLD_SIZE, NETWORK, type SnapshotMessage,
@@ -62,6 +64,10 @@ export interface GameOptions {
 
 export class Game {
   readonly store: ProfileStore;
+  /** Land/island progression (quests, items, world flags); persisted in the checkpoint. */
+  readonly land = new LandStore();
+  /** Quests, combat and merchants for the island upgrade (constructed after the world exists). */
+  island!: IslandMod;
   readonly accounts: Accounts;
   readonly persistence: VoyagePersistence;
   readonly world: World;
@@ -98,6 +104,7 @@ export class Game {
     this.campaign = new CampaignDirector(this);
     this.world.story = this.campaign;
     this.persistence.restore(this);
+    this.island = new IslandMod(this);
     bindGameplay(this);
   }
 
@@ -133,6 +140,7 @@ export class Game {
     this.ticks++;
     this.world.step(dt, now);
     this.campaign.tick(dt);
+    this.island.step(dt);
 
     // Disconnect protection (GDD §18.4): a captain who stays away too long abandons the ship.
     for (const ship of [...this.world.ships.values()]) {
@@ -170,6 +178,7 @@ export class Game {
     conn.playerId = null;
     if (!player || player.conn !== conn) return;
     player.conn = null;
+    this.island.onLeave(player);
     const swimmer = this.world.swimmers.get(player.id);
     if (swimmer) { swimmer.dir = { x: 0, z: 0 }; swimmer.action = null; swimmer.returning = false; }
     const ship = this.shipOf(player);
@@ -221,6 +230,7 @@ export class Game {
         player.profile.look = msg.look; this.profileChanged(player); return;
       }
       if (msg.t === 'chat') { this.onChat(player, msg.channel, msg.text); return; }
+      if (this.island.handle(player, msg)) return;
       if (handleLobbyMessage(this, player, msg)) return;
       if (handleSeaMessage(this, player, msg)) return;
       conn.send({ t: 'error', message: 'Unsupported message' });
@@ -267,6 +277,7 @@ export class Game {
     this.snapshotCache.delete(conn.id);
     player.conn = conn;
     conn.playerId = player.id;
+    this.island.onJoin(player);
 
     conn.send({ t: 'welcome', v: PROTOCOL_VERSION, playerId: profile.id, token, profile: structuredClone(profile), war: this.store.warInfo(), harbors: this.harbors, worldSize: WORLD_SIZE });
 
@@ -442,6 +453,8 @@ export class Game {
         const precision = key === 'heading' ? 10000 : key === 'waterLevel' || key === 'severity' ? 1000 : 100;
         return Math.round(value * precision) / precision;
       })) as SnapshotMessage);
+      const foes = this.island.enemiesFor(p.id);
+      if (foes) p.conn.send(foes);
     }
   }
 }

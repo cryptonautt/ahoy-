@@ -24,6 +24,9 @@ import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
 import { setOnboardApi } from './onboard-api';
+import { interactRegistry } from './interact';
+import { mountInteractPrompt } from '../ui/interact-prompt';
+import { OnFootController, setOnFoot } from './onfoot';
 import { PALETTE } from './palette';
 import { QualityManager, type QualityPreset } from './quality';
 import { Sky } from './sky';
@@ -121,6 +124,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Swimming is camera-relative in the rig's (latched) input frame, so travel alignment can't spiral (camera.ts).
   const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
+  const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer); // sea-to-land: state, prompts, sprint (onfoot.ts)
+  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
+  mountInteractPrompt(onFoot);
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
@@ -221,6 +227,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
       const blendBefore = blend;
+      onFoot.frame(dt);
       ob.preUpdate(dt, now);
       entities.ownOnboard = ob.view === 'onboard';
       entities.update(store, now, t, dt, rig.focus);

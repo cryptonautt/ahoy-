@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
+import { NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
+
+describe('weapon table', () => {
+  it('has 12 valid weapons with contract ids', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(12);
+    expect(validateWeaponTable()).toEqual([]);
+    for (const f of WEAPON_FAMILIES) for (const t of WEAPON_TIERS) expect(WEAPONS[weaponId(f, t)].tier).toBe(t);
+  });
+  it('every tier step changes a non-damage stat, never lowers damage', () => {
+    for (const f of WEAPON_FAMILIES) {
+      const ws = weaponsOfFamily(f);
+      for (let i = 1; i < 4; i++) {
+        const changed = NON_DAMAGE_STATS.filter((k) => JSON.stringify(ws[i][k]) !== JSON.stringify(ws[i - 1][k]));
+        expect(changed.length, `${ws[i].id}`).toBeGreaterThanOrEqual(2);
+        expect(ws[i].damage).toBeGreaterThanOrEqual(ws[i - 1].damage);
+      }
+    }
+  });
+  it('keeps family identities', () => {
+    const [d, c, g] = [WEAPONS.dagger_t1, WEAPONS.cutlass_t1, WEAPONS.deagle_t1];
+    expect(d.attackInterval).toBeLessThan(c.attackInterval);
+    expect(d.staminaCost).toBeLessThan(c.staminaCost);
+    expect(d.reach).toBeLessThan(c.reach);
+    expect(d.flankMult).toBeGreaterThan(c.flankMult);
+    expect(d.stagger).toBeLessThan(c.stagger);
+    expect(g.stagger).toBeGreaterThan(c.stagger);
+    expect(g.magazine).toBeGreaterThan(0);
+    expect(c.parryWindowSec).toBeGreaterThan(0);
+    expect(d.parryWindowSec).toBe(0);
+  });
+  it('tier IV is gated, tier I is not; specialist ammo only at deagle IV', () => {
+    expect(WEAPONS.cutlass_t1.upgrade).toEqual({ recipe: null, gate: null });
+    expect(WEAPONS.cutlass_t4.upgrade.gate).toBeTruthy();
+    expect(WEAPONS.deagle_t3.ammoKinds).toEqual(['standard']);
+    expect(WEAPONS.deagle_t4.ammoKinds).toContain('piercing');
+  });
+  it('validator rejects bad data', () => {
+    expect(validateWeapon({ ...WEAPONS.deagle_t1, magazine: 0 })).not.toEqual([]);
+    expect(validateWeapon({ ...WEAPONS.cutlass_t1, critChance: 2 })).not.toEqual([]);
+    expect(validateWeapon({ ...WEAPONS.dagger_t1, id: 'x' })).not.toEqual([]);
+    expect(validateWeapon({ ...WEAPONS.dagger_t1, damage: NaN })).not.toEqual([]);
+    expect(validateWeaponTable({ dagger_t1: WEAPONS.dagger_t1 }).length).toBeGreaterThan(0);
+  });
+});

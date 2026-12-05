@@ -6,6 +6,7 @@ import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { BoardingPanel } from './boarding';
 import { CampaignUI } from './campaign';
 import { DiveUI } from './dive';
+import { mountQuests } from './quest-wiring';
 import { DockUI } from './dock';
 import { Chat } from './chat';
 import { Clock } from './clock';
@@ -69,6 +70,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
   root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
+  mountQuests(root, store, net);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);
   // The SABOTAGE key listens in the capture phase (ui/sabotage.ts); it stays quiet while a dialog is up.
