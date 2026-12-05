@@ -9,14 +9,22 @@ import {
   type ClientMessage, type FootState, type Interactable, type InteractRegistry, type ShipPublic, type Walker,
 } from '@ahoy/shared';
 import type { Store } from '../state/store';
+import { registerContextAction } from '../ui/context-actions';
 
 export interface OnFootApi {
   readonly state: FootState;
   /** Your standing position + facing (0 = +Z, positive toward +X), only while on foot. */
   walker(): { x: number; z: number; facing: number } | null;
   readonly sprinting: boolean;
+  /** Unit XZ direction the camera looks (for aiming); null unless on foot. */
+  aimDir(): { x: number; z: number } | null;
+  /** Combat registers its key / pointer handlers here (combat-input.ts); they run only on foot, with no modal open.
+   *  A handler returns true when it consumed the event (the default is then prevented). */
+  setCombatHandler(h: CombatHandler | null): void;
   /** The prompt that F / the context button would perform right now (null = none). */
   prompt(): { id: string; text: string; kind: string } | null;
+  /** True while a modal (dialogue / merchant / quest) is open on foot: movement input is held at zero. */
+  inputBlocked(): boolean;
   /** Perform it. Returns true when something was activated (so callers do not also run legacy F behaviour). */
   interact(): boolean;
   readonly overlay: LandOverlay;
@@ -27,6 +35,10 @@ export interface OnFootApi {
 }
 
 type Net = { send(m: ClientMessage): void };
+export interface CombatHandler {
+  key(code: string, down: boolean): boolean;
+  pointer(button: number, down: boolean): boolean;
+}
 
 let current: OnFootApi | null = null;
 export function setOnFoot(api: OnFootApi | null): void { current = api; }
@@ -45,7 +57,7 @@ export class OnFootController implements OnFootApi {
   private offs: Array<() => void> = [];
   private ashore = { x: 0, z: 0, ship: null as ShipPublic | null };
 
-  constructor(private store: Store, private net: Net, private registry: InteractRegistry, private now: () => number = () => performance.now() / 1000, private suppressed: () => boolean = () => false) {
+  constructor(private store: Store, private net: Net, private registry: InteractRegistry, private now: () => number = () => performance.now() / 1000, private suppressed: () => boolean = () => false, private aim: () => { x: number; z: number } = () => ({ x: 0, z: 1 })) {
     this.offs.push(this.registry.register(this.disembarkProvider()), this.registry.register(this.reboardProvider()));
     store.subscribe(() => this.refresh());
   }
@@ -105,8 +117,16 @@ export class OnFootController implements OnFootApi {
 
   onChange(cb: () => void): () => void { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
 
+  private combat: CombatHandler | null = null;
+  setCombatHandler(h: CombatHandler | null): void { this.combat = h; }
+  aimDir(): { x: number; z: number } | null { return this.state === 'on_foot' ? this.aim() : null; }
+  /** Combat input is live: on foot, no modal, no transition pending. */
+  private combatLive(): boolean { return !!this.combat && this.state === 'on_foot' && this.overlay.inputAllowed(this.state); }
+
+  inputBlocked(): boolean { return this.state === 'on_foot' && this.overlay.modalOpen; }
+
   setSprint(on: boolean): void {
-    const want = on && this.state === 'on_foot';
+    const want = on && this.state === 'on_foot' && !this.overlay.modalOpen;
     if (want === this.sprinting) return;
     this.sprinting = want;
     this.net.send({ t: 'sprint', on: want });
@@ -134,6 +154,19 @@ export class OnFootController implements OnFootApi {
 
   // ───────── Built-in providers ─────────
 
+  /** findLanding costs up to tens of ms near a village, so the prompt asks at most once per (3 m bucket, class) and
+   *  re-asks only when the ship has moved or ~1 s has passed. The server re-validates on the actual disembark anyway. */
+  private landMemo: { key: string; at: number; ok: boolean } | null = null;
+  private landingOk(s: ShipPublic): boolean {
+    if (Math.abs(s.speed) > LAND.maxShipSpeed) return false;
+    const key = `${Math.round(s.x / 3)}|${Math.round(s.z / 3)}|${s.shipClass}`;
+    const now = this.now();
+    if (this.landMemo && this.landMemo.key === key && now - this.landMemo.at < 1.5) return this.landMemo.ok;
+    const ok = findLanding({ x: s.x, z: s.z, heading: s.heading, speed: s.speed, shipClass: s.shipClass, sinking: s.sinking }).ok;
+    this.landMemo = { key, at: now, ok };
+    return ok;
+  }
+
   private disembarkProvider(): Interactable {
     const self = this;
     return {
@@ -145,7 +178,7 @@ export class OnFootController implements OnFootApi {
         if (!s || self.state !== 'sailing' && self.state !== 'moored') return false;
         if (s.sinking || self.store.snapshot?.you?.swimmer) return false;
         if (self.state === 'moored') return true;
-        return findLanding({ x: s.x, z: s.z, heading: s.heading, speed: s.speed, shipClass: s.shipClass, sinking: s.sinking }).ok;
+        return self.landingOk(s);
       },
       activate() { if (self.overlay.begin('disembarking', self.now())) self.net.send({ t: 'disembark' }); },
     } as Interactable;
@@ -171,10 +204,27 @@ export class OnFootController implements OnFootApi {
 
   /** Wire Shift (sprint) to the keyboard. Returns a detach function. Not used in tests. */
   attach(): () => void {
-    const down = (e: KeyboardEvent) => { if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) this.setSprint(true); };
-    const up = (e: KeyboardEvent) => { if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setSprint(false); };
+    const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
+    const down = (e: KeyboardEvent) => {
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) this.setSprint(true);
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setSprint(false);
+      if (this.combat && this.state === 'on_foot') this.combat.key(e.code, false); // releases always pass (a held guard must not stick)
+    };
+    const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) e.preventDefault(); };
+    const pup = (e: MouseEvent) => { if (this.combat && this.state === 'on_foot') this.combat.pointer(e.button, false); };
+    const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
+    window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);
     const blur = () => this.setSprint(false);
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+    // Touch: a hold-to-run button in the contextual-action slot (only with touch controls up, only on foot).
+    const offRun = registerContextAction({
+      id: 'land:run', label: 'Run', icon: '🏃',
+      onPress: () => this.setSprint(true), onRelease: () => this.setSprint(false),
+      visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls === 'on',
+    });
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
   }
 }

@@ -124,7 +124,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Swimming is camera-relative in the rig's (latched) input frame, so travel alignment can't spiral (camera.ts).
   const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
-  const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer); // sea-to-land: state, prompts, sprint (onfoot.ts)
+  const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
   onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
   mountInteractPrompt(onFoot);
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
