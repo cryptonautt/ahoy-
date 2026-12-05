@@ -4,7 +4,7 @@
 .ahoy-ui .quest-root [hidden] { display: none !important; }
 .ahoy-ui .quest-tracker { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px) + 44px); right: var(--edge, 12px); max-width: min(280px, 62vw); padding: 6px 10px; font-size: .74rem; background: var(--surf, #07121edb); border: 1px solid var(--surf-line-dim, #ecc96e38); border-radius: 8px; pointer-events: none; }
 .ahoy-ui .quest-tracker strong { color: var(--accent, #ecc96e); }
-.ahoy-ui .quest-journal-btn { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px)); right: var(--edge, 12px); min-width: 44px; min-height: 40px; }
+.ahoy-ui .quest-journal-btn { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px)); right: var(--edge, 12px); min-width: 44px; min-height: 44px; padding: 0 12px; }
 .ahoy-ui .quest-journal { position: absolute; inset: 0; margin: auto; width: min(560px, 94vw); height: fit-content; max-height: min(82vh, 680px); overflow-y: auto; padding: 14px 16px; background: var(--surf-hi, #12283cec); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 12px; }
 .ahoy-ui .quest-head { display: flex; justify-content: space-between; align-items: center; color: var(--accent, #ecc96e); margin-bottom: 8px; }
 .ahoy-ui .quest-card { padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .1); }
@@ -25,7 +25,7 @@
 .ahoy-ui .quest-toast { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 6px 14px; border-radius: 99px; background: var(--surf, #07121edb); border: 1px solid var(--surf-line, #ecc96e8c); font-size: .86rem; pointer-events: none; text-align: center; max-width: 86vw; }
 /* Light text on the dark surface (the shared .parchment class sets dark ink, which was unreadable here). */
 .ahoy-ui .quest-journal, .ahoy-ui .npc-dialogue { color: var(--label, #f6edd6); box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
-.ahoy-ui .quest-root button { min-height: 40px; }
+.ahoy-ui .quest-root button { min-height: 44px; min-width: 44px; }
 /* Touch landscape: keep the dialogue between the left (stick, VIEW/AUTO) and right (button cluster) control zones. */
 @media (orientation: landscape) and (pointer: coarse) {
   .ahoy-ui .npc-dialogue { left: 214px; right: 206px; width: auto; transform: none; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); max-height: 60vh; overflow-y: auto; }
