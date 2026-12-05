@@ -32,17 +32,17 @@ const TAU = Math.PI * 2;
 const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Walkable, dry and not inside a building or tree at the given body radius. */
-export function standable(x: number, z: number, r = 0.8): boolean {
+export function saltbornStandable(x: number, z: number, r = 0.8): boolean {
   if (groundY(x, z) < 1.2) return false;
   const p = pushOutOfStructures(x, z, r);
   return !p.blocked;
 }
 
 function clearDisc(c: Pt, r: number): boolean {
-  if (!standable(c.x, c.z, 1)) return false;
+  if (!saltbornStandable(c.x, c.z, 1)) return false;
   for (let k = 0; k < 12; k++) {
     const a = (k / 12) * TAU;
-    if (!standable(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r, 0.8)) return false;
+    if (!saltbornStandable(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r, 0.8)) return false;
   }
   return true;
 }
@@ -63,13 +63,13 @@ function findSite(o: SiteOpts): Pt {
   return best.p;
 }
 
-/** A standable spot near `c`, ring r0..r1, preferring angle `a`; deterministic spiral search. */
+/** A saltbornStandable spot near `c`, ring r0..r1, preferring angle `a`; deterministic spiral search. */
 function nearby(c: Pt, a: number, r0: number, r1: number, taken: Pt[]): Pt {
   for (let k = 0; k < 120; k++) {
     const aa = a + (k % 12) * 0.5 * (k % 2 ? 1 : -1) * (1 + Math.floor(k / 12) * 0.2);
     const r = r0 + (r1 - r0) * Math.min(1, (k / 120) + 0.1 * Math.floor(k / 12));
     const p = { x: c.x + Math.cos(aa) * r, z: c.z + Math.sin(aa) * r };
-    if (standable(p.x, p.z) && taken.every(q => dist(p, q) > 1.6)) return p;
+    if (saltbornStandable(p.x, p.z) && taken.every(q => dist(p, q) > 1.6)) return p;
   }
   throw new Error('saltborn: no spot near ' + c.x.toFixed(0) + ',' + c.z.toFixed(0));
 }

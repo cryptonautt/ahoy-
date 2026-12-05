@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ISLANDS, groundY, islandRel } from '../islands.js';
 import { pierOf } from '../docking.js';
 import { islandLayout } from '../settlements.js';
-import { saltbornLayout, standable } from './zones.js';
+import { saltbornLayout, saltbornStandable } from './zones.js';
 import { SALTBORN } from './ids.js';
 
 const def = ISLANDS.find(i => i.id === SALTBORN)!;
@@ -23,7 +23,7 @@ describe('saltborn zones', () => {
     for (const p of pts()) {
       expect(islandRel(def, p.x, p.z)).toBeLessThan(1);
       expect(groundY(p.x, p.z)).toBeGreaterThan(1.2);
-      expect(standable(p.x, p.z), JSON.stringify(p)).toBe(true);
+      expect(saltbornStandable(p.x, p.z), JSON.stringify(p)).toBe(true);
     }
   });
   it('new zones keep clear of the village well hold radius (40 m), the pier and other settlements', () => {
@@ -35,7 +35,7 @@ describe('saltborn zones', () => {
     }
   });
   it('ids are unique and the three weapons are findable in the wreck', () => {
-    const ids = pts().map(p => p.id).filter(Boolean);
+    const ids = pts().map(p => (p as { id?: string }).id).filter(Boolean);
     expect(new Set(ids).size).toBe(ids.length);
     const wreckLoot = L.containers.filter(c => c.zone === 'saltborn_broken_hull').flatMap(c => c.loot.map(l => l.item));
     expect(wreckLoot).toEqual(expect.arrayContaining(['dagger_t1', 'cutlass_t1', 'deagle_t1', 'ammo_pistol']));

@@ -9,7 +9,7 @@ import { SALTBORN_DIALOGUE } from './dialogue.js';
 import { FLAG, ITEM, NPC, QUEST, ZONE } from './ids.js';
 import { SALTBORN_NPCS, npcPosition } from './npcs.js';
 import { DEPART, SALTBORN_QUESTS, SALTBORN_QUEST_DEFS as D } from './quests.js';
-import { saltbornLayout, standable } from './zones.js';
+import { saltbornLayout, saltbornStandable } from './zones.js';
 
 const L = saltbornLayout();
 const dlg = (id: string) => SALTBORN_DIALOGUE.find(d => d.id === id)!;
@@ -51,7 +51,7 @@ describe('Saltborn data validity', () => {
       expect(q.objectives.some(o => !o.optional), q.id).toBe(true);
     }
   });
-  it('every NPC resolves to a standable spot, with distinct positions, and has a dialogue', () => {
+  it('every NPC resolves to a saltbornStandable spot, with distinct positions, and has a dialogue', () => {
     const seen = new Set<string>();
     for (const n of SALTBORN_NPCS) {
       const p = npcPosition(n);
@@ -87,7 +87,7 @@ describe('Saltborn data validity', () => {
   it('Net Landing and Saltwick are untouched in the base layout', () => {
     const names = islandLayout(ISLANDS.find(i => i.id === 'saltborn_cay')!).settlements.map(s => s.name);
     expect(names).toEqual(expect.arrayContaining(['Net Landing', 'Saltwick']));
-    expect(standable(L.netLanding.x, L.netLanding.z)).toBeDefined();
+    expect(saltbornStandable(L.netLanding.x, L.netLanding.z)).toBeDefined();
   });
 });
 
@@ -170,5 +170,13 @@ describe('Saltborn intro chain end to end', () => {
     expect(p.flags.filter(f => f === FLAG.introDone)).toHaveLength(1);
     const again = talk(talk(p, NPC.elder), NPC.harborMaster);
     expect(again.claimedRewards).toEqual(keys);
+  });
+});
+
+import { ITEM_BY_ID } from '../islands-mod/items.js';
+describe('item registry agreement', () => {
+  it('every non-weapon item id used by Saltborn content is in the shared item registry', () => {
+    const skip = new Set<string>([ITEM.dagger, ITEM.cutlass, ITEM.deagle]);
+    for (const id of Object.values(ITEM)) if (!skip.has(id)) expect(ITEM_BY_ID.has(id), id).toBe(true);
   });
 });
