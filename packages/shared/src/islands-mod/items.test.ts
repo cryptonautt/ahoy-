@@ -13,7 +13,8 @@ describe('items and loot', () => {
   it('boss table always grants its guaranteed key and blueprint', () => {
     const r = rollLoot('boss.wreck_captain', seeded(1));
     expect(r.find(x => x.item === 'key_wreck_vault')?.qty).toBe(1);
-    expect(r.find(x => x.item === 'bp_tier2')?.qty).toBe(1);
+    expect(r.find(x => x.item === 'recipe_cutlass_t2')?.qty).toBe(1);
+    expect(LOOT_TABLES.find(x => x.id === 'boss.wreck_captain')?.flags).toContain('flag_forge_deagle_t4');
   });
   it('is deterministic for a seed and never exceeds stack limits', () => {
     for (const t of LOOT_TABLES) expect(rollLoot(t.id, seeded(7))).toEqual(rollLoot(t.id, seeded(7)));

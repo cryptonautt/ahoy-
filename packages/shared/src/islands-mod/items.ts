@@ -4,6 +4,7 @@
 
 import type { CargoKind } from '../types.js';
 import type { ItemCategory, ItemId } from '../mod/contract.js';
+import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
 
 export type { ItemCategory } from '../mod/contract.js';
 
@@ -32,7 +33,7 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'healing_tonic', name: 'Healing Tonic', desc: 'Bitter herb tonic that knits wounds.', category: 'utility', stack: 10, sell: 8 }),
   I({ id: 'antivenom', name: 'Antivenom Draught', desc: 'Counters mire and reef venom.', category: 'utility', stack: 5, sell: 12 }),
   I({ id: 'lantern_oil', name: 'Lantern Oil', desc: 'Fuel for lanterns in wreck holds and caves.', category: 'food', stack: 10, sell: 4 }),
-  I({ id: 'musket_rounds', name: 'Musket Rounds', desc: 'Basic ammunition.', category: 'ammo', stack: 60, sell: 1 }),
+  I({ id: 'ammo_pistol', name: 'Pistol Rounds', desc: 'Ammunition for the Desert Eagle line.', category: 'ammo', stack: 60, sell: 1 }),
   // Fish, forage, creature drops (merchants buy these)
   I({ id: 'reef_fish', name: 'Reef Fish', desc: 'A fresh catch.', category: 'food', stack: 20, sell: 4, cargoKind: 'fish' }),
   I({ id: 'herb_bundle', name: 'Herb Bundle', desc: 'Foraged medicinal herbs.', category: 'material', stack: 20, sell: 5 }),
@@ -47,10 +48,15 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'forge_ember', name: 'Forge Ember', desc: 'A coal that never cools. Tier III/IV crafting.', category: 'material', stack: 10, sell: 45 }),
   I({ id: 'trade_crate', name: 'Trade Crate', desc: 'Sealed cargo.', category: 'treasure', stack: 5, sell: 25, cargoKind: 'trade_goods' }),
   I({ id: 'gold_idol', name: 'Gold Idol', desc: 'Old and heavy.', category: 'treasure', stack: 3, sell: 120, cargoKind: 'treasure' }),
-  // Blueprints (permanent unlocks)
-  I({ id: 'bp_tier2', name: 'Blueprint: Tempered Arms', desc: 'Unlocks Tier II weapon upgrades.', category: 'blueprint', stack: 1, sell: 0, persistent: true }),
-  I({ id: 'bp_tier3', name: 'Blueprint: Reinforced Arms', desc: 'Unlocks Tier III weapon upgrades.', category: 'blueprint', stack: 1, sell: 0, persistent: true }),
-  I({ id: 'bp_tier4', name: 'Blueprint: Masterwork Arms', desc: 'Unlocks Tier IV weapon upgrades.', category: 'blueprint', stack: 1, sell: 0, persistent: true }),
+  // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
+  ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
+  // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.
+  I({ id: 'salvage_scrap', name: 'Salvage Scrap', desc: 'Beach-combed wreck scrap for the dock repair.', category: 'material', stack: 30, sell: 3, cargoKind: 'materials' }),
+  I({ id: 'driftwood', name: 'Driftwood', desc: 'Sound planks for repairs.', category: 'material', stack: 30, sell: 2 }),
+  I({ id: 'crab_claw', name: 'Crab Claw', desc: 'A trophy claw from a shore crab.', category: 'creature_drop', stack: 20, sell: 7 }),
+  I({ id: 'herb_sea_sage', name: 'Sea Sage', desc: 'Salt-loving herb for tonics.', category: 'material', stack: 20, sell: 6 }),
+  I({ id: 'key_watchtower', name: 'Watchtower Key', desc: 'Opens the ruined watchtower door.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_saltborn_next', name: 'Chart: Beyond the Cay', desc: 'A hand-drawn chart pointing to the next island.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
   // Quest items, keys and relics (protected)
   I({ id: 'ship_rudder_pin', name: 'Brannock\'s Rudder Pin', desc: 'Lost in the wreck shallows.', category: 'quest', stack: 1, sell: 0, protected: true }),
   I({ id: 'wreck_manifest', name: 'Wreck Manifest', desc: 'A cargo manifest that names the captain\'s vault.', category: 'quest', stack: 1, sell: 0, protected: true }),
@@ -83,23 +89,26 @@ export interface LootTable {
   entries: LootEntry[];
   /** Always granted in addition (boss / quest rewards). */
   guaranteed?: { item: string; qty: number }[];
+  /** World flags set when the table is granted (boss/quest rewards, via contract RewardBundle.flags). */
+  flags?: string[];
 }
 
 const E = (item: string, weight: number, min = 1, max = min): LootEntry => ({ item, weight, min, max });
 
 export const LOOT_TABLES: readonly LootTable[] = [
-  { id: 'container.crate', source: 'container', rolls: 1, nothing: 0.2, entries: [E('ration', 5, 1, 3), E('scrap_iron', 4, 1, 3), E('lantern_oil', 2), E('musket_rounds', 3, 5, 15), E('healing_tonic', 1)] },
+  { id: 'container.crate', source: 'container', rolls: 1, nothing: 0.2, entries: [E('ration', 5, 1, 3), E('scrap_iron', 4, 1, 3), E('lantern_oil', 2), E('ammo_pistol', 3, 5, 15), E('healing_tonic', 1)] },
   { id: 'container.wreck_chest', source: 'container', rolls: 2, nothing: 0.1, entries: [E('scrap_iron', 5, 2, 5), E('sailcloth', 4, 1, 4), E('trade_crate', 2), E('tempered_steel', 1), E('gold_idol', 0.3)] },
   { id: 'zone.reef_shallows', source: 'zone', rolls: 1, nothing: 0.3, entries: [E('reef_fish', 6, 1, 3), E('herb_bundle', 2), E('crab_shell', 3)] },
   { id: 'enemy.shore_crab', source: 'enemy', rolls: 1, nothing: 0.4, entries: [E('crab_shell', 6), E('reef_fish', 1)] },
-  { id: 'enemy.wreck_raider', source: 'enemy', rolls: 1, nothing: 0.25, entries: [E('musket_rounds', 5, 3, 10), E('scrap_iron', 4, 1, 2), E('healing_tonic', 1)] },
+  { id: 'enemy.wreck_raider', source: 'enemy', rolls: 1, nothing: 0.25, entries: [E('ammo_pistol', 5, 3, 10), E('scrap_iron', 4, 1, 2), E('healing_tonic', 1)] },
   { id: 'enemy.ember_raider', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('obsidian_shard', 4), E('scrap_iron', 3), E('forge_ember', 0.4)] },
   { id: 'enemy.mire_stalker', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('beast_hide', 5), E('viper_fang', 3), E('antivenom', 0.5)] },
   { id: 'island.sleepers_isle', source: 'island', rolls: 1, nothing: 0.5, entries: [E('sailcloth', 3), E('scrap_iron', 3), E('herb_bundle', 2)] },
   { id: 'island.rumour_rock', source: 'island', rolls: 1, nothing: 0.5, entries: [E('obsidian_shard', 3), E('tempered_steel', 1), E('herb_bundle', 2)] },
   { id: 'quest.fetch_rudder_pin', source: 'quest', rolls: 0, entries: [], guaranteed: [{ item: 'wreck_manifest', qty: 1 }, { item: 'healing_tonic', qty: 2 }] },
   { id: 'boss.wreck_captain', source: 'boss', rolls: 3, entries: [E('tempered_steel', 4, 2, 4), E('gold_idol', 2), E('forge_ember', 1), E('trade_crate', 3, 1, 2)],
-    guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'bp_tier2', qty: 1 }] },
+    flags: ['flag_wreck_captain_down', ...WEAPON_FAMILIES.map(f => `flag_forge_${f}_t4`)],
+    guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));
