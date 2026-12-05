@@ -84,7 +84,7 @@ export class SailingInput {
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
   /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
-  onFoot: { interact(): boolean } | null = null;
+  onFoot: { interact(): boolean; inputBlocked(): boolean } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -268,6 +268,7 @@ export class SailingInput {
 
   /** Swim axes from the keys, else the touch stick: forward / right, each −1..1. */
   private swimAxes(): { fwd: number; right: number } {
+    if (this.onFoot?.inputBlocked()) return { fwd: 0, right: 0 }; // dialogue / merchant open: stand still, keys stay held
     let fwd = 0, right = 0;
     for (const k of this.held) {
       if (FWD.has(k)) fwd += 1; if (BACK.has(k)) fwd -= 1;

@@ -73,6 +73,17 @@ describe('OnFootController', () => {
     expect(act).toHaveBeenCalledTimes(1);
     expect(r.sent).toEqual([]);
   });
+  it('an open modal blocks movement input and sprint until it closes', () => {
+    const p = offshore(0, 1.7, 8);
+    const r = rig(p, { swimmer: sw(p.x + 40, p.z) });
+    expect(r.c.inputBlocked()).toBe(false);
+    r.c.overlay.openModal('dialogue');
+    expect(r.c.inputBlocked()).toBe(true);
+    r.c.setSprint(true);
+    expect(r.sent).toEqual([]);
+    r.c.overlay.closeModal('dialogue');
+    expect(r.c.inputBlocked()).toBe(false);
+  });
   it('leaving the sea resets overlay state (nothing outlives the voyage)', () => {
     const r = rig(offshore(0, 1.7, 8));
     r.c.interact();

@@ -17,6 +17,8 @@ export interface OnFootApi {
   readonly sprinting: boolean;
   /** The prompt that F / the context button would perform right now (null = none). */
   prompt(): { id: string; text: string; kind: string } | null;
+  /** True while a modal (dialogue / merchant / quest) is open on foot: movement input is held at zero. */
+  inputBlocked(): boolean;
   /** Perform it. Returns true when something was activated (so callers do not also run legacy F behaviour). */
   interact(): boolean;
   readonly overlay: LandOverlay;
@@ -105,8 +107,10 @@ export class OnFootController implements OnFootApi {
 
   onChange(cb: () => void): () => void { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
 
+  inputBlocked(): boolean { return this.state === 'on_foot' && this.overlay.modalOpen; }
+
   setSprint(on: boolean): void {
-    const want = on && this.state === 'on_foot';
+    const want = on && this.state === 'on_foot' && !this.overlay.modalOpen;
     if (want === this.sprinting) return;
     this.sprinting = want;
     this.net.send({ t: 'sprint', on: want });
