@@ -1,5 +1,6 @@
 // Game: owns the world, profiles and connected players. Socket-agnostic — inject `send`/`close` per connection.
 // Construction has no side effects (no timers, no disk) unless `dataDir` is given (then profiles are loaded from it).
+import { LandStore } from './land-store.js';
 import {
   DECK, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, MAX_CHAT_LEN, MAX_PLAYER_NAME, MERCHANT, PROTOCOL_VERSION,
   SNAPSHOT_RATE, TICK_RATE, WORLD_SIZE, NETWORK, type SnapshotMessage,
@@ -62,6 +63,8 @@ export interface GameOptions {
 
 export class Game {
   readonly store: ProfileStore;
+  /** Land/island progression (quests, items, world flags); persisted in the checkpoint. */
+  readonly land = new LandStore();
   readonly accounts: Accounts;
   readonly persistence: VoyagePersistence;
   readonly world: World;
