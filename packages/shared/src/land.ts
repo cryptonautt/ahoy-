@@ -93,10 +93,10 @@ export function standable(x: number, z: number): { ok: true; kind: LandingKind; 
   return { ok: false, reason: seabedDepth(x, z) > SHALLOWS_DEPTH ? 'The water is too deep to wade ashore' : 'No safe landing here' };
 }
 
-/** True when the straight line a→b crosses a solid structure (houses, huts, tree trunks). Sampled every ~0.8 m. */
+/** True when the straight line a→b crosses a solid structure (houses, huts, tree trunks). Sampled every ~1.6 m (houses are metres wide; the body radius is added per sample). */
 export function lineBlocked(ax: number, az: number, bx: number, bz: number): boolean {
   const len = Math.hypot(bx - ax, bz - az);
-  const n = Math.max(1, Math.ceil(len / 0.8));
+  const n = Math.max(1, Math.ceil(len / 1.6));
   for (let i = 1; i < n; i++) {
     const t = i / n;
     if (pushOutOfStructures(ax + (bx - ax) * t, az + (bz - az) * t, LAND.bodyRadius).blocked) return true;
@@ -117,7 +117,7 @@ export function findLanding(ship: ShipPose): LandingResult {
   type Hit = { x: number; z: number; kind: LandingKind; island: IslandDef; d: number };
   let dry: Hit | null = null, wet: Hit | null = null;
   let nearIsland = false;
-  for (let r = LAND.minReach + half; r <= LAND.reach; r += 1.5) {
+  for (let r = LAND.minReach + half; r <= LAND.reach; r += 2.5) {
     const steps = 24;
     for (let i = 0; i < steps; i++) {
       const a = (i / steps) * Math.PI * 2;
@@ -127,7 +127,7 @@ export function findLanding(ship: ShipPose): LandingResult {
       if (!st.ok) continue;
       if (lineBlocked(ship.x, ship.z, x, z)) continue;
       const hit = { x, z, kind: st.kind, island: st.island, d: r };
-      if (st.kind === 'shore') { if (!dry) dry = hit; } else if (!wet) wet = hit;
+      if (st.kind === 'shore') { dry = hit; break; } else if (!wet) wet = hit;
     }
     if (dry) break;
   }

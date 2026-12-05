@@ -188,7 +188,8 @@ export function jumpOverboard(world: World, ship: ServerShip, me: CrewMember, la
   world.swimmers.set(me.playerId, { state, name: me.name, dir: { x: 0, z: 0 }, action: null, returning: false, pendingDamage: 0, respawnIn: 0, carriedGold: 0, depth: 0, breath: DIVE.maxBreath, ...freshShark(world) });
   // Station is irrelevant while overboard; if they held the helm it is now empty (rudder centers, sail stays).
   if (me.station === 'helm') { me.station = 'cannons'; ship.steer = 0; }
-  world.emit({ e: 'jumped', playerId: me.playerId, shipId: ship.id, x: round(state.x), z: round(state.z) });
+  // No splash when stepping onto dry land (a landing, not a jump).
+  if (!(landing && landAt(state.x, state.z))) world.emit({ e: 'jumped', playerId: me.playerId, shipId: ship.id, x: round(state.x), z: round(state.z) });
   return null;
 }
 
@@ -200,7 +201,12 @@ export function disembark(world: World, ship: ServerShip, me: CrewMember): strin
   if (world.swimmers.has(me.playerId)) return 'You are already ashore or overboard';
   const res = findLanding({ x: ship.x, z: ship.z, heading: ship.heading, speed: ship.speed, shipClass: ship.shipClass, sinking: ship.sinking });
   if (!res.ok) return res.reason;
-  return jumpOverboard(world, ship, me, { x: res.x, z: res.z });
+  const err = jumpOverboard(world, ship, me, { x: res.x, z: res.z });
+  if (err) return err;
+  // Ship continuity (spec §6.4): a ship left at the shore with no human aboard must not sail off or run aground.
+  const humansAboard = ship.crew.some(c => c.playerId !== me.playerId && !world.swimmers.has(c.playerId));
+  if (!humansAboard) { ship.sail = 0; ship.steer = 0; }
+  return null;
 }
 
 /** Climb back aboard your OWN (or allied) ship from the shore or pier. Requires being on foot (not mid-water) and within
@@ -209,15 +215,21 @@ export function reboard(world: World, playerId: string): string | null {
   const sw = world.swimmers.get(playerId);
   if (!sw || sw.state.phase === 'dead') return 'You are not ashore';
   if (sw.state.phase !== 'swimming') return 'Finish what you are doing first';
+  if (isDiving(sw)) return 'Surface first';
+  // Only from the shore, the pier or the shallows: swimmers in deep water still have to swim back (existing rules, shark timeline).
+  if (!landAt(sw.state.x, sw.state.z) && !onPier(sw.state.x, sw.state.z) && !inIslandShallows(sw.state.x, sw.state.z)) return 'Get to the shore first, or swim back to your ship';
   const home = world.ships.get(sw.state.homeShipId);
   if (!home) return 'Your ship is gone';
   const ok = canReboard({ x: home.x, z: home.z, heading: home.heading, speed: home.speed, shipClass: home.shipClass, sinking: home.sinking }, sw.state.x, sw.state.z);
   if (!ok.ok) return ok.reason;
   // Step to the hull itself (the ship's centre is inside every boarding ellipse), then the normal return rules run.
   const p = { x: home.x, z: home.z };
+  const before = { state: sw.state, returning: sw.returning, dir: sw.dir };
   sw.state = { ...sw.state, x: p.x, z: p.z };
   sw.returning = true; sw.dir = { x: 0, z: 0 };
-  return tryReturnAboard(world, sw, home) ? null : 'You cannot climb aboard yet';
+  if (tryReturnAboard(world, sw, home)) return null;
+  sw.state = before.state; sw.returning = before.returning; sw.dir = before.dir; // failed: stay where you were
+  return 'You cannot climb aboard yet';
 }
 
 export function setSprint(world: World, playerId: string, on: boolean): void {

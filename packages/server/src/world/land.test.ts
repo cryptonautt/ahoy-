@@ -82,7 +82,44 @@ describe('disembark', () => {
   });
 });
 
+describe('ship continuity (spec 6.4)', () => {
+  it('a ship left at the shore with nobody aboard furls its sail and stays put', () => {
+    const t = setup();
+    const p = offshore(0, 1.7, 8);
+    t.ship.x = p.x; t.ship.z = p.z; t.ship.speed = 1.5; t.ship.sail = 3;
+    t.send({ t: 'disembark' });
+    expect(t.swim()).toBeDefined();
+    expect(t.ship.sail).toBe(0);
+    t.steps(30);
+    expect(Math.hypot(t.ship.x - p.x, t.ship.z - p.z)).toBeLessThan(15);
+    expect(t.game.world.ships.has(t.ship.id)).toBe(true);
+    expect(t.ship.sinking).toBe(false);
+  });
+  it('does not splash when stepping onto dry land', () => {
+    const t = setup();
+    const p = offshore(0, 1.7, 8);
+    t.ship.x = p.x; t.ship.z = p.z;
+    const seen: string[] = [];
+    const orig = t.game.world.emit.bind(t.game.world);
+    t.game.world.emit = ((e: any) => { seen.push(e.e); return orig(e); }) as any;
+    t.send({ t: 'disembark' });
+    const sw = t.swim()!;
+    if (landAt(sw.state.x, sw.state.z)) expect(seen).not.toContain('jumped');
+  });
+});
+
 describe('reboard', () => {
+  it('refuses from deep water even beside the hull (must swim back), and a refusal leaves you where you were', () => {
+    const t = setup();
+    t.ship.x = 1400; t.ship.z = 1400; t.ship.speed = 0;
+    t.send({ t: 'jump_overboard' });
+    const sw = t.swim()!;
+    const before = { x: sw.state.x, z: sw.state.z };
+    t.send({ t: 'reboard' });
+    expect(t.err()).toMatch(/shore first/);
+    expect(t.swim()).toBeDefined();
+    expect(t.swim()!.state.x).toBe(before.x);
+  });
   it('refuses when not ashore, refuses when far, works near the hull; ship and crew intact', () => {
     const t = setup();
     t.send({ t: 'reboard' });
@@ -92,7 +129,7 @@ describe('reboard', () => {
     const hullHp = t.ship.hull;
     sw.state.x = t.ship.x + 200; sw.state.z = t.ship.z + 200;
     t.send({ t: 'reboard' });
-    expect(t.err()).toMatch(/too far/);
+    expect(t.err()).toMatch(/too far|shore first/);
     expect(t.swim()).toBeDefined();
     sw.state.x = t.ship.x + 3; sw.state.z = t.ship.z;
     t.send({ t: 'reboard' });
