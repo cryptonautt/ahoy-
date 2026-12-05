@@ -7,7 +7,7 @@ import {
   parryStagger, resolveHit, setGuard, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
-} from '../../shared/src/combat/index.js';
+} from '@ahoy/shared';
 import type { EnemyArchetypeId, ItemId, WeaponId } from '../../shared/src/mod/contract.js';
 import type { Vec2 } from '../../shared/src/types.js';
 
