@@ -4,24 +4,24 @@
 import * as THREE from 'three';
 import { ENEMIES, type CombatEvent, type EnemyView, type HitEvent } from '@ahoy/shared';
 import { createCharacter, type Character, type Pose } from './characters';
-import { enemyAttackClip, enemyLook, kitProp, reactionClip } from './combat-anim';
+import { enemyAttackClip, enemyLook, kitProp, reactionClip, type Clip } from './combat-anim';
 import type { Quality } from '../state/store';
 
 /** Pose to hold per AI state (clips from events layer on top). */
-export function poseForState(s: EnemyView['state'], moving: boolean, fast: boolean): Pose {
+export function poseForState(s: EnemyView['state'], moving: boolean, fast: boolean, ranged = false): Pose {
   switch (s) {
     case 'idle': return moving ? 'walk' : 'idle';
     case 'alert': return 'guard';
     case 'approach': case 'reposition': case 'retreat': return moving ? (fast ? 'run' : 'walk') : 'guard';
     case 'investigate': case 'return': return moving ? 'walk' : 'idle';
     case 'block': return 'guard';
-    case 'attack': return 'guard';
+    case 'attack': return ranged ? 'aim' : 'guard';
     case 'stagger': return 'stagger';
     case 'dead': return 'fall';
   }
 }
 
-interface Entry { id: string; ch: Character; target: THREE.Vector3; heading: number; view: EnemyView; scale: number; flash: number; dying: boolean; vel: number }
+interface Entry { id: string; ch: Character; target: THREE.Vector3; heading: number; view: EnemyView; scale: number; flash: number; dying: boolean; vel: number; /** A clip waiting for its delay (ranged enemies fire after aiming). */ queued: { left: number; clip: Clip } | null }
 
 export class EnemyViews {
   readonly group = new THREE.Group();
@@ -52,7 +52,7 @@ export class EnemyViews {
     ch.root.scale.setScalar(def.kit.scale);
     ch.root.position.set(v.x, this.groundY(v.x, v.z), v.z); ch.root.rotation.y = v.heading;
     this.group.add(ch.root);
-    const e: Entry = { id: v.id, ch, target: new THREE.Vector3(v.x, ch.root.position.y, v.z), heading: v.heading, view: v, scale: def.kit.scale, flash: 0, dying: false, vel: 0 };
+    const e: Entry = { id: v.id, ch, target: new THREE.Vector3(v.x, ch.root.position.y, v.z), heading: v.heading, view: v, scale: def.kit.scale, flash: 0, dying: false, vel: 0, queued: null };
     this.entries.set(v.id, e);
     return e;
   }
@@ -63,7 +63,8 @@ export class EnemyViews {
     if (ev.t === 'combat_telegraph') {
       const e = this.entries.get(ev.enemyId); if (!e) return;
       const a = ENEMIES[e.view.archetype].attacks.find((x) => x.id === ev.attackId);
-      e.ch.play(...clipArgs(a ? enemyAttackClip(a) : { pose: 'slash', sec: ev.windupSec + 0.3 }));
+      const clip = a ? enemyAttackClip(a) : { pose: 'slash' as Pose, sec: ev.windupSec / 0.4 };
+      if (clip.delay) e.queued = { left: clip.delay, clip }; else e.ch.play(...clipArgs(clip));
     } else if (ev.t === 'combat_hit') this.onHit(ev);
     else if (ev.t === 'combat_enemy_died') { const e = this.entries.get(ev.enemyId); if (e && !e.dying) { e.dying = true; e.ch.play('fall', 1.1, true); } }
   }
@@ -71,7 +72,7 @@ export class EnemyViews {
     if (h.targetKind === 'enemy') {
       const e = this.entries.get(h.targetId); if (!e) return;
       if (h.damage > 0) e.flash = 0.12;
-      const r = reactionClip(h); if (r && !e.dying) e.ch.play(...clipArgs(r));
+      const r = reactionClip(h); if (r && !e.dying) { e.queued = null; e.ch.play(...clipArgs(r)); }
     } else {
       // The enemy's attack was parried: it recoils.
       const e = this.entries.get(h.attackerId); if (e && h.parried) e.ch.play('stagger', 0.8);
@@ -81,6 +82,8 @@ export class EnemyViews {
   position(id: string): { x: number; y: number; z: number } | null {
     const e = this.entries.get(id); return e ? { x: e.ch.root.position.x, y: e.ch.root.position.y + e.ch.height * e.scale, z: e.ch.root.position.z } : null;
   }
+  /** The one-shot clip currently playing on an enemy (tests / debugging). */
+  playingOf(id: string): Pose | null { return this.entries.get(id)?.ch.playing() ?? null; }
   views(): EnemyView[] { return [...this.entries.values()].map((e) => e.view); }
 
   update(dt: number, t: number): void {
@@ -90,7 +93,8 @@ export class EnemyViews {
       r.position.lerp(e.target, k);
       let d = e.heading - r.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); r.rotation.y += d * k;
       e.vel = dt > 0 ? before.distanceTo(r.position) / dt : 0;
-      if (!e.dying && !e.ch.playing()) e.ch.setPose(poseForState(e.view.state, e.vel > 0.3, e.vel > 3.2));
+      if (e.queued) { e.queued.left -= dt; if (e.queued.left <= 0) { const c = e.queued.clip; e.queued = null; if (!e.dying) e.ch.play(...clipArgs(c)); } }
+      if (!e.dying && !e.ch.playing()) e.ch.setPose(poseForState(e.view.state, e.vel > 0.3, e.vel > 3.2, ENEMIES[e.view.archetype].preferredDist > 0));
       e.flash = Math.max(0, e.flash - dt);
       e.ch.update(dt, t);
     }

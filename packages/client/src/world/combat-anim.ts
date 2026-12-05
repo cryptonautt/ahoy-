@@ -1,29 +1,26 @@
 // Pure mapping from combat data/events to animation, look and feedback. No THREE, no DOM: unit-testable.
-import { APPEARANCE_OPTIONS, BEARD_STYLES, COAT_STYLES, HAT_STYLES, encodeAppearance, hashSeed, type EnemyAttack, type EnemyDef, type EnemyView, type HitEvent, type WeaponDef } from '@ahoy/shared';
+import { APPEARANCE_OPTIONS, enemyTiming, weaponTiming, BEARD_STYLES, COAT_STYLES, HAT_STYLES, encodeAppearance, hashSeed, type EnemyAttack, type EnemyDef, type EnemyView, type HitEvent, type WeaponDef } from '@ahoy/shared';
 import type { CombatProp, Pose } from './characters';
 
-export interface Clip { pose: Pose; sec: number; hold?: boolean }
+export interface Clip { pose: Pose; sec: number; hold?: boolean; /** Hold `lead` for this long first, then play the clip (ranged enemies aim before they fire). */ delay?: number; lead?: Pose }
 
 /** Hand prop for a weapon family. */
 export const propFor = (w: Pick<WeaponDef, 'family'>): CombatProp => (w.family === 'deagle' ? 'pistol' : w.family === 'dagger' ? 'dagger' : 'cutlass');
 
-/** Clip for a swing/shot. Dagger finishers lunge; speed scales with the weapon's attack interval so animation == hitbox timing. */
+/** Clip for a swing/shot; timing comes from shared/combat/timing.ts so the visible cut matches the server's strike. */
 export function attackClip(w: WeaponDef, comboIndex: number): Clip {
-  if (w.kind === 'ranged') return { pose: 'shoot', sec: Math.max(0.35, w.attackInterval + w.recoverySec * 0.5) };
-  const finisher = w.comboLength > 1 && comboIndex >= w.comboLength - 1;
-  if (w.family === 'dagger') return { pose: finisher ? 'lunge' : 'stab', sec: Math.max(0.22, w.attackInterval * (finisher ? 1.6 : 1.1)) };
-  return { pose: 'slash', sec: Math.max(0.3, w.attackInterval * (finisher ? 1.25 : 1)) };
+  const t = weaponTiming(w, comboIndex);
+  return { pose: t.pose, sec: t.clipSec };
 }
 export const reloadClip = (w: WeaponDef): Clip => ({ pose: 'reload', sec: Math.max(0.6, w.reloadSec) });
 /** Held pose while guard/aim is up (loops). */
 export const stancePose = (w: WeaponDef, guarding: boolean): 'guard' | null => (guarding && w.blockStaminaCost > 0 ? 'guard' : null);
 
-/** Enemy telegraph clip: the whole clip spans windup + active so the cut lands exactly when the server strikes. */
+/** Enemy telegraph clip: stretched so the cut lands exactly when the server strikes (end of the wind-up). Ranged enemies
+ *  hold `aim` through the wind-up and fire the shot clip at the strike. */
 export function enemyAttackClip(a: Pick<EnemyAttack, 'kind' | 'windupSec' | 'activeSec' | 'recoverSec' | 'damage'>): Clip {
-  const sec = Math.max(0.3, a.windupSec + a.activeSec + a.recoverSec * 0.5);
-  if (a.kind === 'ranged') return { pose: 'shoot', sec };
-  if (a.kind === 'pounce' || a.kind === 'charge') return { pose: 'lunge', sec };
-  return { pose: a.damage >= 20 ? 'slash' : 'stab', sec };
+  const t = enemyTiming(a);
+  return t.delaySec > 0 ? { pose: t.pose, sec: t.clipSec, delay: t.delaySec, lead: 'aim' } : { pose: t.pose, sec: t.clipSec };
 }
 
 /** What a hit does to the *target's* animation. Parry beats stagger beats nothing. */

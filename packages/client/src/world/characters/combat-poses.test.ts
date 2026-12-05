@@ -98,3 +98,17 @@ describe('Character.play (one-shot clips)', () => {
     c.play('shoot', NaN); expect(c.playing()).toBe('shoot'); c.setWeapon('pistol'); c.update(0.1, 1); c.dispose();
   });
 });
+
+describe('animation keyframes agree with the shared impact constants', () => {
+  it('slash cuts and stab/lunge thrusts peak at IMPACT_U', async () => {
+    const { IMPACT_U } = await import('@ahoy/shared');
+    const { SLASH_KEYS, STAB_KEYS } = await import('./poses');
+    // The cut key is the one whose hand z first reaches forward of the body; the thrust key has the greatest reach.
+    const cut = SLASH_KEYS.reduce((a, k) => (k[3] > a[3] ? k : a));
+    expect(cut[0]).toBeCloseTo(IMPACT_U.slash, 5);
+    const thrust = STAB_KEYS.reduce((a, k) => (k[3] > a[3] ? k : a));
+    expect(thrust[0]).toBeCloseTo(IMPACT_U.stab, 5); expect(IMPACT_U.lunge).toBe(IMPACT_U.stab);
+    // The shot breaks at the very start of its clip: recoil is already rising by u = 0.1.
+    expect(at('shoot', 0.1).propDir.y).toBeGreaterThan(at('shoot', 0).propDir.y + 0.3);
+  });
+});

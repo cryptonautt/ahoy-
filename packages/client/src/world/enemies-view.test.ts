@@ -36,8 +36,16 @@ describe('EnemyViews', () => {
     expect(() => v.onEvent({ t: 'combat_telegraph', enemyId: 'zzz', attackId: 'x', kind: 'melee', windupSec: 1, reach: 1, halfArc: 1 })).not.toThrow();
     v.dispose();
   });
+  it('ranged enemies hold aim through the wind-up and fire at the strike', () => {
+    const v = new EnemyViews('low'); v.sync([view('r', { archetype: 'ranged', state: 'attack' })]); v.update(0.016, 0);
+    v.onEvent({ t: 'combat_telegraph', enemyId: 'r', attackId: 'pistol_shot', kind: 'ranged', windupSec: 0.9, reach: 18, halfArc: 0.08 });
+    let time = 0; const step = (s: number) => { for (let i = 0; i < Math.round(s / 0.016); i++) { time += 0.016; v.update(0.016, time); } };
+    step(0.5); expect(v.playingOf('r')).toBeNull(); // still aiming, no shot clip yet
+    step(0.5); expect(v.playingOf('r')).toBe('shoot');
+    v.dispose();
+  });
   it('picks stance poses from AI state', () => {
     expect(poseForState('idle', false, false)).toBe('idle'); expect(poseForState('approach', true, true)).toBe('run');
-    expect(poseForState('investigate', true, false)).toBe('walk'); expect(poseForState('stagger', false, false)).toBe('stagger'); expect(poseForState('dead', false, false)).toBe('fall');
+    expect(poseForState('investigate', true, false)).toBe('walk'); expect(poseForState('stagger', false, false)).toBe('stagger'); expect(poseForState('dead', false, false)).toBe('fall'); expect(poseForState('attack', false, false, true)).toBe('aim'); expect(poseForState('attack', false, false)).toBe('guard');
   });
 });

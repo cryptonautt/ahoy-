@@ -910,14 +910,14 @@ function haul(P: PoseState, c: PoseCtx): void {
 // ───────── land combat ─────────
 // Clips are functions of their own phase u in [0,1): u = 0 and u = 1 are both the fight stance, so a clip can chain
 // into itself or into guard/aim without a pop. Right (-X) hand holds the weapon. Heading: yaw + toward +X.
-const SLASH_KEYS = [
+export const SLASH_KEYS = [
   [0.00, -0.2, 1.25, 0.35, 0.0, 0.6, 0.0, 0.0],
   [0.26, -0.42, 1.82, -0.06, 0.3, 1.25, -0.55, -0.1],   // wind-up: high and behind (the telegraph)
   [0.40, 0.05, 1.45, 0.58, -0.2, 0.2, 0.55, 0.22],       // the cut
   [0.54, 0.45, 1.12, 0.5, -1.0, -0.3, 0.85, 0.26],       // follow-through across the body
   [0.78, 0.1, 1.2, 0.4, -0.2, 0.5, 0.2, 0.06],
 ];
-const STAB_KEYS = [
+export const STAB_KEYS = [
   [0.00, -0.15, 1.3, 0.28, 0.0, 0.1, 0.0],
   [0.18, -0.2, 1.3, 0.06, 0.0, 0.1, -0.2],   // draw back
   [0.34, -0.12, 1.32, 0.64, 0.0, 0.0, 1.0],  // thrust

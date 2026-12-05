@@ -17,11 +17,15 @@ describe('clips', () => {
     expect(attackClip(WEAPONS.dagger_t4, 0).sec).toBeLessThan(attackClip(WEAPONS.cutlass_t4, 0).sec);
     for (const w of Object.values(WEAPONS)) { const c = attackClip(w, 0); expect(c.sec).toBeGreaterThanOrEqual(0.22); expect(c.sec).toBeLessThan(1.5); }
   });
-  it('enemy clip spans the telegraph so the cut lands at the strike', () => {
-    for (const e of Object.values(ENEMIES)) for (const a of e.attacks) expect(enemyAttackClip(a).sec).toBeGreaterThanOrEqual(a.windupSec + a.activeSec);
+  it('enemy clips land their cut at the server strike (windup), ranged aim first', () => {
+    const impact: Record<string, number> = { slash: 0.4, stab: 0.34, lunge: 0.34, shoot: 0 };
+    for (const e of Object.values(ENEMIES)) for (const a of e.attacks) {
+      const c = enemyAttackClip(a);
+      expect((c.delay ?? 0) + c.sec * impact[c.pose], `${e.id}.${a.id}`).toBeCloseTo(a.windupSec, 1);
+    }
     expect(enemyAttackClip(ENEMIES.brute.attacks[0]).pose).toBe('slash');
     expect(enemyAttackClip(ENEMIES.beast.attacks[1]).pose).toBe('lunge');
-    expect(enemyAttackClip(ENEMIES.ranged.attacks[0]).pose).toBe('shoot');
+    expect(enemyAttackClip(ENEMIES.ranged.attacks[0])).toMatchObject({ pose: 'shoot', lead: 'aim', delay: ENEMIES.ranged.attacks[0].windupSec });
   });
   it('reactions: kill > parry > stagger > block > none; guard only for guard weapons', () => {
     expect(reactionClip(hit({ killed: true, staggered: true }))).toMatchObject({ pose: 'fall', hold: true });
