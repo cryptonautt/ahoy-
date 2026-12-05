@@ -7,6 +7,7 @@ export type IslandsClientMsg =
   | { t: 'isl_sell'; merchantId: string; item: ItemId; qty: number }
   | { t: 'isl_upgrade'; merchantId: string; family: WeaponFamily };
 
+/** remaining: units left, or -1 for unlimited (permanent per-player unlocks such as recipes). */
 export interface ShopLineView { item: ItemId; price: number; remaining: number }
 export type IslandsServerMsg =
   | { t: 'isl_shop'; merchantId: string; lines: ShopLineView[]; upgradeCeiling: number }
