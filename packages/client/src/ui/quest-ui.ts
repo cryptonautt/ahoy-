@@ -10,14 +10,17 @@ type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialog
 export class QuestUI {
   readonly el: HTMLElement;
   private tracker = h('div', 'quest-tracker');
-  private journal = h('div', 'quest-journal panel parchment', { role: 'dialog', 'aria-label': 'Quest journal' });
-  private box = h('div', 'npc-dialogue panel parchment', { role: 'dialog', 'aria-live': 'polite' });
+  private journal = h('div', 'quest-journal', { role: 'dialog', 'aria-label': 'Quest journal' });
+  private box = h('div', 'npc-dialogue', { role: 'dialog', 'aria-live': 'polite' });
   private toast = h('div', 'quest-toast');
   private toastTimer = 0;
   private npc: string | null = null;
   /** Host hook: the conversation closed (resume movement). */
   onClose: () => void = () => {};
+  /** Host hook: journal opened/closed (pause on-foot movement while it is up). */
+  onJournal: (open: boolean) => void = () => {};
   get dialogueOpen(): boolean { return !this.box.hidden; }
+  get journalOpen(): boolean { return !this.journal.hidden; }
 
   constructor(private readonly world: QuestWorld, private readonly names: { item(id: string): string; npc(id: string): string }) {
     this.journal.hidden = this.box.hidden = this.toast.hidden = this.tracker.hidden = true;
@@ -25,7 +28,7 @@ export class QuestUI {
     this.el = h('div', 'quest-root', null, this.tracker, btn, this.journal, this.box, this.toast);
   }
 
-  toggleJournal(): void { this.journal.hidden = !this.journal.hidden; if (!this.journal.hidden) this.renderJournal(); }
+  toggleJournal(): void { this.journal.hidden = !this.journal.hidden; if (!this.journal.hidden) this.renderJournal(); this.onJournal(!this.journal.hidden); }
 
   refresh(): void {
     const v = journalView(this.world.defs, this.world.progress, this.names.item, this.names.npc);
@@ -72,7 +75,7 @@ export class QuestUI {
       c.reward ? h('div', 'quest-reward', null, `Reward: ${c.reward}`) : null);
     const section = (title: string, cs: QuestCard[]) => cs.length ? [h('div', 'quest-section', null, title), ...cs.map(card)] : [];
     this.journal.replaceChildren(
-      h('div', 'quest-head', null, h('strong', null, null, 'Journal'), button('Close', 'quest-close', () => { this.journal.hidden = true; })),
+      h('div', 'quest-head', null, h('strong', null, null, 'Journal'), button('Close', 'quest-close', () => { this.journal.hidden = true; this.onJournal(false); })),
       ...section('Ready to turn in', v.ready), ...section('Active', v.active),
       ...(v.available.length ? [h('div', 'quest-section', null, 'Heard about'), ...v.available.map(a => h('p', null, null, `${a.name}${a.giver ? ' — ask ' + a.giver : ''}`))] : []),
       ...section('Completed', v.history));

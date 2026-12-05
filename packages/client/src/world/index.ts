@@ -19,6 +19,8 @@ import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
 import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
+import { QuestPropsLayer } from './quest-props';
+import { getQuestWorld } from './quest-world';
 import { currentSky } from './islandlife';
 import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
@@ -78,6 +80,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
+  const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
@@ -326,6 +329,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
         focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
+    questProps.update(dt, t, rig.focus, quality.quality);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
