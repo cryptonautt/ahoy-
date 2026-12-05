@@ -113,6 +113,13 @@ export class QuestService {
         let s: LandProgress = { ...p, claimedRewards: [...p.claimedRewards, key] };
         const fx: QuestEffect[] = [];
         for (const l of c.loot) { const r = grantItem(this.defs, s, l.item, l.qty); s = r.state; fx.push(...r.effects); }
+        // Persist weapon ownership for combat (it also accepts the item itself): best tier per family wins.
+        const tiers = { ...s.weaponTiers };
+        for (const l of c.loot) {
+          const m = /^(dagger|cutlass|deagle)_t([1-4])$/.exec(l.item);
+          if (m) { const f = m[1] as 'dagger' | 'cutlass' | 'deagle', t = Number(m[2]) as 1 | 2 | 3 | 4; if ((tiers[f] ?? 0) < t) tiers[f] = t; }
+        }
+        s = { ...s, weaponTiers: tiers };
         const r = applyEvent(this.defs, s, { kind: 'search', target: c.id });
         if (c.gold) fx.push({ t: 'gold', amount: c.gold });
         return this.commit(pid, r.state, [...fx, ...r.effects]);

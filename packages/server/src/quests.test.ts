@@ -35,6 +35,7 @@ describe('quest server', () => {
     h.svc.handle('p', { t: 'search_container', id: c.id });
     h.svc.handle('p', { t: 'search_container', id: c.id });
     expect(h.prog.items.deagle_t1).toBe(1);
+    expect(h.prog.weaponTiers.deagle).toBe(1);
     expect(h.prog.items.ammo_pistol).toBe(12);
     expect(h.gold).toBe(25);
     expect(lastResult(h)?.message).toBe('Already searched.');
