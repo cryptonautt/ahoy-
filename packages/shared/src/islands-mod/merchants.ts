@@ -52,6 +52,7 @@ export const MERCHANTS: readonly MerchantDef[] = [
   { id: 'merch_rumour', islandId: 'rumour_rock', name: 'Forge Factor', buys: ['material', 'creature_drop', 'treasure'], upgradeCeiling: 4,
     stock: [L('healing_tonic', 14, 4), L('antivenom', 22, 3), L('obsidian_shard', 36, 6, { minTier: 2 }),
       L('forge_ember', 120, 2, { minTier: 3 }),
+      L('ammo_pistol_piercing', 6, 30, { minTier: 4 }), L('ammo_pistol_shrapnel', 6, 30, { minTier: 4 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 4)}`, 900, 1, { items: [`recipe_${weaponId(f, 3)}`, 'key_forge_gate'] }))] },
   { id: 'merch_lonepalm', islandId: 'lone_palm', name: 'Pearl Diver\'s Stall', buys: ['fish', 'forage', 'treasure'], upgradeCeiling: 1,
     stock: [L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
