@@ -6,6 +6,8 @@ export type IslandsClientMsg =
   | { t: 'isl_buy'; merchantId: string; item: ItemId; qty: number }
   | { t: 'isl_sell'; merchantId: string; item: ItemId; qty: number }
   | { t: 'isl_upgrade'; merchantId: string; family: WeaponFamily };
+/** Try to open a gate (key/flags checked server-side, island flag set once). */
+export type IslandsGateMsg = { t: 'isl_gate'; gateId: string };
 
 /** remaining: units left, or -1 for unlimited (permanent per-player unlocks such as recipes). */
 export interface ShopLineView { item: ItemId; price: number; remaining: number }

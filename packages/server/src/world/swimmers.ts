@@ -260,7 +260,7 @@ export function setDive(world: World, playerId: string, on: boolean): string | n
 }
 
 /** One tick of diving: sink toward the seabed (or rise), spend or regain breath, drown when the air is gone. */
-function stepDive(sw: Swimmer, dt: number): void {
+function stepDive(sw: Swimmer, dt: number, breathMult = 1): void {
   const s = sw.state;
   let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
   const bed = seabedDepth(s.x, s.z);
@@ -275,7 +275,7 @@ function stepDive(sw: Swimmer, dt: number): void {
     depth = Math.max(0, depth - DIVE.ascendRate * dt);
   }
   if (depth > 0.4) {
-    breath = Math.max(0, breath - dt);
+    breath = Math.max(0, breath - dt / Math.max(1, breathMult));
     if (breath <= 0) { sw.wantDive = false; sw.pendingDamage += DIVE.drownDps * dt; sw.lastHit = 'other'; }
   } else {
     breath = Math.min(DIVE.maxBreath, breath + DIVE.regenPerSec * dt);
@@ -465,7 +465,7 @@ export function stepSwimmers(world: World, dt: number): void {
     }
     const damage = sw.pendingDamage;
     sw.pendingDamage = 0;
-    if (sw.state.phase === 'swimming') stepDive(sw, dt); else { sw.depth = 0; sw.wantDive = false; sw.ashore = false; }
+    if (sw.state.phase === 'swimming') { stepDive(sw, dt, world.diveHooks?.breathMult(pid) ?? 1); world.diveHooks?.onDiver(pid, sw.state.x, sw.state.z, sw.depth ?? 0); } else { sw.depth = 0; sw.wantDive = false; sw.ashore = false; }
     const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore || inIslandShallows(sw.state.x, sw.state.z) });
     sw.state = res.state;
     clampToWorld(sw.state);

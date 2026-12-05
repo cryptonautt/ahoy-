@@ -25,6 +25,7 @@ export type ClientMessage =
   | import('./quests/protocol.js').QuestC2S
   | import('./combat/protocol.js').CombatIntent
   | import('./islands-mod/protocol.js').IslandsClientMsg
+  | import('./islands-mod/protocol.js').IslandsGateMsg
   /** First message after connecting. `token` lets a returning player reclaim their profile. */
   | { t: 'hello'; v: number; name: string; token?: string }
   /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
@@ -165,6 +166,7 @@ export type ServerMessage =
   | import('./combat/protocol.js').CombatEvent
   | import('./combat/protocol.js').StatusEvent
   | import('./islands-mod/protocol.js').IslandsServerMsg
+  | import('./islands-mod/protocol.js').IslandsRuntimeS2C
   | import('./mod/wire.js').ModS2C
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
   | { t: 'profile'; profile: PlayerProfile }

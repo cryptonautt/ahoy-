@@ -7,6 +7,7 @@ import {
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
 import { QuestService } from './quests.js';
+import { IslandRuntime } from './islands-mod/runtime.js';
 import { handleMerchantMsg, type StockState } from './islands-mod/merchant-handler.js';
 
 const has = (list: readonly string[], t: string) => list.includes(t);
@@ -14,6 +15,7 @@ const has = (list: readonly string[], t: string) => list.includes(t);
 export class IslandMod {
   readonly quests: QuestService;
   readonly combat: CombatSystem;
+  readonly runtime: IslandRuntime;
   private readonly stock: StockState = new Map();
   private readonly lootRng = makeRng(0x1510);
   /** encounter id -> enemy ids still alive (not persisted: encounters re-arm on restart unless cleared). */
@@ -32,6 +34,22 @@ export class IslandMod {
       broadcast: msg => { for (const pl of game.players.values()) game.sendTo(pl, msg); },
     });
     this.combat = new CombatSystem(worldCombatHost(game.world, game.land));
+    const w = game.world;
+    this.runtime = new IslandRuntime({
+      ashore: () => [...w.swimmers].filter(([, sw]) => sw.ashore && sw.state.phase !== 'dead').map(([id, sw]) => ({ id, x: sw.state.x, z: sw.state.z })),
+      progress: pid => game.land.progress(pid),
+      grantItem: (pid, item, qty) => this.quests.grant(pid, item, qty),
+      grantReward: (pid, rewardId, bundle) => game.land.grant(pid, rewardId, bundle),
+      addGold: (pid, n) => { const pl = game.players.get(pid); if (pl && n > 0) { pl.profile.gold += Math.floor(n); game.profileChanged(pl); } },
+      setWorldFlag: flag => game.land.setWorldFlag(flag),
+      worldFlags: () => game.land.world.flags,
+      report: (pid, ev) => this.quests.report(pid, ev),
+      damage: (pid, amount) => { const sw = w.swimmers.get(pid); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
+      send: (pid, msg) => game.send(pid, msg),
+      rng: () => this.lootRng(),
+    });
+    this.combat.bossTarget = { pos: () => this.runtime.bossPos(), hit: (pid, dmg) => this.runtime.onPlayerHit(pid, dmg) };
+    w.diveHooks = { breathMult: pid => this.runtime.breathMultiplier(pid), onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); } };
     this.armEncounters();
   }
 
@@ -64,6 +82,7 @@ export class IslandMod {
       if (st) this.game.sendTo(player, st);
       return true;
     }
+    if (t === 'isl_gate') { this.runtime.tryGate(player.id, (msg as { gateId: string }).gateId); return true; }
     if (has(ISLANDS_C2S_TYPES, t)) { this.merchant(player, msg as never); return true; }
     return false;
   }
@@ -115,6 +134,7 @@ export class IslandMod {
   step(dt: number): void {
     this.checkDepartures(dt);
     const events = this.combat.step(dt);
+    this.runtime.step(dt);
     if (!events.length && !this.combat.enemyCount()) return;
     for (const e of events) {
       if (e.t === 'combat_enemy_died') this.onEnemyDied(e);

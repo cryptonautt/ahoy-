@@ -55,6 +55,8 @@ const deny = (seq: number, reason: DenyReason): CombatResult => ({ t: 'combat_re
 const starter: WeaponId = 'cutlass_t1';
 
 export class CombatSystem {
+  /** Optional non-enemy target (the island boss): combat resolves reach/arc/occlusion, the owner applies the damage. */
+  bossTarget: { pos(): Vec2 | null; hit(attackerId: string, damage: number): number } | null = null;
   private players = new Map<string, PlayerCombat>();
   private enemies = new Map<string, Enemy>();
   private events: CombatEvent[] = [];
@@ -177,6 +179,8 @@ export class CombatSystem {
       if (!inMeleeArc(p.weapon, from, aim, e.ai.pos) || this.host.occluded(from, e.ai.pos)) continue;
       this.hitEnemy(id, e, hit, p.weapon);
     }
+    const bp = this.bossTarget?.pos();
+    if (bp && inMeleeArc(p.weapon, from, aim, bp) && !this.host.occluded(from, bp)) this.bossTarget!.hit(id, hit.damage);
   }
   /** Hitscan: nearest un-occluded enemy inside the spread cone, within range. */
   private shoot(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {
@@ -189,6 +193,12 @@ export class CombatSystem {
       if (off > p.weapon.arc / 2 + Math.atan2(COMBAT_SERVER.hitRadius, Math.max(d, 0.5))) continue;
       if (this.host.occluded(from, e.ai.pos)) continue;
       best = e; bestD = d;
+    }
+    const bp = this.bossTarget?.pos();
+    if (bp) {
+      const d = Math.hypot(bp.x - from.x, bp.z - from.z);
+      const off = Math.abs(wrap(bearing(from, bp) - aim));
+      if (d <= p.weapon.reach && d < bestD && off <= p.weapon.arc / 2 + Math.atan2(2, Math.max(d, 0.5)) && !this.host.occluded(from, bp)) { this.bossTarget!.hit(id, hit.damage); return; }
     }
     if (best) this.hitEnemy(id, best, hit, p.weapon);
     // piercing rounds also hit the next target in line (kept simple: none for standard)

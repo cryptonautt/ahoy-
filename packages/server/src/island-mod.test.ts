@@ -78,4 +78,16 @@ describe('IslandMod wiring', () => {
     t.send({ t: 'combat_switch', seq: 2, weapon: 'dagger_t1' });
     expect(t.last('combat_result')).toMatchObject({ ok: true });
   });
+  it('gate attempts are validated: far away is refused with a reason, junk is rejected', () => {
+    const t = setup();
+    t.send({ t: 'isl_gate', gateId: 'gate_captains_deck' });
+    expect(t.last('isl_gate')).toMatchObject({ ok: false });
+    t.send({ t: 'isl_gate', gateId: 'bad id!' });
+    expect(t.last('error')?.message).toBeTruthy();
+  });
+  it('installs dive hooks and a boss target on the live world/combat', () => {
+    const t = setup();
+    expect(t.game.world.diveHooks?.breathMult(t.pid)).toBe(1);
+    expect(t.game.island.combat.bossTarget).not.toBeNull();
+  });
 });

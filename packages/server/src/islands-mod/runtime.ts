@@ -67,6 +67,8 @@ export class IslandRuntime {
     }
   }
 
+  /** Where the boss stands while it is alive (arena centre), else null. Used by combat to resolve hits. */
+  bossPos(): { x: number; z: number } | null { const b = this.boss; if (!b || b.mode === 'dead') return null; const a = this.arena(); return { x: a.x, z: a.z }; }
   private inArena(p: Ashore): boolean { const a = this.arena(); return Math.hypot(p.x - a.x, p.z - a.z) <= a.r; }
 
   private stepBoss(people: Ashore[], dt: number): void {
