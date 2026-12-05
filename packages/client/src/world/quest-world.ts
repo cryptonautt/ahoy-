@@ -51,7 +51,7 @@ export class QuestWorld {
       const key = `container:${c.id}`;
       this.off.push(reg.register({
         id: c.id, kind: 'container', pos: c, range: 2.6, priority: 10, prompt: `Search ${c.label.toLowerCase()}`,
-        valid: () => !this.progress.claimedRewards.includes(key) && (!c.hiddenUntil || this.isFlag(c.hiddenUntil)),
+        valid: () => !this.progress.claimedRewards.includes(key) && (!c.hiddenUntil || this.progress.flags.includes(c.hiddenUntil)),   // per-player, same rule as the server
         activate: () => this.send({ t: 'search_container', id: c.id }),
       }));
     }
@@ -64,7 +64,8 @@ export class QuestWorld {
     for (const s of L.structures) {
       this.off.push(reg.register({
         id: s.id, kind: 'custom', pos: s, range: 3.2, priority: 10, prompt: `Repair ${s.label.toLowerCase()}`,
-        valid: () => !this.isFlag(s.flag), activate: () => this.send({ t: 'repair_structure', id: s.id }),
+        // Each player earns their own repair credit; the repaired model is shown to everyone via worldFlags.
+        valid: () => !this.progress.flags.includes(s.flag), activate: () => this.send({ t: 'repair_structure', id: s.id }),
       }));
     }
     return () => this.dispose();

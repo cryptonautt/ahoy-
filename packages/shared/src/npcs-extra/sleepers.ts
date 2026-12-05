@@ -9,7 +9,7 @@ const PIN = 'ship_rudder_pin';
 export const BRANNOCK: NpcDef = {
   id: BRANNOCK_ID, name: 'Brannock', title: 'Shipwright', island: 'sleepers_isle', services: ['dialogue', 'workbench'], range: 3.2,
   look: 'leather apron, caulking mallet, soot-streaked',
-  anchor: { by: 'villager_role', settlement: 'village', role: 'villager' }, dialogue: 'dlg_brannock',
+  anchor: { by: 'building', settlement: 'village', building: 'well' }, dialogue: 'dlg_brannock',
 };
 
 export const BRANNOCK_DIALOGUE: DialogueDef = { id: 'dlg_brannock', npc: BRANNOCK_ID, start: 'hub', nodes: [{ id: 'hub', variants: [

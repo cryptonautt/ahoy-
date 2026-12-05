@@ -91,6 +91,17 @@ describe('Saltborn data validity', () => {
   });
 });
 
+describe('quest targets resolve', () => {
+  it('every visit/discover target is a zone (or the departure marker); every talk/return/deliver npc exists', () => {
+    const zones = new Set<string>([...L.zones.map(z => z.id), DEPART]);
+    const npcs = new Set(SALTBORN_NPCS.map(n => n.id));
+    for (const q of SALTBORN_QUESTS) for (const o of q.objectives) {
+      if (o.kind === 'visit' || o.kind === 'discover') expect(zones.has(o.target), `${q.id}.${o.id} -> ${o.target}`).toBe(true);
+      if (o.kind === 'talk' || o.kind === 'return') expect(npcs.has(o.target), `${q.id}.${o.id}`).toBe(true);
+    }
+  });
+});
+
 describe('Saltborn intro chain end to end', () => {
   it('landing auto-starts, greeting completes it, and talking again never re-grants', () => {
     let p = refresh(D, emptyLandProgress()).state;

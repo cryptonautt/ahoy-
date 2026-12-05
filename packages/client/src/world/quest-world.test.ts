@@ -21,7 +21,9 @@ describe('QuestWorld interactables', () => {
     w.register(reg);
     const hidden = L.containers.find(c => c.hiddenUntil)!;
     expect(reg.resolve({ x: hidden.x, z: hidden.z })?.id).not.toBe(hidden.id);
-    w.onMessage({ t: 'land_world', flags: [hidden.hiddenUntil!], cleared: [] });
+    w.onMessage({ t: 'land_world', flags: [hidden.hiddenUntil!], cleared: [] });          // someone else's progress: still hidden
+    expect(reg.resolve({ x: hidden.x, z: hidden.z })?.id).not.toBe(hidden.id);
+    w.onMessage({ t: 'quest_state', progress: { ...emptyLandProgress(), flags: [hidden.hiddenUntil!] }, effects: [] });
     expect(reg.resolve({ x: hidden.x, z: hidden.z })?.id).toBe(hidden.id);
     w.onMessage({ t: 'quest_state', progress: { ...emptyLandProgress(), claimedRewards: [`container:${hidden.id}`] }, effects: [] });
     expect(reg.resolve({ x: hidden.x, z: hidden.z })?.id).not.toBe(hidden.id);
@@ -33,7 +35,9 @@ describe('QuestWorld interactables', () => {
     const s = L.structures[0]!;
     expect(reg.resolve({ x: s.x, z: s.z })?.id).toBe(s.id);
     w.onMessage({ t: 'land_world', flags: [s.flag], cleared: [] });
-    expect(w.worldChanged(s.flag)).toBe(true);
+    expect(w.worldChanged(s.flag)).toBe(true);                           // repaired model visible to everyone
+    expect(reg.resolve({ x: s.x, z: s.z })?.id).toBe(s.id);              // but this player still has their own repair credit to earn
+    w.onMessage({ t: 'quest_state', progress: { ...emptyLandProgress(), flags: [s.flag] }, effects: [] });
     expect(reg.resolve({ x: s.x, z: s.z })?.id).not.toBe(s.id);
   });
   it('dispose unregisters everything', () => {

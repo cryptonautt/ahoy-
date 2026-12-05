@@ -88,7 +88,8 @@ export type QuestEffect =
   | { t: 'quest_abandoned'; quest: QuestId }
   | { t: 'gold'; amount: number }
   | { t: 'item'; item: ItemId; qty: number }
-  | { t: 'flag'; flag: WorldFlagId }
+  /** `world` = a quest worldChange (shared, visible to all); otherwise a private per-player flag. */
+  | { t: 'flag'; flag: WorldFlagId; world?: boolean }
   | { t: 'unlock'; id: string }
   | { t: 'rejected'; reason: string };
 
