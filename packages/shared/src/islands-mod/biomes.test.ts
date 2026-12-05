@@ -16,10 +16,8 @@ describe('biomes', () => {
     expect(gateOpens(g, { key_forge_gate: 1 }, ['flag_wreck_captain_down']).ok).toBe(true);
     expect(gateOpens(g, {}, [g.opens]).ok).toBe(true);
   });
-  it('fetch quest target is a real, reachable dive pickup', () => {
-    const c = SEABED_CHESTS.find(x => x.id === FETCH_QUEST.seabedChestId)!;
-    expect(seabedDepth(c.x, c.z)).toBeGreaterThan(DIVE.minWater);
-    const isle = ISLANDS.find(i => i.id === FETCH_QUEST.islandId)!;
-    expect(Math.hypot(c.x - isle.x, c.z - isle.z)).toBeLessThan(isle.radius * 2);
+  it('fetch quest has its own reachable dive object (not the campaign chest)', () => {
+    expect(SEABED_CHESTS.some(c => c.id === FETCH_QUEST.diveObjectId)).toBe(false);
+    expect(seabedDepth(FETCH_QUEST.x, FETCH_QUEST.z)).toBeGreaterThan(DIVE.minWater);
   });
 });

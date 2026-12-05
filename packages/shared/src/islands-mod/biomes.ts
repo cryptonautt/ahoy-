@@ -1,7 +1,7 @@
 // Goal 5 (spec §16, §17, §18): biome overlay on the EXISTING five islands (no new islands, no world-gen change), key/relic gates,
 // and the underwater fetch quest data. Pure data + validators.
 
-import { ISLANDS, SEABED_CHESTS, DIVE, seabedDepth } from '../islands.js';
+import { ISLANDS, SEABED_CHESTS, DIVE, seabedDepth, landAt } from '../islands.js';
 import type { EnemyArchetypeId, ItemId, WorldFlagId, ZoneId } from '../mod/contract.js';
 import { ENEMY_ARCHETYPES } from '../mod/contract.js';
 import { ITEM_BY_ID, LOOT_BY_ID } from './items.js';
@@ -83,10 +83,12 @@ export interface Gate {
   hint: string;
 }
 export const GATES: readonly Gate[] = [
-  { id: 'gate_wreck_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'wreck_manifest', opens: 'flag_wreck_vault_open', hint: 'The manifest names the vault latch behind the captain\'s cabin.' },
+  { id: 'gate_wreck_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'wreck_manifest', opens: 'flag_captain_deck_open', hint: 'The manifest names the vault latch behind the captain\'s cabin.' },
+  { id: 'gate_captains_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'key_wreck_vault', flags: ['flag_wreck_captain_down'], opens: 'flag_captains_vault_open', hint: 'A locked sea chest under the captain\'s bunk.' },
   { id: 'gate_forge_ridge', islandId: 'rumour_rock', zone: 'rumour_forge_ridge', key: 'key_forge_gate', flags: ['flag_wreck_captain_down'], opens: 'flag_forge_ridge_open', hint: 'The forge gate takes the wreck captain\'s seal.' },
 ];
 
+/** Pure check. The CALLER (server) sets `g.opens` as a world flag when this returns ok on a first interaction. */
 export function gateOpens(g: Gate, items: Record<ItemId, number>, flags: readonly WorldFlagId[]): { ok: boolean; reason?: string } {
   if (flags.includes(g.opens)) return { ok: true };
   if (g.key && (items[g.key] ?? 0) < 1) return { ok: false, reason: g.hint };
@@ -101,13 +103,15 @@ export const FETCH_QUEST = {
   id: 'q_sleepers_rudder_pin',
   giver: 'npc_brannock',
   islandId: 'sleepers_isle',
-  /** The seabed target reuses SEABED_CHESTS 'first_bearer' (existing dive pickup). Clue given by the giver. */
-  seabedChestId: 'first_bearer',
-  needItem: 'ship_rudder_pin' as ItemId,
+  /** Its OWN seabed object (the campaign's 'first_bearer' chest stays untouched): ~35 m off the south shore, 4.6 m down, well within one breath.
+   *  On the `dive` event the server grants `grantItem`, and the quest then consumes it with a `deliver` objective. */
+  diveObjectId: 'rudder_pin_wreck',
+  x: -470, z: 620,
+  grantItem: 'ship_rudder_pin' as ItemId,
   clue: 'Brannock lost a rudder pin off the bearers\' graves. Dive in the still water south of the isle.',
   /** Guardian wildlife, current and breath danger are existing systems; the quest only reads them. */
   guards: ['reef_shark'] as const,
-  reward: { lootTable: 'quest.fetch_rudder_pin', gold: 80 },
+  reward: { gold: 80 },
   flagOnComplete: 'flag_rudder_pin_returned' as WorldFlagId,
 } as const;
 
@@ -132,14 +136,13 @@ export function validateBiomeData(): string[] {
     if (!zones.has(g.zone)) e.push(`${g.id}: unknown zone`);
     if (g.key && !ITEM_BY_ID.has(g.key)) e.push(`${g.id}: unknown key ${g.key}`);
   }
-  const chest = SEABED_CHESTS.find(c => c.id === FETCH_QUEST.seabedChestId);
-  if (!chest) e.push('fetch quest: seabed chest missing');
-  else {
-    const d = seabedDepth(chest.x, chest.z);
-    if (d < DIVE.minWater) e.push('fetch quest: target too shallow to dive');
-    if (d > DIVE.maxBreath * DIVE.descendRate * 0.4) e.push('fetch quest: target too deep for one breath round trip');
-  }
-  if (!ITEM_BY_ID.get(FETCH_QUEST.needItem)?.protected) e.push('fetch quest item must be protected');
-  if (!LOOT_BY_ID.has(FETCH_QUEST.reward.lootTable)) e.push('fetch quest reward table missing');
+  const d = seabedDepth(FETCH_QUEST.x, FETCH_QUEST.z);
+  if (landAt(FETCH_QUEST.x, FETCH_QUEST.z)) e.push('fetch quest: target is on land');
+  if (d < DIVE.minWater) e.push('fetch quest: target too shallow to dive');
+  if (d > DIVE.maxBreath * DIVE.descendRate * 0.4) e.push('fetch quest: target too deep for one breath round trip');
+  if (SEABED_CHESTS.some(c => Math.hypot(c.x - FETCH_QUEST.x, c.z - FETCH_QUEST.z) < DIVE.chestRange * 2)) e.push('fetch quest: overlaps an existing seabed chest');
+  const isle = ISLANDS.find(i => i.id === FETCH_QUEST.islandId);
+  if (!isle || Math.hypot(FETCH_QUEST.x - isle.x, FETCH_QUEST.z - isle.z) > isle.radius * 2) e.push('fetch quest: target not near its island');
+  if (!ITEM_BY_ID.get(FETCH_QUEST.grantItem)?.protected) e.push('fetch quest item must be protected');
   return e;
 }

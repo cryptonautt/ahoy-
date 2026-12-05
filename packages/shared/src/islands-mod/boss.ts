@@ -2,6 +2,9 @@
 // Mechanics, not health sponge: telegraphed attacks, a vulnerable recovery window after each, three phases with new attacks,
 // arena hazards (collapsing deck), group scaling. The server owns the state and validates all damage.
 
+import type { RewardBundle } from '../mod/contract.js';
+import { LOOT_BY_ID } from './items.js';
+
 export interface BossAttack {
   id: string;
   /** Warning time before the strike (s): the telegraph the player reads. */
@@ -46,7 +49,7 @@ export const BOSS_WRECK_CAPTAIN = {
     /** Per player (LandProgress.flags): Tier IV forge gates + captain down. */
     playerFlags: ['flag_wreck_captain_down', 'flag_forge_dagger_t4', 'flag_forge_cutlass_t4', 'flag_forge_deagle_t4'],
     /** Island-wide (LandStore.setWorldFlag): the forge ridge gate and wreck vault open for everyone. */
-    worldFlags: ['flag_wreck_captain_down', 'flag_wreck_vault_open'],
+    worldFlags: ['flag_wreck_captain_down'],
   },
 } as const;
 
@@ -126,4 +129,11 @@ export function validateBossData(): string[] {
   }
   for (let i = 1; i < B.phases.length; i++) if (B.phases[i].below >= B.phases[i - 1].below) e.push('phases must descend');
   return e;
+}
+
+/** The ONLY place boss rewards are defined. The server grants it once per player via LandStore.grant(playerId, reward.rewardId, bundle)
+ *  and sets `reward.worldFlags` with LandStore.setWorldFlag. The random part of the loot table is rolled on top (rollLoot). */
+export function bossRewardBundle(): RewardBundle {
+  const t = LOOT_BY_ID.get(BOSS_WRECK_CAPTAIN.reward.lootTable);
+  return { gold: 250, items: (t?.guaranteed ?? []).map(g => ({ ...g })), flags: [...BOSS_WRECK_CAPTAIN.reward.playerFlags] };
 }

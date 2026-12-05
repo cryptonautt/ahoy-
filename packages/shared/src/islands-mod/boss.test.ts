@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BOSS_WRECK_CAPTAIN as B, createBoss, damageBoss, stepBoss, validateBossData, type BossEvent, type BossState } from './boss.js';
+import { FETCH_QUEST } from './biomes.js';
+import { BOSS_WRECK_CAPTAIN as B, bossRewardBundle, createBoss, damageBoss, stepBoss, validateBossData, type BossEvent, type BossState } from './boss.js';
 import { LOOT_BY_ID } from './items.js';
 import { ISLAND_QUESTS } from './quests.js';
 import { emptyLandProgress } from '../mod/contract.js';
@@ -46,38 +47,45 @@ describe('wreck captain', () => {
 
 describe('island quests through the real quest engine', () => {
   const defs = indexQuests(ISLAND_QUESTS);
-  it('fetch quest: dive -> return -> claim once, protected manifest granted', () => {
-    let s = acceptQuest(defs, emptyLandProgress(), 'q_sleepers_rudder_pin').state;
-    s = applyEvent(defs, s, { kind: 'return', target: 'npc_brannock' }).state; // too early
+  const doFetch = (p = emptyLandProgress()) => {
+    let s = acceptQuest(defs, p, 'q_sleepers_rudder_pin').state;
+    s = applyEvent(defs, s, { kind: 'deliver', target: 'ship_rudder_pin' }).state;           // nothing to hand in yet
+    s = applyEvent(defs, s, { kind: 'return', target: 'npc_brannock' }).state;               // too early
     expect(s.quests.q_sleepers_rudder_pin).toBe('active');
-    s = applyEvent(defs, s, { kind: 'dive', target: 'first_bearer' }).state;
+    s = applyEvent(defs, s, { kind: 'dive', target: FETCH_QUEST.diveObjectId }).state;
+    s = grantItem(defs, s, FETCH_QUEST.grantItem, 1).state;                                  // the server's grant on the dive event
+    expect(s.items.ship_rudder_pin).toBe(1);
+    s = applyEvent(defs, s, { kind: 'deliver', target: 'ship_rudder_pin' }).state;
+    expect(s.items.ship_rudder_pin ?? 0).toBe(0);                                            // quest consumed its protected item
     s = applyEvent(defs, s, { kind: 'return', target: 'npc_brannock' }).state;
+    return s;
+  };
+  it('fetch quest: dive -> deliver -> return -> claim once', () => {
+    const s = doFetch();
     expect(s.quests.q_sleepers_rudder_pin).toBe('completed');
     const c = claimQuest(defs, s, 'q_sleepers_rudder_pin');
     expect(c.state.items.wreck_manifest).toBe(1);
-    expect(c.state.flags).toBeDefined();
-    const again = claimQuest(defs, c.state, 'q_sleepers_rudder_pin');
-    expect(again.state.items.wreck_manifest).toBe(1);
+    expect(c.state.flags).toContain(FETCH_QUEST.flagOnComplete);
+    expect(claimQuest(defs, c.state, 'q_sleepers_rudder_pin').state.items.wreck_manifest).toBe(1);
   });
-  it('boss quest is locked until the fetch quest is claimed, then pays keys, recipes and forge gates once', () => {
-    const p0 = emptyLandProgress();
-    expect(acceptQuest(defs, p0, 'q_wreck_captain').effects[0]).toMatchObject({ t: 'rejected' });
-    let s = acceptQuest(defs, p0, 'q_sleepers_rudder_pin').state;
-    s = applyEvent(defs, s, { kind: 'dive', target: 'first_bearer' }).state;
-    s = applyEvent(defs, s, { kind: 'return', target: 'npc_brannock' }).state;
-    s = claimQuest(defs, s, 'q_sleepers_rudder_pin').state;
+  it('boss quest is locked until the fetch quest is claimed', () => {
+    expect(acceptQuest(defs, emptyLandProgress(), 'q_wreck_captain').effects[0]).toMatchObject({ t: 'rejected' });
+    let s = claimQuest(defs, doFetch(), 'q_sleepers_rudder_pin').state;
     s = acceptQuest(defs, s, 'q_wreck_captain').state;
-    expect(s.quests.q_wreck_captain).toBe('active');
-    expect(s.objectives.q_wreck_captain![0]).toBe(1); // the manifest from the fetch quest already counts as found
-    s = applyEvent(defs, s, { kind: 'boss', target: 'boss_someone_else' }).state; // wrong target is ignored
+    expect(s.objectives.q_wreck_captain![0]).toBe(1); // the manifest already counts as found
+    s = applyEvent(defs, s, { kind: 'boss', target: 'boss_someone_else' }).state;
     expect(s.quests.q_wreck_captain).toBe('active');
     s = applyEvent(defs, s, { kind: 'boss', target: B.id }).state;
     expect(s.quests.q_wreck_captain).toBe('completed');
-    const c = claimQuest(defs, s, 'q_wreck_captain');
-    expect(c.state.items.key_forge_gate).toBe(1);
-    expect(c.state.items.recipe_cutlass_t2).toBe(1);
-    expect(c.state.flags).toContain('flag_forge_deagle_t4');
-    expect(c.effects.filter(e => e.t === 'flag').map(e => (e as { flag: string }).flag)).toContain('flag_wreck_vault_open');
-    expect(claimQuest(defs, c.state, 'q_wreck_captain').state.items.key_forge_gate).toBe(1);
+  });
+  it('boss rewards come from ONE source: the quest repeats none of the boss bundle', () => {
+    const bundle = bossRewardBundle();
+    const quest = ISLAND_QUESTS.find(q => q.id === 'q_wreck_captain')!;
+    const bossItems = new Set(bundle.items!.map(i => i.item));
+    for (const i of quest.rewards.items ?? []) expect(bossItems.has(i.item)).toBe(false);
+    for (const f of quest.rewards.flags ?? []) expect(bundle.flags).not.toContain(f);
+    expect(bossItems).toContain('key_forge_gate');
+    expect(bossItems).toContain('relic_tide_charm');
+    expect(bundle.flags).toContain('flag_forge_deagle_t4');
   });
 });
