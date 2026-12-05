@@ -28,6 +28,7 @@ import { OnBoardController } from './onboard';
 import { setOnboardApi } from './onboard-api';
 import { interactRegistry } from './interact';
 import { mountInteractPrompt } from '../ui/interact-prompt';
+import { mountCombat } from './combat-wiring';
 import { OnFootController, setOnFoot } from './onfoot';
 import { PALETTE } from './palette';
 import { QualityManager, type QualityPreset } from './quality';
@@ -130,6 +131,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
   onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
   mountInteractPrompt(onFoot);
+  const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter() }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
@@ -330,6 +332,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       });
     }
     questProps.update(dt, t, rig.focus, quality.quality);
+    combat.update(dt, t, width, height);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.

@@ -16,7 +16,7 @@ import { getOnFoot } from './onfoot';
 import { registerContextAction } from '../ui/context-actions';
 
 export interface InstallOpts {
-  quality: Quality; localId: string;
+  quality: Quality; localId: string | (() => string);
   send(i: CombatIntent): void;
   local(): Character | null;
   tiers(): Partial<Record<WeaponFamily, number>>;

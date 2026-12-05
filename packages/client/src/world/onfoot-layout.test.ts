@@ -32,4 +32,31 @@ describe('on-foot UI vs touch controls', () => {
       for (const [name, c] of Object.entries(controls)) expect(hit(pill, c), `pill vs ${name}`).toBe(false);
     });
   }
+
+});
+
+describe('on-foot combat buttons (up to 4 + RUN in the context stack)', () => {
+  const BTN_GAP = 8;
+  const STACK = 5; // attack, guard, reload, swap + RUN
+  for (const vp of VIEWPORTS) {
+    const orient = vp.w > vp.h ? 'landscape' : 'portrait';
+    const L = [...TOUCH_LAYOUTS].reverse().find(e => e.name === orient)!.layout;
+    it(`stack stays on screen (wrapping into columns) at ${vp.w}x${vp.h}`, () => {
+      const room = vp.h - (L.ctxActions.bottom + L.ctxActions.h) + L.ctxActions.h; // vertical room from the slot's bottom edge
+      const perColumn = Math.max(1, Math.floor((room - 8 + BTN_GAP) / (L.ctxActions.h + BTN_GAP)));
+      const columns = Math.ceil(STACK / perColumn);
+      const left = vp.w - L.ctxActions.right - columns * L.ctxActions.w - (columns - 1) * BTN_GAP;
+      expect(left, 'columns fit horizontally').toBeGreaterThanOrEqual(0);
+      const high = Math.min(STACK, perColumn);
+      const stack = rect(left, L.ctxActions.bottom, columns * L.ctxActions.w + (columns - 1) * BTN_GAP, high * L.ctxActions.h + (high - 1) * BTN_GAP);
+      expect(stack.t, 'stack fits vertically').toBeLessThanOrEqual(vp.h);
+      const others: Record<string, R> = {
+        stick: rect(L.stick.left, L.stick.bottom, L.stick.size, L.stick.size),
+        cluster: rect(vp.w - L.cluster.right - L.cluster.width, L.cluster.bottom, L.cluster.width, L.cluster.height),
+        view: rect(L.view.left, L.view.bottom, L.view.w, L.view.h),
+        autoFire: rect(L.autoFire.left, L.autoFire.bottom, L.autoFire.w, L.autoFire.h),
+      };
+      for (const [name, c] of Object.entries(others)) expect(hit(stack, c), `stack vs ${name}`).toBe(false);
+    });
+  }
 });
