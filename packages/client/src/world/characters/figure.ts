@@ -3,17 +3,19 @@
 // Per-instance GPU resources: the skeleton's bone texture and, only while fading, one transparent material clone.
 import * as THREE from 'three';
 import { hashSeed } from '@ahoy/shared';
-import type { Character, CharacterOptions, Pose } from './index';
+import type { Character, CharacterOptions, CombatProp, Pose } from './index';
 import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
-import { LIMBS, POSES, PoseState, type PoseCtx } from './poses';
+import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
 import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
 import { referenceDims, referenceSpec } from './reference-cast';
 
 const BLEND_SEC = 0.32;
+/** Combat clips blend in quickly: a slash's wind-up is only ~0.25 s. */
+const SHOT_BLEND_SEC = 0.09;
 const SIDES = [1, -1] as const;
 /** Animation tick per quality (low/medium figures re-solve at a reduced rate; high every frame). */
 const TICK: Record<string, number> = { low: 1 / 20, medium: 1 / 30, high: 0 };
@@ -154,6 +156,10 @@ export class CharacterFigure implements Character {
   private readonly rate: number;
   private pose: Pose = 'idle';
   private blend = 1;
+  /** Seconds the current pose blend takes (combat clips blend faster than station poses). */
+  private blendSec = BLEND_SEC;
+  /** One-shot combat clip: the pose to resume afterwards, elapsed/duration, and whether it freezes at HOLD_U. */
+  private shot: { pose: Pose; base: Pose; t: number; dur: number; hold: boolean } | null = null;
   private started = false;
   private own = false;
   private fade = 1;
@@ -200,13 +206,39 @@ export class CharacterFigure implements Character {
   }
 
   setPose(pose: Pose): void {
-    if (pose === this.pose) return;
+    // A running one-shot keeps playing; the new pose is what we return to afterwards.
+    if (this.shot) { this.shot.base = pose; return; }
+    this.switchTo(pose, BLEND_SEC);
+  }
+
+  private switchTo(pose: Pose, blendSec: number, force = false): void {
+    if (pose === this.pose && !force) return;
     this.pose = pose;
+    this.blendSec = blendSec;
     if (!this.started) return;
     for (let i = 0; i < BONE_COUNT; i++) this.fromQ[i].copy(this.bones[i].quaternion);
     this.fromHips.copy(this.bones[B.hips].position);
     this.blend = 0;
   }
+
+  setWeapon(weapon: CombatProp): void { this.ctx.weapon = weapon; }
+
+  play(pose: Pose, durationSec: number, hold = false): void {
+    const dur = Math.max(0.05, Number.isFinite(durationSec) ? durationSec : 0.5);
+    const base = this.shot ? this.shot.base : this.pose;
+    this.shot = { pose, base, t: 0, dur, hold };
+    // Restart even if the same clip is already showing; blend quickly so the telegraph reads.
+    this.switchTo(pose, SHOT_BLEND_SEC, true);
+  }
+
+  stopPlay(): void {
+    if (!this.shot) return;
+    const base = this.shot.base;
+    this.shot = null;
+    this.switchTo(base, SHOT_BLEND_SEC * 1.5, true);
+  }
+
+  playing(): Pose | null { return this.shot ? this.shot.pose : null; }
 
   update(dt: number, t: number): void {
     if (this.disposed) return;
@@ -218,11 +250,19 @@ export class CharacterFigure implements Character {
     dt = this.acc; this.acc = 0;
     const c = this.ctx;
     c.T = t * this.rate + this.phase;
+    const shot = this.shot;
+    if (shot) {
+      shot.t += dt;
+      const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
+      if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
+      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
+      else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
+    }
     POSES[this.pose](this.P, c);
     this.solve();
     const bones = this.bones;
     if (this.blend < 1 && this.started) {
-      this.blend = Math.min(1, this.blend + dt / BLEND_SEC);
+      this.blend = Math.min(1, this.blend + dt / this.blendSec);
       const w = ss(this.blend);
       for (let i = 0; i < BONE_COUNT; i++) bones[i].quaternion.slerpQuaternions(this.fromQ[i], this.tq[i], w);
       bones[B.hips].position.lerpVectors(this.fromHips, this.hipsT, w);

@@ -1,0 +1,182 @@
+// Integration host for the island upgrade (lead). Owns the QuestService, CombatSystem and merchant stock, and is the ONLY
+// place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
+import {
+  COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
+  islandById, type ClientMessage, type ServerMessage,
+} from '@ahoy/shared';
+import type { Game, Player } from './game.js';
+import { CombatSystem, worldCombatHost } from './combat.js';
+import { QuestService } from './quests.js';
+import { IslandRuntime } from './islands-mod/runtime.js';
+import { handleMerchantMsg, type StockState } from './islands-mod/merchant-handler.js';
+
+const has = (list: readonly string[], t: string) => list.includes(t);
+
+export class IslandMod {
+  readonly quests: QuestService;
+  readonly combat: CombatSystem;
+  readonly runtime: IslandRuntime;
+  private readonly stock: StockState = new Map();
+  private readonly lootRng = makeRng(0x1510);
+  /** encounter id -> enemy ids still alive (not persisted: encounters re-arm on restart unless cleared). */
+  private readonly alive = new Map<string, Set<string>>();
+  private readonly encounterOf = new Map<string, string>();
+
+  constructor(private readonly game: Game) {
+    this.quests = new QuestService({
+      progress: pid => game.land.progress(pid),
+      setProgress: (pid, p) => game.land.setProgress(pid, p),
+      pos: pid => { const sw = game.world.swimmers.get(pid); return sw && sw.ashore && sw.state.phase !== 'dead' ? { x: sw.state.x, z: sw.state.z } : null; },
+      addGold: (pid, n) => { const pl = game.players.get(pid); if (pl && n > 0) { pl.profile.gold += Math.floor(n); game.profileChanged(pl); } },
+      world: game.land.world,
+      now: () => game.now(),
+      send: (pid, msg) => game.send(pid, msg),
+      broadcast: msg => { for (const pl of game.players.values()) game.sendTo(pl, msg); },
+    });
+    this.combat = new CombatSystem(worldCombatHost(game.world, game.land));
+    const w = game.world;
+    this.runtime = new IslandRuntime({
+      ashore: () => [...w.swimmers].filter(([, sw]) => sw.ashore && sw.state.phase !== 'dead').map(([id, sw]) => ({ id, x: sw.state.x, z: sw.state.z })),
+      progress: pid => game.land.progress(pid),
+      grantItem: (pid, item, qty) => this.quests.grant(pid, item, qty),
+      grantReward: (pid, rewardId, bundle) => game.land.grant(pid, rewardId, bundle),
+      addGold: (pid, n) => { const pl = game.players.get(pid); if (pl && n > 0) { pl.profile.gold += Math.floor(n); game.profileChanged(pl); } },
+      setWorldFlag: flag => game.land.setWorldFlag(flag),
+      worldFlags: () => game.land.world.flags,
+      report: (pid, ev) => this.quests.report(pid, ev),
+      damage: (pid, amount) => { const sw = w.swimmers.get(pid); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
+      send: (pid, msg) => game.send(pid, msg),
+      rng: () => this.lootRng(),
+    });
+    this.combat.bossTarget = { pos: () => this.runtime.bossPos(), hit: (pid, dmg) => this.runtime.onPlayerHit(pid, dmg) };
+    w.diveHooks = { breathMult: pid => this.runtime.breathMultiplier(pid), onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); } };
+    this.armEncounters();
+  }
+
+  /** Spawn each Saltborn encounter's enemies unless that encounter was already cleared. */
+  private armEncounters(): void {
+    for (const enc of saltbornLayout().encounters) {
+      if (this.game.land.world.clearedEncounters.includes(enc.id)) continue;
+      const ids = new Set<string>();
+      enc.spawns.forEach((s, i) => {
+        const id = `${enc.id}:${i}`;
+        this.combat.spawn({ id, archetype: s.archetype, x: s.x, z: s.z });
+        ids.add(id); this.encounterOf.set(id, enc.id);
+      });
+      this.alive.set(enc.id, ids);
+    }
+  }
+
+  onJoin(player: Player): void { this.quests.onJoin(player.id); }
+  onLeave(player: Player): void { this.combat.forget(player.id); }
+
+  /** Returns true when the message belonged to the island upgrade (handled or refused). */
+  handle(player: Player, msg: ClientMessage): boolean {
+    const t = msg.t as string;
+    if (has(QUEST_C2S_TYPES, t)) { this.quests.handle(player.id, msg as never); return true; }
+    if (has(COMBAT_C2S_TYPES, t)) {
+      this.syncWeapons(player.id);
+      const res = this.combat.handle(player.id, msg as never);
+      this.game.sendTo(player, res);
+      const st = this.combat.status(player.id);
+      if (st) this.game.sendTo(player, st);
+      return true;
+    }
+    if (t === 'isl_gate') { this.runtime.tryGate(player.id, (msg as { gateId: string }).gateId); return true; }
+    if (has(ISLANDS_C2S_TYPES, t)) { this.merchant(player, msg as never); return true; }
+    return false;
+  }
+
+  private merchant(player: Player, msg: Parameters<typeof handleMerchantMsg>[0]): void {
+    const sw = this.game.world.swimmers.get(player.id);
+    // Merchants are on islands: you must be standing ashore (not aboard, swimming or dead).
+    const here = sw && sw.ashore && sw.state.phase !== 'dead' ? islandNear(sw.state.x, sw.state.z, 1.2) : null;
+    const prof = player.profile;
+    const { reply, facts } = handleMerchantMsg(msg, {
+      gold: prof.gold, materials: prof.materials, level: playerLevel(prof.xp), reputation: prof.reputation,
+      land: this.game.land.progress(player.id), nearIsland: here?.id ?? null,
+    }, this.stock);
+    if (reply.t === 'isl_tx' && reply.ok) {
+      prof.gold = facts.gold; prof.materials = facts.materials;
+      this.game.land.setProgress(player.id, facts.land);
+      this.game.profileChanged(player);
+    }
+    this.game.sendTo(player, reply);
+  }
+
+  /** Weapons found or bought are items (`dagger_t1`...); combat reads LandProgress.weaponTiers. Keep them in step. */
+  private syncWeapons(pid: string): void {
+    const p = this.game.land.progress(pid);
+    for (const [item, qty] of Object.entries(p.items)) {
+      const m = /^(dagger|cutlass|deagle)_t([1-4])$/.exec(item);
+      if (!m || qty <= 0) continue;
+      const fam = m[1] as 'dagger' | 'cutlass' | 'deagle', tier = Number(m[2]) as 1 | 2 | 3 | 4;
+      if ((p.weaponTiers[fam] ?? 0) < tier) p.weaponTiers[fam] = tier;
+    }
+  }
+
+  private nearSaltborn = new Set<string>();
+  private departTimer = 0;
+  /** Tell the quest chain when a crew sails away from Saltborn Cay (the 'sail onward' step). */
+  private checkDepartures(dt: number): void {
+    this.departTimer += dt; if (this.departTimer < 1) return; this.departTimer = 0;
+    const isl = islandById('saltborn_cay'); if (!isl) return;
+    for (const pl of this.game.players.values()) {
+      const ship = pl.shipId ? this.game.world.ships.get(pl.shipId) : undefined;
+      if (!ship) { this.nearSaltborn.delete(pl.id); continue; }
+      const d = Math.hypot(ship.x - isl.x, ship.z - isl.z);
+      if (d < isl.radius + 60) this.nearSaltborn.add(pl.id);
+      else if (d > isl.radius + 200 && this.nearSaltborn.delete(pl.id)) this.quests.departed(pl.id);
+    }
+  }
+
+  /** Run after stepSwimmers each tick. */
+  step(dt: number): void {
+    this.checkDepartures(dt);
+    const events = this.combat.step(dt);
+    this.runtime.step(dt);
+    if (!events.length && !this.combat.enemyCount()) return;
+    for (const e of events) {
+      if (e.t === 'combat_enemy_died') this.onEnemyDied(e);
+      for (const pl of this.game.players.values()) if (pl.conn && this.nearEvent(pl.id, e)) this.game.sendTo(pl, e);
+    }
+  }
+
+  private nearEvent(pid: string, e: object): boolean {
+    const sw = this.game.world.swimmers.get(pid); if (!sw) return false;
+    const { x, z } = e as { x?: number; z?: number };
+    return x === undefined || z === undefined || Math.hypot(sw.state.x - x, sw.state.z - z) < 90;
+  }
+
+  private onEnemyDied(e: { enemyId: string; lootTable: string; killerId: string | null }): void {
+    const killer = e.killerId;
+    if (killer && this.game.players.has(killer)) {
+      // Loot is rolled server-side and granted through the quest engine, which updates LandProgress.items and any
+      // 'collect' objective. A dead enemy emits one died event, so a drop cannot be granted twice.
+      for (const d of rollLoot(e.lootTable, () => this.lootRng())) if (d.qty > 0) this.quests.grant(killer, d.item, d.qty);
+      this.quests.report(killer, { kind: 'kill', target: e.enemyId.split(':')[0] });
+    }
+    const enc = this.encounterOf.get(e.enemyId);
+    const left = enc ? this.alive.get(enc) : undefined;
+    if (enc && left) {
+      left.delete(e.enemyId);
+      if (left.size === 0) {
+        const def = saltbornLayout().encounters.find(x => x.id === enc);
+        this.alive.delete(enc);
+        if (def) {
+          const credit = new Set<string>(killer ? [killer] : []);
+          for (const [pid, sw] of this.game.world.swimmers) if (sw.ashore && Math.hypot(sw.state.x - def.x, sw.state.z - def.z) <= def.radius + 25) credit.add(pid);
+          this.quests.encounterCleared([...credit], enc, def.flag);
+        }
+      }
+    }
+  }
+
+  /** Per-snapshot interest view for an ashore player. */
+  enemiesFor(pid: string): ServerMessage | null {
+    const sw = this.game.world.swimmers.get(pid);
+    if (!sw || !sw.ashore) return null;
+    const enemies = this.combat.views({ x: sw.state.x, z: sw.state.z });
+    return enemies.length ? { t: 'combat_enemies', enemies } : null;
+  }
+}

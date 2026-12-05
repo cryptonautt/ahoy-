@@ -52,6 +52,9 @@ export class SwimmerFigure {
     this.root.add(this.char.root);
   }
 
+  /** The underlying procedural character (combat plays one-shot clips on it). */
+  character(): Character { return this.char; }
+
   setOwn(on: boolean): void {
     if (on !== this.own) { this.own = on; this.char.setOwn(on); }
     if (on && !this.ring) {
@@ -151,6 +154,13 @@ export class SwimmerLayer {
   pos(playerId: string): THREE.Vector3 | null {
     const e = this.entries.get(playerId);
     return e ? e.world : null;
+  }
+
+  /** Your own swimmer's character (for combat animation), when it is shown. */
+  ownCharacter(playerId: string | null): Character | null {
+    if (!playerId) return null;
+    const e = this.entries.get(playerId);
+    return e && e.fade.dir >= 0 ? e.fig.character() : null;
   }
 
   /** Own swimmer world pose for the camera, or null when you are aboard your ship. */

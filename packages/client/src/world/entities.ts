@@ -21,6 +21,7 @@ import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
 import { MooringLayer } from './mooring';
 import { PALETTE } from './palette';
+import type { Character } from './characters';
 import { SwimmerLayer, type ShipRef } from './swimmers';
 import { SharkAttackLayer, type HullObstacle, type MarineHunters } from './shark-attack';
 import { SeizeLayer } from './seize-layer';
@@ -182,6 +183,9 @@ export class EntityManager implements EffectsLookup {
     if (!this.ownShipId || !this.myPlayerId) return null;
     return this.ships.get(this.ownShipId)?.crew.figurePose(this.myPlayerId) ?? null;
   }
+
+  /** Your own swimmer/walker figure (combat plays clips on it), or null when not shown. */
+  ownCharacter(): Character | null { return this.swimmers.ownCharacter(this.myPlayerId); }
 
   /** Your swimmer / boarder world position, when you are overboard. */
   ownSwimmerPose(): { x: number; y: number; z: number; phase: SwimmerPublic['phase'] } | null {

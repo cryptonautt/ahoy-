@@ -99,6 +99,8 @@ export class World {
   gameplay: GameplayBridge | null;
   /** Campaign director tap (null = no campaign). */
   story: StoryTap | null = null;
+  /** Island-upgrade hooks (set by IslandMod): relic breath multiplier and the dive-quest pickup. */
+  diveHooks: { breathMult(pid: string): number; onDiver(pid: string, x: number, z: number, depth: number): void } | null = null;
   /** Events accumulated since the last snapshot broadcast. */
   events: GameEvent[] = [];
   tick = 0;
