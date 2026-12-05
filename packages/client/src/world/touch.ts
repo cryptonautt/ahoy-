@@ -90,7 +90,7 @@ const CSS = `
 .ahoy-touch .btn.autofire.off { background: radial-gradient(circle at 40% 30%, rgba(160,50,40,.95), rgba(70,18,14,.95)); }
 .ahoy-touch .sail-level { position: absolute; width: 48px; text-align: center; font: 800 11px/1.1 system-ui, sans-serif; color: #f3e6c6;
   text-shadow: 0 1px 2px #000; pointer-events: none; }
-.ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
+.ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; flex-wrap: wrap-reverse; align-content: flex-start; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
 .ahoy-touch .ctxa .btn { position: relative; flex-direction: row; gap: 6px; padding: 0 14px; border-radius: 14px; font-size: 12px;
   background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
@@ -545,6 +545,9 @@ export class TouchControls {
         // Stacks upward from its bottom-right corner (scaled from there).
         el.style.right = `${Math.round(vp.w - b.left - b.w)}px`;
         el.style.bottom = `${Math.round(vp.h - b.top - b.h)}px`;
+        // Too many buttons for the height above the slot (on-foot combat adds up to 3): wrap into a second column to the
+        // left instead of running off the top of a short landscape screen. Unscaled px (the element is scaled).
+        el.style.maxHeight = `${Math.round(Math.max(b.h, b.top + b.h - 8) / (scale || 1))}px`;
       } else {
         // Base size, centred on the box; `scale` (centre origin) makes it the box's size.
         el.style.width = `${an.w}px`;
@@ -825,7 +828,10 @@ export class TouchControls {
         b.classList.add('pressed');
         contextActions().find((x) => x.id === a.id)?.onPress();
       });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => b.classList.remove('pressed'));
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => {
+        if (b.classList.contains('pressed')) contextActions().find((x) => x.id === a.id)?.onRelease?.();
+        b.classList.remove('pressed');
+      });
       return b;
     }));
   }

@@ -22,6 +22,10 @@ export const SNAPSHOT_RATE = 10;
 // ───────────────────────── Client → Server ─────────────────────────
 
 export type ClientMessage =
+  | import('./quests/protocol.js').QuestC2S
+  | import('./combat/protocol.js').CombatIntent
+  | import('./islands-mod/protocol.js').IslandsClientMsg
+  | import('./islands-mod/protocol.js').IslandsGateMsg
   /** First message after connecting. `token` lets a returning player reclaim their profile. */
   | { t: 'hello'; v: number; name: string; token?: string }
   /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
@@ -100,7 +104,9 @@ export type ClientMessage =
   /** Spec §2: start a hull repair on your ship using stored materials / repair kits (REPAIR in balance.ts). */
   | { t: 'repair_hull'; kind: import('./types.js').RepairKind }
   /** Spec §4: turn your ship's NPC auto-shooting on or off (any crew member aboard; takes effect immediately). */
-  | { t: 'set_auto_fire'; on: boolean };
+  | { t: 'set_auto_fire'; on: boolean }
+  /** Sea-to-land flow (land-protocol.ts): disembark / reboard / sprint. */
+  | import('./land-protocol.js').LandC2S;
 
 // ───────────────────────── Server → Client ─────────────────────────
 
@@ -155,6 +161,13 @@ export type GameEvent =
   | { e: 'npc_flee'; shipId: string; threatShipId: string };
 
 export type ServerMessage =
+  | import('./quests/protocol.js').QuestS2C
+  | import('./combat/protocol.js').CombatResult
+  | import('./combat/protocol.js').CombatEvent
+  | import('./combat/protocol.js').StatusEvent
+  | import('./islands-mod/protocol.js').IslandsServerMsg
+  | import('./islands-mod/protocol.js').IslandsRuntimeS2C
+  | import('./mod/wire.js').ModS2C
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
   | { t: 'profile'; profile: PlayerProfile }
   /** Campaign: your live stage progress (null = no stage running). Sent when it changes. */

@@ -6,8 +6,8 @@ import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 import { surfaceColor } from './materials';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -27,6 +27,8 @@ export const PROP_GRIP: Readonly<Partial<Record<PropId, PropGrip>>> = {
   cutlass: { axis: AZ, sign: 1 }, dagger: { axis: AZ, sign: 1 }, hammer: { axis: AZ, sign: 1 }, rod: { axis: AZ, sign: 1 },
   rammer: { axis: AZ, sign: 0 }, harpoon: { axis: AZ, sign: 0 }, rope: { axis: AZ, sign: 0 },
   tankard: { axis: AY, sign: 0, body: AZ },
+  // Heavy sidearm: the handle runs along Y, the slide and barrel are the bulk beyond the curled fingers (+Z).
+  pistol: { axis: AY, sign: 0, body: AZ },
   bucket: { axis: AX, sign: 0, body: NEG_Y },
   ledger: { axis: AX, sign: 0, body: AZ },
 };
@@ -99,6 +101,19 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       m.paint(brass).box(0.09, 0.025, 0.025, 0, 0, 0.06);
       m.paint(steel).between(0, 0, 0.07, 0, 0, 0.24, 0.01, 0.045);
       m.paint(steel).between(0, 0, 0.24, 0, 0, 0.34, 0.008, 0.02);
+      break;
+    case 'pistol':
+      // Desert Eagle silhouette: raked grip, heavy slide, brass band, short barrel. Origin at the grip, barrel toward +Z.
+      m.paint(leather).box(0.045, 0.14, 0.055, 0, -0.005, -0.005, -0.12, 0, 0);
+      m.paint(metal).box(0.05, 0.05, 0.2, 0, 0.085, 0.07);
+      m.paint(steel).box(0.056, 0.05, 0.27, 0, 0.125, 0.12);
+      m.paint(metal).between(0, 0.125, 0.25, 0, 0.125, 0.36, 0.02, 0.02);
+      m.paint(metal).box(0.022, 0.014, 0.075, 0, 0.045, 0.085);
+      if (!lo) {
+        m.paint(brass).box(0.06, 0.02, 0.07, 0, 0.125, 0.04);
+        m.paint(metal).box(0.014, 0.02, 0.016, 0, 0.16, 0.26);
+        m.paint(metal).box(0.03, 0.03, 0.03, 0, 0.14, -0.02);
+      }
       break;
     case 'harpoon':
       m.paint(col('#6b4a2a')).between(0, 0, -0.95, 0, 0, 1.25, 0.04, 0.04);

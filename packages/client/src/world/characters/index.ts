@@ -23,7 +23,11 @@ export type Pose =
   | 'walk'                                                          // deck crew moving between stations (walk-in-place; caller moves root)
   | 'run'                                                           // running on deck (in place; caller moves root at RUN_SPEED)
   | 'attack' | 'hurt' | 'cheer' | 'haul'                            // boarding fights / sabotage, hit reaction, victory, sail mending
-  | 'defeated';                                                     // knocked out, floating face-up (water pose like 'tread')
+  | 'defeated'
+  // Land combat (one-shot clips are driven with Character.play; guard/aim also hold as loops)
+  | 'guard' | 'parry' | 'slash' | 'stab' | 'lunge' | 'aim' | 'shoot' | 'reload' | 'stagger' | 'fall';                                                     // knocked out, floating face-up (water pose like 'tread')
+
+export type CombatProp = 'cutlass' | 'dagger' | 'pistol';
 
 export interface CharacterOptions {
   /** Named art-reference model, or custom to retain the original wardrobe kit. */
@@ -48,6 +52,16 @@ export interface Character {
   /** Rendered standing height in meters. */
   readonly height: number;
   setPose(pose: Pose): void;
+  /** Weapon prop used by the combat poses (default cutlass; 'pistol' for the sidearm). */
+  setWeapon(weapon: CombatProp): void;
+  /**
+   * Play a combat clip once over `durationSec` (its whole 0..1 phase), then return to the pose set with setPose.
+   * `hold` freezes it at the clip's held frame (e.g. lying after 'fall') until stopPlay(). Replaces any current clip.
+   */
+  play(pose: Pose, durationSec: number, hold?: boolean): void;
+  stopPlay(): void;
+  /** The one-shot clip currently playing, or null. */
+  playing(): Pose | null;
   /** Advance animation. `dt` seconds since last frame, `t` absolute seconds (for phase offsets). */
   update(dt: number, t: number): void;
   /** Gold highlight for the local player's own character. */
