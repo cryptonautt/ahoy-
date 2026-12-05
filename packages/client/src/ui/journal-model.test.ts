@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyEvent, emptyLandProgress, refresh, SALTBORN_QUEST_DEFS as D, QUEST } from '@ahoy/shared';
-import { journalView, trackerLine } from './journal-model';
+import { journalView, opensNotice, trackerLine } from './journal-model';
 
 describe('journal view', () => {
   it('shows the auto-started quest with its open objective and a reward preview', () => {
@@ -25,5 +25,14 @@ describe('journal view', () => {
     p = { ...p, quests: { ...p.quests, [QUEST.landing]: 'claimed' } };
     const v = journalView(D, p);
     expect(v.available.map(a => a.id)).toContain(QUEST.wreck);
+  });
+});
+
+describe('opens notice', () => {
+  it('train/board do not dead-end; shop is left to the shop UI', () => {
+    expect(opensNotice(['train'])).toMatch(/Blade-Hand/);
+    expect(opensNotice(['board'])).toMatch(/contracts/);
+    expect(opensNotice(['shop'])).toBeNull();
+    expect(opensNotice(undefined)).toBeNull();
   });
 });
