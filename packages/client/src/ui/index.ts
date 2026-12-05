@@ -8,6 +8,7 @@ import { CampaignUI } from './campaign';
 import { DiveUI } from './dive';
 import { mountQuests } from './quest-wiring';
 import { mountIslandShop } from './island-shop';
+import { mountIslandHud } from './island-hud';
 import { DockUI } from './dock';
 import { Chat } from './chat';
 import { Clock } from './clock';
@@ -73,6 +74,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
   const quests = mountQuests(root, store, net);
   mountIslandShop(root, store, net, quests.world);
+  mountIslandHud(root, store, net, quests.world);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);
   // The SABOTAGE key listens in the capture phase (ui/sabotage.ts); it stays quiet while a dialog is up.

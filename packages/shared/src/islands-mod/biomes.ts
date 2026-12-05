@@ -96,12 +96,19 @@ export interface Gate {
   /** World flag set when opened (shared state; persists). */
   opens: WorldFlagId;
   hint: string;
+  /** Interaction prompt on the client, e.g. "Open the captain's deck". */
+  prompt: string;
+  /** Where the gate stands, as an offset (m) from its zone's centre, so gates sharing a zone get separate prompts. */
+  at: { dx: number; dz: number };
 }
 export const GATES: readonly Gate[] = [
-  { id: 'gate_wreck_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'wreck_manifest', opens: 'flag_captain_deck_open', hint: 'The manifest names the vault latch behind the captain\'s cabin.' },
-  { id: 'gate_captains_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'key_wreck_vault', flags: ['flag_wreck_captain_down'], opens: 'flag_captains_vault_open', hint: 'A locked sea chest under the captain\'s bunk.' },
-  { id: 'gate_forge_ridge', islandId: 'rumour_rock', zone: 'rumour_forge_ridge', key: 'key_forge_gate', flags: ['flag_wreck_captain_down'], opens: 'flag_forge_ridge_open', hint: 'The forge gate takes the wreck captain\'s seal.' },
+  { id: 'gate_wreck_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'wreck_manifest', opens: 'flag_captain_deck_open', hint: 'The manifest names the vault latch behind the captain\'s cabin.', prompt: 'Open the captain\'s deck', at: { dx: 0, dz: 9 } },
+  { id: 'gate_captains_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'key_wreck_vault', flags: ['flag_wreck_captain_down'], opens: 'flag_captains_vault_open', hint: 'A locked sea chest under the captain\'s bunk.', prompt: 'Unlock the captain\'s vault', at: { dx: 5, dz: -6 } },
+  { id: 'gate_forge_ridge', islandId: 'rumour_rock', zone: 'rumour_forge_ridge', key: 'key_forge_gate', flags: ['flag_wreck_captain_down'], opens: 'flag_forge_ridge_open', hint: 'The forge gate takes the wreck captain\'s seal.', prompt: 'Open the forge gate', at: { dx: 0, dz: 0 } },
 ];
+
+/** World position of a gate (zone centre + its offset). */
+export function gatePos(g: Gate): { x: number; z: number } | null { const s = zoneSite(g.zone); return s ? { x: s.x + g.at.dx, z: s.z + g.at.dz } : null; }
 
 /** Pure check. The CALLER (server) sets `g.opens` as a world flag when this returns ok on a first interaction. */
 export function gateOpens(g: Gate, items: Record<ItemId, number>, flags: readonly WorldFlagId[]): { ok: boolean; reason?: string } {
@@ -153,6 +160,7 @@ export function validateBiomeData(): string[] {
   }
   for (const bi of BIOMES) for (const h of bi.hazards) if (h.dps > 0 && !zoneSite(h.zone)) e.push(`hazard ${h.kind} in ${h.zone} has no zone site`);
   for (const g of GATES) if (!zoneSite(g.zone)) e.push(`${g.id}: zone has no site`);
+  for (const g of GATES) for (const o of GATES) if (g.id < o.id) { const a = gatePos(g), c = gatePos(o); if (a && c && Math.hypot(a.x - c.x, a.z - c.z) < 5) e.push(`${g.id} and ${o.id} stand too close: their prompts would fight`); }
   if (!zoneSite(BOSS_ARENA_ZONE)) e.push('boss arena has no site');
   for (const z of Object.keys(ZONE_OFFSETS)) { const s = zoneSite(z); if (!s || landAt(s.x, s.z)?.id !== s.islandId) e.push(`${z}: site is not on its island's land`); }
   const d = seabedDepth(FETCH_QUEST.x, FETCH_QUEST.z);
