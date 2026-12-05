@@ -145,7 +145,6 @@ export function applyEvent(defs: QuestDefs, p: LandProgress, ev: QuestEvent): St
   let state = clone(p);
   const effects: QuestEffect[] = [];
   const qty = Math.max(1, Math.floor(ev.qty ?? 1));
-  if (ev.kind === 'talk' || ev.kind === 'return') state.flags = state.flags.includes(metFlag(ev.target)) ? state.flags : [...state.flags, metFlag(ev.target)];
   for (const q of defs.values()) {
     if (state.quests[q.id] !== 'active') continue;
     for (const o of openObjectives(state, q)) {

@@ -26,3 +26,6 @@ export * from './interact.js';
 export * from './land.js';
 export * from './land-protocol.js';
 export * from './combat/index.js';
+export * from './quests/index.js';
+export * from './saltborn/index.js';
+export * from './npcs-extra/index.js';
