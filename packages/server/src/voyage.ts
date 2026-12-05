@@ -12,7 +12,7 @@ import { capNpcAssignments, freeStation, humanRoom, npcAssigned, type ServerShip
 import {
   acceptDeckPos, applyClaim, checkClaim, ensurePresence, holderOf, holdsSpot, leavePost, quickTravel, startLoading, stopLoading,
 } from './world/deck.js';
-import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setDive, setSwim } from './world/swimmers.js';
+import { climb, disembark, jumpOverboard, reboard, setSprint, removeSwimmer, returnToShip, setBoardAction, setDive, setSwim } from './world/swimmers.js';
 import { startHeist, stopHeist } from './world/heist.js';
 import { isSeizing } from './world/seize.js';
 import { GAMEPLAY } from './world/tuning.js';
@@ -23,17 +23,18 @@ const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
   'assign_npc', 'jump_overboard', 'swim', 'dive', 'dock', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
-  'repair_hull', 'sell_prize',
+  'repair_hull', 'sell_prize', 'disembark', 'reboard', 'sprint',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
 const ABOARD_ONLY = new Set(['dock', 'fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
 ABOARD_ONLY.add('repair_hull'); // spec §2: repairs are worked from aboard
 ABOARD_ONLY.add('sell_prize');
+ABOARD_ONLY.add('disembark'); // reboard / sprint are for the overboard (ashore) player; checked in their handlers
 /** While your boarding party is taking a ship (world/seize.ts) you are on the enemy deck: only chat-like streams and
  *  orders that don't need your body work. */
 const WHILE_SEIZING = new Set(['assign_npc', 'set_auto_fire', 'abandon']);
 /** Streams / late messages that never earn a "You are not at sea" error. */
-const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
+const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos', 'sprint']);
 
 // ───────── Progression bridge (TASKS seam 4) ─────────
 
@@ -165,6 +166,9 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'jump_overboard': fail(jumpOverboard(w, ship, me)); return true;
     case 'swim': setSwim(w, player.id, msg.dx, msg.dz); return true; // silently ignore when not swimming (10 Hz stream)
     case 'dive': fail(setDive(w, player.id, msg.on)); return true;
+    case 'disembark': fail(disembark(w, ship, me)); return true;
+    case 'reboard': fail(reboard(w, player.id)); return true;
+    case 'sprint': setSprint(w, player.id, msg.on); return true; // a held key: silently ignored when not on foot
     case 'dock':
       if (ship.captainId !== player.id) { game.error(player, 'Only the captain can moor or cast off'); return true; }
       fail(msg.on ? w.moor(ship) : w.castOff(ship));
