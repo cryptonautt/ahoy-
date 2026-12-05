@@ -2,7 +2,7 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
-  type ClientMessage, type ServerMessage,
+  islandById, type ClientMessage, type ServerMessage,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -57,6 +57,7 @@ export class IslandMod {
     const t = msg.t as string;
     if (has(QUEST_C2S_TYPES, t)) { this.quests.handle(player.id, msg as never); return true; }
     if (has(COMBAT_C2S_TYPES, t)) {
+      this.syncWeapons(player.id);
       const res = this.combat.handle(player.id, msg as never);
       this.game.sendTo(player, res);
       const st = this.combat.status(player.id);
@@ -84,8 +85,35 @@ export class IslandMod {
     this.game.sendTo(player, reply);
   }
 
+  /** Weapons found or bought are items (`dagger_t1`...); combat reads LandProgress.weaponTiers. Keep them in step. */
+  private syncWeapons(pid: string): void {
+    const p = this.game.land.progress(pid);
+    for (const [item, qty] of Object.entries(p.items)) {
+      const m = /^(dagger|cutlass|deagle)_t([1-4])$/.exec(item);
+      if (!m || qty <= 0) continue;
+      const fam = m[1] as 'dagger' | 'cutlass' | 'deagle', tier = Number(m[2]) as 1 | 2 | 3 | 4;
+      if ((p.weaponTiers[fam] ?? 0) < tier) p.weaponTiers[fam] = tier;
+    }
+  }
+
+  private nearSaltborn = new Set<string>();
+  private departTimer = 0;
+  /** Tell the quest chain when a crew sails away from Saltborn Cay (the 'sail onward' step). */
+  private checkDepartures(dt: number): void {
+    this.departTimer += dt; if (this.departTimer < 1) return; this.departTimer = 0;
+    const isl = islandById('saltborn_cay'); if (!isl) return;
+    for (const pl of this.game.players.values()) {
+      const ship = pl.shipId ? this.game.world.ships.get(pl.shipId) : undefined;
+      if (!ship) { this.nearSaltborn.delete(pl.id); continue; }
+      const d = Math.hypot(ship.x - isl.x, ship.z - isl.z);
+      if (d < isl.radius + 60) this.nearSaltborn.add(pl.id);
+      else if (d > isl.radius + 200 && this.nearSaltborn.delete(pl.id)) this.quests.departed(pl.id);
+    }
+  }
+
   /** Run after stepSwimmers each tick. */
   step(dt: number): void {
+    this.checkDepartures(dt);
     const events = this.combat.step(dt);
     if (!events.length && !this.combat.enemyCount()) return;
     for (const e of events) {
@@ -115,7 +143,11 @@ export class IslandMod {
       if (left.size === 0) {
         const def = saltbornLayout().encounters.find(x => x.id === enc);
         this.alive.delete(enc);
-        if (killer) this.quests.encounterCleared(killer, enc, def?.flag);
+        if (def) {
+          const credit = new Set<string>(killer ? [killer] : []);
+          for (const [pid, sw] of this.game.world.swimmers) if (sw.ashore && Math.hypot(sw.state.x - def.x, sw.state.z - def.z) <= def.radius + 25) credit.add(pid);
+          this.quests.encounterCleared([...credit], enc, def.flag);
+        }
       }
     }
   }

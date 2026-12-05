@@ -69,4 +69,13 @@ describe('IslandMod wiring', () => {
     const g2 = new Game({ log: () => {} }); g2.land.restore(snap);
     expect(g2.land.itemCount(t.pid, 'salvage_scrap')).toBe(2);
   });
+  it('a found weapon item unlocks that weapon for combat', () => {
+    const t = setup();
+    t.goAshore(-380, -120);
+    t.send({ t: 'combat_switch', seq: 1, weapon: 'dagger_t1' });
+    expect(t.last('combat_result')).toMatchObject({ ok: false, reason: 'locked' });
+    t.game.land.grant(t.pid, 'found', { items: [{ item: 'dagger_t1', qty: 1 }] });
+    t.send({ t: 'combat_switch', seq: 2, weapon: 'dagger_t1' });
+    expect(t.last('combat_result')).toMatchObject({ ok: true });
+  });
 });
