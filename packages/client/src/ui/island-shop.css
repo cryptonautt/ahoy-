@@ -1,0 +1,25 @@
+/* Island merchant panel: same tokens as quest.css; touch targets >= 44px; fits phones (scrolls inside the card). */
+.ahoy-ui .ishop-root { position: absolute; inset: 0; z-index: 45; display: grid; place-items: center; font-family: var(--ui-font, system-ui); color: var(--label, #f6edd6); }
+.ahoy-ui .ishop-root[hidden] { display: none !important; }
+.ahoy-ui .ishop-backdrop { position: absolute; inset: 0; background: rgba(3, 9, 15, .55); }
+.ahoy-ui .ishop-card { position: relative; width: min(600px, 96vw); max-height: min(86vh, 720px); max-height: min(86dvh, 720px); display: flex; flex-direction: column; padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--surf-hi, #12283cec); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 12px; }
+.ahoy-ui .ishop-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ahoy-ui .ishop-name { color: var(--accent, #ecc96e); font-size: 1.05rem; }
+.ahoy-ui .ishop-sub { font-size: .76rem; color: var(--label-dim, #b9b09a); }
+.ahoy-ui .ishop-close { min-width: 44px; min-height: 44px; }
+.ahoy-ui .ishop-tabs { display: flex; gap: 6px; margin: 8px 0; }
+.ahoy-ui .ishop-tab { flex: 1; min-height: 44px; padding: 4px 8px; background: transparent; color: inherit; border: 1px solid var(--surf-line-dim, #ecc96e38); border-radius: 8px; cursor: pointer; }
+.ahoy-ui .ishop-tab.is-on { background: var(--surf, #07121edb); border-color: var(--accent, #ecc96e); color: var(--accent, #ecc96e); }
+.ahoy-ui .ishop-body { overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 120px; }
+.ahoy-ui .ishop-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .1); flex-wrap: wrap; }
+.ahoy-ui .ishop-info { display: grid; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.ahoy-ui .ishop-info small { font-size: .74rem; color: var(--label-dim, #b9b09a); }
+.ahoy-ui .ishop-info .ishop-why { color: #e9b36a; }
+.ahoy-ui .ishop-info .ishop-warn { color: #ff9d8a; }
+.ahoy-ui .ishop-row.is-protected { opacity: .8; }
+.ahoy-ui .ishop-act { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ahoy-ui .ishop-act button { min-height: 44px; min-width: 44px; padding: 4px 12px; }
+.ahoy-ui .ishop-price { color: var(--accent, #ecc96e); font-size: .86rem; white-space: nowrap; }
+.ahoy-ui .ishop-empty { margin: 14px 0; color: var(--label-dim, #b9b09a); }
+.ahoy-ui .ishop-note { min-height: 1.3em; margin-top: 6px; font-size: .82rem; color: var(--accent, #ecc96e); }
+.ahoy-ui .ishop-note.is-bad { color: #ff9d8a; }

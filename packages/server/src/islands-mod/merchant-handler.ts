@@ -15,11 +15,12 @@ export function handleMerchantMsg(msg: IslandsClientMsg, p: PlayerFacts, stock: 
   if (p.nearIsland !== m.islandId) return refuse('too far from the merchant');
   const ctx: BuyerCtx = { gold: p.gold, materials: p.materials, level: p.level, reputation: p.reputation, land: p.land };
   const left = (item: string) => isUnlimitedLine(item) ? Infinity : stock.get(m.id)?.get(item) ?? m.stock.find(l => l.item === item)?.stock ?? 0;
+  const wallet = (gold: number, materials: number, land: LandProgress) => ({ gold, materials, items: { ...land.items }, weaponTiers: { ...land.weaponTiers } });
   const done = (gold: number, land: LandProgress, materials = p.materials) =>
-    ({ reply: { t: 'isl_tx', ok: true, gold, materials } as IslandsServerMsg, facts: { ...p, gold, materials, land } });
+    ({ reply: { t: 'isl_tx', ok: true, ...wallet(gold, materials, land) } as IslandsServerMsg, facts: { ...p, gold, materials, land } });
   switch (msg.t) {
     case 'isl_shop_open':
-      return { reply: { t: 'isl_shop', merchantId: m.id, upgradeCeiling: m.upgradeCeiling, lines: visibleStock(m, ctx).map(l => ({ item: l.item, price: l.price, remaining: isUnlimitedLine(l.item) ? -1 : left(l.item) })) }, facts: p };
+      return { reply: { t: 'isl_shop', merchantId: m.id, upgradeCeiling: m.upgradeCeiling, ...wallet(p.gold, p.materials, p.land), lines: visibleStock(m, ctx).map(l => ({ item: l.item, price: l.price, remaining: isUnlimitedLine(l.item) ? -1 : left(l.item) })) }, facts: p };
     case 'isl_buy': {
       const r = buyItem(m, msg.item, msg.qty, left(msg.item), ctx);
       if (!r.ok) return refuse(r.reason);

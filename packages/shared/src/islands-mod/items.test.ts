@@ -24,4 +24,12 @@ describe('items and loot', () => {
     for (let s = 0; s < 500; s++) expect(rollLoot('container.crate', seeded(s)).some(x => x.item === 'forge_ember')).toBe(false);
   });
   it('unknown table is empty', () => { expect(rollLoot('x', Math.random)).toEqual([]); });
+  it('has a dedicated table for every combat archetype default, all with source enemy', () => {
+    for (const id of ['enemy.scavenger', 'enemy.wreck_raider', 'enemy.mire_stalker', 'enemy.beast', 'enemy.brute', 'enemy.sentinel', 'enemy.elite', 'enemy.ember_raider'])
+      expect(LOOT_TABLES.find(t => t.id === id)?.source).toBe('enemy');
+  });
+  it('the common beast table never drops forge materials, and specialist ammo is obtainable', () => {
+    for (let s = 0; s < 300; s++) expect(rollLoot('enemy.beast', seeded(s)).some(x => ['forge_ember', 'tempered_steel'].includes(x.item))).toBe(false);
+    expect(ITEMS.some(i => i.id === 'ammo_pistol_piercing') && ITEMS.some(i => i.id === 'ammo_pistol_shrapnel')).toBe(true);
+  });
 });
