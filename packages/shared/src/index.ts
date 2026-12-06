@@ -9,6 +9,7 @@ export * from './characters.js';
 export * from './atmosphere.js';
 
 export * from './ship-designs.js';
+export * from './ship-models.js';
 
 export * from './deck/index.js';
 export * from './rules/shark.js';
