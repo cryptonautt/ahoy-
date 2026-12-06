@@ -1,4 +1,4 @@
-import { SHIP_DESIGNS, isShipDesign, shipDesign, type SailPattern, type ShipDesignId } from '@ahoy/shared';
+import { SHIP_DESIGNS, isShipDesign, shipDesign, shipModel, shipModelScale, type SailPattern, type ShipDesignId, type ShipModelDef } from '@ahoy/shared';
 // Procedural low-poly ships built from primitives (no external assets).
 // Geometry is generated once per hull config and shared; materials are cached per look (faction/NPC/merchant).
 // Models are built facing +Z so `root.rotation.y = heading` points them forward (see types.ts convention).
@@ -10,6 +10,8 @@ import { additiveSprite, glowTexture, surfaceMaps, surfaceUVs, woodMaterial } fr
 import { waveHeight } from './waves';
 import { MaterialFader } from './fade';
 import { buildDeckLayout, type CastleBox, type DeckLayout, type HullInfo } from './deck';
+import { loadShipModel, shipModelNow, type ShipModelInstance } from './ship-models';
+import type { HullDamageHost } from './hull-damage';
 
 // ───────── Hull configs ─────────
 
@@ -656,6 +658,14 @@ function tatterTexture(variant: number): THREE.DataTexture {
   return tex;
 }
 
+/** The tear field on the second UV set (model sails carry a planar `uv1`; their `uv` belongs to the emblem). */
+const tatterTexUv1: (THREE.DataTexture | null)[] = [null, null];
+function tatterTextureUv1(variant: number): THREE.DataTexture {
+  let t = tatterTexUv1[variant];
+  if (!t) { t = tatterTexture(variant).clone(); t.channel = 1; t.needsUpdate = true; tatterTexUv1[variant] = t; }
+  return t;
+}
+
 // ───────── Ship visual ─────────
 
 /** Sail level → (height scale, billow scale). 0 = furled against the yard. */
@@ -707,6 +717,16 @@ export class ShipVisual {
   private waterS = 0;
   private phase = Math.random() * 10;
   private first = true;
+  /** Blender model (ship-models.ts) shown instead of the procedural meshes once loaded; null = procedural ship. */
+  private model: (ShipModelInstance & { def: ShipModelDef; scale: number }) | null = null;
+  /** Procedural meshes hidden while a model is shown (kept: they are the fallback and carry no per-instance cost). */
+  private procedural: THREE.Object3D[] = [];
+  /** Per-ship torn-sail clones of the model's sail materials (keyed by the shared original). */
+  private modelTatter: Map<THREE.Material, THREE.Material> | null = null;
+  /** Crew layer lift (deck-local y) so figures stand on the model's deck instead of the procedural one. */
+  private deckLift = 0;
+  private damageHostValue: HullDamageHost = this;
+  private disposed = false;
 
   constructor(geoKey: string, cfg: HullConfig, look: ShipLook, design?: ShipDesignId) {
     const g = shipGeometry(geoKey, cfg);
@@ -746,6 +766,51 @@ export class ShipVisual {
     this.root.add(this.body);
     this.deck.name = 'deck-crew';
     this.root.add(this.deck);
+
+    const modelDef = shipModel(design);
+    if (modelDef) {
+      this.procedural = [...this.body.children];
+      const now = shipModelNow(design!);
+      if (now) this.attachModel(now, modelDef);
+      else if (now === undefined) void loadShipModel(design!).then(() => {
+        if (this.disposed) return;
+        const inst = shipModelNow(design!);
+        if (inst) this.attachModel(inst, modelDef);
+      });
+    }
+  }
+
+  /** True once a Blender model replaced the procedural meshes. */
+  get hasModel(): boolean { return this.model !== null; }
+
+  /**
+   * What HullDamage should conform hole decals to: the procedural hull, or (once a model is shown) a hull of the
+   * model's scaled beam and deck height. Changes once when the model attaches (entities.ts rebuilds HullDamage).
+   */
+  get damageHost(): HullDamageHost { return this.damageHostValue; }
+
+  private attachModel(inst: ShipModelInstance, def: ShipModelDef): void {
+    const scale = shipModelScale(def, this.length);
+    inst.root.scale.setScalar(scale);
+    this.model = { ...inst, def, scale };
+    for (const o of this.procedural) o.visible = false;
+    this.body.add(inst.root);
+    // Crew stand on the model's main deck (midships): lift the crew layer by the difference to the procedural deck.
+    const modelDeck = def.deckY * scale + def.transform.lift;
+    this.deckLift = modelDeck - this.deckAt(0);
+    // Hole decals: a procedural-profile hull with the model's beam and freeboard (model hulls are slimmer).
+    const beam = def.hullBeam * scale;
+    const freeboard = modelDeck + HULL_SHAPE.gunwaleAboveDeck;
+    const body = this.body, length = this.length, masts = this.masts, lift = this.deckLift;
+    this.damageHostValue = {
+      body, length, beam, freeboard, draft: 0.55 + beam * 0.16, masts,
+      halfBeamAt: (z) => (beam / 2) * halfWidth(Math.max(0, Math.min(1, z / length + 0.5))),
+      deckAt: (z) => this.deckAt(z) + lift,
+    };
+    // Re-apply a partial fade so the model's materials are swapped too.
+    const a = this.fader.alpha;
+    if (a < 1) { this.fader.set(1); this.fader.set(a); }
+    if (this.tatter > 0.002) { const t = this.tatter; this.tatter = 0; this.setSailTatter(t); }
   }
 
   static forClass(shipClass: ShipClassId, look: ShipLook, design?: ShipDesignId): ShipVisual {
@@ -829,7 +894,7 @@ export class ShipVisual {
       (this.helmMark.wheel.material as THREE.Material).dispose();
       (this.helmMark.glow.material as THREE.Material).dispose();
       this.helmMark = null;
-      this.wheel.visible = true;
+      this.wheel.visible = !this.model;
     }
     if (this.helmMark) {
       // Jerky, broken wobble + pulsing glow.
@@ -863,6 +928,7 @@ export class ShipVisual {
     if (Math.abs(t - this.tatter) < 0.002 && (t > 0) === (this.tatterMats !== null)) return;
     if (this.fader.alpha < 1) return;
     this.tatter = t;
+    if (this.model) this.setModelTatter(t);
     if (t <= 0.002) {
       if (this.tatterMats) {
         for (const s of this.sails) s.material = this.sailMat;
@@ -882,6 +948,36 @@ export class ShipVisual {
       this.sails.forEach((s, i) => { s.material = this.tatterMats![i % 2]; });
     }
     for (const m of this.tatterMats) m.alphaTest = Math.max(0.01, t * TATTER_MAX);
+  }
+
+  /** Torn sails on a model: per-ship clones of its sail materials with the tear field on the planar `uv1` set. */
+  private setModelTatter(t: number): void {
+    const model = this.model!;
+    if (t <= 0.002) {
+      if (this.modelTatter) {
+        const back = new Map([...this.modelTatter].map(([orig, clone]) => [clone, orig]));
+        for (const m of model.sailMeshes) m.material = back.get(m.material as THREE.Material) ?? m.material;
+        for (const c of this.modelTatter.values()) c.dispose();
+        this.modelTatter = null;
+      }
+      return;
+    }
+    if (!this.modelTatter) {
+      this.modelTatter = new Map();
+      model.sailMeshes.forEach((mesh, i) => {
+        const orig = mesh.material as THREE.Material;
+        const key = orig;
+        let c = this.modelTatter!.get(key);
+        if (!c) {
+          c = orig.clone();
+          (c as THREE.MeshStandardMaterial).alphaMap = tatterTextureUv1(i % 2);
+          c.alphaTest = 0.01;
+          this.modelTatter!.set(key, c);
+        }
+        mesh.material = c;
+      });
+    }
+    for (const c of this.modelTatter.values()) c.alphaTest = Math.max(0.01, t * TATTER_MAX);
   }
 
   setSail(level: number, immediate = false): void {
@@ -904,7 +1000,16 @@ export class ShipVisual {
     const sz = SAIL_SHAPE[i0][1] + (SAIL_SHAPE[i1][1] - SAIL_SHAPE[i0][1]) * f;
     const flutter = 1 + Math.sin(t * 2.3 + this.phase) * 0.04 * sz;
     for (const s of this.sails) s.scale.set(1, sy, sz * flutter);
-    if (this.jib) { const js = Math.min(1, lv / 1.5); this.jib.visible = js > 0.08; this.jib.scale.setScalar(Math.max(0.05, js)); }
+    if (this.jib) { const js = Math.min(1, lv / 1.5); this.jib.visible = js > 0.08 && !this.model; this.jib.scale.setScalar(Math.max(0.05, js)); }
+    if (this.model) {
+      // Model space: square sails billow fore-and-aft (x), fore-and-aft sails billow sideways (z); both shorten
+      // toward their yard (y). Flags swing about their pole.
+      for (const { pivot, kind } of this.model.parts) {
+        if (kind === 'square') pivot.scale.set(sz * flutter, sy, 1);
+        else if (kind === 'foreaft') { pivot.scale.set(1, Math.max(0.05, sy), sz * flutter); pivot.visible = sy > 0.12; }
+        else pivot.rotation.y = Math.sin(t * 3.1 + this.phase) * 0.28;
+      }
+    }
     this.flag.rotation.y = Math.sin(t * 3.1 + this.phase) * 0.28;
     for (const e of this.extras) if (e.name === 'beacon') e.rotation.y = t * 1.6;
     if (this.ring) (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.25 * Math.sin(t * 3);
@@ -940,6 +1045,7 @@ export class ShipVisual {
     this.body.rotation.z = this.roll + wl * 0.05 + sinkP * 0.35;
     this.deck.position.copy(this.body.position);
     this.deck.quaternion.copy(this.body.quaternion);
+    if (this.deckLift !== 0) this.deck.translateY(this.deckLift);
     if (this.ring) this.ring.visible = sinkP <= 0;
   }
 
@@ -954,7 +1060,9 @@ export class ShipVisual {
 
   dispose(): void {
     // Geometry & materials are shared via caches; only per-instance merchant coin geometry is owned.
+    this.disposed = true;
     this.setHelmDamaged(false, 0);
+    if (this.modelTatter) { for (const c of this.modelTatter.values()) c.dispose(); this.modelTatter = null; }
     this.fader.dispose();
     if (this.tatterMats) { for (const m of this.tatterMats) m.dispose(); this.tatterMats = null; }
     this.root.removeFromParent();
