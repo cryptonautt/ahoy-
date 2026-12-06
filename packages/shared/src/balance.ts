@@ -44,6 +44,9 @@ export interface ShipClassStats {
  *  reach full speed is unchanged); turning gets a smaller lift so the bigger turning circle still feels responsive.
  *  One place to tune how fast every ship sails (server physics, client prediction, NPC AI and the shipyard read it). */
 export const SAILING_SPEED_BOOST = 1.3;
+/** Hard ceiling on any ship's speed (m/s). The fastest class at full sail sits exactly on it; the others keep their
+ *  original proportions below it, and acceleration is scaled the same way so time-to-top-speed is unchanged. */
+export const SHIP_SPEED_CAP = 5;
 export const SAILING_TURN_BOOST = 1.1;
 
 const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
@@ -54,11 +57,13 @@ const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
   sovereign:      { displayName: 'Sovereign',      role: 'Flagship',         crewMin: 12, crewCapacity: 18, maxHull: 650, maxSpeed: 10,  acceleration: 1.2, turnRate: 0.30, cargoCapacity: 170, maxAmmo: 220, repairRate: 0.22, bailRate: 0.04, gunsPerSide: 9, bowGuns: 3, fishersAllowed: 6, length: 38, beam: 10,  craftCostGold: 7000,  craftCostMaterials: 500 },
 };
 
+const SPEED_SCALE = SHIP_SPEED_CAP / Math.max(...Object.values(BASE_SHIP_CLASSES).map(c => c.maxSpeed));
+
 export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntries(
   (Object.entries(BASE_SHIP_CLASSES) as [ShipClassId, ShipClassStats][]).map(([id, c]) => [id, {
     ...c,
-    maxSpeed: Math.round(c.maxSpeed * SAILING_SPEED_BOOST * 100) / 100,
-    acceleration: Math.round(c.acceleration * SAILING_SPEED_BOOST * 100) / 100,
+    maxSpeed: Math.round(c.maxSpeed * SPEED_SCALE * 100) / 100,
+    acceleration: Math.round(c.acceleration * SPEED_SCALE * 100) / 100,
     turnRate: Math.round(c.turnRate * SAILING_TURN_BOOST * 1000) / 1000,
   }]),
 ) as Record<ShipClassId, ShipClassStats>;
@@ -357,7 +362,7 @@ export const NPC_AI = {
     /** Speed factor from speedMin (dead in the water) to speedMax (≥ fastSpeed m/s, i.e. under full sail). */
     speedMin: 0.6,
     speedMax: 1.5,
-    fastSpeed: 12 * SAILING_SPEED_BOOST,
+    fastSpeed: SHIP_SPEED_CAP,
     /** Lookout arc: factor dead ahead / dead astern (cosine blend between; ~0.9 abeam). */
     aheadMult: 1.3,
     asternMult: 0.45,
