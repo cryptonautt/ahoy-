@@ -448,13 +448,29 @@ export class Game {
         }
       }
       // Round only wire values; never mutate authoritative simulation state.
-      p.conn.send(JSON.parse(JSON.stringify(msg, (key, value: unknown) => {
-        if (typeof value !== 'number' || Number.isInteger(value)) return value;
-        const precision = key === 'heading' ? 10000 : key === 'waterLevel' || key === 'severity' ? 1000 : 100;
-        return Math.round(value * precision) / precision;
-      })) as SnapshotMessage);
+      p.conn.send(roundWire(msg) as SnapshotMessage);
       const foes = this.island.enemiesFor(p.id);
       if (foes) p.conn.send(foes);
     }
   }
+}
+
+/** Copy `value` with fractional numbers rounded for the wire (one pass; replaces a JSON stringify+parse round trip
+ *  per player per snapshot, which was the hottest allocation in the tick loop with many players). */
+function roundWire(value: unknown, key = ''): unknown {
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) return value;
+    const precision = key === 'heading' ? 10000 : key === 'waterLevel' || key === 'severity' ? 1000 : 100;
+    return Math.round(value * precision) / precision;
+  }
+  if (Array.isArray(value)) return value.map(v => roundWire(v, key));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k in value as Record<string, unknown>) {
+      const v = (value as Record<string, unknown>)[k];
+      if (v !== undefined) out[k] = roundWire(v, k);
+    }
+    return out;
+  }
+  return value;
 }
