@@ -228,7 +228,7 @@ interface Cutscene { id: string; shots: CutsceneShot[]; skippable: true }
 | Piece | Where |
 |---|---|
 | Cutscene camera: shots, easing, handheld, anchors, hold-Esc skip | `client/src/world/cutscene.ts` (+ tests) |
-| Shard look: shader on high quality (duotone, ripple, 12 fps grain, vignette), CSS filter fallback below | `client/src/world/post.ts`, `world/index.ts` |
+| Shard look: output shader on high; `ShardLite` pass (same duotone, ripple, 12 fps grain, vignette) on low and medium while a cutscene plays | `client/src/world/post.ts` |
 | Overlay: letterbox, captions, skip hint, HUD hidden | `client/src/ui/cutscene.ts` |
 | Actors (reference-cast GLBs with their idle / wave / trade / cheer clips) and props placed per shot | `client/src/world/cutscene-stage.ts` |
 | **Blender props**, animated and exported to GLB: `tide-key` (sink, swing, pulse), `fenn-coin` (spin, flip), `ledger` (open, closed) | `tools/blender/cutscene_props.py` → `client/public/models/cutscene/` |
