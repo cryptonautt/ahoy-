@@ -202,11 +202,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // ── post-processing hook (game-aa) ──
   // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
-  let postFx: { shardInShader: boolean } | null = null;
-  void import('./post').then(({ installPostFx }) => { postFx = installPostFx({
+  void import('./post').then(({ installPostFx }) => installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
     cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
-  }); });
+  }));
   // ── cutscenes (docs/CUTSCENES.md) ──
   // The director drives the render camera while a cutscene plays; the overlay draws bars, captions and the skip hint.
   // Try it: ?cutscene=demo, or window.__ahoyCutscene('intro-1' | 'clear-3' | 'demo') in the console (ignores the seen list).
@@ -386,12 +385,6 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       camera.fov = fovNow; camera.near = nearNow; camera.far = farNow;
       camera.updateProjectionMatrix();
     }
-    // Shard look below high quality (no output shader): a CSS filter on the canvas host instead.
-    const cs = director.state();
-    const cssShard = cs.shard > 0.01 && !(postFx as { shardInShader: boolean } | null)?.shardInShader;
-    host.style.filter = cssShard
-      ? `grayscale(${(cs.shard * 0.85).toFixed(2)}) sepia(${(cs.shard * 0.7).toFixed(2)}) hue-rotate(${(-8 * cs.shard).toFixed(1)}deg) contrast(${(1 + cs.shard * 0.12).toFixed(2)}) brightness(${(1 - cs.shard * 0.1).toFixed(2)})`
-      : '';
     if (camera.fov !== scaleFov) setFxScale();
 
     // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
