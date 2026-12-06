@@ -1,0 +1,31 @@
+{
+  "name": "ahoy",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c yellow,cyan \"npm run dev -w @ahoy/server\" \"npm run dev -w @ahoy/client\"",
+    "build": "npm run build -w @ahoy/client",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/server && tsc -p packages/client",
+    "test": "vitest run",
+    "smoke": "tsx scripts/smoke.ts",
+    "scenarios": "tsx scripts/scenarios.ts",
+    "loadtest": "tsx scripts/loadtest.ts",
+    "e2e": "tsx scripts/e2e-browser.ts",
+    "responsive": "tsx scripts/responsive-check.ts",
+    "economy": "tsx scripts/economy-sim.ts",
+    "start": "npm run build && tsx packages/server/src/index.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "concurrently": "^10.0.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

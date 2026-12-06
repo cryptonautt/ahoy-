@@ -1,0 +1,145 @@
+// Client combat controller: turns on-foot key/pointer/touch input into server intents, plays predicted animation and
+// reconciles with the server's results. Pure of DOM/THREE: the on-foot owner (onfoot.ts) forwards input here only while
+// the player is on foot with no modal open, via handleCombatKey / handleCombatPointer. The server stays authoritative:
+// the local cooldown/combo mirror only decides *when to animate*, never whether a hit lands.
+import { WEAPONS, WEAPON_FAMILIES, weaponId, type CombatIntent, type CombatResult, type WeaponDef, type WeaponId, type WeaponFamily } from '@ahoy/shared';
+import { attackClip, reloadClip, stancePose, type Clip } from './combat-anim';
+
+export interface CombatPorts {
+  send(intent: CombatIntent): void;
+  /** Facing/aim in the 0 = +Z, + toward +X convention, or null when not available. */
+  aim(): number | null;
+  /** True only while standing on land with no modal open. */
+  active(): boolean;
+  /** Highest unlocked tier per family (LandProgress.weaponTiers). */
+  tiers(): Partial<Record<WeaponFamily, number>>;
+  /** Animation sinks for the local figure. */
+  playClip(clip: Clip): void;
+  stopClip(): void;
+  setStance(pose: 'guard' | null): void;
+  setWeaponProp(w: WeaponDef): void;
+  /** Called when the server refuses something, so the UI can show why. */
+  denied?(reason: string, intent: CombatIntent): void;
+}
+
+export const KEYS = { attack: ['KeyJ'], guard: ['KeyK'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3'] } as const;
+/** Pointer buttons: 0 = left (attack), 2 = right (guard). */
+export const BUTTONS = { attack: 0, guard: 2 } as const;
+
+export class CombatController {
+  weapon: WeaponId | null = null;
+  private seq = 0;
+  private attackHeld = false;
+  private guardHeld = false;
+  private cooldown = 0;
+  private reloadLeft = 0;
+  private combo = 0;
+  private comboLeft = 0;
+  private pending = new Map<number, CombatIntent>();
+  constructor(private ports: CombatPorts) {}
+
+  /** Best weapon per family the player owns, in dagger / cutlass / deagle slot order. */
+  owned(): WeaponId[] {
+    const t = this.ports.tiers(); const out: WeaponId[] = [];
+    for (const f of WEAPON_FAMILIES) { const tier = t[f] ?? 0; if (tier >= 1) out.push(weaponId(f, Math.min(4, tier) as 1 | 2 | 3 | 4)); }
+    return out;
+  }
+  private def(): WeaponDef | null { return this.weapon ? WEAPONS[this.weapon] ?? null : null; }
+  private nextSeq(): number { this.seq = (this.seq + 1) % 2 ** 30; return this.seq; }
+  private submit(i: CombatIntent): void { this.pending.set(i.seq, i); if (this.pending.size > 32) this.pending.delete(this.pending.keys().next().value as number); this.ports.send(i); }
+
+  /** Ensure a valid current weapon (e.g. after unlocks change). */
+  sync(): void {
+    const own = this.owned();
+    if (own.length === 0) { this.weapon = null; return; }
+    if (!this.weapon || !own.includes(this.weapon)) {
+      const fam = this.weapon ? (WEAPONS[this.weapon]?.family) : undefined;
+      this.weapon = own.find((w) => WEAPONS[w].family === fam) ?? own[0];
+      this.ports.setWeaponProp(WEAPONS[this.weapon]);
+      this.submit({ t: 'combat_switch', seq: this.nextSeq(), weapon: this.weapon });
+    }
+  }
+
+  attackDown(): void { this.attackHeld = true; this.tryAttack(); }
+  attackUp(): void { this.attackHeld = false; }
+  guardDown(): void {
+    const w = this.def(); if (!w || w.blockStaminaCost <= 0) return;
+    this.guardHeld = true; this.ports.setStance(stancePose(w, true));
+    this.submit({ t: 'combat_guard', seq: this.nextSeq(), on: true, aim: this.ports.aim() ?? 0 });
+  }
+  guardUp(): void {
+    if (!this.guardHeld) return;
+    this.guardHeld = false; this.ports.setStance(null);
+    this.submit({ t: 'combat_guard', seq: this.nextSeq(), on: false, aim: this.ports.aim() ?? 0 });
+  }
+  reload(): void {
+    const w = this.def(); if (!w || w.kind !== 'ranged' || this.reloadLeft > 0) return;
+    this.reloadLeft = w.reloadSec; this.ports.playClip(reloadClip(w));
+    this.submit({ t: 'combat_reload', seq: this.nextSeq() });
+  }
+  switchTo(id: WeaponId): void {
+    const w = WEAPONS[id]; if (!w || id === this.weapon || !this.owned().includes(id) || this.reloadLeft > 0) return;
+    this.weapon = id; this.combo = 0; this.comboLeft = 0; this.cooldown = 0;
+    this.guardUp(); this.ports.setWeaponProp(w);
+    this.submit({ t: 'combat_switch', seq: this.nextSeq(), weapon: id });
+  }
+  cycle(dir: 1 | -1): void {
+    const own = this.owned(); if (own.length < 2 || !this.weapon) return;
+    this.switchTo(own[(own.indexOf(this.weapon) + dir + own.length) % own.length]);
+  }
+
+  private tryAttack(): void {
+    const w = this.def(); if (!w || this.cooldown > 0 || this.reloadLeft > 0) return;
+    const comboIndex = w.kind === 'melee' ? Math.min(this.combo, w.comboLength - 1) : 0;
+    this.cooldown = w.attackInterval;
+    if (w.kind === 'melee') { if (comboIndex >= w.comboLength - 1) { this.combo = 0; this.comboLeft = 0; } else { this.combo = comboIndex + 1; this.comboLeft = w.comboWindowSec + w.attackInterval; } }
+    this.ports.playClip(attackClip(w, comboIndex));
+    this.submit({ t: 'combat_attack', seq: this.nextSeq(), weapon: w.id, aim: this.ports.aim() ?? 0 });
+  }
+
+  /** Advance timers; auto-repeat while the attack is held. */
+  step(dt: number): void {
+    this.cooldown = Math.max(0, this.cooldown - dt); this.reloadLeft = Math.max(0, this.reloadLeft - dt);
+    if (this.comboLeft > 0) { this.comboLeft -= dt; if (this.comboLeft <= 0) { this.comboLeft = 0; this.combo = 0; } }
+    if (!this.ports.active()) { this.attackHeld = false; if (this.guardHeld) this.guardUp(); return; }
+    if (this.attackHeld) this.tryAttack();
+  }
+
+  /** Server verdict. A refused attack cancels its predicted animation and resets the local mirror. */
+  onResult(r: CombatResult): void {
+    const i = this.pending.get(r.seq); this.pending.delete(r.seq);
+    if (r.ok || !i) return;
+    if (i.t === 'combat_attack') { this.cooldown = 0; this.combo = 0; this.comboLeft = 0; this.ports.stopClip(); }
+    if (i.t === 'combat_reload') { this.reloadLeft = 0; this.ports.stopClip(); }
+    if (i.t === 'combat_guard' && i.on) { this.guardHeld = false; this.ports.setStance(null); }
+    if (i.t === 'combat_switch' && r.reason === 'locked') this.weapon = null;
+    this.ports.denied?.(r.reason, i);
+  }
+
+  key(code: string, down: boolean): boolean {
+    if (!this.ports.active()) return false;
+    if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.attackDown() : this.attackUp(); return true; }
+    if ((KEYS.guard as readonly string[]).includes(code)) { down ? this.guardDown() : this.guardUp(); return true; }
+    if (!down) return (KEYS.reload as readonly string[]).includes(code) || (KEYS.next as readonly string[]).includes(code) || (KEYS.prev as readonly string[]).includes(code) || (KEYS.slots as readonly string[]).includes(code);
+    if ((KEYS.reload as readonly string[]).includes(code)) { this.reload(); return true; }
+    if ((KEYS.next as readonly string[]).includes(code)) { this.cycle(1); return true; }
+    if ((KEYS.prev as readonly string[]).includes(code)) { this.cycle(-1); return true; }
+    const slot = (KEYS.slots as readonly string[]).indexOf(code);
+    if (slot >= 0) { const fam = WEAPON_FAMILIES[slot]; const id = this.owned().find((w) => WEAPONS[w].family === fam); if (id) this.switchTo(id); return true; }
+    return false;
+  }
+  pointer(button: number, down: boolean): boolean {
+    if (!this.ports.active()) return false;
+    if (button === BUTTONS.attack) { down ? this.attackDown() : this.attackUp(); return true; }
+    if (button === BUTTONS.guard) { down ? this.guardDown() : this.guardUp(); return true; }
+    return false;
+  }
+}
+
+// ───────── singleton surface for the on-foot owner ─────────
+let controller: CombatController | null = null;
+export function installCombat(ports: CombatPorts): CombatController { controller = new CombatController(ports); return controller; }
+export const getCombat = (): CombatController | null => controller;
+/** Returns true when the key was consumed by combat (on foot only). */
+export function handleCombatKey(code: string, down: boolean): boolean { return controller ? controller.key(code, down) : false; }
+export function handleCombatPointer(button: number, down: boolean): boolean { return controller ? controller.pointer(button, down) : false; }

@@ -1,0 +1,326 @@
+// AHOY islands, seabed and sea life. Pure and deterministic: the server uses it for collision, shore and dive rules,
+// the client uses the SAME functions to build the island meshes, the seabed and the creatures, so what you see is what the
+// rules judge. Coordinates are world metres (X/Z), heights are relative to the sea surface (0): land is positive,
+// the seabed is negative.
+
+// ───────── Islands ─────────
+
+export interface IslandDef {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  /** Mean shoreline radius (m). The real shoreline wobbles ±22% with the angle. */
+  radius: number;
+  /** Highest point above the sea (m). */
+  peak: number;
+  /** Seeds the shape, the dunes and the palm positions. */
+  seed: number;
+  blurb: string;
+}
+
+export const ISLANDS: readonly IslandDef[] = [
+  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 130, peak: 16, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
+  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 115, peak: 14, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
+  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 90, peak: 12, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
+  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 105, peak: 26, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
+  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 120, peak: 13, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
+];
+
+export function islandById(id: string): IslandDef | undefined { return ISLANDS.find(i => i.id === id); }
+
+/** Height above this counts as dry land you can stand on. */
+export const LAND_MIN = 0.3;
+
+const smooth = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+export function hash(x: number, z: number, s: number): number {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263) ^ Math.imul(s | 0, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+/** Smooth value noise in [0, 1). */
+export function noise2(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = hash(ix, iz, seed), b = hash(ix + 1, iz, seed), c = hash(ix, iz + 1, seed), d = hash(ix + 1, iz + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+/** The shoreline radius of an island in the direction of `angle` (radians). */
+export function shoreRadius(def: IslandDef, angle: number): number {
+  return def.radius * (1 + 0.44 * (noise2(Math.cos(angle) * 2.2 + 5, Math.sin(angle) * 2.2 + 5, def.seed) - 0.5));
+}
+
+/** Distance from the island centre as a fraction of its shoreline: <1 land, 1 the waterline, >1 sea. */
+export function islandRel(def: IslandDef, x: number, z: number): number {
+  const dx = x - def.x, dz = z - def.z;
+  return Math.hypot(dx, dz) / shoreRadius(def, Math.atan2(dz, dx));
+}
+
+/** Open-sea depth (m) away from every island. */
+export const OPEN_DEPTH = 34;
+
+function groundNear(def: IslandDef, x: number, z: number): number {
+  const r = islandRel(def, x, z);
+  if (r < 1) {
+    const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
+    return def.peak * Math.pow(1 - r * r, 1.25) * dunes;
+  }
+  // Seabed: a shallow shelf (reef) near the shore that drops away into open water.
+  const shelf = smooth(0, 1, (r - 1) / 1.8);
+  const ripple = (noise2(x / 14, z / 14, def.seed + 3) - 0.5) * 1.2 * shelf;
+  return -(1.2 + (OPEN_DEPTH - 1.2) * shelf) + ripple;
+}
+
+/** Height of the ground at (x, z) relative to the sea surface: positive = land, negative = seabed. */
+export function groundY(x: number, z: number): number {
+  let best = -(OPEN_DEPTH + 6 * (noise2(x / 70, z / 70, 99) - 0.5));
+  for (const def of ISLANDS) {
+    if (Math.abs(x - def.x) > def.radius * 4 || Math.abs(z - def.z) > def.radius * 4) continue;
+    const g = groundNear(def, x, z);
+    if (g > best) best = g;
+  }
+  return best;
+}
+
+/** Depth of the seabed below the surface at (x, z), 0 on land. */
+export function seabedDepth(x: number, z: number): number { return Math.max(0, -groundY(x, z)); }
+
+/** The island whose dry land (above LAND_MIN) contains the point, if any. */
+export function landAt(x: number, z: number): IslandDef | null {
+  for (const def of ISLANDS) {
+    if (islandRel(def, x, z) < 1 && groundY(x, z) > LAND_MIN) return def;
+  }
+  return null;
+}
+
+/** The island whose shore ring (land plus shallows out to `rel` shorelines) contains the point, if any. */
+export function islandNear(x: number, z: number, rel = 2): IslandDef | null {
+  let best: IslandDef | null = null, bestR = Infinity;
+  for (const def of ISLANDS) {
+    const r = islandRel(def, x, z);
+    if (r < rel && r < bestR) { bestR = r; best = def; }
+  }
+  return best;
+}
+
+/** Ships cannot sail onto an island: the shoreline plus this margin (m) plus half the hull is solid. */
+export const SHORE_MARGIN = 10;
+
+/**
+ * Push a ship of the given half-length off every island. Returns the corrected position and the depth of the
+ * deepest overlap (m, 0 = clear). The push is straight away from the island centre.
+ */
+export function pushOffIslands(x: number, z: number, halfLength: number): { x: number; z: number; overlap: number } {
+  let overlap = 0;
+  for (const def of ISLANDS) {
+    const dx = x - def.x, dz = z - def.z, d = Math.hypot(dx, dz);
+    if (d > def.radius * 1.6 + halfLength + SHORE_MARGIN) continue;
+    const limit = shoreRadius(def, Math.atan2(dz, dx)) + SHORE_MARGIN + halfLength * 0.6;
+    if (d < limit) {
+      const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+      overlap = Math.max(overlap, limit - d);
+      x = def.x + ux * limit; z = def.z + uz * limit;
+    }
+  }
+  return { x, z, overlap };
+}
+
+/** True if a point is clear of every island (with `margin` metres to spare): used to place wrecks, merchants and NPCs. */
+export function clearOfIslands(x: number, z: number, margin = 60): boolean {
+  for (const def of ISLANDS) {
+    const dx = x - def.x, dz = z - def.z;
+    if (Math.hypot(dx, dz) < shoreRadius(def, Math.atan2(dz, dx)) + SHORE_MARGIN + margin) return false;
+  }
+  return true;
+}
+
+/** Deterministic palm positions on an island (world coordinates), on dry land away from the waterline and the summit. */
+export function palmSpots(def: IslandDef, count = 14): { x: number; z: number; h: number }[] {
+  const out: { x: number; z: number; h: number }[] = [];
+  for (let i = 0; i < count * 6 && out.length < count; i++) {
+    const a = hash(i, 1, def.seed) * Math.PI * 2, r = 0.25 + 0.6 * hash(i, 2, def.seed);
+    const sr = shoreRadius(def, a);
+    const x = def.x + Math.cos(a) * sr * r, z = def.z + Math.sin(a) * sr * r;
+    const g = groundY(x, z);
+    if (g < 0.8 || g > def.peak * 0.6) continue;
+    out.push({ x, z, h: 5 + hash(i, 3, def.seed) * 4 });
+  }
+  return out;
+}
+
+// ───────── Diving ─────────
+
+export const DIVE = {
+  /** Seconds of air in one breath. */
+  maxBreath: 40,
+  /** Air regained per second at the surface. */
+  regenPerSec: 10,
+  /** Metres per second down / up. */
+  descendRate: 2.6,
+  ascendRate: 3.6,
+  /** Divers hover this far above the seabed (m) and never go shallower than the surface + this. */
+  hoverAboveBed: 1.4,
+  /** Hit points lost per second after the air runs out (the diver is also forced up). */
+  drownDps: 6,
+  /** A diver can see and be credited with creatures within this range (m). */
+  observeRange: 14,
+  /** Seabed treasure can be taken from this close (m). */
+  chestRange: 6,
+  /** You cannot dive in water shallower than this (m). */
+  minWater: 2.5,
+} as const;
+
+/** A treasure chest on the seabed (taken by diving close to it). */
+export interface SeabedChest { id: string; x: number; z: number; label: string; gold: number }
+export const SEABED_CHESTS: readonly SeabedChest[] = [
+  { id: 'first_bearer', x: -306, z: 369, label: 'The first bearer\'s keepsake', gold: 150 },
+  { id: 'lone_palm_pearl', x: 560, z: 292, label: 'A pearl as big as a fist', gold: 120 },
+  { id: 'bay_cache', x: 456, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
+];
+
+// ───────── Sea life ─────────
+
+export type SpeciesId = 'reef_fish' | 'angelfish' | 'jellyfish' | 'turtle' | 'manta_ray' | 'octopus' | 'dolphin' | 'reef_shark';
+
+export interface Species {
+  id: SpeciesId;
+  name: string;
+  /** What it is, shown in the wildlife log. */
+  blurb: string;
+  /** Typical colour (hex), for the client. */
+  color: string;
+  /** Where it lives: reef = the shallow shelf, shelf = mid depths near islands, open = deep open water. */
+  habitat: 'reef' | 'shelf' | 'open';
+  /** Rarity weight within its habitat (higher = more common). */
+  weight: number;
+}
+
+export const SPECIES: Record<SpeciesId, Species> = {
+  reef_fish: { id: 'reef_fish', name: 'Reef Fish', color: '#ffb347', habitat: 'reef', weight: 10, blurb: 'Bright schools that dart through the coral shallows.' },
+  angelfish: { id: 'angelfish', name: 'Angelfish', color: '#4aa3ff', habitat: 'reef', weight: 6, blurb: 'Blue-striped and bold. They circle divers out of curiosity.' },
+  jellyfish: { id: 'jellyfish', name: 'Moon Jellyfish', color: '#d9a8ff', habitat: 'shelf', weight: 5, blurb: 'Pulsing, glowing and slow. Best admired from a distance.' },
+  turtle: { id: 'turtle', name: 'Green Turtle', color: '#5fae6f', habitat: 'reef', weight: 3, blurb: 'Ancient and unhurried. They graze the seagrass beds.' },
+  manta_ray: { id: 'manta_ray', name: 'Manta Ray', color: '#4b5563', habitat: 'shelf', weight: 3, blurb: 'Wide as a longboat, gliding like a slow dark bird.' },
+  octopus: { id: 'octopus', name: 'Reef Octopus', color: '#e0664a', habitat: 'reef', weight: 2, blurb: 'A master of disguise. Look for eyes among the rocks.' },
+  dolphin: { id: 'dolphin', name: 'Dolphin', color: '#9fb4c7', habitat: 'open', weight: 4, blurb: 'Fast and curious, riding the bow waves of passing ships.' },
+  reef_shark: { id: 'reef_shark', name: 'Reef Shark', color: '#7a8794', habitat: 'open', weight: 3, blurb: 'Sleek, patient and shy of divers, usually.' },
+};
+export const SPECIES_IDS = Object.keys(SPECIES) as SpeciesId[];
+
+export interface Creature {
+  /** Stable id: cell + slot. */
+  id: string;
+  species: SpeciesId;
+  x: number;
+  /** Depth below the surface (m, positive = down). */
+  depth: number;
+  z: number;
+  /** Heading (radians, forward = (sin h, cos h)). */
+  heading: number;
+}
+
+const CELL = 36;
+
+function habitatAt(x: number, z: number): 'reef' | 'shelf' | 'open' {
+  const d = seabedDepth(x, z);
+  if (d < 9) return 'reef';
+  if (d < 22) return 'shelf';
+  return 'open';
+}
+
+function pickSpecies(habitat: 'reef' | 'shelf' | 'open', r: number): SpeciesId {
+  // Reefs also host shelf creatures now and then; open water hosts everything rarely.
+  const pool = SPECIES_IDS.filter(s => SPECIES[s].habitat === habitat || (habitat === 'reef' && SPECIES[s].habitat === 'shelf' && SPECIES[s].weight < 4));
+  const list = pool.length ? pool : SPECIES_IDS;
+  const total = list.reduce((a, s) => a + SPECIES[s].weight, 0);
+  let v = r * total;
+  for (const s of list) { if (v < SPECIES[s].weight) return s; v -= SPECIES[s].weight; }
+  return list[list.length - 1];
+}
+
+/** Where a creature is at time `t` (seconds): each wanders in a lazy loop around its home point. */
+function placeCreature(cx: number, cz: number, slot: number, t: number): Creature | null {
+  const seed = 1000 + slot;
+  const hx = (cx + hash(cx, cz, seed + 1)) * CELL, hz = (cz + hash(cx, cz, seed + 2)) * CELL;
+  const habitat = habitatAt(hx, hz);
+  const species = pickSpecies(habitat, hash(cx, cz, seed + 3));
+  const radius = 5 + hash(cx, cz, seed + 4) * 12;
+  const speed = (0.08 + hash(cx, cz, seed + 5) * 0.16) * (species === 'dolphin' || species === 'reef_shark' ? 1.8 : 1);
+  const phase = hash(cx, cz, seed + 6) * Math.PI * 2;
+  const a = phase + t * speed;
+  const x = hx + Math.cos(a) * radius, z = hz + Math.sin(a * 0.8) * radius * 0.7;
+  const bed = seabedDepth(x, z);
+  if (bed < DIVE.minWater) return null; // creatures stay in water, never on land
+  let depth: number;
+  switch (species) {
+    case 'turtle': case 'octopus': depth = Math.max(0.5, bed - 0.9 - hash(cx, cz, seed + 7) * 1.5); break;
+    case 'manta_ray': depth = Math.max(1, bed - 2.5 - hash(cx, cz, seed + 7) * 2); break;
+    case 'dolphin': depth = 1.5 + hash(cx, cz, seed + 7) * 3; break;
+    case 'jellyfish': depth = Math.min(bed - 1, 3 + hash(cx, cz, seed + 7) * 8); break;
+    case 'reef_shark': depth = Math.max(1.5, Math.min(bed - 2, 6 + hash(cx, cz, seed + 7) * 10)); break;
+    default: depth = Math.max(0.8, bed - 1.5 - hash(cx, cz, seed + 7) * 3);
+  }
+  // Heading follows the direction of travel.
+  const vx = -Math.sin(a) * radius * speed, vz = Math.cos(a * 0.8) * radius * 0.7 * 0.8 * speed;
+  return { id: `${cx}:${cz}:${slot}`, species, x, depth, z, heading: Math.atan2(vx, vz) };
+}
+
+/** Sea creatures within `radius` metres of (x, z) at time `t` (seconds). Deterministic: server and client agree. */
+export function creaturesNear(x: number, z: number, t: number, radius = 60): Creature[] {
+  const out: Creature[] = [];
+  const c0x = Math.floor((x - radius - 20) / CELL), c1x = Math.floor((x + radius + 20) / CELL);
+  const c0z = Math.floor((z - radius - 20) / CELL), c1z = Math.floor((z + radius + 20) / CELL);
+  for (let cx = c0x; cx <= c1x; cx++) {
+    for (let cz = c0z; cz <= c1z; cz++) {
+      // Reefs near islands are crowded (up to 3 per cell), the open sea is sparse (0–1).
+      const home = habitatAt((cx + 0.5) * CELL, (cz + 0.5) * CELL);
+      const roll = hash(cx, cz, 900);
+      const count = home === 'reef' ? 1 + Math.floor(roll * 3) : home === 'shelf' ? Math.floor(roll * 2.4) : roll < 0.35 ? 1 : 0;
+      for (let slot = 0; slot < count; slot++) {
+        const c = placeCreature(cx, cz, slot, t);
+        if (c && Math.hypot(c.x - x, c.z - z) <= radius) out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+// ───────── The surface and the shallows ─────────
+
+/** Wildlife that can be seen from the surface (through clear, shallow water): the reef dwellers. Dolphins and sharks have their own ambient renderer. */
+export const SURFACE_SPECIES: readonly SpeciesId[] = ['reef_fish', 'angelfish', 'turtle', 'jellyfish', 'manta_ray'];
+/** How far (m) a swimmer, wader or sailor can make out creatures swimming just below the surface. */
+export const SURFACE_SIGHT = 12;
+/** Island shallows: water this shallow (m) near an island is a safe place to swim. */
+export const SHALLOWS_DEPTH = 3;
+
+/** Creatures near enough to the surface to be seen from above, drawn rising to just under the waves. Deterministic like creaturesNear. */
+export function surfaceCreatures(x: number, z: number, t: number, radius = 60): Creature[] {
+  return creaturesNear(x, z, t, radius)
+    .filter(c => SURFACE_SPECIES.includes(c.species))
+    .map(c => ({ ...c, depth: Math.min(c.depth, 0.2) }));
+}
+
+/** Species visible from the surface within SURFACE_SIGHT of (x, z), shown regardless of how deep they really swim. */
+export function surfaceSpecies(x: number, z: number, t: number): SpeciesId[] {
+  const seen = new Set<SpeciesId>();
+  for (const c of surfaceCreatures(x, z, t, SURFACE_SIGHT)) seen.add(c.species);
+  return [...seen];
+}
+
+/** Knee-to-chest-deep water beside an island: swimmers here tire no one, and the sharks keep to deeper water. */
+export function inIslandShallows(x: number, z: number): boolean {
+  return !landAt(x, z) && seabedDepth(x, z) <= SHALLOWS_DEPTH && islandNear(x, z, 1.6) !== null;
+}
+
+/** Species a diver at (x, z, depth) can currently observe (within DIVE.observeRange). */
+export function observableSpecies(x: number, z: number, depth: number, t: number): SpeciesId[] {
+  const seen = new Set<SpeciesId>();
+  for (const c of creaturesNear(x, z, t, DIVE.observeRange)) {
+    const dy = c.depth - depth;
+    if (Math.hypot(c.x - x, c.z - z, dy) <= DIVE.observeRange) seen.add(c.species);
+  }
+  return [...seen];
+}

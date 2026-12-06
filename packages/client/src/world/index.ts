@@ -1,0 +1,446 @@
+// AHOY 3D world (Agent W). Full-window WebGL renderer, ocean/sky, ships, swimmers & props from snapshots,
+// event effects, chase camera, keyboard + touch sea input and graphics quality levels. Entry point called by main.ts.
+// v4 Phase C: two camera rigs write into scratch poses — the external chase rig (always updated: it also drives the
+// ocean patch, crew budget and effect focus) and the on-board DeckCameraRig — and the render camera blends between them
+// over 0.45 s (smoothstep: lerped position / FOV / far, slerped rotation, log-lerped near plane). The on-board
+// controller (onboard.ts) is registered for the UI via onboard-api.ts `getOnboardApi()`.
+import * as THREE from 'three';
+import type { Connection } from '../net/connection';
+import type { Mode, Store } from '../state/store';
+import { SHIP_CLASSES, groundY } from '@ahoy/shared';
+import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR, type CameraObstacle } from './camera';
+import { CAMERA_STATES, nextCameraState, shipStateFor, swimStateFor, type CameraState } from './camera-states';
+import { Effects } from './effects';
+import { EntityManager } from './entities';
+import { HarborLayer, LobbyShip } from './harbors';
+import { SailingInput } from './input';
+import { Labels } from './labels';
+import { IslandLayer } from './islands';
+import { Ocean } from './ocean';
+import { Underwater } from './underwater';
+import { AnimalLayer } from './animals';
+import { QuestPropsLayer } from './quest-props';
+import { getQuestWorld } from './quest-world';
+import { currentSky } from './islandlife';
+import { createAtmosphere } from './atmosphere';
+import { Fish } from './fish';
+import { OnBoardController } from './onboard';
+import { setOnboardApi } from './onboard-api';
+import { interactRegistry } from './interact';
+import { mountInteractPrompt } from '../ui/interact-prompt';
+import { mountCombat } from './combat-wiring';
+import { OnFootController, setOnFoot } from './onfoot';
+import { PALETTE } from './palette';
+import { QualityManager, type QualityPreset } from './quality';
+import { Sky } from './sky';
+import { TouchControls } from './touch';
+import { director, DEMO_CUTSCENE, type Cutscene } from './cutscene';
+import { CutsceneStage } from './cutscene-stage';
+import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes';
+import { CutsceneOverlay } from '../ui/cutscene';
+
+const FOV = 55;
+const NEAR = 0.5;
+const FAR = 6000;
+/** External ⇄ on-board camera blend (s). */
+const BLEND_SEC = 0.45;
+
+export function createWorld(host: HTMLElement, store: Store, net: Connection): void {
+  Object.assign(host.style, {
+    position: 'fixed', inset: '0', zIndex: '0', overflow: 'hidden', background: PALETTE.skyHorizon,
+  } satisfies Partial<CSSStyleDeclaration>);
+
+  const quality = new QualityManager(store);
+  let preset: QualityPreset = quality.preset;
+  const pixelRatio = () => Math.min(preset.pixelRatio, window.devicePixelRatio || 1);
+
+  // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
+  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2 && quality.quality !== 'low', powerPreference: 'high-performance' });
+  renderer.setPixelRatio(pixelRatio());
+  // Shader-status queries (getShaderInfoLog/getProgramInfoLog) are synchronous GPU round trips that stall the main
+  // thread on every program link; only pay for them when debugging shaders (?debugShaders).
+  renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has('debugShaders');
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const canvas = renderer.domElement;
+  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none;';
+  host.appendChild(canvas);
+  host.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, 1, NEAR, FAR);
+  camera.position.set(0, 30, 60);
+  /** The external chase rig's pose (the render camera blends from it to the on-board pose). */
+  const extCam = new THREE.PerspectiveCamera(FOV, 1, NEAR, FAR);
+  extCam.position.copy(camera.position);
+
+  const sky = new Sky(scene);
+  sky.createEnvironment(renderer, scene);
+  const ocean = new Ocean(scene);
+  // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
+  const islands = new IslandLayer(scene);
+  islands.setQuality(quality.quality);
+  const underwater = new Underwater(scene);
+  // Island animals (shared fauna.ts positions, animated here).
+  const animals = new AnimalLayer(scene);
+  const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
+  // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
+  const atmosphere = createAtmosphere(scene, renderer, store);
+  const fish = new Fish(scene);
+  const harbors = new HarborLayer(scene);
+  const lobbyShip = new LobbyShip(scene);
+  const labels = new Labels(host);
+  let effects: Effects | null = null;
+  const entities = new EntityManager(scene, labels, () => effects!);
+  entities.setMarine(fish); // hunting sharks swim in the marine renderer's instanced shark layer
+  effects = new Effects(scene, entities);
+  const fx = effects;
+  const rig = new CameraRig(extCam, host, () => store.mode === 'sea' && ob.view === 'external');
+  const deckRig = new DeckCameraRig(host, () => store.mode === 'sea' && ob.view === 'onboard');
+  const ob = new OnBoardController(store, net, entities, deckRig, () => rig.forwardXZ());
+  setOnboardApi(ob);
+  // Camera states (camera-states.ts): C / touch VIEW cycles Overview → Close → On deck → Overview. On deck is the
+  // on-board DeckCameraRig (V still toggles it directly); the other two are CameraRig states. The render camera blends.
+  // Swimming: the same three states at character scale, all in CameraRig (there 'deck' is the Character view). One
+  // shared state carries over: deck → jump → Character → climb back → deck (if available, else Close).
+  const swimmingNow = (): boolean => !!store.snapshot?.you?.swimmer;
+  const cameraState = (): CameraState => swimmingNow() ? rig.swimState : ob.view === 'onboard' ? 'deck' : rig.state;
+  const cycleCamera = (): void => {
+    if (store.mode !== 'sea') return;
+    if (swimmingNow()) {
+      const next = nextCameraState(rig.swimState, true);
+      rig.setSwimState(next);
+      store.toast(`Camera: ${CAMERA_STATES[next].swimLabel}`, 'info');
+      return;
+    }
+    deckReturnUntil = 0; // an explicit choice wins over a pending return to the deck view
+    const cur = cameraState(), next = nextCameraState(cur, ob.available);
+    if (next === cur) return;
+    if (cur === 'deck') ob.toggle();
+    if (next === 'deck') ob.toggle();
+    else rig.setState(next);
+    if (cameraState() === next) store.toast(`Camera: ${CAMERA_STATES[next].label}`, 'info');
+  };
+  window.addEventListener('keydown', e => {
+    const el = document.activeElement;
+    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    cycleCamera();
+  });
+  // Swimming is camera-relative in the rig's (latched) input frame, so travel alignment can't spiral (camera.ts).
+  const input = new SailingInput(store, net, () => rig.inputForwardXZ());
+  input.onboard = ob;
+  const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
+  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
+  mountInteractPrompt(onFoot);
+  const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter() }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
+  input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
+  new TouchControls(store, input);
+  let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
+  // Shared camera state across ship ⇄ water: the last on-ship state, the swim edge, and a pending "back on deck".
+  let shipCamState: CameraState = 'overview';
+  let wasSwimming = false;
+  let deckReturnUntil = 0;
+  const obstacles: CameraObstacle[] = [];
+  const MERCHANT_HULL = { length: 22, beam: 8 };
+  /** Hulls within 60 m of the swimmer (interpolated ship poses; merchants from the snapshot). */
+  const nearHulls = (x: number, z: number): CameraObstacle[] => {
+    obstacles.length = 0;
+    const snap = store.snapshot;
+    for (const s of snap?.ships ?? []) {
+      const p = entities.shipPose(s.id) ?? s;
+      const c = SHIP_CLASSES[s.shipClass];
+      if (c && Math.hypot(p.x - x, p.z - z) < 60) obstacles.push({ x: p.x, z: p.z, heading: p.heading, length: c.length, beam: c.beam });
+    }
+    for (const m of snap?.merchants ?? []) {
+      if (Math.hypot(m.x - x, m.z - z) < 60) obstacles.push({ x: m.x, z: m.z, heading: m.heading, ...MERCHANT_HULL });
+    }
+    return obstacles;
+  };
+
+  let width = 1, height = 1;
+  let scaleFov = -1;
+  const setFxScale = () => {
+    scaleFov = camera.fov;
+    fx.setScale((height * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)));
+  };
+  const resize = () => {
+    width = Math.max(1, host.clientWidth || window.innerWidth);
+    height = Math.max(1, host.clientHeight || window.innerHeight);
+    renderer.setPixelRatio(pixelRatio());
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    extCam.aspect = width / height;
+    extCam.updateProjectionMatrix();
+    setFxScale();
+  };
+  window.addEventListener('resize', resize);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
+
+  quality.onChange((p) => {
+    preset = p;
+    renderer.shadowMap.enabled = p.shadowSize > 0;
+    sky.setShadowQuality(p.shadowSize);
+    ocean.setQuality(p.oceanSegments, p.oceanDetail);
+    islands.setQuality(quality.quality);
+    fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
+    fx.normal.setBudget(p.particles);
+    fx.glow.setBudget(p.glowParticles);
+    fx.emitScale = p.emitScale;
+    labels.distScale = p.labelDist;
+    labels.maxShown = p.maxLabels;
+    resize();
+  });
+
+  store.onEvent((e) => {
+    if (store.mode === 'sea') fx.push(e, performance.now(), entities.delayMs);
+  });
+
+  // ── post-processing hook (game-aa) ──
+  // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
+  // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
+  let postFx: { shardInShader: boolean } | null = null;
+  void import('./post').then(({ installPostFx }) => { postFx = installPostFx({
+    renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
+    cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
+  }); });
+  // ── cutscenes (docs/CUTSCENES.md) ──
+  // The director drives the render camera while a cutscene plays; the overlay draws bars, captions and the skip hint.
+  // Try it: ?cutscene=demo, or window.__ahoyCutscene('intro-1' | 'clear-3' | 'demo') in the console (ignores the seen list).
+  const cutsceneUi = new CutsceneOverlay();
+  try { director.setReducedMotion(!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { /* keep motion */ }
+  const stage = new CutsceneStage(scene);
+  director.onDone(() => stage.end());
+  /** Your ship at sea (standing height = your own feet on deck), or the captain on the lobby quay. */
+  const anchorNow = () => {
+    const own = store.mode === 'sea' ? entities.ownPose() : null;
+    if (own) return { x: own.x, z: own.z, heading: own.heading ?? 0, y: entities.ownFigurePose()?.y ?? 1 };
+    const sub = lobbyShip.focus.subject;
+    return { x: sub?.x ?? rig.focus.x, z: sub?.z ?? rig.focus.z, heading: lobbyShip.focus.yaw ?? 0, y: sub?.y ?? 1 };
+  };
+  const playCut = (cs: Cutscene) => {
+    const a = anchorNow();
+    director.play(cs, a);
+    stage.begin(cs, a, a.y);
+  };
+  const playDemo = () => playCut(DEMO_CUTSCENE);
+  // Story triggers: a stage's intro plays once when the voyage starts, its clear cutscene once on the first clear.
+  // Both wait for the world to be ready (your ship at sea / the harbour in the lobby), then play once per device.
+  let pendingCut: { cs: Cutscene; mode: 'sea' | 'lobby'; since: number } | null = null;
+  let introStage = 0;
+  const queueCut = (cs: Cutscene | null, mode: 'sea' | 'lobby') => {
+    if (!cs || seenCutscenes().has(cs.id)) return;
+    pendingCut = { cs, mode, since: performance.now() };
+  };
+  store.subscribe(() => {
+    const run = store.campaignRun;
+    if (run && store.mode === 'sea' && run.stage !== introStage) { introStage = run.stage; queueCut(introFor(run.stage), 'sea'); }
+    if (!run && store.mode === 'lobby') introStage = 0;
+    const r = store.stageClear?.stage;
+    if (r && r.cleared && r.firstClear && (!pendingCut || pendingCut.cs.id !== `clear-${r.stage}`)) queueCut(clearFor(r.stage), 'lobby');
+  });
+  const tickPending = () => {
+    const pc = pendingCut;
+    if (!pc || director.active) return;
+    if (store.mode !== pc.mode || performance.now() - pc.since > 15000) { if (store.mode !== pc.mode && performance.now() - pc.since < 15000) return; pendingCut = null; return; }
+    if (pc.mode === 'sea' && !entities.ownPose()) return;
+    if (pc.mode === 'lobby' && performance.now() - pc.since < 600) return; // let the harbour render a moment first
+    pendingCut = null;
+    markCutsceneSeen(pc.cs.id);
+    playCut(pc.cs);
+  };
+  (window as unknown as { __ahoyCutscene?: (id?: string) => void }).__ahoyCutscene = (id?: string) => {
+    if (!id || id === 'demo') { playDemo(); return; }
+    const m = /^(intro|clear)-(\d+)$/.exec(id);
+    const cs = m ? (m[1] === 'intro' ? introFor(+m[2]) : clearFor(+m[2])) : null;
+    if (cs) playCut(cs);
+  };
+  (window as unknown as { __ahoyCutsceneSeek?: (t: number) => void }).__ahoyCutsceneSeek = (t: number) => director.seek(t);
+  (window as unknown as { __ahoyCutsceneDebug?: () => unknown }).__ahoyCutsceneDebug = () => ({ pose: director.pose, state: director.state(), shot: director.shotIndex, cam: camera.position.toArray(), stage: stage.debug() });
+  const autoCut = new URLSearchParams(location.search).get('cutscene');
+  if (autoCut) setTimeout(() => (window as unknown as { __ahoyCutscene: (id?: string) => void }).__ahoyCutscene(autoCut), 2500);
+  // ── end cutscenes ──
+  // ── end post-processing hook (game-aa) ──
+
+  const start = performance.now();
+  let last = start;
+  let lastMode: Mode | null = null;
+  const shadowConfigured = new WeakSet<THREE.Object3D>();
+  let nextShadowScan = 0;
+
+  const frame = (now: number) => {
+    requestAnimationFrame(frame);
+    const raw = (now - last) / 1000;
+    const dt = Math.min(0.1, Math.max(0, raw));
+    last = now;
+    const t = (now - start) / 1000;
+    quality.sample(raw);
+
+    if (store.mode !== lastMode) {
+      lastMode = store.mode;
+      rig.resetNext();
+      fx.clear();
+      entities.clear();
+      blend = 0; // voyage start / end: never blend into or out of the lobby
+    }
+
+    harbors.sync(store);
+    harbors.animate(t, dt, camera.position);
+
+    if (store.mode === 'sea') {
+      lobbyShip.hide();
+      entities.sailOverride = input.atHelm ? input.localSail : null;
+      const blendBefore = blend;
+      onFoot.frame(dt);
+      ob.preUpdate(dt, now);
+      entities.ownOnboard = ob.view === 'onboard';
+      entities.update(store, now, t, dt, rig.focus);
+      const swimmer = store.snapshot?.you?.swimmer ? entities.ownSwimmerPose() : null;
+      const own = entities.ownPose();
+      const swimming = swimmingNow();
+      if (swimming && !wasSwimming) {
+        // Into the water: the matching swim state (on deck → Character). From the on-deck view, start the swimming
+        // camera at the deck camera so it glides (the render camera also blends out of the frozen deck pose).
+        rig.setSwimState(swimStateFor(shipCamState));
+        if (blendBefore > 0) rig.seedFrom(camera.position);
+        deckReturnUntil = 0;
+      } else if (!swimming && wasSwimming) {
+        // Back aboard: the state you had; Character → on deck once it is available (else Close).
+        // (The deck needs a moment to become available after the climb: show Close meanwhile, for up to 4 s.)
+        const s = shipStateFor(rig.swimState, true);
+        rig.setState(shipStateFor(s, false) as Exclude<CameraState, 'deck'>);
+        deckReturnUntil = s === 'deck' ? t + 4 : 0;
+      }
+      wasSwimming = swimming;
+      if (deckReturnUntil > 0 && !swimming && ob.view === 'external' && ob.available) { ob.toggle(); deckReturnUntil = 0; }
+      else if (deckReturnUntil > 0 && t > deckReturnUntil) deckReturnUntil = 0;
+      if (swimmer) {
+        rig.followSwimmer(swimmer, dt, t, own ? own.heading + Math.PI : undefined, swimmer.phase === 'swimming' ? undefined : 0.55,
+          { steering: input.swimSteering, obstacles: nearHulls(swimmer.x, swimmer.z) });
+      } else if (own) rig.follow(own, dt, t);
+      else rig.idle(dt, t);
+    } else {
+      ob.preUpdate(dt, now);
+      lobbyShip.update(store, harbors, t, dt);
+      const f = lobbyShip.focus;
+      rig.orbit(f.x, f.z, f.length, dt, t, f.yaw, f.subject);
+    }
+
+    // On-board camera pose (only while on board or blending), then blend into the render camera.
+    let deckPose = false;
+    if (store.mode === 'sea' && (ob.view === 'onboard' || blend > 0)) {
+      const od = entities.ownDeck();
+      const fig = entities.ownFigurePose();
+      if (od && fig) {
+        od.vis.root.updateMatrixWorld(true);
+        const m = od.vis.motion;
+        deckRig.update({
+          deck: od.vis.deck, heading: od.heading, length: od.vis.length, feet: fig, layout: od.vis.layout,
+          halfBeamAt: (z) => od.vis.halfBeamAt(z),
+          motion: { pitch: m.pitch, roll: m.roll, heel: m.heel - od.list, list: od.list, floodPitch: m.floodPitch, floodRoll: m.floodRoll },
+          sway: store.settings.cameraSway ?? 'reduced',
+        }, dt);
+        deckPose = true;
+      }
+    }
+    // Leaving the deck without a deck pose (jumped overboard: your figure is gone): blend out from the last deck pose.
+    const fadeOut = !deckPose && store.mode === 'sea' && ob.view === 'external' && blend > 0;
+    blend = deckPose || fadeOut ? Math.max(0, Math.min(1, blend + (ob.view === 'onboard' ? dt : -dt) / BLEND_SEC)) : 0;
+    const w = blend * blend * (3 - 2 * blend);
+    entities.ownHidden = ob.view === 'onboard' && w > 0.5 && deckRig.firstPerson;
+    if (w <= 0) {
+      camera.position.copy(extCam.position);
+      camera.quaternion.copy(extCam.quaternion);
+    } else if (w >= 1) {
+      camera.position.copy(deckRig.position);
+      camera.quaternion.copy(deckRig.quaternion);
+    } else {
+      camera.position.lerpVectors(extCam.position, deckRig.position, w);
+      camera.quaternion.slerpQuaternions(extCam.quaternion, deckRig.quaternion, w);
+    }
+    if (store.mode === 'sea' && !swimmingNow() && !rig.swimming) shipCamState = cameraState();
+    // External FOV comes from the camera state (overview 80 deg, close 60 deg; damped), on deck ONBOARD_FOV (52 deg).
+    // Swimming: the swim state's FOV (80 / 60 / 52 deg), also through rig.fov.
+    const extFov = store.mode === 'sea' ? rig.fov : FOV;
+    const fov = extFov + (ONBOARD_FOV - extFov) * w;
+    const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
+    const far = FAR + (ONBOARD_FAR - FAR) * w;
+    // Cutscene camera: takes over the pose and FOV after every rig and blend has run.
+    tickPending();
+    cutsceneUi.update(dt);
+    director.update(dt);
+    stage.update(director.shotIndex, director.elapsedSec, (i) => director.shotStart(i));
+    const cutscene = director.active;
+    if (cutscene) {
+      const p = director.pose;
+      camera.position.set(p.position.x, p.position.y, p.position.z);
+      camera.lookAt(p.lookAt.x, p.lookAt.y, p.lookAt.z);
+    }
+    const fovNow = cutscene ? director.pose.fov : fov;
+    const nearNow = cutscene ? 0.3 : near;
+    const farNow = cutscene ? FAR : far;
+    if (camera.fov !== fovNow || camera.near !== nearNow || camera.far !== farNow) {
+      camera.fov = fovNow; camera.near = nearNow; camera.far = farNow;
+      camera.updateProjectionMatrix();
+    }
+    // Shard look below high quality (no output shader): a CSS filter on the canvas host instead.
+    const cs = director.state();
+    const cssShard = cs.shard > 0.01 && !(postFx as { shardInShader: boolean } | null)?.shardInShader;
+    host.style.filter = cssShard
+      ? `grayscale(${(cs.shard * 0.85).toFixed(2)}) sepia(${(cs.shard * 0.7).toFixed(2)}) hue-rotate(${(-8 * cs.shard).toFixed(1)}deg) contrast(${(1 + cs.shard * 0.12).toFixed(2)}) brightness(${(1 - cs.shard * 0.1).toFixed(2)})`
+      : '';
+    if (camera.fov !== scaleFov) setFxScale();
+
+    // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
+    const ownSwim = store.mode === 'sea' ? store.snapshot?.you?.swimmer : undefined;
+    const diving = !!ownSwim?.diving;
+    if (store.mode === 'sea') {
+      const floor = groundY(camera.position.x, camera.position.z) + 0.8;
+      if (!diving && camera.position.y < floor && floor > 0) camera.position.y = floor;
+    }
+    underwater.clampCamera(camera, diving);
+
+    ocean.update(t, rig.focus.x, rig.focus.z);
+    islands.update(t, rig.focus);
+    {
+      // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      animals.update({
+        t, worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t,
+        focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
+      });
+    }
+    questProps.update(dt, t, rig.focus, quality.quality);
+    combat.update(dt, t, width, height);
+    fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
+    sky.followFocus(rig.focus.x, rig.focus.z);
+    // Register newly spawned ships and crew at a bounded frequency.
+    if (t >= nextShadowScan) {
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object) || object.userData.skipAutoShadow) return;
+        shadowConfigured.add(object);
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        if (materials.some(m => m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)) {
+          object.castShadow = materials.every(m => !m.transparent);
+          object.receiveShadow = true;
+        }
+      });
+      nextShadowScan = t + 0.5;
+    }
+    atmosphere.update(dt, t, camera);
+    sky.update(t, camera);
+    // Underwater look: after the atmosphere (which rewrites fog and background every frame), before the render.
+    const pose = diving ? entities.ownSwimmerPose() : null;
+    underwater.update({
+      diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
+      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
+    });
+    fx.update(now, dt);
+    renderer.render(scene, camera);
+    labels.render(camera, width, height);
+  };
+  requestAnimationFrame(frame);
+}

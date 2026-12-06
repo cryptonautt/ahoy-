@@ -1,0 +1,585 @@
+// One character instance: a rigid-skinned SkinnedMesh (shared cached geometry + shared material, per-instance bones),
+// hand props, procedural pose solving (FK + analytic two-bone IK) and smooth pose transitions.
+// Per-instance GPU resources: the skeleton's bone texture and, only while fading, one transparent material clone.
+import * as THREE from 'three';
+import { hashSeed } from '@ahoy/shared';
+import type { Character, CharacterOptions, CombatProp, Pose } from './index';
+import { acquireBody, releaseBody, resolveStyle } from './body';
+import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
+import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
+import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
+import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
+import { GRIP, handFrame } from './reference-hands';
+import { FAR_TICK, FigureLod } from './lod';
+import { referenceDims, referenceSpec } from './reference-cast';
+
+const BLEND_SEC = 0.32;
+/** Combat clips blend in quickly: a slash's wind-up is only ~0.25 s. */
+const SHOT_BLEND_SEC = 0.09;
+const SIDES = [1, -1] as const;
+/** Animation tick per quality (low/medium figures re-solve at a reduced rate; high every frame). */
+const TICK: Record<string, number> = { low: 1 / 20, medium: 1 / 30, high: 0 };
+let instanceCounter = 0;
+
+// Scratch (never allocate per frame).
+const _inv = new THREE.Matrix4();
+const _mA = new THREE.Matrix4();
+const _mB = new THREE.Matrix4();
+const _mC = new THREE.Matrix4();
+const _basis = new THREE.Matrix4();
+const _T = new THREE.Vector3();
+const _P = new THREE.Vector3();
+const _D = new THREE.Vector3();
+const _Pp = new THREE.Vector3();
+const _u = new THREE.Vector3();
+const _f = new THREE.Vector3();
+const _X = new THREE.Vector3();
+const _Yv = new THREE.Vector3();
+const _Z = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _one = new THREE.Vector3(1, 1, 1);
+const _down = new THREE.Vector3(0, -1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+// Grip fitting (fitGrips): the hands' grip channel axis and palm normal in each hand bone's frame (left mirrors x).
+const CH_R = GRIP.axis.clone(), CH_L = CH_R.clone().setX(-CH_R.x);
+const PALM_R = handFrame().N, PALM_L = PALM_R.clone().setX(-PALM_R.x);
+const _gChest = new THREE.Quaternion(), _gFa = new THREE.Quaternion(), _gHand = new THREE.Quaternion();
+const _gProp = new THREE.Quaternion(), _gRot = new THREE.Quaternion();
+const _gAxis = new THREE.Vector3(), _gC = new THREE.Vector3(), _gN = new THREE.Vector3(), _gB = new THREE.Vector3();
+const _gR = new THREE.Vector3(), _gL = new THREE.Vector3(), _gDir = new THREE.Vector3(), _gTarget = new THREE.Vector3();
+const _gM = new THREE.Matrix4(), _gM2 = new THREE.Matrix4();
+/** Cannonball centre above the midpoint of the two grips (it rests on the fists). */
+const BALL_LIFT = 0.08;
+
+const ss = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
+
+/** Keep coat-skirt hems at least this far above the deck (feet stand at root y = 0). */
+const SKIRT_CLEARANCE = 0.03;
+/** Swing search for the skirt fix: step (rad) and maximum swing, tried both forward and backward about the hips' X axis. */
+const SKIRT_STEP = 0.06;
+const SKIRT_MAX = 1.3;
+const _hipsW = new THREE.Quaternion();
+const _skW = new THREE.Quaternion();
+const _skTry = new THREE.Quaternion();
+const _pivot = new THREE.Vector3();
+const _sx = new THREE.Vector3();
+/**
+ * Hem sample points per skirt bone, as bind-pose offsets from that bone's pivot: the lowest vertex overall, the lowest
+ * toward the front and the lowest toward the back (coat panels flare, so a swing that lifts one edge can drop the other).
+ * Cached per shared body geometry; empty = no skirt panels.
+ */
+const skirtHemCache = new WeakMap<THREE.BufferGeometry, { left: THREE.Vector3[]; right: THREE.Vector3[] }>();
+function skirtHem(geo: THREE.BufferGeometry, pivotL: THREE.Vector3, pivotR: THREE.Vector3) {
+  let hem = skirtHemCache.get(geo);
+  if (hem) return hem;
+  hem = { left: [], right: [] };
+  const pos = geo.getAttribute('position'), idx = geo.getAttribute('skinIndex'), wt = geo.getAttribute('skinWeight');
+  if (pos && idx && wt) {
+    for (const [bone, out, pivot] of [[B.skL, hem.left, pivotL], [B.skR, hem.right, pivotR]] as const) {
+      let low: THREE.Vector3 | null = null, front: THREE.Vector3 | null = null, back: THREE.Vector3 | null = null;
+      let minY = Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        let on = false;
+        for (let k = 0; k < 4; k++) if (idx.getComponent(i, k) === bone && wt.getComponent(i, k) > 0.5) { on = true; break; }
+        if (on) minY = Math.min(minY, pos.getY(i));
+      }
+      if (!Number.isFinite(minY)) continue;
+      // Points within 6 cm of the hem count as hem; keep the lowest, the front-most and the back-most of them.
+      for (let i = 0; i < pos.count; i++) {
+        let on = false;
+        for (let k = 0; k < 4; k++) if (idx.getComponent(i, k) === bone && wt.getComponent(i, k) > 0.5) { on = true; break; }
+        if (!on || pos.getY(i) > minY + 0.06) continue;
+        const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).sub(pivot);
+        if (!low || v.y < low.y) low = v;
+        if (!front || v.z > front.z) front = v;
+        if (!back || v.z < back.z) back = v;
+      }
+      for (const v of [low, front, back]) if (v) out.push(v);
+    }
+  }
+  skirtHemCache.set(geo, hem);
+  return hem;
+}
+
+/**
+ * Analytic two-bone IK in the parent's space. Writes the upper bone's local rotation into `outQ` and returns the lower
+ * bone's local x-rotation. `fold` = +1 for arms (forearm folds toward local +Z), -1 for legs (shin folds toward -Z).
+ */
+function solveTwoBone(parentWorld: THREE.Matrix4, rest: THREE.Vector3, a: number, b: number, target: THREE.Vector3, pole: THREE.Vector3, fold: 1 | -1, outQ: THREE.Quaternion): number {
+  _inv.copy(parentWorld).invert();
+  _T.copy(target).applyMatrix4(_inv);
+  _P.copy(pole).transformDirection(_inv);
+  _D.subVectors(_T, rest);
+  let d = _D.length();
+  if (d < 1e-5) _D.set(0, -1, 0); else _D.divideScalar(d);
+  d = Math.max(Math.abs(a - b) + 0.02, Math.min(d, (a + b) * 0.9995));
+  const cosA = (a * a + d * d - b * b) / (2 * a * d);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  const cosE = (a * a + b * b - d * d) / (2 * a * b);
+  const bend = Math.PI - Math.acos(Math.max(-1, Math.min(1, cosE)));
+  _Pp.copy(_P).addScaledVector(_D, -_P.dot(_D));
+  if (_Pp.lengthSq() < 1e-8) { _Pp.set(0, 0, 1).addScaledVector(_D, -_D.z); if (_Pp.lengthSq() < 1e-8) _Pp.set(1, 0, 0); }
+  _Pp.normalize();
+  const ca = Math.cos(alpha), sa = Math.sin(alpha);
+  _u.copy(_D).multiplyScalar(ca).addScaledVector(_Pp, sa);           // upper-bone direction (toward the pole)
+  _f.copy(_D).multiplyScalar(sa).addScaledVector(_Pp, -ca);          // in-plane perpendicular toward the target side
+  _Yv.copy(_u).negate();
+  _Z.copy(_f).multiplyScalar(fold);
+  _X.crossVectors(_Yv, _Z);
+  _basis.makeBasis(_X, _Yv, _Z);
+  outQ.setFromRotationMatrix(_basis);
+  return fold > 0 ? -bend : bend;
+}
+
+export class CharacterFigure implements Character {
+  readonly root = new THREE.Group();
+  readonly height: number;
+  private readonly mesh: THREE.SkinnedMesh;
+  private readonly bones: THREE.Bone[];
+  private readonly rest: THREE.Vector3[];
+  private readonly skeleton: THREE.Skeleton;
+  private readonly bodyKey: string;
+  private readonly P = new PoseState();
+  private readonly ctx: PoseCtx;
+  private readonly tq: THREE.Quaternion[] = [];
+  private readonly fromQ: THREE.Quaternion[] = [];
+  private readonly hipsT = new THREE.Vector3();
+  private readonly fromHips = new THREE.Vector3();
+  private readonly quality: CharacterOptions['quality'];
+  /** Prop meshes keyed by `${hand}:${id}` ('R:cutlass', 'L:cutlass', 'line'). */
+  private readonly props = new Map<string, THREE.Mesh>();
+  private readonly phase: number;
+  private readonly rate: number;
+  private pose: Pose = 'idle';
+  private blend = 1;
+  /** Seconds the current pose blend takes (combat clips blend faster than station poses). */
+  private blendSec = BLEND_SEC;
+  /** One-shot combat clip: the pose to resume afterwards, elapsed/duration, and whether it freezes at HOLD_U. */
+  private shot: { pose: Pose; base: Pose; t: number; dur: number; hold: boolean } | null = null;
+  private started = false;
+  private own = false;
+  private fade = 1;
+  private fadeMat: CharMaterial | null = null;
+  private fadeOwn = false;
+  private disposed = false;
+  private acc = 0;
+  /** Distance LOD (lod.ts): far body + slower re-solve + no props beyond ~40 m. */
+  private readonly lod: FigureLod;
+  private far = false;
+  /** Hem sample offsets from each skirt pivot (bind pose); empty = no skirt panels. */
+  private hemL: THREE.Vector3[] = [];
+  private hemR: THREE.Vector3[] = [];
+
+  constructor(opts: CharacterOptions, height: number) {
+    this.height = height;
+    this.quality = opts.quality;
+    const style = resolveStyle(opts.look, opts.role);
+    const ref = opts.referenceId === 'custom' ? undefined : opts.referenceId;
+    if (ref) style.dims = referenceDims(ref);
+    const { key, geo } = acquireBody(opts.look, opts.role, opts.owner, opts.quality, ref);
+    this.root.name = ref ?? 'custom-character';
+    if (ref) this.root.userData = { referenceId: ref, title: referenceSpec(ref).name, status: 'stylized-first-pass' };
+    this.bodyKey = key;
+    const { bones, rest } = createBones(style.dims);
+    this.bones = bones; this.rest = rest;
+    this.mesh = new THREE.SkinnedMesh(geo, characterMaterial());
+    this.mesh.add(bones[0]);
+    this.skeleton = new THREE.Skeleton(bones);
+    this.mesh.bind(this.skeleton);
+    // Generous fixed bounds covering every pose (swim stretches ~1.5 m fore/aft, climb reaches overhead).
+    this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.8, 0), 2.4);
+    this.root.add(this.mesh);
+    this.lod = new FigureLod(this.mesh, geo, ref, !!opts.own);
+    for (let i = 0; i < BONE_COUNT; i++) { this.tq.push(new THREE.Quaternion()); this.fromQ.push(new THREE.Quaternion()); }
+    const bindPivot = (sk: number) => rest[B.root].clone().add(rest[B.hips]).add(rest[sk]);
+    const hem = skirtHem(geo, bindPivot(B.skL), bindPivot(B.skR));
+    this.hemL = hem.left; this.hemR = hem.right;
+    const seed = (hashSeed(`${opts.look}:${opts.role}:${opts.owner}`) ^ Math.imul(++instanceCounter, 0x9e3779b1)) >>> 0;
+    this.phase = (seed % 10007) / 10007 * 97;
+    this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref, rate: this.rate };
+    this.update(0, 0);
+  }
+
+  setPose(pose: Pose): void {
+    // A running one-shot keeps playing; the new pose is what we return to afterwards.
+    if (this.shot) { this.shot.base = pose; return; }
+    this.switchTo(pose, BLEND_SEC);
+  }
+
+  private switchTo(pose: Pose, blendSec: number, force = false): void {
+    if (pose === this.pose && !force) return;
+    this.pose = pose;
+    this.blendSec = blendSec;
+    if (!this.started) return;
+    for (let i = 0; i < BONE_COUNT; i++) this.fromQ[i].copy(this.bones[i].quaternion);
+    this.fromHips.copy(this.bones[B.hips].position);
+    this.blend = 0;
+  }
+
+  setWeapon(weapon: CombatProp): void { this.ctx.weapon = weapon; }
+
+  play(pose: Pose, durationSec: number, hold = false): void {
+    const dur = Math.max(0.05, Number.isFinite(durationSec) ? durationSec : 0.5);
+    const base = this.shot ? this.shot.base : this.pose;
+    this.shot = { pose, base, t: 0, dur, hold };
+    // Restart even if the same clip is already showing; blend quickly so the telegraph reads.
+    this.switchTo(pose, SHOT_BLEND_SEC, true);
+  }
+
+  stopPlay(): void {
+    if (!this.shot) return;
+    const base = this.shot.base;
+    this.shot = null;
+    this.switchTo(base, SHOT_BLEND_SEC * 1.5, true);
+  }
+
+  playing(): Pose | null { return this.shot ? this.shot.pose : null; }
+
+  update(dt: number, t: number): void {
+    if (this.disposed) return;
+    if (this.lod.hidden) return;
+    this.acc += dt;
+    const far = this.lod.step(), swapped = far !== this.far;
+    this.far = far;
+    if (this.started && !swapped && this.acc < (far ? FAR_TICK : TICK[this.quality] ?? 0)) return;
+    dt = this.acc; this.acc = 0;
+    const c = this.ctx;
+    c.T = t * this.rate + this.phase;
+    const shot = this.shot;
+    if (shot) {
+      shot.t += dt;
+      const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
+      if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
+      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
+      else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
+    }
+    POSES[this.pose](this.P, c);
+    this.solve();
+    const bones = this.bones;
+    if (this.blend < 1 && this.started) {
+      this.blend = Math.min(1, this.blend + dt / this.blendSec);
+      const w = ss(this.blend);
+      for (let i = 0; i < BONE_COUNT; i++) bones[i].quaternion.slerpQuaternions(this.fromQ[i], this.tq[i], w);
+      bones[B.hips].position.lerpVectors(this.fromHips, this.hipsT, w);
+    } else {
+      for (let i = 0; i < BONE_COUNT; i++) bones[i].quaternion.copy(this.tq[i]);
+      bones[B.hips].position.copy(this.hipsT);
+      this.blend = 1;
+    }
+    this.started = true;
+    this.placeProps();
+  }
+
+  private local(i: number, q: THREE.Quaternion, out: THREE.Matrix4): THREE.Matrix4 {
+    return out.compose(i === B.hips ? this.hipsT : this.rest[i], q, _one);
+  }
+
+  private solve(): void {
+    const P = this.P, q = this.tq;
+    q[B.root].identity();
+    q[B.hips].setFromEuler(P.hips);
+    q[B.spine].setFromEuler(P.spine);
+    q[B.chest].setFromEuler(P.chest);
+    q[B.head].setFromEuler(P.head);
+    this.hipsT.copy(P.hipsPos);
+    const wHips = this.local(B.hips, q[B.hips], _mA);
+    const wChest = _mB.multiplyMatrices(wHips, this.local(B.spine, q[B.spine], _mC));
+    wChest.multiply(this.local(B.chest, q[B.chest], _mC));
+
+    for (const side of SIDES) {
+      const a = side > 0 ? P.armL : P.armR;
+      const ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+      let elbow: number;
+      if (a.ik) elbow = solveTwoBone(wChest, this.rest[ua], LIMBS.upper, LIMBS.fore, a.target, a.pole, 1, q[ua]);
+      else { q[ua].setFromEuler(a.upper); elbow = a.elbow; }
+      q[fa].setFromAxisAngle(X_AXIS, elbow);
+      q[hd].setFromEuler(a.hand);
+    }
+    this.fitGrips(wChest);
+    for (const side of SIDES) {
+      const l = side > 0 ? P.legL : P.legR;
+      const th = side > 0 ? B.thL : B.thR, sh = side > 0 ? B.shL : B.shR, ft = side > 0 ? B.ftL : B.ftR;
+      let knee: number;
+      if (l.ik) knee = solveTwoBone(wHips, this.rest[th], LIMBS.thigh, LIMBS.shin, l.target, l.pole, -1, q[th]);
+      else { q[th].setFromEuler(l.thigh); knee = l.knee; }
+      q[sh].setFromAxisAngle(X_AXIS, knee);
+      // Coat skirt panel follows the thigh part-way (so crouches don't lift a rigid slab).
+      const sk = side > 0 ? B.skL : B.skR;
+      q[sk].identity().slerp(q[th], 0.5);
+      this.keepSkirtAboveDeck(sk, q);
+      if (l.pitch === null) q[ft].identity();
+      else {
+        // Keep the foot level (or at a set pitch) in root space regardless of the leg above it.
+        _q.copy(q[B.hips]).multiply(q[th]).multiply(q[sh]).invert();
+        _q2.setFromAxisAngle(X_AXIS, l.pitch);
+        q[ft].multiplyQuaternions(_q, _q2);
+      }
+    }
+  }
+
+  /**
+   * Turn each holding hand so its grip channel runs along the held prop's handle (props.ts PROP_GRIP) instead of
+   * letting the handle cut through the fingers. With `twoHand`, the left wrist also slides so the left grip lands on
+   * the right-hand prop's shaft, then turns along it. Works on the target pose (q = this.tq), like the IK.
+   */
+  private fitGrips(wChest: THREE.Matrix4): void {
+    const P = this.P, q = this.tq;
+    _gChest.setFromRotationMatrix(wChest);
+    if (P.propR === 'ball') {
+      // Two fists cradle the shot from below and the sides: turn each palm toward the ball centre.
+      this.gripAt(-1, wChest, _gR); this.gripAt(1, wChest, _gL);
+      _gTarget.addVectors(_gR, _gL).multiplyScalar(0.5); _gTarget.y += BALL_LIFT;
+      for (const side of SIDES) this.palmToward(side, side > 0 ? _gL : _gR, _gTarget);
+      return;
+    }
+    if (P.propR) this.fitHand(-1, P.propR, P.propDir, P.propUp);
+    if (P.twoHand && P.propR && P.armL.ik && PROP_GRIP[P.propR]) {
+      _gDir.copy(P.propDir).normalize();
+      this.gripAt(-1, wChest, _gR);
+      for (let it = 0; it < 3; it++) {
+        this.fitHand(1, P.propR, P.propDir, P.propUp);
+        this.gripAt(1, wChest, _gL);
+        // Move the wrist by the left grip's offset from the shaft line (sliding along the shaft toward the shoulder
+        // when the pose's grip is out of reach), re-solve the arm.
+        let along = _gB.subVectors(_gL, _gR).dot(_gDir);
+        _gN.copy(this.rest[B.uaL]).applyMatrix4(wChest);
+        const t0 = _gB.subVectors(_gN, _gR).dot(_gDir), h2 = _gB.lengthSq() - t0 * t0;
+        const reach = (LIMBS.upper + LIMBS.fore) * 0.97 + LEN.grip * 0.5;
+        if (h2 < reach * reach) { const w = Math.sqrt(reach * reach - h2); along = Math.max(t0 - w, Math.min(t0 + w, along)); }
+        else along = t0;
+        _gB.copy(_gR).addScaledVector(_gDir, along).sub(_gL);
+        _gTarget.setFromMatrixPosition(_gM).add(_gB);   // from where the wrist actually is (IK may have clamped)
+        const elbow = solveTwoBone(wChest, this.rest[B.uaL], LIMBS.upper, LIMBS.fore, _gTarget, P.armL.pole, 1, q[B.uaL]);
+        q[B.faL].setFromAxisAngle(X_AXIS, elbow);
+        q[B.hdL].setFromEuler(P.armL.hand);
+      }
+      this.fitHand(1, P.propR, P.propDir, P.propUp);
+    } else if (P.propL) this.fitHand(1, P.propL, P.propLDir, P.propLUp);
+  }
+
+  /** Rotate one hand (side +1 = left) onto prop `id` held along dir/up (root space); see props.ts PROP_GRIP. */
+  private fitHand(side: 1 | -1, id: PropId, dir: THREE.Vector3, up: THREE.Vector3): void {
+    const g = PROP_GRIP[id];
+    if (!g) return;
+    const q = this.tq;
+    const ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    orient(_gProp, dir, up);
+    _gAxis.copy(g.axis).applyQuaternion(_gProp);
+    _gFa.copy(_gChest).multiply(q[ua]).multiply(q[fa]);
+    _gHand.copy(_gFa).multiply(q[hd]);
+    _gC.copy(side > 0 ? CH_L : CH_R).applyQuaternion(_gHand);
+    if (g.sign === 0 && _gC.dot(_gAxis) < 0) _gAxis.negate();
+    // Smallest turn that lays the channel along the handle (keeps the pose's own wrist roll as far as possible) ...
+    _gRot.setFromUnitVectors(_gC, _gAxis);
+    _gHand.premultiply(_gRot);
+    if (g.body) {
+      // ... then roll about the handle so the prop's bulk sits beyond the fingers, not through them.
+      _gB.copy(g.body).applyQuaternion(_gProp);
+      _gN.copy(side > 0 ? PALM_L : PALM_R).applyQuaternion(_gHand);
+      _gB.addScaledVector(_gAxis, -_gB.dot(_gAxis));
+      _gN.addScaledVector(_gAxis, -_gN.dot(_gAxis));
+      const ang = Math.atan2(_gC.crossVectors(_gN, _gB).dot(_gAxis), _gN.dot(_gB));
+      _gRot.setFromAxisAngle(_gAxis, ang);
+      _gHand.premultiply(_gRot);
+    }
+    q[hd].copy(_gFa.invert()).multiply(_gHand);
+  }
+
+  /** Smallest turn of a hand that points its palm (N) from its grip point `from` toward `to`. */
+  private palmToward(side: 1 | -1, from: THREE.Vector3, to: THREE.Vector3): void {
+    const q = this.tq, ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    _gFa.copy(_gChest).multiply(q[ua]).multiply(q[fa]);
+    _gHand.copy(_gFa).multiply(q[hd]);
+    _gN.copy(side > 0 ? PALM_L : PALM_R).applyQuaternion(_gHand);
+    _gB.subVectors(to, from).normalize();
+    _gRot.setFromUnitVectors(_gN, _gB);
+    _gHand.premultiply(_gRot);
+    q[hd].copy(_gFa.invert()).multiply(_gHand);
+  }
+
+  /** Root-space grip point of a hand in the TARGET pose (side +1 = left). */
+  private gripAt(side: 1 | -1, wChest: THREE.Matrix4, out: THREE.Vector3): THREE.Vector3 {
+    const q = this.tq, ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
+    _gM.copy(wChest).multiply(this.local(ua, q[ua], _gM2)).multiply(this.local(fa, q[fa], _gM2)).multiply(this.local(hd, q[hd], _gM2));
+    return out.copy(GRIP.point).applyMatrix4(_gM);
+  }
+
+  /**
+   * Kneeling/crouching lowers the hips, and a long coat skirt hanging from them would pass through the deck.
+   * If the hem would end up below SKIRT_CLEARANCE, swing the panel outward (in the direction it already leans, else
+   * forward) just far enough that the hem clears the deck. Works on the target pose, so blending stays smooth.
+   */
+  private keepSkirtAboveDeck(sk: number, q: THREE.Quaternion[]): void {
+    const hem = sk === B.skL ? this.hemL : this.hemR;
+    if (!hem.length) return;
+    // Pivot of this skirt bone in root space, from the TARGET pose (root → hips → skirt).
+    _hipsW.copy(q[B.root]).multiply(q[B.hips]);
+    _pivot.copy(this.rest[sk]).applyQuaternion(q[B.hips]).add(this.hipsT).applyQuaternion(q[B.root]).add(this.rest[B.root]);
+    _skW.copy(_hipsW).multiply(q[sk]);
+    if (this.lowestHem(hem, _skW) >= SKIRT_CLEARANCE) return;
+    // Smallest swing about the hips' X axis (forward or back) that lifts every hem sample clear of the deck.
+    _sx.set(1, 0, 0).applyQuaternion(_hipsW);
+    let bestQ: THREE.Quaternion | null = null, bestLow = -Infinity;
+    for (let a = SKIRT_STEP; a <= SKIRT_MAX + 1e-6 && !bestQ; a += SKIRT_STEP) {
+      for (const sign of [1, -1]) {
+        _skTry.setFromAxisAngle(_sx, sign * a).multiply(_skW);
+        const low = this.lowestHem(hem, _skTry);
+        if (low >= SKIRT_CLEARANCE) { bestQ = _skTry.clone(); break; }
+        if (low > bestLow) bestLow = low;
+      }
+    }
+    if (!bestQ) return; // can't clear (extreme pose) — leave as is rather than flipping the coat
+    q[sk].copy(_hipsW).invert().multiply(bestQ);
+  }
+
+  /** Lowest root-space y of the hem samples for a skirt orientation `w` (root space) about `_pivot`. */
+  private lowestHem(hem: THREE.Vector3[], w: THREE.Quaternion): number {
+    let low = Infinity;
+    for (const h of hem) low = Math.min(low, _pivot.y + _v.copy(h).applyQuaternion(w).y);
+    return low;
+  }
+
+  /** Root-space matrix of a bone from the CURRENT (blended) bone transforms. */
+  private boneWorld(i: number, out: THREE.Matrix4): THREE.Matrix4 {
+    out.identity();
+    const chain: number[] = CHAINS[i];
+    for (const j of chain) {
+      const b = this.bones[j];
+      _mC.compose(b.position, b.quaternion, _one);
+      out.multiply(_mC);
+    }
+    return out;
+  }
+
+  private prop(key: string, id: PropId): THREE.Mesh {
+    let m = this.props.get(key);
+    if (!m) {
+      m = new THREE.Mesh(propGeometry(id, this.quality), this.currentMaterial());
+      this.props.set(key, m);
+      this.root.add(m);
+    }
+    return m;
+  }
+
+  private placeProps(): void {
+    const P = this.P;
+    const show = this.blend > 0.55 && !this.far;
+    const keyR = P.propR ? `R:${P.propR}` : '', keyL = P.propL ? `L:${P.propL}` : '';
+    for (const [key, m] of this.props) m.visible = show && (key === keyR || key === keyL || (key === 'line' && P.line > 0 && P.propR === 'rod'));
+    if (!show) return;
+    if (P.propR) {
+      const m = this.prop(keyR, P.propR);
+      const gripR = this.grip(B.hdR, _v);
+      if (P.propR === 'ball') {
+        const gripL = this.grip(B.hdL, _v2);
+        m.position.addVectors(gripR, gripL).multiplyScalar(0.5);
+        m.position.y += BALL_LIFT;
+        m.quaternion.identity();
+      } else {
+        m.position.copy(gripR);
+        orient(m.quaternion, P.propDir, P.propUp);
+      }
+      if (P.propR === 'rod' && P.line > 0) {
+        const line = this.prop('line', 'line');
+        line.visible = true;
+        _v2.copy(m.position).addScaledVector(P.propDir, ROD_TIP);
+        line.position.copy(_v2);
+        _D.subVectors(P.lineEnd, _v2);
+        const len = Math.max(0.01, _D.length());
+        line.quaternion.setFromUnitVectors(_down, _D.divideScalar(len));
+        line.scale.set(1, len, 1);
+      }
+    }
+    if (P.propL) {
+      const m = this.prop(keyL, P.propL);
+      m.position.copy(this.grip(B.hdL, _v));
+      orient(m.quaternion, P.propLDir, P.propLUp);
+    }
+  }
+
+  private grip(hand: number, out: THREE.Vector3): THREE.Vector3 {
+    this.boneWorld(hand, _mA);
+    return out.set(0, -LEN.grip, 0.01).applyMatrix4(_mA);
+  }
+
+  private currentMaterial(): THREE.Material {
+    return this.fadeMat ?? (this.own ? ownCharacterMaterial() : characterMaterial());
+  }
+
+  private applyMaterials(): void {
+    const base = this.own ? ownCharacterMaterial() : characterMaterial();
+    if (this.fade >= 0.999) {
+      if (this.fadeMat) { this.fadeMat.dispose(); this.fadeMat = null; }
+    } else {
+      if (!this.fadeMat || this.fadeOwn !== this.own) {
+        this.fadeMat?.dispose();
+        this.fadeMat = base.clone();
+        this.fadeMat.transparent = true;
+        this.fadeOwn = this.own;
+      }
+      this.fadeMat.opacity = this.fade;
+    }
+    const mat = this.fadeMat ?? base;
+    this.mesh.material = mat;
+    for (const m of this.props.values()) m.material = mat;
+    this.root.visible = this.fade > 0.01;
+  }
+
+  setOwn(own: boolean): void {
+    if (own === this.own) return;
+    this.own = own;
+    this.lod.setOwn(own);
+    this.applyMaterials();
+  }
+
+  setFade(alpha: number): void {
+    const a = Math.max(0, Math.min(1, alpha));
+    if (a === this.fade && (a >= 0.999) === (this.fadeMat === null)) return;
+    this.fade = a;
+    this.applyMaterials();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.root.removeFromParent();
+    this.fadeMat?.dispose();
+    this.fadeMat = null;
+    this.skeleton.dispose();
+    this.lod.dispose();
+    releaseBody(this.bodyKey);
+  }
+
+  /** Debug/perf: triangles drawn for this figure (body + visible props). */
+  get triangles(): number {
+    let n = (this.mesh.geometry.getAttribute('position').count / 3);
+    for (const m of this.props.values()) if (m.visible) n += m.geometry.getAttribute('position').count / 3;
+    return n;
+  }
+}
+
+function orient(out: THREE.Quaternion, dir: THREE.Vector3, up: THREE.Vector3): void {
+  _Z.copy(dir).normalize();
+  _Yv.copy(up).addScaledVector(_Z, -up.dot(_Z));
+  if (_Yv.lengthSq() < 1e-8) _Yv.set(0, 1, 0).addScaledVector(_Z, -_Z.y);
+  _Yv.normalize();
+  _X.crossVectors(_Yv, _Z);
+  _basis.makeBasis(_X, _Yv, _Z);
+  out.setFromRotationMatrix(_basis);
+}
+
+/** Bone chains root → bone (inclusive), for root-space matrices. */
+const CHAINS: number[][] = (() => {
+  const out: number[][] = [];
+  for (let i = 0; i < PARENT.length; i++) {
+    const c: number[] = [];
+    for (let j = i; j >= 0; j = PARENT[j]) c.unshift(j);
+    out.push(c);
+  }
+  return out;
+})();
