@@ -15,7 +15,7 @@ import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudget
 import { DeckProps } from './deck-props';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
 import { FadeState } from './fade';
-import { HullDamage, listRoll, sailTatter } from './hull-damage';
+import { HullDamage, listRoll, sailTatter, type HullDamageHost } from './hull-damage';
 import type { Labels } from './labels';
 import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
@@ -45,6 +45,8 @@ function interp<T extends { x: number; z: number; heading: number }>(prev: T | u
 interface ShipEntity {
   vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState;
   crew: DeckCrew; crewFor: ShipPublic | null; dmg: HullDamage;
+  /** The hull HullDamage was built for (vis.damageHost changes once when a Blender model attaches). */
+  dmgHost: HullDamageHost;
   /** v4 Phase C: this frame's raw turn heel and list (rad), split for the on-board camera. */
   turnHeel: number; list: number;
   /** v4 Phase C (lane C3): ammo crate / cargo hatch / food store meshes + patch markers. Player ships only. */
@@ -274,7 +276,7 @@ export class EntityManager implements EffectsLookup {
         const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3, STATION_SPOTS[s.shipClass]);
         // Deck props follow the class (a class change re-creates the entity: `key` includes the class).
         const props = s.isNpc ? null : new DeckProps(s.shipClass, vis.deck);
-        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis), turnHeel: 0, list: 0, props };
+        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis.damageHost), dmgHost: vis.damageHost, turnHeel: 0, list: 0, props };
         this.ships.set(s.id, e);
       }
       e.fade.dir = 1;
@@ -325,6 +327,12 @@ export class EntityManager implements EffectsLookup {
     }
 
     const leaving = e.fade.dir < 0;
+    if (e.dmgHost !== vis.damageHost) {
+      // The ship's model just loaded: rebuild the hole decals on the model's hull (holes re-sync from the snapshot).
+      e.dmg.dispose();
+      e.dmg = new HullDamage(vis.damageHost);
+      e.dmgHost = vis.damageHost;
+    }
     e.dmg.update(t, dt, s, fx, { fade: eased, fx: !leaving && Math.hypot(pose.x - this.focus.x, pose.z - this.focus.z) < SABOTAGE_FX_DIST });
     if (!s.sinking && !leaving) fx.wake(pose.x, pose.z, pose.heading, pose.speed, vis.length, vis.beam, dt);
     else if (s.sinking && sinkP < 0.95 && Math.random() < dt * 30 * fx.emitScale) fx.bubbles(pose.x, pose.z, vis.length * 0.3);

@@ -273,7 +273,7 @@ export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1, speedMul
   const accel = cls.acceleration * helmBonus;
   if (ship.speed < target) ship.speed = Math.min(target, ship.speed + accel * dt);
   else ship.speed = Math.max(target, ship.speed - cls.acceleration * SERVER.decelFactor * dt);
-  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus * (ship.sail >= SPEED5_SAIL_LEVEL ? SPEED5_TURN_FACTOR : 1)) * dt);
+  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus * (ship.sail >= SPEED5_SAIL_LEVEL ? SPEED5_TURN_FACTOR : ship.sail === SPEED5_SAIL_LEVEL - 1 ? 0.9 : 1)) * dt);
   ship.x += Math.sin(ship.heading) * ship.speed * dt;
   ship.z += Math.cos(ship.heading) * ship.speed * dt;
   const half = WORLD_SIZE / 2 - SERVER.worldEdgeMargin;
