@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -264,7 +264,8 @@ function stepDive(sw: Swimmer, dt: number, breathMult = 1): void {
   const s = sw.state;
   let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
   const bed = seabedDepth(s.x, s.z);
-  const ashore = !!landAt(s.x, s.z) || !!onPier(s.x, s.z);
+  // Walking vs swimming: dry land, the pier, or wading in water shallower than SHORE.wadeEnter (hysteresis up to wadeExit).
+  const ashore = walksAt(s.x, s.z, !!sw.ashore) || !!onPier(s.x, s.z);
   sw.ashore = ashore;
   if (ashore || s.phase !== 'swimming' || bed < DIVE.minWater) sw.wantDive = false;
   if (breath <= 0) sw.wantDive = false;
