@@ -7,7 +7,7 @@
 // A second guide, NPC crew (CREW_STEPS), teaches hiring sailors in the Shipyard and assigning them to stations at sea;
 // it starts from How to play or the NPC crew panel (event detail { guide: 'crew' }). A third, Account (ACCOUNT_STEPS),
 // walks a guest through registering (Captain → Account → Register) and explains logging in on another device.
-import { EXTRACTION, FISHING, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
+import { EXTRACTION, FISHING, MAX_SAIL_LEVEL, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
 import { validatePassword, validateUsername } from '../ui/account';
@@ -102,8 +102,8 @@ export const STEPS: Step[] = [
   {
     id: 'sail', where: 'sea', title: 'Raise the sail',
     text: (c) => c.touch
-      ? 'Sails make you move. Tap <b>+</b> to raise the sail — each tap adds speed (up to 3).'
-      : `Sails make you move. Press ${kbd('W')} to raise the sail — each press adds speed (up to 3).`,
+      ? `Sails make you move. Tap <b>+</b> to raise the sail — each tap adds speed (up to ${MAX_SAIL_LEVEL}).`
+      : `Sails make you move. Press ${kbd('W')} to raise the sail — each press adds speed (up to ${MAX_SAIL_LEVEL}).`,
     targets: (c) => [sailKey(c, true)],
     done: (c) => !!c.ship && c.ship.sail > 0 && Math.abs(c.ship.speed) > 0.5,
   },

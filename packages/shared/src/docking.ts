@@ -14,7 +14,7 @@ export const DOCK = {
   /** ...and is moving slower than this (m/s). */
   maxSpeed: 4,
   /** Seconds the ship takes to ease into the berth. */
-  tieUpSec: 4,
+  tieUpSec: 3,
   /** Gap between hull and pier (m). */
   fender: 0.9,
   /** The tiller is shown a dock prompt from this far (m). */

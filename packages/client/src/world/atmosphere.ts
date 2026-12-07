@@ -11,6 +11,7 @@
 // speeds the clock up; `atmo=0` starts disabled) or live from the console: `__ahoyAtmo.set({ tod: 0.25, weather: 'rain', instant: true })`,
 // `__ahoyAtmo.set({ tod: null, weather: null })` returns to the shared clock, `__ahoyAtmo.set({ enabled: false })`
 // restores the original static sunset (baseline for cost measurements).
+import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS } from '@ahoy/shared';
 import {
@@ -259,7 +260,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
         setOwnVisible(false);
         return;
       }
-      if (store.settings.quality !== quality) applyQuality(store.settings.quality);
+      if (quality !== FIXED_QUALITY) applyQuality(FIXED_QUALITY);
       elapsed += dt;
 
       // ── state ──

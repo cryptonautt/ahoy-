@@ -67,6 +67,22 @@ export function islandRel(def: IslandDef, x: number, z: number): number {
   return Math.hypot(dx, dz) / shoreRadius(def, Math.atan2(dz, dx));
 }
 
+/**
+ * Shoreline / water-contact model shared by the server (walk vs swim), the client (feet, wave damping) and the ocean
+ * shader (via the baked grid in client waves.ts). One place for every threshold so the picture and the rules agree.
+ */
+export const SHORE = {
+  /** Width of the continuous beach slope below the waterline, in shorelines (r - 1). ~10 m on a 100 m island. */
+  beachRamp: 0.1,
+  /** Waves are full height only in water at least this deep (m); shoaling damps them smoothly to zero at the waterline,
+   *  so crests never wash over walkable beach (the sea surface at the shore stays at the still-water level). */
+  waveFullDepth: 6,
+  /** A swimmer starts WALKING (wading, feet on the seabed) once the water is shallower than this (m)... */
+  wadeEnter: 0.8,
+  /** ...and goes back to SWIMMING only when it is deeper than this: the gap is hysteresis against flicker. */
+  wadeExit: 1.0,
+} as const;
+
 /** Open-sea depth (m) away from every island. */
 export const OPEN_DEPTH = 34;
 
@@ -76,10 +92,13 @@ function groundNear(def: IslandDef, x: number, z: number): number {
     const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
     return def.peak * Math.pow(1 - r * r, 1.25) * dunes;
   }
-  // Seabed: a shallow shelf (reef) near the shore that drops away into open water.
+  // Seabed: a shallow shelf (reef) near the shore that drops away into open water. The first SHORE.beachRamp
+  // shorelines are a continuous beach slope from the waterline (0) down to the shelf, so there is no ledge at the
+  // waterline: wading in, the ground sinks away gradually instead of stepping 1.2 m down.
   const shelf = smooth(0, 1, (r - 1) / 1.8);
+  const ramp = smooth(0, 1, (r - 1) / SHORE.beachRamp);
   const ripple = (noise2(x / 14, z / 14, def.seed + 3) - 0.5) * 1.2 * shelf;
-  return -(1.2 + (OPEN_DEPTH - 1.2) * shelf) + ripple;
+  return -(1.2 * ramp + (OPEN_DEPTH - 1.2) * shelf) + ripple;
 }
 
 /** Height of the ground at (x, z) relative to the sea surface: positive = land, negative = seabed. */
@@ -91,6 +110,19 @@ export function groundY(x: number, z: number): number {
     if (g > best) best = g;
   }
   return best;
+}
+
+/** Wave amplitude factor 0..1 for water of the given depth (m): 0 on land / at the waterline, 1 in open water. */
+export function shoalFactor(depth: number): number { return smooth(0, SHORE.waveFullDepth, depth); }
+
+/**
+ * Walking or swimming for a body at (x, z)? Dry land is always walking; open water always swimming; between
+ * wadeEnter and wadeExit the previous answer is kept (hysteresis), so a wave-sized change never toggles the state.
+ */
+export function walksAt(x: number, z: number, wasWalking: boolean): boolean {
+  const depth = seabedDepth(x, z);
+  if (depth < SHORE.wadeEnter) return true;
+  return wasWalking && depth <= SHORE.wadeExit;
 }
 
 /** Depth of the seabed below the surface at (x, z), 0 on land. */
