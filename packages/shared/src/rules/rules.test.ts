@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as r from './index.js';
-import { CARGO_VALUE, FACTIONS, FLOOD, HARBOR_SELL_MULT, HUNGER, MERCHANT_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_SPEED_CAP, SINK } from '../balance.js';
+import { CARGO_VALUE, FACTIONS, FLOOD, HARBOR_SELL_MULT, HUNGER, MERCHANT_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_SPEED_CAP, SHIP_SPEED5_CAP, SPEED5_SAIL_LEVEL, SINK } from '../balance.js';
 import { CARGO_KINDS, emptyCargo, FACTION_IDS, SHIP_CLASS_ORDER, type SailLevel } from '../types.js';
 
 describe('geometry', () => {
@@ -54,14 +54,26 @@ describe('modifiers and hunger', () => {
     expect(r.hungerPenalty(HUNGER.max)).toEqual(HUNGER.tiers[0]);
   });
   it('combines ship, faction, sail, flood, hull and hunger speed factors', () => {
-    for (const shipClass of SHIP_CLASS_ORDER) for (const faction of [...FACTION_IDS, 'npc'] as const) for (const sail of [0, 1, 2, 3] as SailLevel[]) {
+    for (const shipClass of SHIP_CLASS_ORDER) for (const faction of [...FACTION_IDS, 'npc'] as const) for (const sail of [0, 1, 2, 3, 4] as SailLevel[]) {
       const base = SHIP_CLASSES[shipClass].maxSpeed * r.factionMods(faction).speed * SAIL_SPEED_FACTOR[sail];
-      const cap = (v: number) => Math.min(v, SHIP_SPEED_CAP);
+      const cap = (v: number) => Math.min(v, sail >= SPEED5_SAIL_LEVEL ? SHIP_SPEED5_CAP : SHIP_SPEED_CAP);
       const opts = { shipClass, faction, sail, waterLevel: 0, hullFrac: 1, hunger: 0 };
       expect(r.effectiveMaxSpeed(opts)).toBeCloseTo(cap(base));
       expect(r.effectiveMaxSpeed({ ...opts, waterLevel: 0.5, hullFrac: 0, hunger: 100 })).toBeCloseTo(cap(base * (1 + FLOOD.speedAtFull) / 2 * FLOOD.lowHullSpeedFactor * HUNGER.tiers[0].speed));
       expect(r.effectiveMaxSpeed({ ...opts, waterLevel: 2 })).toBeCloseTo(cap(base * FLOOD.speedAtFull));
       expect(r.effectiveMaxSpeed({ ...opts, waterLevel: -1, hullFrac: FLOOD.lowHullThreshold })).toBeCloseTo(cap(base));
+    }
+  });
+  it('Speed 5 is measurably faster than the old maximum and respects its own ceiling', () => {
+    const opts = { shipClass: 'coastal_cutter' as const, faction: 'saltborn' as const, waterLevel: 0, hullFrac: 1, hunger: 0 };
+    const old = r.effectiveMaxSpeed({ ...opts, sail: 3 });
+    const top = r.effectiveMaxSpeed({ ...opts, sail: 4 });
+    expect(old).toBeCloseTo(SHIP_SPEED_CAP);
+    expect(top).toBeCloseTo(SHIP_SPEED5_CAP);
+    expect(top / old).toBeGreaterThanOrEqual(1.4);
+    for (const shipClass of SHIP_CLASS_ORDER) for (const faction of [...FACTION_IDS, 'npc'] as const) {
+      expect(r.effectiveMaxSpeed({ ...opts, shipClass, faction, sail: 4 })).toBeLessThanOrEqual(SHIP_SPEED5_CAP);
+      expect(r.effectiveMaxSpeed({ ...opts, shipClass, faction, sail: 3 })).toBeLessThanOrEqual(SHIP_SPEED_CAP);
     }
   });
   it('advances hunger with faction rate, caps hunger and clamps elapsed timer', () => {

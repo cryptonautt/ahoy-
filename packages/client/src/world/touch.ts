@@ -19,7 +19,7 @@
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
 // v4 ready rack (AMMO_RACK, when the server sends ShipPrivate.rack): fire buttons dim only when rack + magazine are
 // empty, and a thin outer ring shows the rack fill (rack / rackMax).
-import { CANNON, type FireSide } from '@ahoy/shared';
+import { CANNON, SPEED5_SAIL_LEVEL, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
@@ -488,7 +488,7 @@ export class TouchControls {
       if (this.autoFireBtn.innerHTML !== label) this.autoFireBtn.innerHTML = label;
     }
     if (!overboard) {
-      this.sailLevel.textContent = `SAIL ${this.input.localSail}`;
+      this.sailLevel.textContent = this.input.localSail >= SPEED5_SAIL_LEVEL ? 'SPEED 5' : `SAIL ${this.input.localSail}`;
       const ship = this.store.snapshot?.you?.ship;
       for (const side of ['port', 'bow', 'starboard'] as FireSide[]) {
         const rem = ship?.reload?.[side] ?? 0;
