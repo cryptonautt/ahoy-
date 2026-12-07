@@ -293,6 +293,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      entities.ownWalk = input.ownWalkIntent();
       const blendBefore = blend;
       onFoot.frame(dt);
       ob.preUpdate(dt, now);

@@ -115,6 +115,8 @@ export class EntityManager implements EffectsLookup {
   private myPlayerId: string | null = null;
   /** Locally-held sail level for the own ship while at the helm (instant W/S feedback), else null. */
   sailOverride: number | null = null;
+  /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
+  ownWalk: { dx: number; dz: number; speed: number } | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
   /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */
@@ -226,6 +228,7 @@ export class EntityManager implements EffectsLookup {
       myPlayerId: this.myPlayerId, myFaction,
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
+      ownWalk: this.ownWalk,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());
     this.seizes.update(snap.ships ?? [], {
