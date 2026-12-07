@@ -30,5 +30,5 @@ export const FLAG = {
 export const QUEST = {
   landing: 'q_saltborn_landing', wreck: 'q_saltborn_wreck', survive: 'q_saltborn_scavengers',
   village: 'q_saltborn_village', supplies: 'q_saltborn_supplies', dock: 'q_saltborn_dock',
-  ridge: 'q_saltborn_ridge', sail: 'q_saltborn_sail',
+  ridge: 'q_saltborn_ridge', sail: 'q_saltborn_sail', blade: 'q_saltborn_blade',
 } as const;
