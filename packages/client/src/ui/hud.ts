@@ -186,7 +186,7 @@ export class Hud {
 
     // ── Ship panel
     // data-ctl="sail": the sail readout (keyboard W / S; no on-screen sail buttons on desktop) for the layout check.
-    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S) — fourth pip lit = Speed 5', 'data-ctl': 'sail' });
+    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S) — all five pips lit = Speed 5', 'data-ctl': 'sail' });
     for (let i = 0; i < MAX_SAIL_LEVEL; i++) { const p = h('span', 'pip'); this.sailPips.push(p); sailWrap.append(p); }
     this.ammoRow = row('Ammo', this.ammoEl, 'ammo-row');
     const ship = panel('ship', 'ship-panel', 'Ship', ICONS.hull,

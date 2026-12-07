@@ -659,7 +659,7 @@ function tatterTexture(variant: number): THREE.DataTexture {
 // ───────── Ship visual ─────────
 
 /** Sail level → (height scale, billow scale). 0 = furled against the yard. */
-const SAIL_SHAPE = [[0.1, 0.2], [0.5, 0.65], [0.78, 0.85], [1, 1], [1, 1.12]] as const;
+const SAIL_SHAPE = [[0.1, 0.2], [0.5, 0.65], [0.78, 0.85], [1, 1], [1, 1.06], [1, 1.12]] as const;
 
 export class ShipVisual {
   /** World placement: position on the sea plane, rotation.y = heading. */
