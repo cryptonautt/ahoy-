@@ -111,8 +111,15 @@ function buildRing(def: IslandDef, rel: number[], alpha: number[], rgb: THREE.Co
   g.setAttribute('color', new THREE.BufferAttribute(col, 4));
   g.setIndex(idx);
   g.computeBoundingSphere();
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
-  m.renderOrder = 2;
+  // Drawn in the OPAQUE pass (custom alpha blend, no depth write) between the ocean (-1) and the ships (0). As a normal
+  // transparent mesh these flat rings were drawn after every ship, so whenever a hull rode a wave trough below the ring
+  // plane (ocean swell is ±1.7 m, ring y 0.22-0.3) the turquoise/foam tint painted over the deck and hull. Drawn before
+  // the ships, a hull always overwrites the ring wherever it is in front of it, and the ring still blends over the sea.
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+    vertexColors: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  }));
+  m.renderOrder = -0.5;
   m.userData.skipAutoShadow = true;
   return m;
 }
