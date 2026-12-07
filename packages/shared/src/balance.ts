@@ -290,6 +290,21 @@ export const MERCHANT = {
   restockOnRelocate: true,
   minDistFromHarbor: 300,
 };
+/**
+ * Weapon acquisition (equipment panel, merchants, missions). Tier I weapons are bought in gold at island merchants
+ * (islands-mod/merchants.ts reads these) or earned from a mission (saltborn/quests.ts); upgrades stay with the smith
+ * (UPGRADE_COSTS). Combat stats live in combat/weapons.ts. `drawHoldSec` is how long a drawn weapon stays out after the
+ * last combat action before the character sheathes it (client combat-input.ts mirrors it as SHEATHE_AFTER_SEC).
+ */
+export const WEAPON_ECONOMY = {
+  /** Gold price of a tier-I weapon per family, at the merchants that stock it. */
+  price: { dagger: 60, cutlass: 100, deagle: 240 } as Record<'dagger' | 'cutlass' | 'deagle', number>,
+  /** Player level a merchant requires before it sells the pistol. */
+  deagleMinLevel: 3,
+  /** Mission reward: gold added to the earned weapon. */
+  missionGold: 15,
+  drawHoldSec: 4,
+};
 export const LOBBY = {
   ammoPackPrice: 30,
   ammoPackRounds: 10,

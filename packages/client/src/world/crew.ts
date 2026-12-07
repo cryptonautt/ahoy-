@@ -74,8 +74,10 @@ export interface CrewBudgetRule {
 }
 export const CREW_BUDGET: Record<Quality, CrewBudgetRule> = {
   high: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
-  medium: { maxDist: 250, perShip: 8, maxShips: Infinity },
-  low: { maxDist: 150, perShip: 4, maxShips: 3 },
+  // Same on every level (fairness): every player sees every crew figure; low/medium draw them with cheaper bodies
+  // (CREW_QUALITY below), never fewer of them.
+  medium: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
+  low: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
 };
 
 export interface CrewBudgetEntry { id: string; dist: number; own: boolean }

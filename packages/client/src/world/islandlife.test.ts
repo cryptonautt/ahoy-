@@ -81,19 +81,18 @@ describe('night gating', () => {
 });
 
 describe('budgets', () => {
-  it('scales rain splashes with the rain and the quality, and none on low', () => {
-    expect(splashCount(1, 'low')).toBe(0);
+  it('scales rain splashes with the rain, the same on every quality (fairness)', () => {
     expect(splashCount(0, 'high')).toBe(0);
     expect(splashCount(0.3, 'high')).toBeLessThan(splashCount(1, 'high'));
-    expect(splashCount(1, 'medium')).toBeLessThan(splashCount(1, 'high'));
+    expect(splashCount(1, 'low')).toBe(splashCount(1, 'high'));
+    expect(splashCount(1, 'medium')).toBe(splashCount(1, 'high'));
   });
-  it('limits real lights, fireflies and mist per quality', () => {
-    expect(LIGHT_BUDGET).toEqual({ low: 0, medium: 2, high: 4 });
-    expect(FIREFLY_CAP.low).toBe(0);
-    expect(FIREFLY_CAP.medium).toBeLessThan(FIREFLY_CAP.high);
+  it('gives every quality the same lights, fireflies and mist (fairness)', () => {
+    expect(LIGHT_BUDGET).toEqual({ low: 4, medium: 4, high: 4 });
+    expect(FIREFLY_CAP.low).toBe(FIREFLY_CAP.high);
+    expect(FIREFLY_CAP.medium).toBe(FIREFLY_CAP.high);
     expect(mistSprites({ id: 'sleepers_isle' }, 'high')).toBeGreaterThan(mistSprites({ id: 'lone_palm' }, 'high'));
-    expect(mistSprites({ id: 'lone_palm' }, 'low')).toBe(0);
-    expect(mistSprites({ id: 'sleepers_isle' }, 'low')).toBeGreaterThan(0);
+    for (const id of ['lone_palm', 'sleepers_isle']) expect(mistSprites({ id }, 'low')).toBe(mistSprites({ id }, 'high'));
   });
 });
 

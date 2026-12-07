@@ -186,7 +186,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
     islands.setQuality(quality.quality);
-    fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
+    fish.setCount(80); // same fish on every quality level (fairness: quality never changes what is in the world)
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
     fx.emitScale = p.emitScale;
@@ -292,6 +292,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      entities.ownWalk = input.ownWalkIntent();
       const blendBefore = blend;
       onFoot.frame(dt);
       ob.preUpdate(dt, now);

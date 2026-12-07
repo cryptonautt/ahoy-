@@ -9,7 +9,8 @@ import { hashStr } from './mesher';
 import { applyWindSway, type WindUniforms } from './islandweather';
 
 /** Fraction of the layout's trees drawn per quality (the choice is deterministic per tree, so it never flickers). */
-export const FOREST_KEEP: Record<Quality, number> = { low: 0.4, medium: 0.75, high: 1 };
+/** Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness). Trunks are solid on the server, so every client must see every tree; only mesh detail varies. */
+export const FOREST_KEEP: Record<Quality, number> = { low: 1, medium: 1, high: 1 };
 
 export type TreeCounts = Record<TreeKind, number>;
 export const emptyCounts = (): TreeCounts => ({ palm: 0, broadleaf: 0, pine: 0, bush: 0 });

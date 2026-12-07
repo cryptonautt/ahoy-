@@ -6,7 +6,7 @@ import {
   type DialogueDef, type IslandWorldState, type LandProgress, type NpcDef, type QuestC2S, type QuestDef, type QuestEffect,
   type QuestEvent, type QuestS2C,
 } from '@ahoy/shared';
-import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout } from '@ahoy/shared';
+import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout, normalizeWeapons } from '@ahoy/shared';
 
 export interface QuestCtx {
   progress(pid: string): LandProgress;
@@ -44,6 +44,9 @@ export class QuestService {
   }
 
   /** Call once when a player joins/loads: auto-starts quests and sends state + shared world flags. */
+  /** Resend the player's progress (after a merchant purchase changed items outside the quest engine). */
+  pushState(pid: string): void { this.ctx.send(pid, { t: 'quest_state', progress: this.ctx.progress(pid), effects: [] }); }
+
   onJoin(pid: string): void {
     const r = refresh(this.defs, this.ctx.progress(pid));
     this.commit(pid, r.state, r.effects);
@@ -166,7 +169,9 @@ export class QuestService {
   }
 
   /** Persist new progress, pay out gold, publish world flags, and tell the client. */
-  private commit(pid: string, state: LandProgress, effects: QuestEffect[], notifyReject = false): void {
+  private commit(pid: string, st: LandProgress, effects: QuestEffect[], notifyReject = false): void {
+    // Weapons are single items: a reward claimed after a purchase never duplicates one, and tiers follow the items.
+    const state = normalizeWeapons(st);
     this.ctx.setProgress(pid, state);
     for (const e of effects) {
       if (e.t === 'gold') this.ctx.addGold(pid, e.amount);

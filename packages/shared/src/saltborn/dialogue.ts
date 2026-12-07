@@ -61,6 +61,13 @@ export const SALTBORN_DIALOGUE: DialogueDef[] = [
   ] }] },
 
   { id: 'dlg_blade_hand', npc: NPC.bladeHand, start: 'hub', nodes: [{ id: 'hub', variants: [
+    // Weapon mission (only offered while the dirk is not yet owned, so nothing unearnable is advertised).
+    { when: [st(QUEST.blade, 'active'), { objective: { quest: QUEST.blade, id: 'kill' }, done: true }],
+      text: 'Two fewer thieves in my cove. Good.', choices: [{ text: 'That is done.', actions: [{ t: 'event', event: { kind: 'return', target: NPC.bladeHand } }] }] },
+    { when: [st(QUEST.blade, 'completed')], text: 'Take the dirk. Keep it sheathed until you need it.', choices: [{ text: 'Thanks.', actions: [{ t: 'claim', quest: QUEST.blade }] }] },
+    { when: [st(QUEST.blade, 'active')], text: 'Two scavengers in the cove. Then come back for the dirk.' },
+    { when: [st(QUEST.blade, 'available'), { not: { item: ITEM.dagger } }], text: 'A spare dirk hangs on my wall. Thin out the cove and it is yours.',
+      choices: [{ text: 'I will do it.', actions: [{ t: 'accept', quest: QUEST.blade }] }, bye] },
     { when: [st(QUEST.survive, 'active'), { quest: QUEST.survive, status: 'active' }, { objective: { quest: QUEST.survive, id: 'clear' }, done: true }],
       text: 'Cove is quiet. Well done.', choices: [{ text: 'It is done.', actions: [{ t: 'event', event: { kind: 'return', target: NPC.bladeHand } }] }] },
     { when: [st(QUEST.survive, 'completed')], text: 'Take this ammunition. You earned it.', choices: [{ text: 'Thanks.', actions: [{ t: 'claim', quest: QUEST.survive }] }] },

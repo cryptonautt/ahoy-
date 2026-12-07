@@ -128,7 +128,7 @@ export const FETCH_QUEST = {
   /** Its OWN seabed object (the campaign's 'first_bearer' chest stays untouched): ~35 m off the south shore, 4.6 m down, well within one breath.
    *  On the `dive` event the server grants `grantItem`, and the quest then consumes it with a `deliver` objective. */
   diveObjectId: 'rudder_pin_wreck',
-  x: -470, z: 620,
+  x: -486, z: 680,
   grantItem: 'ship_rudder_pin' as ItemId,
   clue: 'Brannock lost a rudder pin off the bearers\' graves. Dive in the still water south of the isle.',
   /** Guardian wildlife, current and breath danger are existing systems; the quest only reads them. */

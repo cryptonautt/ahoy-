@@ -25,9 +25,15 @@ export interface QualityPreset {
   maxLabels: number;
 }
 
+/**
+ * FAIRNESS RULE: graphics quality changes only HOW the world is drawn (resolution, shadows, ocean mesh, shading
+ * extras, anti-aliasing, post-processing, mesh detail), never WHAT is in it. Every level gets the same villagers,
+ * animals, trees, props, sea life, weather, crew figures, name labels and effects (smoke can hide a ship, labels
+ * identify one), so a player on low is never shown less of the game than a player on high.
+ */
 export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
-  low: { shadowSize: 0, pixelRatio: 1, oceanSegments: 72, oceanDetail: false, particles: 900, glowParticles: 260, emitScale: 0.4, labelDist: 0.65, maxLabels: 10 },
-  medium: { shadowSize: 1024, pixelRatio: 1.5, oceanSegments: 110, oceanDetail: true, particles: 1900, glowParticles: 560, emitScale: 0.7, labelDist: 0.85, maxLabels: 22 },
+  low: { shadowSize: 0, pixelRatio: 1, oceanSegments: 72, oceanDetail: false, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
+  medium: { shadowSize: 1024, pixelRatio: 1.5, oceanSegments: 110, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
   high: { shadowSize: 2048, pixelRatio: 2, oceanSegments: 150, oceanDetail: true, particles: 3000, glowParticles: 900, emitScale: 1, labelDist: 1, maxLabels: 60 },
 };
 

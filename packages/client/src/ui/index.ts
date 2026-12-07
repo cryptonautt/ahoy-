@@ -61,18 +61,22 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   // The two in-game popovers share a slot: opening one closes the other.
   npc.onToggle = (open) => { if (open) skills.setOpen(false); };
   skills.onToggle = (open) => { if (open) npc.setOpen(false); };
+  const quests = mountQuests(root, store, net);
   const hud = new Hud(store, net, modal, {
     minimap: minimap.el, trade: trade.el, chat: chat.el, boarding: boarding.el,
     popovers: [npc.el, skills.el],
     tools: { skills: () => skills.toggle(), npc: () => npc.toggle(), settings: () => settings.toggle() },
+    quests: { tracker: quests.ui.tracker, toggleJournal: () => quests.ui.toggleJournal() },
   });
+  const journalHook = quests.ui.onJournal;
+  quests.ui.onJournal = open => { journalHook(open); hud.setJournalOpen(open); };
   if (onboard) hud.setOnboard(onboard);
   let boundOnboard: OnboardApi | null = onboard ?? null;
   feed.onboardView = () => (boundOnboard ?? getOnboardApi())?.view === 'onboard';
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
   root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
-  const quests = mountQuests(root, store, net);
+  root.append(quests.el); // keep the quest layer (journal / dialogue / toasts) after the HUD in DOM order, as before
   mountIslandShop(root, store, net, quests.world);
   mountIslandHud(root, store, net, quests.world);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
