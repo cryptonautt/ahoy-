@@ -67,7 +67,8 @@ describe('NightLife', () => {
       const n = new NightLife(def, q);
       expect(n.stats.posts).toBeGreaterThan(8);
       expect(n.stats.fireflies).toBeLessThanOrEqual(FIREFLY_CAP[q]);
-      if (q === 'low') expect(n.stats.fireflies).toBe(0); else expect(n.stats.fireflies).toBeGreaterThan(10);
+      expect(n.stats.fireflies).toBeGreaterThan(10); // same fireflies on every quality (fairness)
+      expect(n.stats.fireflies).toBe(new NightLife(def, 'high').stats.fireflies);
       n.dispose();
     }
   });

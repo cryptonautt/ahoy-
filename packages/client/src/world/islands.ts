@@ -17,7 +17,8 @@ import { LightPool, NightLife, type PooledSpot } from './nightlife';
 import { windVector } from './islandlife';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
-export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
+/** Terrain grid spacing (m). Same on every level (fairness): a coarser grid smoothed away cliffs, coves and paths. */
+export const TERRAIN_STEP: Record<Quality, number> = { low: 3, medium: 3, high: 3 };
 /** The terrain grid reaches this many mean radii from the centre (the shelf fades into the sea beyond). */
 const REACH = 1.75;
 /** Seabed below this is clamped (the opaque ocean hides it anyway) and triangles wholly beneath it are dropped. */
