@@ -44,9 +44,10 @@ export interface ShipClassStats {
  *  reach full speed is unchanged); turning gets a smaller lift so the bigger turning circle still feels responsive.
  *  One place to tune how fast every ship sails (server physics, client prediction, NPC AI and the shipyard read it). */
 export const SAILING_SPEED_BOOST = 1.3;
-/** Hard ceiling on any ship's speed (m/s). The fastest class at full sail sits exactly on it; the others keep their
- *  original proportions below it, and acceleration is scaled the same way so time-to-top-speed is unchanged. */
-export const SHIP_SPEED_CAP = 5;
+/** Reference speed (m/s) of the fastest class at Speed 3 — the "cruising" top speed. The class table below is scaled so
+ *  the fastest class sits exactly on it at sail 3 (others keep their original proportions, acceleration scales the same
+ *  way). Speeds 4-5 (SAIL_SPEED_FACTOR) are overdrive above it. */
+export const SHIP_SPEED_REF = 5;
 export const SAILING_TURN_BOOST = 1.1;
 
 const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
@@ -57,7 +58,7 @@ const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
   sovereign:      { displayName: 'Sovereign',      role: 'Flagship',         crewMin: 12, crewCapacity: 18, maxHull: 650, maxSpeed: 10,  acceleration: 1.2, turnRate: 0.30, cargoCapacity: 170, maxAmmo: 220, repairRate: 0.22, bailRate: 0.04, gunsPerSide: 9, bowGuns: 3, fishersAllowed: 6, length: 38, beam: 10,  craftCostGold: 7000,  craftCostMaterials: 500 },
 };
 
-const SPEED_SCALE = SHIP_SPEED_CAP / Math.max(...Object.values(BASE_SHIP_CLASSES).map(c => c.maxSpeed));
+const SPEED_SCALE = SHIP_SPEED_REF / Math.max(...Object.values(BASE_SHIP_CLASSES).map(c => c.maxSpeed));
 
 export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntries(
   (Object.entries(BASE_SHIP_CLASSES) as [ShipClassId, ShipClassStats][]).map(([id, c]) => [id, {
@@ -69,7 +70,11 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntr
 ) as Record<ShipClassId, ShipClassStats>;
 
 /** Speed multiplier per sail level. */
-export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0] as const;
+export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0, 1.2, 1.4] as const;
+/** Highest sail level (Speed 5). Every clamp, HUD pip, tutorial line and the server's input validation derive from this. */
+export const MAX_SAIL_LEVEL = SAIL_SPEED_FACTOR.length - 1;
+/** Hard ceiling on any ship's speed (m/s): the reference speed at the top sail level. Speed 3 = SHIP_SPEED_REF. */
+export const SHIP_SPEED_CAP = SHIP_SPEED_REF * SAIL_SPEED_FACTOR[MAX_SAIL_LEVEL];
 
 // ───────── Factions (GDD §3, §3.6) — multipliers applied on top of ship stats ─────────
 export interface FactionMods {
@@ -183,7 +188,7 @@ export const DECK = {
   /** claimTol on the light skiff (anchors are only ~0.85 m apart there). */
   claimTolSkiff: 1.5,
   /** Quick-travel (set_station without a spot, keys 1–5) costs distance ÷ walkSpeed, capped at this (s). */
-  travelCapSec: 5,
+  travelCapSec: 4,
   /** Client: proximity prompt radius (m). */
   promptR: 1.1,
   /** Client: deck_pos send rate while moving (Hz). */
@@ -362,7 +367,7 @@ export const NPC_AI = {
     /** Speed factor from speedMin (dead in the water) to speedMax (≥ fastSpeed m/s, i.e. under full sail). */
     speedMin: 0.6,
     speedMax: 1.5,
-    fastSpeed: SHIP_SPEED_CAP,
+    fastSpeed: SHIP_SPEED_REF,
     /** Lookout arc: factor dead ahead / dead astern (cosine blend between; ~0.9 abeam). */
     aheadMult: 1.3,
     asternMult: 0.45,
@@ -555,7 +560,7 @@ export const ACCOUNTS = { usernameMin: 3, usernameMax: 20, passwordMin: 8, passw
 // SERVER_TUNING: authoritative simulation and platform settings (C8).
 export const SERVER_TUNING = {
   /** Ship deceleration = acceleration × this when target speed is below current speed (sail lowered / damage). */
-  decelFactor: 1.5,
+  decelFactor: 1.7,
   /** Seconds a disconnected captain's ship stays at sea before being treated as abandoned (GDD §18.4). */
   disconnectGraceSec: 60,
   /** Seconds before a sunk NPC smuggler respawns elsewhere. */

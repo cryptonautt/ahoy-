@@ -23,7 +23,7 @@ export const STATIONS: Station[] = ['helm', 'cannons', 'repair', 'bail', 'fishin
 export type FireSide = 'port' | 'starboard' | 'bow';
 
 /** Sail setting. 0 = anchored/furled, 3 = full sail. */
-export type SailLevel = 0 | 1 | 2 | 3;
+export type SailLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** Cargo item kinds carried in a ship's hold. */
 export type CargoKind = 'fish' | 'materials' | 'trade_goods' | 'treasure';
