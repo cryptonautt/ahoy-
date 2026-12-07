@@ -52,10 +52,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   const quality = new QualityManager(store);
   let preset: QualityPreset = quality.preset;
-  const pixelRatio = () => Math.min(preset.pixelRatio, window.devicePixelRatio || 1);
+  const pixelRatio = () => Math.min(preset.pixelRatio * quality.resolutionScale, window.devicePixelRatio || 1);
 
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
-  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2 && quality.quality !== 'low', powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2, powerPreference: 'high-performance' });
   renderer.setPixelRatio(pixelRatio());
   // Shader-status queries (getShaderInfoLog/getProgramInfoLog) are synchronous GPU round trips that stall the main
   // thread on every program link; only pay for them when debugging shaders (?debugShaders).
@@ -180,6 +180,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   window.addEventListener('resize', resize);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
 
+  quality.onResolutionChange(() => resize());
   quality.onChange((p) => {
     preset = p;
     renderer.shadowMap.enabled = p.shadowSize > 0;
