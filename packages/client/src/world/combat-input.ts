@@ -13,16 +13,28 @@ export interface CombatPorts {
   active(): boolean;
   /** Highest unlocked tier per family (LandProgress.weaponTiers). */
   tiers(): Partial<Record<WeaponFamily, number>>;
+  /** The persisted equipped weapon (LandProgress.equipped), used to restore the loadout after a reconnect. */
+  equipped?(): WeaponId | undefined;
   /** Animation sinks for the local figure. */
   playClip(clip: Clip): void;
   stopClip(): void;
   setStance(pose: 'guard' | null): void;
   setWeaponProp(w: WeaponDef): void;
+  /** Weapon in hand (true) or back in its sheath/holster (false). Optional: headless ports ignore it. */
+  setDrawn?(drawn: boolean): void;
+  /** Nothing equipped (no owned weapon): clear the carried weapon. */
+  clearWeaponProp?(): void;
+  /** Open / close the equipment panel (I key). */
+  toggleEquipment?(): void;
   /** Called when the server refuses something, so the UI can show why. */
   denied?(reason: string, intent: CombatIntent): void;
 }
 
-export const KEYS = { attack: ['KeyJ'], guard: ['KeyK'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3'] } as const;
+/** Seconds the weapon stays drawn after the last combat action before it is sheathed again. */
+export const SHEATHE_AFTER_SEC = 4;
+/** On-foot combat keys. J / K stay with the Journal / Skills panels (they used to double-fire as attack / guard), and
+ *  Space and Z are unused on land. I opens the equipment panel, Y draws / sheathes the weapon. */
+export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
 /** Pointer buttons: 0 = left (attack), 2 = right (guard). */
 export const BUTTONS = { attack: 0, guard: 2 } as const;
 
@@ -35,8 +47,12 @@ export class CombatController {
   private reloadLeft = 0;
   private combo = 0;
   private comboLeft = 0;
+  /** Drawn-weapon timer: >0 = in hand. Refreshed by every combat action, sheathes when it runs out. */
+  private drawLeft = 0;
   private pending = new Map<number, CombatIntent>();
   constructor(private ports: CombatPorts) {}
+  /** Late-bound equipment panel toggle (the panel needs the controller, so it is mounted after it). */
+  setToggleEquipment(fn: () => void): void { this.ports.toggleEquipment = fn; }
 
   /** Best weapon per family the player owns, in dagger / cutlass / deagle slot order. */
   owned(): WeaponId[] {
@@ -51,20 +67,37 @@ export class CombatController {
   /** Ensure a valid current weapon (e.g. after unlocks change). */
   sync(): void {
     const own = this.owned();
-    if (own.length === 0) { this.weapon = null; return; }
+    if (own.length === 0) { if (this.weapon) this.ports.clearWeaponProp?.(); this.weapon = null; this.drawLeft = 0; this.ports.setDrawn?.(false); return; }
     if (!this.weapon || !own.includes(this.weapon)) {
       const fam = this.weapon ? (WEAPONS[this.weapon]?.family) : undefined;
-      this.weapon = own.find((w) => WEAPONS[w].family === fam) ?? own[0];
+      // First choice: the loadout the server saved (survives reconnect / restart), then the same family, then the first owned.
+      const saved = this.weapon ? undefined : this.ports.equipped?.();
+      this.weapon = own.find((w) => w === saved) ?? own.find((w) => WEAPONS[w].family === fam) ?? own[0];
       this.ports.setWeaponProp(WEAPONS[this.weapon]);
       this.submit({ t: 'combat_switch', seq: this.nextSeq(), weapon: this.weapon });
     }
   }
 
+  /** Draw (or keep drawn) the weapon; it is sheathed SHEATHE_AFTER_SEC after the last action. */
+  private ready(): void {
+    const was = this.drawLeft > 0; this.drawLeft = SHEATHE_AFTER_SEC;
+    if (!was) this.ports.setDrawn?.(true);
+  }
+  /** Manual draw / sheathe (Y key, touch button). Needs a weapon; refused mid-attack. */
+  toggleDraw(): void {
+    if (!this.def()) return;
+    if (this.drawLeft > 0) { if (this.attackHeld || this.guardHeld || this.reloadLeft > 0 || this.cooldown > 0) return; this.sheathe(); }
+    else this.ready();
+  }
+  get drawn(): boolean { return this.drawLeft > 0; }
+  /** Sheathe now (menus, leaving land, weapon swap). */
+  sheathe(): void { if (this.drawLeft > 0) { this.drawLeft = 0; this.ports.setDrawn?.(false); } }
+
   attackDown(): void { this.attackHeld = true; this.tryAttack(); }
   attackUp(): void { this.attackHeld = false; }
   guardDown(): void {
     const w = this.def(); if (!w || w.blockStaminaCost <= 0) return;
-    this.guardHeld = true; this.ports.setStance(stancePose(w, true));
+    this.ready(); this.guardHeld = true; this.ports.setStance(stancePose(w, true));
     this.submit({ t: 'combat_guard', seq: this.nextSeq(), on: true, aim: this.ports.aim() ?? 0 });
   }
   guardUp(): void {
@@ -74,7 +107,7 @@ export class CombatController {
   }
   reload(): void {
     const w = this.def(); if (!w || w.kind !== 'ranged' || this.reloadLeft > 0) return;
-    this.reloadLeft = w.reloadSec; this.ports.playClip(reloadClip(w));
+    this.ready(); this.reloadLeft = w.reloadSec; this.ports.playClip(reloadClip(w));
     this.submit({ t: 'combat_reload', seq: this.nextSeq() });
   }
   switchTo(id: WeaponId): void {
@@ -91,7 +124,7 @@ export class CombatController {
   private tryAttack(): void {
     const w = this.def(); if (!w || this.cooldown > 0 || this.reloadLeft > 0) return;
     const comboIndex = w.kind === 'melee' ? Math.min(this.combo, w.comboLength - 1) : 0;
-    this.cooldown = w.attackInterval;
+    this.ready(); this.cooldown = w.attackInterval;
     if (w.kind === 'melee') { if (comboIndex >= w.comboLength - 1) { this.combo = 0; this.comboLeft = 0; } else { this.combo = comboIndex + 1; this.comboLeft = w.comboWindowSec + w.attackInterval; } }
     this.ports.playClip(attackClip(w, comboIndex));
     this.submit({ t: 'combat_attack', seq: this.nextSeq(), weapon: w.id, aim: this.ports.aim() ?? 0 });
@@ -100,8 +133,13 @@ export class CombatController {
   /** Advance timers; auto-repeat while the attack is held. */
   step(dt: number): void {
     this.cooldown = Math.max(0, this.cooldown - dt); this.reloadLeft = Math.max(0, this.reloadLeft - dt);
+    if (this.drawLeft > 0) {
+      // Held attack / guard / reload keeps the weapon out; otherwise it returns to the sheath after the timeout.
+      if (this.attackHeld || this.guardHeld || this.reloadLeft > 0) this.drawLeft = SHEATHE_AFTER_SEC;
+      else { this.drawLeft -= dt; if (this.drawLeft <= 0) { this.drawLeft = 0; this.ports.setDrawn?.(false); } }
+    }
     if (this.comboLeft > 0) { this.comboLeft -= dt; if (this.comboLeft <= 0) { this.comboLeft = 0; this.combo = 0; } }
-    if (!this.ports.active()) { this.attackHeld = false; if (this.guardHeld) this.guardUp(); return; }
+    if (!this.ports.active()) { this.attackHeld = false; if (this.guardHeld) this.guardUp(); this.sheathe(); return; }
     if (this.attackHeld) this.tryAttack();
   }
 
@@ -120,6 +158,8 @@ export class CombatController {
     if (!this.ports.active()) return false;
     if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.attackDown() : this.attackUp(); return true; }
     if ((KEYS.guard as readonly string[]).includes(code)) { down ? this.guardDown() : this.guardUp(); return true; }
+    if ((KEYS.equipment as readonly string[]).includes(code)) { if (down) this.ports.toggleEquipment?.(); return true; }
+    if ((KEYS.draw as readonly string[]).includes(code)) { if (down) this.toggleDraw(); return true; }
     if (!down) return (KEYS.reload as readonly string[]).includes(code) || (KEYS.next as readonly string[]).includes(code) || (KEYS.prev as readonly string[]).includes(code) || (KEYS.slots as readonly string[]).includes(code);
     if ((KEYS.reload as readonly string[]).includes(code)) { this.reload(); return true; }
     if ((KEYS.next as readonly string[]).includes(code)) { this.cycle(1); return true; }

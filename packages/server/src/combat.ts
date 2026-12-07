@@ -161,6 +161,8 @@ export class CombatSystem {
       }
       case 'combat_attack': {
         if (intent.weapon !== p.weapon.id) return deny(intent.seq, WEAPONS[intent.weapon] ? 'locked' : 'unknown_weapon');
+        // The fallback starter weapon is only usable if it is really owned (a new player with an empty loadout is unarmed).
+        if (!this.unlocked(id, p.weapon)) return deny(intent.seq, 'locked');
         const w = p.weapon;
         if (w.kind === 'ranged' && intent.ammo && intent.ammo !== p.magKind && p.ws.mag > 0) return deny(intent.seq, 'bad_ammo');
         const r = tryAttack(p.ws, w, p.def);

@@ -27,16 +27,16 @@ describe('installCombatClient', () => {
   it('installs the key/pointer handler once the on-foot API exists (late), routing to combat', () => {
     const { sent } = mk(); const f = stubOnFoot(); setOnFoot(f.api);
     expect(f.handler).toBeNull(); installed!.update(0.016, 0); expect(f.handler).not.toBeNull();
-    expect(f.handler!.key('KeyJ', true)).toBe(true);
+    expect(f.handler!.key('Space', true)).toBe(true);
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ aim: Math.atan2(1, 0), weapon: 'cutlass_t1' }); // aim from the camera, not facing
     expect(f.handler!.key('KeyP', true)).toBe(false); expect(f.handler!.pointer(2, true)).toBe(true);
   });
   it('touch buttons show only when on foot, armed and relevant; hold buttons release', () => {
     const { sent } = mk(); const f = stubOnFoot(); setOnFoot(f.api); installed!.update(0.016, 0);
     const ids = () => visibleContextActions().map((a) => a.id).filter((id) => id.startsWith('combat-'));
-    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-swap']); // cutlass equipped: guard yes, reload no
+    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-equipment', 'combat-swap']); // cutlass equipped: guard yes, reload no
     contextActions().find((a) => a.id === 'combat-swap')!.onPress(); // -> deagle
-    expect(ids()).toEqual(['combat-attack', 'combat-reload', 'combat-swap']); // pistol: reload yes, guard no
+    expect(ids()).toEqual(['combat-attack', 'combat-reload', 'combat-equipment', 'combat-swap']); // pistol: reload yes, guard no
     contextActions().find((a) => a.id === 'combat-swap')!.onPress();
     f.st.blocked = true; expect(ids()).toEqual([]); f.st.blocked = false; f.st.state = 'swimming'; expect(ids()).toEqual([]); f.st.state = 'on_foot';
     const guard = contextActions().find((a) => a.id === 'combat-guard')!; guard.onPress();
@@ -44,10 +44,11 @@ describe('installCombatClient', () => {
   });
   it('hides weapon-specific buttons when the equipped weapon cannot use them; unarmed hides all', () => {
     const a = mk([], { deagle: 1 }); const f = stubOnFoot(); setOnFoot(f.api); installed!.update(0.016, 0);
-    expect(visibleContextActions().map((x) => x.id).filter((id) => id.startsWith('combat-'))).toEqual(['combat-attack', 'combat-reload']); // pistol: no guard, no swap
+    expect(visibleContextActions().map((x) => x.id).filter((id) => id.startsWith('combat-'))).toEqual(['combat-attack', 'combat-reload', 'combat-equipment']); // pistol: no guard, no swap
     installed!.dispose(); a.ch.dispose();
     const b = mk([], {}); setOnFoot(f.api); installed!.update(0.016, 0);
-    expect(visibleContextActions().filter((x) => x.id.startsWith('combat-'))).toHaveLength(0); b.ch.dispose();
+    expect(visibleContextActions().filter((x) => x.id.startsWith('combat-')).map((x) => x.id)).toEqual(['combat-equipment']); // unarmed: only Gear (to see the empty slots)
+     b.ch.dispose();
   });
   it('dispose unregisters buttons and clears the handler', () => {
     const { ch } = mk(); const f = stubOnFoot(); setOnFoot(f.api); installed!.update(0.016, 0);
