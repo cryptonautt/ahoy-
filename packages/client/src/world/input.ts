@@ -11,7 +11,7 @@
 //   hold-type ammo crate); Q/E/Space are not sent while you work no post. The 10 Hz `input` stream runs only for the
 //   helmsman at the wheel when the server sends deck data (older servers: unchanged).
 // The touch controls call the public methods below, so keyboard and touch share one sender (no competing 10 Hz streams).
-import { BOARDING, LAND, type FireSide, type SailLevel } from '@ahoy/shared';
+import { BOARDING, LAND, MAX_SAIL_LEVEL, type FireSide, type SailLevel } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { toggleAutoFire } from '../ui/autofire';
@@ -328,7 +328,7 @@ export class SailingInput {
   /** Sail one level up (+1) or down (-1). Ignored overboard. */
   sailStep(d: 1 | -1): void {
     if (!this.atSea() || this.swimmer() || this.walking()) return;
-    const l = Math.max(0, Math.min(3, this.sail + d)) as SailLevel;
+    const l = Math.max(0, Math.min(MAX_SAIL_LEVEL, this.sail + d)) as SailLevel;
     if (l === this.sail) return;
     this.sail = l;
     this.sendIfChanged();
