@@ -190,7 +190,7 @@ export interface StageDef {
 /** Where the Drowned Crown lies. */
 export const CROWN_SITE = { x: 260, z: -340 } as const;
 /** The graveyard of the four bearers before you (stage 10), and the Gullet's rumour sites (stage 13). */
-export const GRAVEYARD = { x: -320, z: 380 } as const;
+export const GRAVEYARD = { x: -270, z: 340 } as const;
 export const RUMOUR_SITES = [{ x: -520, z: 180 }, { x: 420, z: -180 }, { x: 120, z: 640 }] as const;
 
 const C = 'captain' as const;
@@ -526,7 +526,7 @@ export const STAGES: StageDef[] = [
         hailDone: H(MARROW, 'Four wrecks. Four bearers. I bury none of them, lad. I only mark them.') },
       { kind: 'salvage', n: 10, place: { nearest: 'wreck' }, text: 'Gather the bearers\' keepsakes ({n})',
         hailStart: H(MARROW, 'Pick through the wrecks. Each of them carried something to keep them company.') },
-      { kind: 'dive', place: { x: -306, z: 369 }, r: 6, text: 'Dive (V) to the first bearer\'s grave and take his keepsake',
+      { kind: 'dive', place: { x: -256, z: 329 }, r: 6, text: 'Dive (V) to the first bearer\'s grave and take his keepsake',
         hailStart: H(MARROW, 'The first of them lies in the shallows by Sleeper\'s Isle. Jump (F), swim over the marker, then press V to dive.'),
         hailDone: H(MARROW, 'His keepsake, lad. Carry it kindly. He lost everything to hold that key.') },
       { kind: 'observe', n: 3, text: 'Watch the sleeping water\'s wildlife while diving ({n} kinds)',
