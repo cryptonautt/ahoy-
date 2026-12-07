@@ -10,6 +10,7 @@ import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/sha
 import type { Quality } from '../state/store';
 import { buildForest, type ForestView } from './forest';
 import { buildSettlementView, type SettlementView } from './settlements';
+import { buildPoiView, type PoiView } from './poi-props';
 import { IslandWeatherFx } from './islandweather';
 import { currentSky, currentFlash, lampLevel } from './islandlife';
 import { LightPool, NightLife, type PooledSpot } from './nightlife';
@@ -18,7 +19,7 @@ import { windVector } from './islandlife';
 /** Grid spacing (m) of the terrain mesh per quality. */
 export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
 /** The terrain grid reaches this many mean radii from the centre (the shelf fades into the sea beyond). */
-const REACH = 2.1;
+const REACH = 1.75;
 /** Seabed below this is clamped (the opaque ocean hides it anyway) and triangles wholly beneath it are dropped. */
 const FLOOR = -3.5;
 
@@ -137,6 +138,7 @@ interface IslandView {
   /** Wind, wetness, rain splashes, mist, flags (world/islandweather.ts) and the village's night lamps (world/nightlife.ts). */
   fx: IslandWeatherFx;
   night: NightLife;
+  pois: PoiView;
   terrainMat: THREE.MeshStandardMaterial;
 }
 
@@ -184,6 +186,7 @@ export class IslandLayer {
     v.settle.dispose();
     v.fx.dispose();
     v.night.dispose();
+    v.pois.dispose();
     v.terrainMat.dispose();
   }
 
@@ -215,10 +218,11 @@ export class IslandLayer {
     fx.addWet(terrainMat);
     for (const m of forest.materials) fx.addWet(m);
     for (const m of settle.wetMaterials) fx.addWet(m);
-    group.add(forest.group, settle.group, night.group, fx.group);
+    const pois = buildPoiView(def);
+    group.add(forest.group, settle.group, pois.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, terrainMat };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */

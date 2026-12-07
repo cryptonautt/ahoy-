@@ -5,7 +5,8 @@
 // a watchtower, a pier with a boat shed and a lighthouse on the shore), two or three small HAMLETS (a campfire ringed by
 // huts, tents and fishing racks), dirt PATHS joining them, and a FOREST on every part of the land they do not occupy.
 
-import { ISLANDS, groundY, hash, islandRel, noise2, shoreRadius, type IslandDef } from './islands.js';
+import { placePois, type Poi } from './island-pois.js';
+import { ISLANDS, ISLAND_SCALE, groundY, hash, islandRel, keepShoreDistance, noise2, shoreRadius, type IslandDef } from './islands.js';
 
 export type BuildingKind =
   | 'house' | 'longhouse' | 'tavern' | 'storehouse' | 'market_stall' | 'watchtower' | 'lighthouse' | 'dock' | 'boat_shed'
@@ -70,6 +71,8 @@ export interface IslandLayout {
   settlements: Settlement[];
   paths: Path[];
   trees: Tree[];
+  /** Points of interest (coves, ruins, wreckage, camps, lookouts, caves...): see island-pois.ts. */
+  pois: Poi[];
 }
 
 // ───────── Names ─────────
@@ -272,7 +275,7 @@ export function islandLayout(def: IslandDef): IslandLayout {
   const hit = cache.get(def.id);
   if (hit) return hit;
   const R = Math.max(24, Math.min(46, def.radius * VILLAGE_RADIUS_FRAC));
-  const site = findSite(def, 100, R, 0.25, 0.62, []) ?? polar(def, 0, 0.4);
+  const site = findSite(def, 100, R, keepShoreDistance(0.38), keepShoreDistance(0.62), []) ?? polar(def, 0, 0.4);
   const shoreAngle = coastAngle(def, site);
   const village = buildVillage(def, site, R, shoreAngle);
   village.buildings.push(...dockAndLighthouse(def, village, shoreAngle));
@@ -288,10 +291,10 @@ export function islandLayout(def: IslandDef): IslandLayout {
   }
   const settlements: Settlement[] = [village];
   const avoid = [{ x: site.x, z: site.z, r: R * 1.2 }];
-  const hamlets = def.radius >= 110 ? 3 : 2;
+  const hamlets = def.radius / ISLAND_SCALE >= 110 ? 3 : 2;
   const HR = 13;
   for (let i = 0; i < hamlets; i++) {
-    const hs = findSite(def, 200 + i * 10, HR, 0.4, 0.8, avoid);
+    const hs = findSite(def, 200 + i * 10, HR, keepShoreDistance(0.4), keepShoreDistance(0.8), avoid);
     if (!hs) continue;
     settlements.push(buildHamlet(def, i, hs, HR));
     avoid.push({ x: hs.x, z: hs.z, r: HR * 1.2 });
@@ -305,11 +308,32 @@ export function islandLayout(def: IslandDef): IslandLayout {
   };
   link(village, { x: dock.x - Math.sin(dock.yaw) * dock.d * 0.4, z: dock.z - Math.cos(dock.yaw) * dock.d * 0.4 }, 1, 2.6);
   settlements.slice(1).forEach((h, i) => link(village, h, 10 + i, 1.8));
+  // Points of interest in the expanded interior and along the coast, each joined to the village by a trail.
+  const pois = placePois(def, settlements);
+  pois.forEach((p, i) => {
+    const nearest = settlements.reduce((b, s) => (Math.hypot(s.x - p.x, s.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z) ? s : b), settlements[0]);
+    paths.push(trailTo(def, nearest, p, 40 + i));
+  });
   // Forest everywhere else.
-  const trees = growForest(def, settlements, paths);
-  const layout: IslandLayout = { islandId: def.id, settlements, paths, trees };
+  const trees = growForest(def, settlements, paths, pois);
+  const layout: IslandLayout = { islandId: def.id, settlements, paths, trees, pois };
   cache.set(def.id, layout);
   return layout;
+}
+
+/** A trail from a settlement to a point of interest: a wandering polyline every ~22 m, pulled inland wherever it would touch the water. */
+function trailTo(def: IslandDef, from: { x: number; z: number }, to: { x: number; z: number }, salt: number): Path {
+  const len = Math.hypot(to.x - from.x, to.z - from.z), n = Math.max(2, Math.ceil(len / 22));
+  const nx = -(to.z - from.z) / (len || 1), nz = (to.x - from.x) / (len || 1);
+  const points: { x: number; z: number }[] = [{ x: from.x, z: from.z }];
+  for (let i = 1; i < n; i++) {
+    const t = i / n, wob = (hash(i, salt, def.seed) - 0.5) * 14 * Math.sin(Math.PI * t);
+    let x = from.x + (to.x - from.x) * t + nx * wob, z = from.z + (to.z - from.z) * t + nz * wob;
+    for (let k = 0; k < 6 && groundY(x, z) < 1.0; k++) { x += (def.x - x) * 0.2; z += (def.z - z) * 0.2; }
+    points.push({ x, z });
+  }
+  points.push({ x: to.x, z: to.z });
+  return { points, width: 1.5 };
 }
 
 function distToPath(x: number, z: number, path: Path): number {
@@ -323,10 +347,10 @@ function distToPath(x: number, z: number, path: Path): number {
   return best;
 }
 
-function growForest(def: IslandDef, settlements: Settlement[], paths: Path[]): Tree[] {
+function growForest(def: IslandDef, settlements: Settlement[], paths: Path[], pois: Poi[]): Tree[] {
   const trees: Tree[] = [];
-  const target = Math.round(def.radius * def.radius * 0.03);
-  const clear = settlements.map(s => ({ x: s.x, z: s.z, r: s.radius + 5 }));
+  const target = Math.round(def.radius * def.radius * 0.022);
+  const clear = [...settlements.map(s => ({ x: s.x, z: s.z, r: s.radius + 5 })), ...pois.map(p => ({ x: p.x, z: p.z, r: p.radius + 3 }))];
   for (let k = 0; k < target * 10 && trees.length < target; k++) {
     const a = hash(k, 301, def.seed) * TAU, rel = 0.12 + 0.88 * Math.sqrt(hash(k, 302, def.seed));
     const p = polar(def, a, rel);
@@ -354,6 +378,13 @@ function growForest(def: IslandDef, settlements: Settlement[], paths: Path[]): T
 
 /** Layouts of every island. */
 export function allLayouts(): IslandLayout[] { return ISLANDS.map(islandLayout); }
+
+/** Every point of interest of every island. */
+export function allPois(): Poi[] { return ISLANDS.flatMap(i => islandLayout(i).pois); }
+/** One point of interest by id (e.g. 'rumour_rock.whisper_cave'): missions use its x / z / radius. */
+export function poiById(id: string): Poi | undefined { return allPois().find(p => p.id === id); }
+/** The points of interest of one island. */
+export function poisOf(islandId: string): Poi[] { const d = ISLANDS.find(i => i.id === islandId); return d ? islandLayout(d).pois : []; }
 
 /** The village of an island. */
 export function villageOf(islandId: string): Settlement | undefined {
@@ -401,6 +432,13 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
             if (pu < pv) nu = Math.sign(u || 1) * hw; else nv = Math.sign(v || 1) * hd;
             x = b.x + nu * cos + nv * sin; z = b.z - nu * sin + nv * cos;
           }
+        }
+      }
+      for (const poi of lay.pois) {
+        if (Math.hypot(x - poi.x, z - poi.z) > poi.radius + 6) continue;
+        for (const o of poi.solids) {
+          const dx = x - o.x, dz = z - o.z, r = o.r + radius, d = Math.hypot(dx, dz);
+          if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }
         }
       }
       for (const t of lay.trees) {
