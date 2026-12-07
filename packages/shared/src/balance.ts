@@ -193,7 +193,7 @@ export const DECK = {
   /** claimTol on the light skiff (anchors are only ~0.85 m apart there). */
   claimTolSkiff: 1.5,
   /** Quick-travel (set_station without a spot, keys 1–5) costs distance ÷ walkSpeed, capped at this (s). */
-  travelCapSec: 5,
+  travelCapSec: 4,
   /** Client: proximity prompt radius (m). */
   promptR: 1.1,
   /** Client: deck_pos send rate while moving (Hz). */
@@ -580,7 +580,7 @@ export const ACCOUNTS = { usernameMin: 3, usernameMax: 20, passwordMin: 8, passw
 // SERVER_TUNING: authoritative simulation and platform settings (C8).
 export const SERVER_TUNING = {
   /** Ship deceleration = acceleration × this when target speed is below current speed (sail lowered / damage). */
-  decelFactor: 1.5,
+  decelFactor: 1.7,
   /** Seconds a disconnected captain's ship stays at sea before being treated as abandoned (GDD §18.4). */
   disconnectGraceSec: 60,
   /** Seconds before a sunk NPC smuggler respawns elsewhere. */
