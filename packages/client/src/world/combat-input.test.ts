@@ -65,16 +65,16 @@ describe('CombatController', () => {
   });
   it('rejects input when not on foot; key/pointer return whether they consumed it', () => {
     const r = rig(); r.setActive(false);
-    expect(r.c.key('KeyJ', true)).toBe(false); expect(r.c.pointer(0, true)).toBe(false);
+    expect(r.c.key('Space', true)).toBe(false); expect(r.c.pointer(0, true)).toBe(false);
     r.setActive(true);
-    expect(r.c.key('KeyJ', true)).toBe(true); expect(r.c.key('KeyJ', false)).toBe(true);
-    expect(r.c.key('KeyZ', true)).toBe(false); expect(r.c.pointer(1, true)).toBe(false); expect(r.c.pointer(2, true)).toBe(true);
+    expect(r.c.key('Space', true)).toBe(true); expect(r.c.key('Space', false)).toBe(true);
+    expect(r.c.key('KeyP', true)).toBe(false); expect(r.c.pointer(1, true)).toBe(false); expect(r.c.pointer(2, true)).toBe(true);
   });
 });
 
 describe('module surface', () => {
   beforeEach(() => { installCombat({ send() {}, aim: () => 0, active: () => true, tiers: () => ({ cutlass: 1 }), playClip() {}, stopClip() {}, setStance() {}, setWeaponProp() {} }); });
   it('handleCombatKey/Pointer route to the installed controller', () => {
-    getCombat()!.sync(); expect(handleCombatKey('KeyJ', true)).toBe(true); expect(handleCombatPointer(2, true)).toBe(true); expect(handleCombatKey('KeyP', true)).toBe(false);
+    getCombat()!.sync(); expect(handleCombatKey('Space', true)).toBe(true); expect(handleCombatPointer(2, true)).toBe(true); expect(handleCombatKey('KeyO', true)).toBe(false);
   });
 });

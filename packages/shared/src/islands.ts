@@ -20,12 +20,21 @@ export interface IslandDef {
 }
 
 export const ISLANDS: readonly IslandDef[] = [
-  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 130, peak: 16, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
-  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 115, peak: 14, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
-  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 90, peak: 12, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
-  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 105, peak: 26, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
-  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 120, peak: 13, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
+  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 182, peak: 19, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
+  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 161, peak: 16, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
+  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 126, peak: 14, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
+  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 147, peak: 32, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
+  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 168, peak: 15, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
 ];
+
+/**
+ * How much bigger every island is than in the first release (the shoreline shape is unchanged, only scaled). The village,
+ * pier and hamlets keep their original distance from the beach; the extra interior is the new exploration ground
+ * (island-pois.ts).
+ */
+export const ISLAND_SCALE = 1.4;
+/** A relative-to-shoreline position that sat at `rel` on the original island, expressed on the enlarged one at the same distance (m) from the beach. */
+export const keepShoreDistance = (rel: number): number => 1 - (1 - rel) / ISLAND_SCALE;
 
 export function islandById(id: string): IslandDef | undefined { return ISLANDS.find(i => i.id === id); }
 
@@ -207,9 +216,9 @@ export const DIVE = {
 /** A treasure chest on the seabed (taken by diving close to it). */
 export interface SeabedChest { id: string; x: number; z: number; label: string; gold: number }
 export const SEABED_CHESTS: readonly SeabedChest[] = [
-  { id: 'first_bearer', x: -306, z: 369, label: 'The first bearer\'s keepsake', gold: 150 },
-  { id: 'lone_palm_pearl', x: 560, z: 292, label: 'A pearl as big as a fist', gold: 120 },
-  { id: 'bay_cache', x: 456, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
+  { id: 'first_bearer', x: -256, z: 329, label: 'The first bearer\'s keepsake', gold: 150 },
+  { id: 'lone_palm_pearl', x: 560, z: 241, label: 'A pearl as big as a fist', gold: 120 },
+  { id: 'bay_cache', x: 390, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
 ];
 
 // ───────── Sea life ─────────

@@ -158,6 +158,19 @@ try {
       await bot.wait(() => !!bot.ship && Math.abs(bot.ship.speed) < 0.5, 'stop');
     }));
   });
+  await check('Speed 5 (sail 5) is accepted by the server and sails faster than sail 3 in snapshots', async () => {
+    const bot = home;
+    const reach = async (level: number, min: number) => {
+      bot.input(level, 0);
+      await bot.wait(() => !!bot.ship && bot.ship.sail === level && bot.ship.speed >= min, `sail ${level} speed >= ${min}`, 60000);
+      return bot.ship!.speed;
+    };
+    const v3 = await reach(3, 3.5);
+    const v5 = await reach(5, v3 + 0.5);
+    assert(v5 > v3 && v5 <= 7.5 + 1e-6, `speed 5 (${v5}) faster than sail 3 (${v3}) and within the 7.5 m/s ceiling`);
+    bot.input(0);
+    await bot.wait(() => !!bot.ship && Math.abs(bot.ship.speed) < 0.5, 'stop', 60000);
+  });
   await check('all five stations reflected in authoritative snapshots', async () => {
     for (const station of STATIONS) {
       home.send({ t: 'set_station', station });

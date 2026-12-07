@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, SALTBORN_NPCS, TICK_RATE, npcPosition, saltbornLayout } from '@ahoy/shared';
+import { PROTOCOL_VERSION, SALTBORN_NPCS, WEAPON_ECONOMY, TICK_RATE, npcPosition, saltbornLayout } from '@ahoy/shared';
 import { Game } from './game.js';
 
 function setup() {
@@ -89,5 +89,60 @@ describe('IslandMod wiring', () => {
     const t = setup();
     expect(t.game.world.diveHooks?.breathMult(t.pid)).toBe(1);
     expect(t.game.island.combat.bossTarget).not.toBeNull();
+  });
+
+  describe('weapons: buy, equip, persist', () => {
+    it('an unowned weapon cannot be used, even the starter fallback', () => {
+      const t = setup(); t.goAshore(-380, -120);
+      t.send({ t: 'combat_attack', seq: 1, weapon: 'cutlass_t1', aim: 0 });
+      expect(t.last('combat_result')).toMatchObject({ ok: false, reason: 'locked' });
+    });
+    it('buying validates on the server: charges once, grants once, refuses repeats, and the client is told', () => {
+      const t = setup(); t.goAshore(-380, -120);
+      const gold0 = t.game.store.get(t.pid)!.gold;
+      t.send({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'dagger_t1', qty: 1 });
+      expect(t.last('isl_tx')).toMatchObject({ ok: true });
+      const gold1 = t.game.store.get(t.pid)!.gold;
+      expect(gold0 - gold1).toBe(WEAPON_ECONOMY.price.dagger);
+      expect(t.game.land.itemCount(t.pid, 'dagger_t1')).toBe(1);
+      expect(t.game.land.progress(t.pid).weaponTiers.dagger).toBe(1);
+      expect(t.last('quest_state')?.progress.items.dagger_t1).toBe(1);   // client slots refresh from this
+      t.send({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'dagger_t1', qty: 1 });
+      expect(t.last('isl_tx')).toMatchObject({ ok: false, reason: 'already owned' });
+      expect(t.game.store.get(t.pid)!.gold).toBe(gold1);
+      expect(t.game.land.itemCount(t.pid, 'dagger_t1')).toBe(1);
+    });
+    it('cannot buy without the gold, or from a merchant on another island', () => {
+      const t = setup(); t.goAshore(-380, -120);
+      t.game.store.get(t.pid)!.gold = WEAPON_ECONOMY.price.cutlass - 1;
+      t.send({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'cutlass_t1', qty: 1 });
+      expect(t.last('isl_tx')).toMatchObject({ ok: false, reason: 'not enough gold' });
+      t.game.store.get(t.pid)!.gold = 9999;
+      t.send({ t: 'isl_buy', merchantId: 'merch_sleepers', item: 'dagger_t1', qty: 1 });
+      expect(t.last('isl_tx')).toMatchObject({ ok: false });
+      expect(t.game.land.itemCount(t.pid, 'dagger_t1')).toBe(0);
+    });
+    it('equipping validates ownership and the loadout survives a checkpoint restore', () => {
+      const t = setup(); t.goAshore(-380, -120);
+      t.send({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'dagger_t1', qty: 1 });
+      t.send({ t: 'isl_buy', merchantId: 'merch_saltborn', item: 'cutlass_t1', qty: 1 });
+      t.send({ t: 'combat_switch', seq: 1, weapon: 'deagle_t1' });
+      expect(t.last('combat_result')).toMatchObject({ ok: false, reason: 'locked' });
+      t.send({ t: 'combat_switch', seq: 2, weapon: 'dagger_t1' });
+      expect(t.last('combat_result')).toMatchObject({ ok: true, weapon: 'dagger_t1' });
+      expect(t.last('combat_state')?.weapon).toBe('dagger_t1');
+      const snap = JSON.parse(JSON.stringify(t.game.land.snapshot()));
+      const g2 = new Game({ log: () => {} }); g2.land.restore(snap);
+      const p = g2.land.progress(t.pid);
+      expect(p.equipped).toBe('dagger_t1');
+      expect(p.items.dagger_t1).toBe(1); expect(p.items.cutlass_t1).toBe(1);
+      expect(Object.keys(p.items).filter(k => /_t\d$/.test(k)).sort()).toEqual(['cutlass_t1', 'dagger_t1']);   // no duplicates, nothing extra
+    });
+    it('a restored profile whose equipped weapon is no longer owned falls back safely', () => {
+      const t = setup();
+      t.game.land.progress(t.pid).equipped = 'deagle_t1';
+      t.game.island.onJoin(t.game.players.get(t.pid)!);
+      expect(t.game.land.progress(t.pid).equipped).toBeUndefined();
+    });
   });
 });

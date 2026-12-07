@@ -14,6 +14,8 @@ import type { Labels } from './labels';
 import { PALETTE } from './palette';
 import type { ShipVisual } from './ships';
 import { waveHeight } from './waves';
+import { OwnWalkPredictor, type WalkIntent } from './walk-predict';
+import { pushOutOfStructures } from '@ahoy/shared';
 
 const SNAP_DIST = 40;
 /** Climb: feet height below the waterline at the start, and below the deck at the end (hands reach the gunwale). */
@@ -140,13 +142,19 @@ export interface SwimmerContext {
   ownWorking: boolean;
   /** Skip the fade-in (first snapshot after a reset). */
   instant: boolean;
+  /** Your own walk input while on foot ashore (world/walk-predict.ts); null/absent = no local prediction. */
+  ownWalk?: WalkIntent | null;
 }
+
+/** Own figure turns toward the held direction at this rate (1/s): fast, but eased, so it never snaps. */
+const OWN_TURN_RATE = 14;
 
 export class SwimmerLayer {
   private entries = new Map<string, Entry>();
   private tmp = new THREE.Vector3();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
+  private predict = new OwnWalkPredictor();
 
   constructor(private scene: THREE.Scene, private labels: Labels) {}
 
@@ -193,7 +201,19 @@ export class SwimmerLayer {
       e.data = s;
       const p = prev.get(s.playerId);
       let x = s.x, z = s.z;
-      if (p && Math.hypot(s.x - p.x, s.z - p.z) < SNAP_DIST) {
+      const walk = s.playerId === c.myPlayerId && s.phase === 'swimming' ? c.ownWalk ?? null : null;
+      if (walk) {
+        // Your own walker ashore: predicted locally, reconciled to the server (walk-predict.ts).
+        const lead = Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
+        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; });
+        x = q.x; z = q.z;
+        const len = Math.hypot(walk.dx, walk.dz);
+        const v = len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
+        e.speed += (v - e.speed) * (1 - Math.exp(-c.dt * 12));
+        if (len > 1e-6) e.facing += wrap(Math.atan2(walk.dx, walk.dz) - e.facing) * (1 - Math.exp(-c.dt * OWN_TURN_RATE));
+      } else if (s.playerId === c.myPlayerId) this.predict.reset();
+      if (walk) { /* position, speed and facing come from the prediction above */ }
+      else if (p && Math.hypot(s.x - p.x, s.z - p.z) < SNAP_DIST) {
         const a = Math.min(1, c.alpha);
         x = lerp(p.x, s.x, a); z = lerp(p.z, s.z, a);
         const v = Math.hypot(s.x - p.x, s.z - p.z) / Math.max(0.04, c.intervalSec);
@@ -295,5 +315,5 @@ export class SwimmerLayer {
     this.labels.remove(`w:${id}`);
   }
 
-  clear(): void { for (const id of [...this.entries.keys()]) this.remove(id); }
+  clear(): void { for (const id of [...this.entries.keys()]) this.remove(id); this.predict.reset(); }
 }

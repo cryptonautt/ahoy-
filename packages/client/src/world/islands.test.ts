@@ -45,8 +45,10 @@ describe('island terrain', () => {
     expect(idx.count / 6).toBeLessThan(n * n); // fewer quads than the full grid: the deep corners are gone
   });
 
-  it('finer quality means more vertices', () => {
+  it('builds the same terrain shape on every quality (fairness: cliffs, coves and paths are content)', () => {
+    expect(TERRAIN_STEP.low).toBe(TERRAIN_STEP.high);
+    expect(TERRAIN_STEP.medium).toBe(TERRAIN_STEP.high);
     const def = ISLANDS[2];
-    expect(buildTerrain(def, TERRAIN_STEP.high).getAttribute('position').count).toBeGreaterThan(buildTerrain(def, TERRAIN_STEP.low).getAttribute('position').count);
+    expect(buildTerrain(def, TERRAIN_STEP.low).getAttribute('position').count).toBe(buildTerrain(def, TERRAIN_STEP.high).getAttribute('position').count);
   });
 });

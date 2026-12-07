@@ -1,7 +1,7 @@
 import { isShipDesign, MAX_SAIL_LEVEL } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
-  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
+  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, MAX_SAIL_LEVEL, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
   parseLandMessage, parseQuestMessage, parseCombatIntent, parseIslandsMessage, QUEST_C2S_TYPES, COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
 } from '@ahoy/shared';
 import { SERVER } from './config.js';

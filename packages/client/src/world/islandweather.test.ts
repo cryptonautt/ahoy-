@@ -93,12 +93,12 @@ describe('IslandWeatherFx', () => {
     expect(fx.wind.uFlutter.value).toBeGreaterThan(0.1);
     fx.dispose();
   });
-  it('splashes rain on land near the camera only when it rains, quality scaled, and never on low', () => {
+  it('splashes rain on land near the camera only when it rains, the same on every quality (fairness)', () => {
     const def = ISLANDS[0];
     const high = new IslandWeatherFx(def, 'high'), low = new IslandWeatherFx(def, 'low');
     for (let k = 0; k < 20; k++) { high.update(k * 0.1, 0.1, focusOn(0), sky(0.5, 'rain'), 0, true); low.update(k * 0.1, 0.1, focusOn(0), sky(0.5, 'rain'), 0, true); }
     expect(high.stats.splashes).toBeGreaterThan(100);
-    expect(low.stats.splashes).toBe(0);
+    expect(low.stats.splashes).toBe(high.stats.splashes);
     high.update(5, 0.1, focusOn(0), sky(0.5, 'clear'), 0, true);
     expect(high.stats.splashes).toBe(0);
     // Camera far out at sea: none.

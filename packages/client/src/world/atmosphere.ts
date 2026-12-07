@@ -37,8 +37,10 @@ interface QualityPlan {
 
 /** Low = colours + fog only (sky band clouds); medium adds nearly-free extras; high everything. */
 export const ATMOSPHERE_QUALITY: Record<Quality, QualityPlan> = {
-  low: { rain: 0, clouds: 0, birdsHarbor: 0, birdsShip: 0, deck: false, oceanWeather: false, bolt: false, backdrop: false, envEvery: 60 },
-  medium: { rain: 450, clouds: 0, birdsHarbor: 0, birdsShip: 4, deck: false, oceanWeather: false, bolt: true, backdrop: true, envEvery: 30 },
+  // Weather, clouds, birds and the backdrop are the same on every level (fairness: quality never changes what is in the
+  // world, incl. how far a storm lets you see). Only the environment-map refresh cadence is cheaper on low/medium.
+  low: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 60 },
+  medium: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 30 },
   high: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 4 },
 };
 

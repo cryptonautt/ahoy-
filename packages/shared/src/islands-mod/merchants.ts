@@ -4,7 +4,7 @@
 import type { ItemId, LandProgress, WeaponFamily, WeaponTier } from '../mod/contract.js';
 import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
 import type { WorldFlagId } from '../mod/contract.js';
-import { MERCHANT_SELL_MULT } from '../balance.js';
+import { MERCHANT_SELL_MULT, WEAPON_ECONOMY } from '../balance.js';
 import { ITEM_BY_ID, canSell } from './items.js';
 
 /** What a player must have achieved before a stock line appears (spec §13.2: no late gear at the first merchant). */
@@ -41,10 +41,12 @@ export interface MerchantDef {
 }
 
 const L = (item: ItemId, price: number, stock: number, unlock?: Unlock): StockLine => ({ item, price, stock, unlock });
+/** A tier-I weapon line: one per player (single-stack items are never rationed; 'already owned' stops repeats). */
+const W = (family: WeaponFamily, unlock?: Unlock): StockLine => L(weaponId(family, 1), WEAPON_ECONOMY.price[family], 1, unlock);
 
 export const MERCHANTS: readonly MerchantDef[] = [
   { id: 'merch_saltborn', islandId: 'saltborn_cay', name: 'Net Landing Trader', buys: ['fish', 'forage', 'creature_drop', 'material'], upgradeCeiling: 2,
-    stock: [L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 }),
+    stock: [W('dagger'), W('cutlass'), L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 2)}`, 150, 1, { level: 3 }))] },
   { id: 'merch_sleepers', islandId: 'sleepers_isle', name: 'Wreck Broker', buys: ['material', 'treasure', 'creature_drop'], upgradeCeiling: 3,
     stock: [L('ration', 5, 10), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('tempered_steel', 40, 4, { flags: ['flag_wreck_captain_down'] }),
@@ -55,10 +57,14 @@ export const MERCHANTS: readonly MerchantDef[] = [
       L('ammo_pistol_piercing', 6, 30, { minTier: 4 }), L('ammo_pistol_shrapnel', 6, 30, { minTier: 4 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 4)}`, 900, 1, { items: [`recipe_${weaponId(f, 3)}`, 'key_forge_gate'] }))] },
   { id: 'merch_lonepalm', islandId: 'lone_palm', name: 'Pearl Diver\'s Stall', buys: ['fish', 'forage', 'treasure'], upgradeCeiling: 1,
-    stock: [L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
+    stock: [W('dagger'), L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
   { id: 'merch_crescent', islandId: 'crescent_bay', name: 'Bay Chandler', buys: ['fish', 'forage', 'creature_drop'], upgradeCeiling: 2,
-    stock: [L('ration', 5, 12), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('sailcloth', 7, 12)] },
+    stock: [W('deagle', { level: WEAPON_ECONOMY.deagleMinLevel }), L('ration', 5, 12), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('sailcloth', 7, 12)] },
 ];
+
+/** `dagger_t2` -> 2 / 'dagger'; undefined for anything that is not a weapon id. */
+export const weaponTierOf = (id: string): number | undefined => { const m = /^(dagger|cutlass|deagle)_t([1-4])$/.exec(id); return m ? Number(m[2]) : undefined; };
+export const weaponFamilyOf = (id: string): string | undefined => /^(dagger|cutlass|deagle)_t[1-4]$/.exec(id)?.[1];
 
 export const merchantById = (id: string): MerchantDef | undefined => MERCHANTS.find(m => m.id === id);
 
@@ -95,6 +101,8 @@ export function buyItem(m: MerchantDef, item: ItemId, qty: number, remaining: nu
   if (!unlimited && qty > remaining) return { ok: false, reason: 'out of stock' };
   const have = c.land.items[item] ?? 0;
   if (def.stack === 1 && have >= 1) return { ok: false, reason: 'already owned' };
+  // A weapon you already hold at this tier or better (e.g. upgraded) is owned even if the base item is gone.
+  if (def.category === 'weapon' && (weaponTierOf(item) ?? 99) <= (c.land.weaponTiers[weaponFamilyOf(item) as WeaponFamily] ?? 0)) return { ok: false, reason: 'already owned' };
   if (have + qty > def.stack) return { ok: false, reason: 'stack full' };
   const cost = line.price * qty;
   if (c.gold < cost) return { ok: false, reason: 'not enough gold' };

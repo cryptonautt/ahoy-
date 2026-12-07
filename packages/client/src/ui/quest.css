@@ -2,10 +2,13 @@
 .ahoy-ui .quest-root { position: absolute; inset: 0; pointer-events: none; z-index: 39; font-family: var(--ui-font, system-ui); color: var(--label, #f6edd6); }
 .ahoy-ui .quest-root > * { pointer-events: auto; }
 .ahoy-ui .quest-root [hidden] { display: none !important; }
-.ahoy-ui .quest-tracker { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px) + 44px); right: var(--edge, 12px); max-width: min(280px, 62vw); padding: 6px 10px; font-size: .74rem; background: var(--surf, #07121edb); border: 1px solid var(--surf-line-dim, #ecc96e38); border-radius: 8px; pointer-events: none; }
+.ahoy-ui .quest-tracker { flex: 0 1 auto; min-width: 0; max-width: min(240px, 46vw); padding: 6px 10px; font-size: .74rem; background: var(--surf, #07121edb); border: 1px solid var(--surf-line-dim, #ecc96e38); border-radius: 8px; pointer-events: none; }
 .ahoy-ui .quest-tracker strong { color: var(--accent, #ecc96e); }
-.ahoy-ui .quest-journal-btn { position: absolute; top: calc(var(--edge, 12px) + env(safe-area-inset-top, 0px)); right: var(--edge, 12px); min-width: 44px; min-height: 44px; padding: 0 12px; }
-.ahoy-ui .quest-journal { position: absolute; inset: 0; margin: auto; width: min(560px, 94vw); height: fit-content; max-height: min(82vh, 680px); overflow-y: auto; padding: 14px 16px; background: var(--surf-hi, #12283cec); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 12px; }
+/* Quest row in the HUD's right column, under the toolbar: tracker line, then the JOURNAL button (ui/hud.ts questRow). */
+.ahoy-ui .hud-quest-row { display: flex; justify-content: flex-end; align-items: center; gap: var(--gap, 8px); flex: none; }
+.ahoy-ui .hud-quest-row .quest-tracker[hidden] { display: none; }
+.ahoy-ui .tool-journal.is-active { --b-line: var(--accent, #ecc96e); }
+.ahoy-ui .quest-journal { position: absolute; inset: 0; margin: auto; width: min(560px, 94vw); height: fit-content; max-height: min(82vh, 680px, calc(100% - 2 * var(--edge, 12px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); box-sizing: border-box; overscroll-behavior: contain; z-index: 2; overflow-y: auto; padding: 14px 16px; background: var(--surf-hi, #12283cec); border: 1px solid var(--surf-line, #ecc96e8c); border-radius: 12px; }
 .ahoy-ui .quest-head { display: flex; justify-content: space-between; align-items: center; color: var(--accent, #ecc96e); margin-bottom: 8px; }
 .ahoy-ui .quest-card { padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .1); }
 .ahoy-ui .quest-card h4 { margin: 0 0 2px; font-size: .95rem; }

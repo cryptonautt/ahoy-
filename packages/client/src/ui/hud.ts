@@ -1,6 +1,6 @@
 // In-game HUD (GDD §15.2–15.3): ship, crew, cargo/risk panels, station bar, extract/abandon, controls strip.
 import {
-  AMMO_RACK, CANNON, CARGO_KINDS, EXTRACTION, FISHING, HUNGER, MAX_SAIL_LEVEL, NPC_STATIONS, SHIP_CLASSES, STATIONS,
+  AMMO_RACK, CANNON, CARGO_KINDS, EXTRACTION, MAX_SAIL_LEVEL, FISHING, HUNGER, NPC_STATIONS, SHIP_CLASSES, STATIONS,
   extractionPayout, factionMods, hungerPenalty, sinkSplit,
   type CargoKind, type FireSide, type NpcStation, type SabotagePublic, type ShipClassId, type ShipPublic, type Station,
 } from '@ahoy/shared';
@@ -34,6 +34,9 @@ export interface HudExtras {
   boarding: HTMLElement;
   popovers: HTMLElement[];
   tools: { skills: () => void; npc: () => void; settings: () => void };
+  /** Quest journal: its toolbar-row button and the one-line quest tracker shown beside it (ui/quest-ui.ts). The row sits
+   *  in the right column under the toolbar so the layout keeps it clear of the other HUD controls on every screen. */
+  quests?: { tracker: HTMLElement; toggleJournal: () => void };
 }
 
 type PanelId = 'ship' | 'repairs' | 'crew' | 'cargo' | 'map';
@@ -71,10 +74,12 @@ const svgIcon = (body: string) =>
   `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const FULLSCREEN_SVG = svgIcon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>');
 const MAP_SVG = svgIcon('<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>');
+const JOURNAL_SVG = svgIcon('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>');
 const REPAIR_SVG = svgIcon('<path d="M14 4l6 6-3 3-6-6z"/><path d="M11 7l-8 8 3 3 8-8"/>');
 
 export class Hud {
   readonly el: HTMLDivElement;
+  private journalBtn: HTMLButtonElement | null = null;
   private waiting: HTMLDivElement;
   private body: HTMLDivElement;
   private sinkBanner: HTMLDivElement;
@@ -186,7 +191,7 @@ export class Hud {
 
     // ── Ship panel
     // data-ctl="sail": the sail readout (keyboard W / S; no on-screen sail buttons on desktop) for the layout check.
-    const sailWrap = h('span', 'sail-pips', { title: 'Sail level 0-5 (W / S) — Speed 4-5 are overdrive', 'data-ctl': 'sail' });
+    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S) — all five pips lit = Speed 5', 'data-ctl': 'sail' });
     for (let i = 0; i < MAX_SAIL_LEVEL; i++) { const p = h('span', 'pip'); this.sailPips.push(p); sailWrap.append(p); }
     this.ammoRow = row('Ammo', this.ammoEl, 'ammo-row');
     const ship = panel('ship', 'ship-panel', 'Ship', ICONS.hull,
@@ -335,7 +340,7 @@ export class Hud {
     this.body = h('div', 'hud-body', null,
       dock,
       h('div', 'hud-left', null, ship.el, this.repairs.el, crew.el),
-      h('div', 'hud-right', null, tools, map, cargo.el),
+      h('div', 'hud-right', null, tools, ...this.questRow(extras), map, cargo.el),
       this.keysCard,
       extras.trade,
       ...extras.popovers,
@@ -488,6 +493,21 @@ export class Hud {
 
   /** Bind the on-board API explicitly (otherwise it is read from the world registry, getOnboardApi()). */
   setOnboard(api: OnboardApi | null): void { this.onboard = api; }
+
+  /** The quest row under the toolbar: tracker line + JOURNAL button (J). Empty without quests. */
+  private questRow(extras: HudExtras): HTMLElement[] {
+    const q = extras.quests;
+    if (!q) return [];
+    this.journalBtn = dockButton(JOURNAL_SVG, 'Journal', 'tool-journal', () => q.toggleJournal(),
+      { 'aria-expanded': 'false', 'aria-label': 'Quest journal (J)', title: 'Quest journal (J)' });
+    return [h('div', 'hud-quest-row ui-row interactive', null, q.tracker, this.journalBtn)];
+  }
+
+  /** Mirror the journal's open state on its toolbar button. */
+  setJournalOpen(open: boolean): void {
+    this.journalBtn?.setAttribute('aria-expanded', String(open));
+    this.journalBtn?.classList.toggle('is-active', open);
+  }
 
   private onboardApi(): OnboardApi | null {
     return this.onboard ?? getOnboardApi();

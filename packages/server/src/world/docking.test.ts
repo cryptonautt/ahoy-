@@ -143,10 +143,12 @@ describe('the village market', () => {
   it('tells a ship near a pier whether it can moor and why not', () => {
     const t = setup();
     const b = berthFor(isl, 'light_skiff', 1)!;
-    t.ship.x = b.x - 100; t.ship.z = b.z; t.ship.speed = 0;
+    // Seaward of the berth (the pier points out to sea along the berth heading), whichever way the coast faces.
+    const sea = (d: number) => { t.ship.x = b.x + Math.sin(b.heading) * d; t.ship.z = b.z + Math.cos(b.heading) * d; t.ship.speed = 0; };
+    sea(100);
     t.steps(0.3);
     expect(t.lastYou().dock).toMatchObject({ islandId: isl.id, state: 'far' });
-    t.ship.x = b.x - 15; t.ship.speed = 0;
+    sea(15);
     t.steps(0.3);
     expect(t.lastYou().dock).toMatchObject({ state: 'near', village: 'Saltwick' });
   });

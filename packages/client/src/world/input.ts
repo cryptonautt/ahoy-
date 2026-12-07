@@ -11,7 +11,7 @@
 //   hold-type ammo crate); Q/E/Space are not sent while you work no post. The 10 Hz `input` stream runs only for the
 //   helmsman at the wheel when the server sends deck data (older servers: unchanged).
 // The touch controls call the public methods below, so keyboard and touch share one sender (no competing 10 Hz streams).
-import { MAX_SAIL_LEVEL, type FireSide, type SailLevel } from '@ahoy/shared';
+import { BOARDING, LAND, MAX_SAIL_LEVEL, type FireSide, type SailLevel } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { toggleAutoFire } from '../ui/autofire';
@@ -84,7 +84,7 @@ export class SailingInput {
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
   /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
-  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string } | null = null;
+  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -277,6 +277,14 @@ export class SailingInput {
     fwd = Math.max(-1, Math.min(1, fwd)); right = Math.max(-1, Math.min(1, right));
     if (fwd === 0 && right === 0) { fwd = this.touchMove.y; right = this.touchMove.x; }
     return { fwd, right };
+  }
+
+  /** Your on-foot walk intent for local prediction (world/walk-predict.ts): the exact direction this client sends in
+   *  `swim`, at the server's speed (sprint ashore = LAND.sprintSpeed). Null when not walking ashore. */
+  ownWalkIntent(): { dx: number; dz: number; speed: number } | null {
+    if (!this.atSea() || !this.swimming() || this.onFoot?.state !== 'on_foot') return null;
+    const v = this.swimVector();
+    return { dx: v.dx, dz: v.dz, speed: this.onFoot.sprinting ? LAND.sprintSpeed : BOARDING.swimSpeed };
   }
 
   /** Swim input (keys or stick) is held: the swimming camera keeps its input frame latched (camera.ts). */
