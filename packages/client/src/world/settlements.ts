@@ -2,6 +2,9 @@
 // (shared/src/settlements.ts), dirt paths, campfire and chimney smoke, window glow at dusk, a lighthouse whose lamp sweeps
 // a beam at night, and the villagers who stand about. The layout is deterministic and shared with the server, which makes
 // the same buildings solid for walkers, so what you bump into is what you see.
+// Optional upgrade: if /models/buildings/buildings.glb exists (tools/blender/make_buildings.py) each building is drawn
+// from its Blender model, scaled to the same footprint and wall height and merged into the same meshes; fires, smoke
+// and the beacon keep their places. A missing file, or a kind without a model, keeps the code-built building.
 //
 // Cost: all solid geometry of an island is merged into ONE vertex-coloured mesh (+1 for the glowing windows, +1 for the
 // paths); fire / smoke / beacon are a handful of additive sprites. Detail scales with the graphics quality.
@@ -14,6 +17,7 @@ import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
+import { buildingModelsNow, loadBuildingModels, type BuildingModel, type BuildingModels, type BuildingSlot } from './env-models';
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
 export type Detail = 0 | 1 | 2;
@@ -243,17 +247,60 @@ function campfire(b: Building, o: BuildOut, d: Detail): void {
   o.smokes.push({ x: p[0], y: p[1] + 0.4, z: p[2] });
 }
 
-/** Append one building to the outputs. `x, z` are island-local; the foundation pad is added for solid kinds. */
-export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOut): void {
-  const fy = floorY(b);
-  const lx = b.x - def.x, lz = b.z - def.z;
-  o.solid.base(lx, b.kind === 'dock' ? 0 : fy, lz, b.yaw);
-  o.windows.base(lx, b.kind === 'dock' ? 0 : fy, lz, b.yaw);
-  // Foundation pad: a stone-and-earth block from the lowest ground up to the floor, a little wider than the building.
-  if (b.kind !== 'dock' && b.kind !== 'tent' && b.kind !== 'campfire' && b.kind !== 'fishing_rack') {
-    const pd = padDepth(b);
-    if (pd > 0.1) o.solid.box(0, -pd + 0.02, 0, b.w + 0.7, pd, b.d + 0.7, DIRT, STONE_DARK);
+// ───────── Blender models (optional) ─────────
+
+/** Whether the code gives this building a chimney (and its smoke): some houses, every tavern and longhouse. */
+export function hasChimney(b: Pick<Building, 'id' | 'kind'>): boolean {
+  if (b.kind !== 'house' && b.kind !== 'tavern' && b.kind !== 'longhouse') return false;
+  return hashStr(b.id) < (b.kind === 'house' ? 0.55 : 1);
+}
+
+/** The key of a building's models in buildings.glb: houses have a set per roof type. */
+export function buildingModelKey(b: Pick<Building, 'kind' | 'roof'>): string {
+  return b.kind === 'house' ? `house_${b.roof === 'tile' ? 'tile' : 'thatch'}` : b.kind;
+}
+
+/** The model variant for a building (stable per building id), or null when there is none for its kind. */
+export function pickBuildingModel(models: BuildingModels | null | undefined, b: Pick<Building, 'id' | 'kind' | 'roof'>): BuildingModel | null {
+  const list = models?.get(buildingModelKey(b));
+  if (!list?.length) return null;
+  return list[Math.min(list.length - 1, Math.floor(hashStr(b.id, 9) * list.length))];
+}
+
+/** Scale from a model's own size to a building's footprint and wall height (a dock keeps its height: the deck is at b.y). */
+export function modelScale(model: Pick<BuildingModel, 'w' | 'd' | 'h'>, b: Pick<Building, 'kind' | 'w' | 'd' | 'h'>): { sx: number; sy: number; sz: number } {
+  return { sx: b.w / model.w, sy: b.kind === 'dock' ? 1 : b.h / model.h, sz: b.d / model.d };
+}
+
+const _tint = new THREE.Color();
+/** The colour a tinted model part gets on this building: the same picks as the code-built building. */
+export function slotTint(slot: BuildingSlot, b: Building): THREE.Color | undefined {
+  switch (slot) {
+    case 'wall': return _tint.set(b.kind === 'storehouse' || b.kind === 'boat_shed' ? PLANK_LIGHT : pick(WALLS, hashStr(b.id, 1)));
+    case 'roof':
+      if (b.kind === 'watchtower') return _tint.set(pick(TILES, hashStr(b.id, 2)));
+      if (b.kind === 'well') return _tint.set(pick(TILES, hashStr(b.id)));
+      return _tint.set(b.roof === 'tile' ? pick(TILES, hashStr(b.id, 2)) : b.roof === 'thatch' ? pick(THATCH, hashStr(b.id, 2)) : PLANK);
+    case 'canvas': return _tint.set(pick(CANVAS, hashStr(b.id)));
+    case 'awning1': return _tint.set(pick(AWNINGS, hashStr(b.id))[0]);
+    case 'awning2': return _tint.set(pick(AWNINGS, hashStr(b.id))[1]);
+    default: return undefined;
   }
+}
+
+/** Append a building's model to the outputs (the meshers' local frame must already be placed on the building). */
+export function placeBuildingModel(model: BuildingModel, b: Building, d: Detail, o: BuildOut): void {
+  const { sx, sy, sz } = modelScale(model, b);
+  const chimney = hasChimney(b);
+  for (const part of model.parts) {
+    if (part.detail > d) continue;
+    if (part.slot === 'chimney' && !chimney) continue;
+    (part.slot === 'window' ? o.windows : o.solid).addTriangles(part.pos, part.col, sx, sy, sz, slotTint(part.slot, b));
+  }
+}
+
+/** The code-built building (no foundation pad): boxes, roofs and props, plus its fires, smoke and beacon points. */
+function proceduralBuilding(b: Building, d: Detail, o: BuildOut): void {
   switch (b.kind) {
     case 'house': houseLike(b, o, d); break;
     case 'tavern': houseLike(b, o, d, { porch: true, sign: true }); break;
@@ -277,6 +324,31 @@ export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOu
     case 'fishing_rack': fishingRack(b, o, d); break;
     case 'campfire': campfire(b, o, d); break;
   }
+}
+
+/**
+ * Append one building to the outputs. `x, z` are island-local; the foundation pad is added for solid kinds.
+ * With `models`, a building whose kind has a Blender model is drawn from it; its fires, smoke and beacon points still
+ * come from the code-built recipe, so effects, lamps and tests see the same places either way.
+ */
+export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOut, models?: BuildingModels | null): void {
+  const fy = floorY(b);
+  const lx = b.x - def.x, lz = b.z - def.z, by = b.kind === 'dock' ? 0 : fy;
+  o.solid.base(lx, by, lz, b.yaw);
+  o.windows.base(lx, by, lz, b.yaw);
+  // Foundation pad: a stone-and-earth block from the lowest ground up to the floor, a little wider than the building.
+  if (b.kind !== 'dock' && b.kind !== 'tent' && b.kind !== 'campfire' && b.kind !== 'fishing_rack') {
+    const pd = padDepth(b);
+    if (pd > 0.1) o.solid.box(0, -pd + 0.02, 0, b.w + 0.7, pd, b.d + 0.7, DIRT, STONE_DARK);
+  }
+  const model = pickBuildingModel(models, b);
+  if (!model) { proceduralBuilding(b, d, o); return; }
+  // Effects from the recipe (built into a scratch output that is thrown away), geometry from the model.
+  const scratch = newBuildOut();
+  scratch.solid.base(lx, by, lz, b.yaw); scratch.windows.base(lx, by, lz, b.yaw);
+  proceduralBuilding(b, d, scratch);
+  o.fires.push(...scratch.fires); o.smokes.push(...scratch.smokes); o.beacons.push(...scratch.beacons); o.boats += scratch.boats;
+  placeBuildingModel(model, b, d, o);
 }
 
 // ───────── Paths ─────────
@@ -325,20 +397,22 @@ export interface IslandBuildings {
   beacons: Vec3[];
   triangles: number;
   buildings: number;
+  /** How many of the buildings were drawn from a Blender model. */
+  modelled: number;
 }
 
-export function buildIslandBuildings(def: IslandDef, quality: Quality): IslandBuildings {
+export function buildIslandBuildings(def: IslandDef, quality: Quality, models?: BuildingModels | null): IslandBuildings {
   const d = DETAIL[quality];
   const lay = islandLayout(def);
   const out = newBuildOut();
-  let n = 0;
-  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out); n++; }
+  let n = 0, modelled = 0;
+  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (pickBuildingModel(models, b)) modelled++; }
   const paths = buildPaths(def, lay.paths);
   // Chimney smoke is a medium+ luxury; campfires and the beacon always glow.
   return {
     solid: out.solid.toGeometry(), windows: out.windows.toGeometry(), paths: paths.toGeometry(),
     fires: out.fires, smokes: d > 0 ? out.smokes : out.smokes.filter((_, i) => i < out.fires.length), beacons: out.beacons,
-    triangles: out.solid.triangles + out.windows.triangles + paths.triangles, buildings: n,
+    triangles: out.solid.triangles + out.windows.triangles + paths.triangles, buildings: n, modelled,
   };
 }
 
@@ -546,13 +620,13 @@ export interface SettlementView {
   /** Materials that darken when it rains (buildings and paths). */
   wetMaterials: THREE.MeshStandardMaterial[];
   dispose(): void;
-  stats: { triangles: number; buildings: number; fires: number; smokes: number; beacons: number; villagers: number };
+  stats: { triangles: number; buildings: number; fires: number; smokes: number; beacons: number; villagers: number; modelled: number };
   crowd: VillagerCrowd;
 }
 
 /** Build the meshes, effects and villagers of one island (island-local coordinates; the caller positions the group). */
-export function buildSettlementView(def: IslandDef, quality: Quality): SettlementView {
-  const b = buildIslandBuildings(def, quality);
+export function buildSettlementView(def: IslandDef, quality: Quality, models: BuildingModels | null | undefined = buildingModelsNow()): SettlementView {
+  const b = buildIslandBuildings(def, quality, models ?? null);
   const group = new THREE.Group();
   group.name = `settlements:${def.id}`;
 
@@ -598,9 +672,22 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
   const world = new THREE.Vector3();
   const away = new THREE.Vector3(1e9, 0, 1e9);
 
+  const stats = { triangles: b.triangles, buildings: b.buildings, fires: b.fires.length, smokes: fx.smoke.length, beacons: b.beacons.length, villagers: crowd.total, modelled: b.modelled };
+  let disposed = false;
+  // Models still loading: the code-built village is on screen now; swap its geometry when the file arrives. Fires, smoke
+  // and the beacon do not move (they come from the same recipe either way).
+  if (models === undefined) void loadBuildingModels().then(m => {
+    if (!m || disposed) return;
+    const nb = buildIslandBuildings(def, quality, m);
+    solid.geometry.dispose(); windows.geometry.dispose();
+    solid.geometry = nb.solid; windows.geometry = nb.windows;
+    nb.paths.dispose();
+    stats.triangles = nb.triangles; stats.modelled = nb.modelled;
+  });
+
   return {
     group, crowd, wetMaterials: [solidMat, pathMat],
-    stats: { triangles: b.triangles, buildings: b.buildings, fires: b.fires.length, smokes: fx.smoke.length, beacons: b.beacons.length, villagers: crowd.total },
+    stats,
     update(t, dt, focus, daylight, ctx) {
       group.getWorldPosition(world);
       const near = Math.hypot(world.x - focus.x, world.z - focus.z) < def.radius * 3.2;
@@ -633,6 +720,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality): Settlemen
       crowd.update(dt, t, focus, ctx?.sky);
     },
     dispose() {
+      disposed = true;
       crowd.dispose();
       for (const o of [solid, windows, paths]) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
       for (const m of [fireMat, smokeMat, lampMat, beamMat]) m.dispose();

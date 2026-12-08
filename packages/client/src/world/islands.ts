@@ -2,8 +2,9 @@
 // built from the SAME groundY() the server uses for shores, collision and diving, so the beach you see is the beach
 // the rules judge. Also: a turquoise shallows ring, an animated shoreline foam ring, instanced rocks, the forest
 // (world/forest.ts) and the village, hamlets, paths and villagers (world/settlements.ts).
-// Optional upgrade: if /models/islands/<id>.glb exists (tools/blender/make_island.py) it replaces the procedural
-// terrain and palms for that island; a missing file is ignored silently.
+// Optional upgrade: if /models/islands/<id>.<quality>.glb (or <id>.glb) exists (tools/blender/make_island.py) it replaces
+// the procedural terrain and boulders for that island; a missing file is ignored silently. The model's terrain has the
+// same grid and heights; the forest and the village are still drawn by the game on top of it.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/shared';
@@ -14,6 +15,7 @@ import { IslandWeatherFx } from './islandweather';
 import { currentSky, currentFlash, lampLevel } from './islandlife';
 import { LightPool, NightLife, type PooledSpot } from './nightlife';
 import { windVector } from './islandlife';
+import { envModelsEnabled } from './env-models';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
@@ -131,6 +133,31 @@ interface IslandView {
   fx: IslandWeatherFx;
   night: NightLife;
   terrainMat: THREE.MeshStandardMaterial;
+  /** The Blender island model, once loaded (its geometries are owned by this view). */
+  model?: THREE.Object3D;
+  /** Material of the model's rocks and decoration (registered for wetness with the terrain). */
+  decorMat: THREE.MeshStandardMaterial;
+}
+
+/** File names tried for an island's model, best first. */
+export function islandModelUrls(id: string, quality: Quality): string[] {
+  return [`/models/islands/${id}.${quality}.glb`, `/models/islands/${id}.glb`];
+}
+
+/** Put a loaded island model in place of the procedural terrain and boulders of a view. */
+export function applyIslandModel(v: Pick<IslandView, 'terrain' | 'extras' | 'group' | 'terrainMat' | 'decorMat'> & { model?: THREE.Object3D }, scene: THREE.Object3D): void {
+  scene.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.userData.skipAutoShadow = true; o.receiveShadow = true;
+    const old = o.material as THREE.Material | THREE.Material[];
+    o.material = o.name === 'Terrain' ? v.terrainMat : v.decorMat;
+    for (const m of Array.isArray(old) ? old : [old]) m.dispose();
+  });
+  scene.name = 'island-model';
+  v.terrain.visible = false;
+  for (const e of v.extras) e.visible = false;
+  v.group.add(scene);
+  v.model = scene;
 }
 
 export class IslandLayer {
@@ -140,7 +167,8 @@ export class IslandLayer {
   private rock = new THREE.DodecahedronGeometry(1, 0);
   private lights: LightPool | null = null;
   private matRock = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 1, flatShading: true });
-  private glbTried = new Set<string>();
+  /** Bumped on every rebuild so a model that finishes loading for an old set of views is dropped. */
+  private generation = 0;
   private lastT = 0;
 
   constructor(private scene: THREE.Scene) {}
@@ -164,7 +192,8 @@ export class IslandLayer {
     this.lights = new LightPool(this.scene, this.quality);
     for (const def of ISLANDS) this.views.set(def.id, this.build(def));
     this.built = true;
-    for (const def of ISLANDS) void this.tryGlb(def);
+    this.generation++;
+    for (const def of ISLANDS) void this.tryGlb(def, this.generation);
   }
 
   private disposeView(v: IslandView): void {
@@ -178,6 +207,8 @@ export class IslandLayer {
     v.fx.dispose();
     v.night.dispose();
     v.terrainMat.dispose();
+    v.decorMat.dispose();
+    v.model?.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
   }
 
   private build(def: IslandDef): IslandView {
@@ -205,13 +236,15 @@ export class IslandLayer {
     const forest = buildForest(def, this.quality, fx.wind);
     const settle = buildSettlementView(def, this.quality);
     const night = new NightLife(def, this.quality);
+    const decorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true, side: THREE.DoubleSide });
     fx.addWet(terrainMat);
+    fx.addWet(decorMat);
     for (const m of forest.materials) fx.addWet(m);
     for (const m of settle.wetMaterials) fx.addWet(m);
     group.add(forest.group, settle.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, terrainMat };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, terrainMat, decorMat };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
@@ -240,25 +273,26 @@ export class IslandLayer {
   }
 
   /**
-   * Swap in a Blender-made model if one is published. Vite's dev server answers unknown paths with index.html (HTTP 200),
-   * so the file's magic number is checked ("glTF") before parsing; anything else is silently ignored.
+   * Swap in a Blender-made model if one is published (the file for this quality first, then the plain <id>.glb).
+   * Vite's dev server answers unknown paths with index.html (HTTP 200), so the file's magic number is checked ("glTF")
+   * before parsing; anything else is silently ignored. The model's meshes take the island's own materials, so they get
+   * wet in the rain and flash with lightning like the procedural terrain.
    */
-  private async tryGlb(def: IslandDef): Promise<void> {
-    if (this.glbTried.has(def.id) || typeof fetch === 'undefined') return;
-    this.glbTried.add(def.id);
-    try {
-      const res = await fetch(`/models/islands/${def.id}.glb`);
-      if (!res.ok) return;
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 12 || new TextDecoder().decode(buf.slice(0, 4)) !== 'glTF') return;
-      const gltf = await new GLTFLoader().parseAsync(buf, '');
-      const v = this.views.get(def.id);
-      if (!v) return;
-      gltf.scene.traverse(o => { if (o instanceof THREE.Mesh) { o.userData.skipAutoShadow = true; o.receiveShadow = true; } });
-      v.terrain.visible = false;
-      for (const e of v.extras) e.visible = false;
-      v.group.add(gltf.scene);
-    } catch { /* optional asset: keep the procedural island */ }
+  private async tryGlb(def: IslandDef, generation: number): Promise<void> {
+    if (typeof fetch === 'undefined' || !envModelsEnabled()) return;
+    for (const url of islandModelUrls(def.id, this.quality)) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength < 12 || new TextDecoder().decode(buf.slice(0, 4)) !== 'glTF') continue;
+        const gltf = await new GLTFLoader().parseAsync(buf, '');
+        const v = this.views.get(def.id);
+        if (!v || generation !== this.generation || v.model) return;
+        applyIslandModel(v, gltf.scene);
+        return;
+      } catch { /* optional asset: keep the procedural island */ }
+    }
   }
 
   /** Animate the foam, the weather and the night life; `focus` is the camera focus (islands far beyond the fog are skipped). */

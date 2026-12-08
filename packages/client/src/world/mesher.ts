@@ -122,6 +122,21 @@ export class Mesher {
   /** Append a flat ground ribbon / free triangle directly in ISLAND-LOCAL coordinates (no local frame). */
   rawTri(a: V3, b: V3, c: V3, color: string | number): this { return this.tri(a, b, c, color); }
 
+  /**
+   * Append ready-made triangles (a Blender model part): `pos` is 9 numbers per triangle in LOCAL coordinates, `col` one
+   * linear RGB per vertex. Each point is scaled by (sx, sy, sz) before the local frame is applied; `tint` multiplies
+   * the colours (parts authored near-white, coloured per building).
+   */
+  addTriangles(pos: ArrayLike<number>, col: ArrayLike<number>, sx = 1, sy = 1, sz = 1, tint?: { r: number; g: number; b: number }): this {
+    const tr = tint ? tint.r : 1, tg = tint ? tint.g : 1, tb = tint ? tint.b : 1;
+    for (let i = 0; i + 2 < pos.length; i += 3) {
+      const lx = pos[i] * sx, ly = pos[i + 1] * sy, lz = pos[i + 2] * sz;
+      this.pos.push(this.bx + lx * this.cos + lz * this.sin, this.by + ly, this.bz - lx * this.sin + lz * this.cos);
+      this.col.push(col[i] * tr, col[i + 1] * tg, col[i + 2] * tb);
+    }
+    return this;
+  }
+
   toGeometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));

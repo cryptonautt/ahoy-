@@ -2,11 +2,14 @@
 // one InstancedMesh pair per tree kind (trunk + crown): palms with a leaning trunk and a drooping frond crown, broadleaf
 // with a rounded canopy, pines as stacked cones, low bushes. Colours vary per tree from a hash. The server treats the
 // same trunks as solid, so the trees you can walk between are the trees you see.
+// Optional upgrade: if /models/trees/trees.glb exists (tools/blender/make_trees.py) its tree models are instanced at the
+// same places, sizes and tints in place of the code-built shapes; a missing file keeps the shapes below.
 import * as THREE from 'three';
 import { islandLayout, type IslandDef, type Tree, type TreeKind } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { hashStr } from './mesher';
 import { applyWindSway, type WindUniforms } from './islandweather';
+import { loadTreeModels, treeModelsNow, type TreeModel, type TreeModels, type TreeTier } from './env-models';
 
 /** Fraction of the layout's trees drawn per quality (the choice is deterministic per tree, so it never flickers). */
 export const FOREST_KEEP: Record<Quality, number> = { low: 0.4, medium: 0.75, high: 1 };
@@ -77,53 +80,145 @@ export interface ForestView {
   instances: number;
   /** Standard materials of trunks and foliage (for wetness and wind). */
   materials: THREE.MeshStandardMaterial[];
+  /** True once the Blender tree models are on screen (false = the code-built shapes). */
+  readonly usesModels: boolean;
+  /** Triangles drawn for this forest right now. */
+  readonly triangles: number;
   dispose(): void;
 }
 
+/** Which model variant a tree uses: stable per tree, spread evenly over the variants. */
+export function treeVariant(t: Pick<Tree, 'x' | 'z'>, variants: number): number {
+  return variants <= 1 ? 0 : Math.min(variants - 1, Math.floor(hashStr(`${t.x},${t.z}`, 5) * variants));
+}
+
+/** The model tier for a graphics quality: lighter models on medium and low. */
+export const treeTier = (quality: Quality): TreeTier => (quality === 'low' ? 'low' : quality === 'medium' ? 'mid' : 'full');
+
+/** How much of the code-built palm lean a palm MODEL gets (its trunk is already curved). */
+export const MODEL_PALM_LEAN = 0.35;
+
+interface ForestMaterials {
+  trunk: THREE.MeshStandardMaterial;
+  /** Trunks of the Blender models: white, coloured by the model's own vertex colours. */
+  modelTrunk: THREE.MeshStandardMaterial;
+  leaves: Record<TreeKind, THREE.MeshStandardMaterial>;
+}
+
+const geoTriangles = (g: THREE.BufferGeometry): number => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
+
 /** Build the forest of one island (island-local coordinates: the caller positions the group at the island centre). */
-export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms): ForestView {
+export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms, models: TreeModels | null | undefined = treeModelsNow()): ForestView {
   const trees = forestPlan(def, quality);
   const counts = countByKind(trees);
   const group = new THREE.Group();
   group.name = `forest:${def.id}`;
-  const disposables: { dispose(): void }[] = [];
-  const own = <T extends { dispose(): void }>(o: T): T => { disposables.push(o); return o; };
-  const seg = quality === 'high' ? 7 : quality === 'medium' ? 6 : 5;
-
-  const trunkGeo = own(new THREE.CylinderGeometry(0.1, 0.18, 1, seg).translate(0, 0.5, 0));
+  const owned: { dispose(): void }[] = [];
   const mats: THREE.MeshStandardMaterial[] = [];
   // Every foliage material sways with the island wind (instanced vertex shader); trunks too, a little.
-  const track = (m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => { mats.push(m); if (wind) applyWindSway(m, wind); return own(m); };
-  const trunkMat = track(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 }));
+  const track = (m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => { mats.push(m); if (wind) applyWindSway(m, wind); owned.push(m); return m; };
   const leafMat = (side: THREE.Side = THREE.FrontSide) => track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side }));
+  const fm: ForestMaterials = {
+    trunk: track(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 })),
+    modelTrunk: track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, vertexColors: true })),
+    leaves: { palm: leafMat(THREE.DoubleSide), broadleaf: leafMat(), pine: leafMat(), bush: leafMat() },
+  };
+
+  let current: { dispose(): void; triangles: number } | null = null;
+  let usesModels = false, disposed = false;
+  const show = (m: TreeModels | null): void => {
+    current?.dispose();
+    const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[treeTier(quality)][k].length > 0);
+    // Model leaves carry shading in their vertex colours; the code-built shapes have no colour attribute.
+    for (const k of Object.keys(fm.leaves) as TreeKind[]) { fm.leaves[k].vertexColors = useModels; fm.leaves[k].needsUpdate = true; }
+    current = useModels ? populateModels(group, def, trees, quality, fm, m!) : populateShapes(group, def, trees, quality, fm);
+    usesModels = useModels;
+  };
+  show(models ?? null);
+  // Models still loading (or never asked for): keep the shapes on screen and swap when the file arrives.
+  if (models === undefined) void loadTreeModels().then(m => { if (m && !disposed) show(m); });
+
+  return {
+    group, counts, instances: trees.length, materials: mats,
+    get usesModels() { return usesModels; },
+    get triangles() { return current?.triangles ?? 0; },
+    dispose() { disposed = true; current?.dispose(); current = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
+  };
+}
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _col = new THREE.Color();
+
+function instanced(group: THREE.Group, made: THREE.InstancedMesh[], geo: THREE.BufferGeometry, mat: THREE.Material, n: number): THREE.InstancedMesh {
+  const im = new THREE.InstancedMesh(geo, mat, Math.max(1, n));
+  im.count = n; im.frustumCulled = false; im.userData.skipAutoShadow = true; im.castShadow = false;
+  group.add(im); made.push(im);
+  return im;
+}
+
+const treeRot = (t: Tree, lean: number): THREE.Quaternion => {
+  const yaw = hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2;
+  _e.set(lean, yaw, 0, 'YXZ'); return _q.setFromEuler(_e);
+};
+const treeTint = (k: TreeKind, t: Tree, im: THREE.InstancedMesh, i: number): void => {
+  _col.set(GREENS[k][Math.floor(hashStr(`${t.x},${t.z}`, 2) * GREENS[k].length) % GREENS[k].length]);
+  _col.offsetHSL(0, 0, (hashStr(`${t.x},${t.z}`, 3) - 0.5) * 0.08);
+  im.setColorAt(i, _col);
+};
+const finish = (group: THREE.Group, made: THREE.InstancedMesh[], geos: THREE.BufferGeometry[]): { dispose(): void; triangles: number } => {
+  let triangles = 0;
+  for (const o of made) {
+    o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true;
+    triangles += geoTriangles(o.geometry) * o.count;
+  }
+  return { triangles, dispose() { for (const o of made) { group.remove(o); o.dispose(); } for (const g of geos) g.dispose(); } };
+};
+
+/** The Blender models: one InstancedMesh pair (trunk + leaves) per kind and variant, each tree scaled to its height. */
+function populateModels(group: THREE.Group, def: IslandDef, trees: readonly Tree[], quality: Quality, fm: ForestMaterials, models: TreeModels): { dispose(): void; triangles: number } {
+  const made: THREE.InstancedMesh[] = [];
+  const set = models[treeTier(quality)];
+  for (const kind of Object.keys(set) as TreeKind[]) {
+    const variants: TreeModel[] = set[kind];
+    if (!variants.length) continue;
+    const mine = trees.filter(t => t.kind === kind);
+    variants.forEach((model, v) => {
+      const list = mine.filter(t => treeVariant(t, variants.length) === v);
+      if (!list.length) return;
+      const trunks = instanced(group, made, model.trunk, fm.modelTrunk, list.length);
+      const leaves = instanced(group, made, model.leaves, fm.leaves[kind], list.length);
+      list.forEach((t, i) => {
+        const lean = kind === 'palm' ? (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45 * MODEL_PALM_LEAN : 0;
+        treeRot(t, lean);
+        _p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
+        _m.compose(_p, _q, _s.setScalar(t.h));
+        trunks.setMatrixAt(i, _m); leaves.setMatrixAt(i, _m);
+        treeTint(kind, t, leaves, i);
+      });
+    });
+  }
+  return finish(group, made, []);   // the geometries belong to the shared model cache
+}
+
+/** The code-built shapes: palms with a leaning trunk and a frond crown, broadleaf, pines and bushes. */
+function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree[], quality: Quality, fm: ForestMaterials): { dispose(): void; triangles: number } {
+  const made: THREE.InstancedMesh[] = [], geos: THREE.BufferGeometry[] = [];
+  const own = <T extends THREE.BufferGeometry>(g: T): T => { geos.push(g); return g; };
+  const seg = quality === 'high' ? 7 : quality === 'medium' ? 6 : 5;
+  const trunkGeo = own(new THREE.CylinderGeometry(0.1, 0.18, 1, seg).translate(0, 0.5, 0));
   const frondGeo = own(frondGeometry());
   const canopyGeo = own(new THREE.IcosahedronGeometry(1, quality === 'high' ? 1 : 0));
   const pineGeo = own(pineGeometry());
   const bushGeo = own(new THREE.DodecahedronGeometry(1, 0));
-
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3();
-  const col = new THREE.Color();
-  const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number): THREE.InstancedMesh => {
-    const im = new THREE.InstancedMesh(geo, mat, Math.max(1, n));
-    im.count = n; im.frustumCulled = false; im.userData.skipAutoShadow = true; im.castShadow = false;
-    group.add(im); disposables.push({ dispose: () => im.dispose() });
-    return im;
-  };
+  const m = _m, q = _q, p = _p, s = _s;
+  const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => instanced(group, made, geo, mat, n);
   const byKind = (k: TreeKind) => trees.filter(t => t.kind === k);
-  const rot = (t: Tree, lean: number): THREE.Quaternion => {
-    const yaw = hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2;
-    e.set(lean, yaw, 0, 'YXZ'); return q.setFromEuler(e);
-  };
-  const tint = (k: TreeKind, t: Tree, im: THREE.InstancedMesh, i: number) => {
-    col.set(GREENS[k][Math.floor(hashStr(`${t.x},${t.z}`, 2) * GREENS[k].length) % GREENS[k].length]);
-    col.offsetHSL(0, 0, (hashStr(`${t.x},${t.z}`, 3) - 0.5) * 0.08);
-    im.setColorAt(i, col);
-  };
+  const rot = treeRot, tint = treeTint;
+  const trunkMat = fm.trunk;
 
   // Palms: a leaning trunk and a frond crown at its top.
   const palms = byKind('palm');
   if (palms.length) {
-    const trunks = mk(trunkGeo, trunkMat, palms.length), crowns = mk(frondGeo, leafMat(THREE.DoubleSide), palms.length);
+    const trunks = mk(trunkGeo, trunkMat, palms.length), crowns = mk(frondGeo, fm.leaves.palm, palms.length);
     palms.forEach((t, i) => {
       const lean = (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45;
       rot(t, lean);
@@ -139,7 +234,7 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   // Broadleaf: a trunk and a rounded canopy.
   const broad = byKind('broadleaf');
   if (broad.length) {
-    const trunks = mk(trunkGeo, trunkMat, broad.length), canopy = mk(canopyGeo, leafMat(), broad.length);
+    const trunks = mk(trunkGeo, trunkMat, broad.length), canopy = mk(canopyGeo, fm.leaves.broadleaf, broad.length);
     broad.forEach((t, i) => {
       rot(t, (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.12);
       p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
@@ -152,7 +247,7 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   // Pines: a short trunk under three cones.
   const pines = byKind('pine');
   if (pines.length) {
-    const trunks = mk(trunkGeo, trunkMat, pines.length), cones = mk(pineGeo, leafMat(), pines.length);
+    const trunks = mk(trunkGeo, trunkMat, pines.length), cones = mk(pineGeo, fm.leaves.pine, pines.length);
     pines.forEach((t, i) => {
       rot(t, 0);
       p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
@@ -165,7 +260,7 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   // Bushes.
   const bushes = byKind('bush');
   if (bushes.length) {
-    const shrub = mk(bushGeo, leafMat(), bushes.length);
+    const shrub = mk(bushGeo, fm.leaves.bush, bushes.length);
     bushes.forEach((t, i) => {
       rot(t, 0);
       p.set(t.x - def.x, t.y + t.h * 0.2, t.z - def.z);
@@ -173,10 +268,5 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
       tint('bush', t, shrub, i);
     });
   }
-  for (const o of group.children) if (o instanceof THREE.InstancedMesh) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; }
-
-  return {
-    group, counts, instances: trees.length, materials: mats,
-    dispose() { for (const d of disposables) d.dispose(); group.removeFromParent(); },
-  };
+  return finish(group, made, geos);
 }

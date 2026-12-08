@@ -1,222 +1,410 @@
 """
-AHOY island generator for Blender 4.x (bpy).
+AHOY island generator for Blender 5.3 (bpy). Run after `npx tsx tools/blender/export_world_data.ts`:
 
-    blender -b -P tools/blender/make_island.py -- --island saltborn_cay --out packages/client/public/models/islands
-    blender -b -P tools/blender/make_island.py -- --island all
+    blender -b -P tools/blender/make_island.py -- --island saltborn_cay
+    blender -b -P tools/blender/make_island.py -- --island all [--quality high] [--preview DIR] [--blend DIR]
 
-!!! UNTESTED !!!  This script was written in an environment where Blender could not run (Blender's Python module needs
-X11 system libraries that were not available). It follows the Blender 4.x API from documentation. Expect to fix small API
-differences on first run. The game works without it: the client builds the same islands procedurally, and only swaps in
-<out>/<island>.glb when that file exists.
+Writes packages/client/public/models/islands/<id>.<quality>.glb for low / medium / high. The client (world/islands.ts)
+swaps the file in for its own procedural terrain and boulders; a missing file keeps the procedural island.
 
-What it makes: a vertex-coloured terrain (sand / grass / rock) whose height field is a line-for-line port of
-packages/shared/src/islands.ts (same hash, noise, shoreline wobble and dunes), so the silhouette and beach match the
-server's rules, plus palms, rocks and a few reeds, exported as <id>.glb with the island centre at the origin.
-
-Axes: game X = Blender X, game Z = -Blender Y, up = Blender Z (the glTF exporter maps Blender Z-up to glTF Y-up and
-Blender Y to glTF -Z). So game (x, z) == glTF (x, z) after export.
+The terrain uses the SAME grid and the SAME heights as buildTerrain() in world/islands.ts: the heights are read from
+tools/blender/.data/world.json, which export_world_data.ts fills from the shared groundY(). So the walkable surface is
+unchanged; what changes is the look: a richer painted ground (wet sand, ripples, dry and lush grass, forest floor, trodden
+earth in the villages, banded rock), reshaped boulders, shore stones, rock outcrops, driftwood and grass tufts.
+No trees and no buildings are in the model: the game draws those itself.
 """
-import bpy, bmesh, math, os, sys
-from mathutils import Vector
+import bpy, json, math, os, random, sys
 
-M = 0xFFFFFFFF
-OPEN_DEPTH = 34.0
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ahoy_bl import Builder, args, export_glb, hex3, material, mix, render_preview, repo_root, reset_scene, shade, TAU
+
 FLOOR = -3.5
-REACH = 2.1
-STEP = 2.0  # metres between terrain vertices (lower = nicer, heavier)
+QUALITIES = ('low', 'medium', 'high')
+# Decoration counts per quality: shore stones, outcrops, driftwood logs, grass tufts, satellite rocks per boulder.
+DECOR = {'low': (0, 12, 0, 0, 0), 'medium': (70, 36, 4, 160, 2), 'high': (130, 70, 8, 420, 3)}
 
-ISLANDS = {
-    'saltborn_cay': dict(radius=95, peak=14, seed=11),
-    'sleepers_isle': dict(radius=80, peak=12, seed=23),
-    'lone_palm': dict(radius=55, peak=9, seed=37),
-    'rumour_rock': dict(radius=70, peak=22, seed=41),
-    'crescent_bay': dict(radius=85, peak=11, seed=59),
+# A look per island, from its blurb in shared/src/islands.ts.
+THEMES = {
+    'saltborn_cay': dict(sand='#f4ead0', sand2='#e9d9b0', wet='#c2ad85', dry='#b3b068', grass='#7fa54c', lush='#4f8a3c', floor='#476f36',
+                         rock='#8f877b', rock_light='#aaa294', rock_dark='#5f5850', moss='#6d8a4c', earth='#a08458'),
+    'sleepers_isle': dict(sand='#d9d2bb', sand2='#c9c0a4', wet='#a59c84', dry='#8f9c6c', grass='#628f58', lush='#3f7350', floor='#355f45',
+                          rock='#7c8083', rock_light='#9aa0a2', rock_dark='#4f5458', moss='#58785a', earth='#8a7a5c'),
+    'lone_palm': dict(sand='#f7e3aa', sand2='#efd08c', wet='#c9a970', dry='#b9bf5a', grass='#74b046', lush='#3f9238', floor='#3c7432',
+                      rock='#94887a', rock_light='#b3a794', rock_dark='#62574c', moss='#6f9446', earth='#a5824e'),
+    'rumour_rock': dict(sand='#d8c79c', sand2='#c8b488', wet='#9f8f6c', dry='#8f9a55', grass='#5f8f42', lush='#3a7236', floor='#335c30',
+                        rock='#5e5a5c', rock_light='#7d7879', rock_dark='#3a3739', moss='#4f6f3f', earth='#86704c'),
+    'crescent_bay': dict(sand='#f2d99a', sand2='#e6c47c', wet='#bfa06a', dry='#a9b452', grass='#63a640', lush='#2f8734', floor='#2f6b30',
+                         rock='#877d70', rock_light='#a69c8c', rock_dark='#584f46', moss='#5f8a42', earth='#98784a'),
 }
-# World positions are needed because the shared noise is sampled in WORLD coordinates (dunes), not island-local ones.
-WORLD = {
-    'saltborn_cay': (-380, -120), 'sleepers_isle': (-430, 470), 'lone_palm': (560, 420),
-    'rumour_rock': (50, 710), 'crescent_bay': (620, -260),
-}
+SEABED = '#9fb88f'
 
 
-# ───────── port of shared/src/islands.ts ─────────
-def imul(a, b): return (a * b) & M
+# ───────── small deterministic noise (look only: never used for heights) ─────────
+def _h(ix, iz, s):
+    n = (ix * 374761393 + iz * 668265263 + s * 2147483647) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFFFFFF) / 4294967296.0
 
-def hash01(x, z, s):
-    h = imul(int(x) & M, 374761393) ^ imul(int(z) & M, 668265263) ^ imul(int(s) & M, 2147483647)
-    h = imul(h ^ (h >> 13), 1274126177)
-    return ((h ^ (h >> 16)) & M) / 4294967296.0
-
-def noise2(x, z, seed):
+def noise(x, z, s):
     ix, iz = math.floor(x), math.floor(z)
     fx, fz = x - ix, z - iz
     u, v = fx * fx * (3 - 2 * fx), fz * fz * (3 - 2 * fz)
-    a, b = hash01(ix, iz, seed), hash01(ix + 1, iz, seed)
-    c, d = hash01(ix, iz + 1, seed), hash01(ix + 1, iz + 1, seed)
+    a, b, c, d = _h(ix, iz, s), _h(ix + 1, iz, s), _h(ix, iz + 1, s), _h(ix + 1, iz + 1, s)
     return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
-
-def shore_radius(isl, angle):
-    return isl['radius'] * (1 + 0.44 * (noise2(math.cos(angle) * 2.2 + 5, math.sin(angle) * 2.2 + 5, isl['seed']) - 0.5))
 
 def smooth(a, b, v):
     t = max(0.0, min(1.0, (v - a) / (b - a)))
     return t * t * (3 - 2 * t)
 
-def ground_y(isl, wx, wz):
-    """Height at WORLD (wx, wz) for one island (the shared groundY also maxes over all islands; one is enough here)."""
-    dx, dz = wx - isl['x'], wz - isl['z']
-    r = math.hypot(dx, dz) / shore_radius(isl, math.atan2(dz, dx))
-    if r < 1:
-        dunes = 0.85 + 0.3 * noise2(wx / 24, wz / 24, isl['seed'] + 7)
-        return isl['peak'] * math.pow(1 - r * r, 1.25) * dunes
-    shelf = smooth(0, 1, (r - 1) / 1.8)
-    ripple = (noise2(wx / 14, wz / 14, isl['seed'] + 3) - 0.5) * 1.2 * shelf
-    return -(1.2 + (OPEN_DEPTH - 1.2) * shelf) + ripple
+
+class Island:
+    def __init__(self, data):
+        self.d = data
+        self.id, self.peak, self.seed, self.radius = data['id'], data['peak'], data['seed'], data['radius']
+        self.theme = {k: hex3(v) for k, v in THEMES[self.id].items()}
+        g = data['grids']['high']
+        self.half, self.n, self.hts = g['half'], g['n'], g['heights']
+        self.size = self.half * 2 / self.n
+        # Tree density on a 10 m grid (darker forest floor under the trees).
+        self.cell = 10.0
+        self.dens = {}
+        for t in data['trees']:
+            if t['kind'] == 'bush': continue
+            k = (math.floor(t['x'] / self.cell), math.floor(t['z'] / self.cell))
+            self.dens[k] = self.dens.get(k, 0) + 1
+
+    def height(self, x, z):
+        """Ground height at island-local (x, z), bilinear on the high grid (decoration placement only)."""
+        fx, fz = (x + self.half) / self.size, (z + self.half) / self.size
+        ix, iz = max(0, min(self.n - 1, int(fx))), max(0, min(self.n - 1, int(fz)))
+        u, v = fx - ix, fz - iz
+        n1 = self.n + 1
+        a, b, c, d = self.hts[iz * n1 + ix], self.hts[iz * n1 + ix + 1], self.hts[(iz + 1) * n1 + ix], self.hts[(iz + 1) * n1 + ix + 1]
+        return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+
+    def slope(self, x, z, e=1.5):
+        return min(1.0, math.hypot(self.height(x + e, z) - self.height(x - e, z), self.height(x, z + e) - self.height(x, z - e)) / (2 * e) / 1.4)
+
+    def density(self, x, z):
+        fx, fz = x / self.cell - 0.5, z / self.cell - 0.5
+        ix, iz = math.floor(fx), math.floor(fz)
+        u, v = fx - ix, fz - iz
+        g = lambda i, j: self.dens.get((i, j), 0)
+        return (g(ix, iz) * (1 - u) * (1 - v) + g(ix + 1, iz) * u * (1 - v) + g(ix, iz + 1) * (1 - u) * v + g(ix + 1, iz + 1) * u * v)
+
+    def village(self, x, z):
+        """0..1: how much this point is trodden village ground."""
+        k = 0.0
+        for s in self.d['settlements']:
+            k = max(k, 1 - smooth(s['radius'] * 0.55, s['radius'] * 1.05, math.hypot(x - s['x'], z - s['z'])))
+        return k
+
+    def near_building(self, x, z, margin):
+        for b in self.d['buildings']:
+            if math.hypot(x - b['x'], z - b['z']) < max(b['w'], b['d']) * 0.7 + margin: return True
+        return False
+
+    def near_path(self, x, z, margin):
+        for p in self.d['paths']:
+            pts = p['points']
+            # the game draws a quadratic through three points: test against a sampled polyline
+            samples = []
+            for i in range(13):
+                t = i / 12
+                if len(pts) >= 3:
+                    samples.append(((1 - t) ** 2 * pts[0]['x'] + 2 * (1 - t) * t * pts[1]['x'] + t * t * pts[2]['x'],
+                                    (1 - t) ** 2 * pts[0]['z'] + 2 * (1 - t) * t * pts[1]['z'] + t * t * pts[2]['z']))
+                else:
+                    samples.append((pts[0]['x'] + (pts[-1]['x'] - pts[0]['x']) * t, pts[0]['z'] + (pts[-1]['z'] - pts[0]['z']) * t))
+            for i in range(len(samples) - 1):
+                ax, az, bx, bz = *samples[i], *samples[i + 1]
+                dx, dz = bx - ax, bz - az
+                l2 = dx * dx + dz * dz or 1e-9
+                t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / l2))
+                if math.hypot(x - ax - dx * t, z - az - dz * t) < p['width'] / 2 + margin: return True
+        return False
+
+    def near_tree(self, x, z, margin):
+        for t in self.d['trees']:
+            if abs(t['x'] - x) < margin + 0.5 and abs(t['z'] - z) < margin + 0.5 and math.hypot(t['x'] - x, t['z'] - z) < t['r'] + margin: return True
+        return False
+
+    def colour(self, x, z, y, slope):
+        T, s = self.theme, self.seed
+        wx, wz = x + self.d['x'], z + self.d['z']
+        if y < 0:
+            return mix(hex3(SEABED), T['wet'], 1 + y / 2.5)
+        fine = noise(wx / 3.1, wz / 3.1, s + 61)
+        mid = noise(wx / 11, wz / 11, s + 62)
+        big = noise(wx / 37, wz / 37, s + 63)
+        grass_line = 1.05 + mid * 0.9
+        if y < 0.4:
+            c = mix(T['wet'], T['sand'], smooth(0.05, 0.4, y))
+        elif y < grass_line:
+            # sand ripples: bands that follow the shore height, broken by noise
+            rip = 0.5 + 0.5 * math.sin(y * 9.0 + mid * 6.0)
+            c = mix(T['sand'], T['sand2'], rip * 0.55 + fine * 0.25)
+        else:
+            t = max(0.0, min(1.0, (y - grass_line) / (self.peak * 0.6)))
+            g = mix(T['dry'], T['grass'], smooth(0.0, 0.35, t + (big - 0.5) * 0.5))
+            g = mix(g, T['lush'], smooth(0.35, 0.9, t + (mid - 0.5) * 0.5))
+            g = mix(g, T['floor'], min(0.75, self.density(x, z) * 0.22))
+            edge = smooth(grass_line, grass_line + 0.5, y)            # dithered sand-to-grass edge
+            c = mix(mix(T['sand'], T['sand2'], fine), g, edge)
+            v = self.village(x, z)
+            if v > 0: c = mix(c, mix(T['earth'], shade(T['earth'], 0.86), fine), v * 0.8)
+        # rock: steep faces and the summit, with strata that follow the height
+        rocky = max(smooth(0.42, 0.66, slope + (fine - 0.5) * 0.12), smooth(self.peak * 0.76, self.peak * 0.92, y + (mid - 0.5) * 2.5))
+        rocky *= 1 - 0.85 * self.village(x, z)                 # trodden earth, not bare rock, under a village
+        if rocky > 0:
+            band = 0.5 + 0.5 * math.sin(y * 2.4 + mid * 4.0)
+            r = mix(T['rock_dark'], T['rock_light'], band * 0.7 + fine * 0.3)
+            r = mix(r, T['rock'], 0.35)
+            r = mix(r, T['moss'], smooth(0.55, 0.8, big) * (1 - smooth(0.5, 0.85, slope)) * 0.7)
+            c = mix(c, r, rocky)
+        return shade(c, 0.95 + fine * 0.1)
 
 
-# ───────── colours (port of terrainColor in islands.ts) ─────────
-def lerp3(a, b, t): return tuple(a[i] + (b[i] - a[i]) * max(0.0, min(1.0, t)) for i in range(3))
-def hex3(h): return tuple(int(h[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
-SAND_WET, SAND, GRASS_LOW, GRASS_HIGH = hex3('#b9a57b'), hex3('#e6d3a1'), hex3('#6f9a45'), hex3('#4a7a38')
-ROCK, ROCK_DARK, SEABED = hex3('#847b70'), hex3('#5d564e'), hex3('#9fb88f')
-
-def terrain_color(y, peak, slope, noise):
-    if y < 0: return lerp3(SEABED, SAND_WET, 1 + y / 2.5)
-    if slope > 0.62 or y > peak * 0.78: return lerp3(ROCK, ROCK_DARK, min(1.0, noise * 1.2) * 0.6)
-    if y < 0.55: return lerp3(SAND_WET, SAND, y / 0.55)
-    if y < 1.7: return lerp3(SAND, GRASS_LOW, (y - 1.0) / 0.7)
-    t = max(0.0, min(1.0, y / (peak * 0.7)))
-    c = lerp3(lerp3(GRASS_LOW, GRASS_HIGH, t), ROCK, max(0.0, min(0.7, (slope - 0.35) * 2)))
-    return tuple(min(1.0, v * (0.9 + noise * 0.2)) for v in c)
-
-
-# ───────── builders ─────────
-def material(name, rgba, rough=1.0, vertex_colors=False):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes['Principled BSDF']
-    bsdf.inputs['Roughness'].default_value = rough
-    if vertex_colors:
-        attr = m.node_tree.nodes.new('ShaderNodeVertexColor')
-        attr.layer_name = 'Col'
-        m.node_tree.links.new(attr.outputs['Color'], bsdf.inputs['Base Color'])
-    else:
-        bsdf.inputs['Base Color'].default_value = rgba
-    return m
-
-def build_terrain(isl):
-    half = isl['radius'] * 1.22 * REACH
-    n = max(8, math.ceil(half * 2 / STEP))
+def build_terrain(isl, quality):
+    g = isl.d['grids'][quality]
+    half, n, hts = g['half'], g['n'], g['heights']
     size = half * 2 / n
-    bm = bmesh.new()
-    verts, heights = [], []
-    for iz in range(n + 1):
-        row = []
-        for ix in range(n + 1):
-            lx, lz = -half + ix * size, -half + iz * size
-            y = ground_y(isl, isl['x'] + lx, isl['z'] + lz)
-            heights.append(y)
-            row.append(bm.verts.new((lx, -lz, max(FLOOR, y))))  # Blender y = -game z
-        verts.append(row)
+    n1 = n + 1
+    verts, cols = [], []
+    for iz in range(n1):
+        for ix in range(n1):
+            i = iz * n1 + ix
+            lx, lz, y = -half + ix * size, -half + iz * size, hts[i]
+            l, r = hts[iz * n1 + max(0, ix - 1)], hts[iz * n1 + min(n, ix + 1)]
+            u, d = hts[max(0, iz - 1) * n1 + ix], hts[min(n, iz + 1) * n1 + ix]
+            slope = min(1.0, math.hypot(r - l, d - u) / (2 * size) / 1.4)
+            verts.append((lx, -lz, max(FLOOR, y)))
+            cols.append(isl.colour(lx, lz, y, slope))
+    faces = []
     for iz in range(n):
         for ix in range(n):
-            idx = [iz * (n + 1) + ix, iz * (n + 1) + ix + 1, (iz + 1) * (n + 1) + ix + 1, (iz + 1) * (n + 1) + ix]
-            if all(heights[i] < FLOOR for i in idx): continue
-            try: bm.faces.new((verts[iz][ix], verts[iz][ix + 1], verts[iz + 1][ix + 1], verts[iz + 1][ix]))
-            except ValueError: pass
-    bm.normal_update()
-    layer = bm.loops.layers.color.new('Col')
-    for f in bm.faces:
-        for loop in f.loops:
-            v = loop.vert
-            ix, iz = round((v.co.x + half) / size), round((-v.co.y + half) / size)
-            y = heights[iz * (n + 1) + ix]
-            slope = min(1.0, (1.0 - abs(v.normal.z)) * 1.6)
-            c = terrain_color(y, isl['peak'], slope, noise2((isl['x'] + v.co.x) / 9, (isl['z'] - v.co.y) / 9, isl['seed'] + 31))
-            loop[layer] = (c[0], c[1], c[2], 1.0)
+            a = iz * n1 + ix; b = a + 1; c = a + n1; d = c + 1
+            if hts[a] < FLOOR and hts[b] < FLOOR and hts[c] < FLOOR and hts[d] < FLOOR: continue
+            # the same diagonal as buildTerrain() in world/islands.ts
+            if (ix + iz) & 1: faces += [(a, c, b), (b, c, d)]
+            else: faces += [(a, c, d), (a, d, b)]
+    # drop the vertices no triangle uses
+    used = sorted({i for f in faces for i in f})
+    remap = {old: new for new, old in enumerate(used)}
     mesh = bpy.data.meshes.new('Terrain')
-    bm.to_mesh(mesh)
-    bm.free()
-    obj = bpy.data.objects.new('Terrain', mesh)
-    bpy.context.collection.objects.link(obj)
-    obj.data.materials.append(material('Terrain', None, 1.0, vertex_colors=True))
+    mesh.from_pydata([verts[i] for i in used], [], [tuple(remap[i] for i in f) for f in faces])
+    attr = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    for new, old in enumerate(used): attr.data[new].color = (*cols[old], 1.0)
+    try: mesh.color_attributes.active_color = attr
+    except Exception: pass
     for p in mesh.polygons: p.use_smooth = True
-    return obj
+    mesh.materials.append(material('terrain'))
+    mesh.update()
+    obj = bpy.data.objects.new('Terrain', mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj, len(faces)
 
-def palm_spots(isl, count=14):
-    out = []
-    for i in range(count * 6):
-        if len(out) >= count: break
-        a = hash01(i, 1, isl['seed']) * math.pi * 2
-        r = 0.25 + 0.6 * hash01(i, 2, isl['seed'])
-        sr = shore_radius(isl, a)
-        wx, wz = isl['x'] + math.cos(a) * sr * r, isl['z'] + math.sin(a) * sr * r
-        g = ground_y(isl, wx, wz)
-        if g < 0.8 or g > isl['peak'] * 0.6: continue
-        out.append((wx - isl['x'], wz - isl['z'], g, 5 + hash01(i, 3, isl['seed']) * 4))
-    return out
 
-def build_palms(isl):
-    wood, leaf = material('Wood', (0.48, 0.35, 0.23, 1)), material('Frond', (0.25, 0.54, 0.24, 1), 0.9)
-    objs = []
-    for k, (lx, lz, g, h) in enumerate(palm_spots(isl)):
-        # trunk
-        bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.32, radius2=0.14, depth=h, location=(lx, -lz, g + h / 2))
-        t = bpy.context.active_object; t.name = f'PalmTrunk{k}'; t.data.materials.append(wood)
-        objs.append(t)
-        # fronds: 7 drooping blades
-        bm = bmesh.new()
-        for j in range(7):
-            a = j / 7 * math.tau
-            ca, sa = math.cos(a), math.sin(a)
-            base = bm.verts.new((0, 0, 0))
-            mid_l = bm.verts.new((ca * 1.4 - sa * 0.45, sa * 1.4 + ca * 0.45, 0.35))
-            mid_r = bm.verts.new((ca * 1.4 + sa * 0.45, sa * 1.4 - ca * 0.45, 0.35))
-            tip = bm.verts.new((ca * 2.6, sa * 2.6, -0.55))
-            bm.faces.new((base, mid_l, mid_r)); bm.faces.new((mid_l, tip, mid_r))
-        mesh = bpy.data.meshes.new(f'Fronds{k}'); bm.to_mesh(mesh); bm.free()
-        f = bpy.data.objects.new(f'PalmFronds{k}', mesh)
-        f.location = (lx, -lz, g + h); f.rotation_euler[2] = hash01(k, 9, isl['seed']) * math.tau
-        mesh.materials.append(leaf)
-        bpy.context.collection.objects.link(f); objs.append(f)
-    return objs
+def build_rocks(isl, quality):
+    """Boulders at the game's 16 spots (same places, same sizes, a better shape) plus stones and outcrops."""
+    T = isl.theme
+    stones, outcrops, logs, tufts, sat = DECOR[quality]
+    k_area = min(1.0, (isl.radius / 130.0) ** 2)          # smaller islands get proportionally less decoration
+    stones, outcrops, logs, tufts = (round(v * k_area) for v in (stones, outcrops, logs, tufts))
+    rng = random.Random(isl.seed * 7919 + 1)
+    b = Builder(isl.seed + 100)
+    b.use('rock', 0.07)
+    for r in isl.d['rocks']:
+        s = r['s']
+        b.blob(r['x'], r['y'] + s * 0.2, r['z'], s * 1.05, s * 0.72, s * 0.95, T['rock'], detail=1 if quality == 'high' else 0, rough=0.2,
+               c_top=T['rock_light'], c_bot=T['rock_dark'])
+        for _ in range(sat):
+            a, dist = rng.random() * TAU, s * (0.9 + rng.random() * 0.9)
+            x, z = r['x'] + math.cos(a) * dist, r['z'] + math.sin(a) * dist
+            y = isl.height(x, z)
+            if y < 0.05 or isl.near_building(x, z, 1.5) or isl.near_path(x, z, 0.6): continue
+            k = s * (0.22 + rng.random() * 0.28)
+            b.blob(x, y + k * 0.15, z, k, k * 0.7, k * 0.9, T['rock'], rough=0.25, c_top=T['rock_light'], c_bot=T['rock_dark'])
+    # shore stones: small, on the wet and dry sand
+    made = 0
+    for _ in range(stones * 12):
+        if made >= stones: break
+        a = rng.random() * TAU
+        rel = 0.86 + rng.random() * 0.14
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        if y < 0.03 or y > 1.3 or isl.near_building(x, z, 2.0) or isl.near_path(x, z, 0.8): continue
+        k = 0.14 + rng.random() ** 2 * 0.5
+        b.blob(x, y + k * 0.2, z, k * (0.9 + rng.random() * 0.5), k * 0.6, k, mix(T['rock'], T['wet'], 0.25), rough=0.25, c_top=T['rock_light'], c_bot=T['rock_dark'])
+        made += 1
+    # outcrops: angular slabs set into steep ground and the summit (mostly buried, so the walkable height stays the ground)
+    made = 0
+    for _ in range(outcrops * 40):
+        if made >= outcrops: break
+        a, rel = rng.random() * TAU, math.sqrt(rng.random()) * 0.92
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        sl = isl.slope(x, z)
+        if y < 1.5 or (sl < 0.4 and y < isl.peak * 0.74): continue
+        if isl.near_building(x, z, 2.5) or isl.near_path(x, z, 1.0) or isl.near_tree(x, z, 0.8): continue
+        k = 0.6 + rng.random() * 0.9
+        b.blob(x, y - k * 0.25, z, k * (1.0 + rng.random() * 0.6), k * 0.75, k * (0.8 + rng.random() * 0.5), T['rock'], rough=0.32,
+               c_top=mix(T['rock_light'], T['moss'], rng.random() * 0.5), c_bot=T['rock_dark'])
+        made += 1
+    return b, (logs, tufts), rng
 
-def build_rocks(isl):
-    mat = material('Rock', (0.49, 0.46, 0.42, 1))
-    for i in range(70):
-        if i >= 16: break
-        a = noise2(i * 3.7, 1.3, isl['seed']) * math.tau * 3 % math.tau
-        r = 0.55 + noise2(i * 1.9, 7.7, isl['seed']) * 0.5
-        sr = shore_radius(isl, a)
-        lx, lz = math.cos(a) * sr * r, math.sin(a) * sr * r
-        g = ground_y(isl, isl['x'] + lx, isl['z'] + lz)
-        if g < 0.1 or g > isl['peak'] * 0.95: continue
-        s = 0.6 + noise2(i, 4.1, isl['seed']) * 1.8
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=1, location=(lx, -lz, g + s * 0.2))
-        o = bpy.context.active_object; o.scale = (s, s, s * 0.7); o.data.materials.append(mat)
-        o.rotation_euler = (lx * 0.37, lz * 0.61, 0)
 
-def make(island_id, out_dir):
-    isl = dict(ISLANDS[island_id]); isl['x'], isl['z'] = WORLD[island_id]
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    build_terrain(isl)
-    build_palms(isl)
-    build_rocks(isl)
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, f'{island_id}.glb')
-    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True, export_yup=True)
-    print('wrote', path, 'with Blender', bpy.app.version_string)
+def build_decor(isl, quality, counts, rng):
+    T = isl.theme
+    logs, tufts = counts
+    b = Builder(isl.seed + 200)
+    # driftwood on the beach
+    b.use('decor', 0.08)
+    made = 0
+    for _ in range(logs * 30):
+        if made >= logs: break
+        a = rng.random() * TAU
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        rel = 0.9 + rng.random() * 0.08
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        if y < 0.25 or y > 1.0 or isl.near_building(x, z, 3.0) or isl.near_path(x, z, 1.5): continue
+        ln, rad, yaw = 1.8 + rng.random() * 2.4, 0.12 + rng.random() * 0.1, rng.random() * TAU
+        dx, dz = math.cos(yaw), math.sin(yaw)
+        y0, y1 = isl.height(x - dx * ln / 2, z - dz * ln / 2), isl.height(x + dx * ln / 2, z + dz * ln / 2)
+        wood = mix('#b8a88c', '#8f8068', rng.random())
+        # a 5-sided log along (dx, dz), lying on the sand
+        ra, rb = [], []
+        for i in range(5):
+            ang = i / 5 * TAU
+            ox, oy = math.cos(ang) * rad, math.sin(ang) * rad
+            ra.append((x - dx * ln / 2 - dz * ox, y0 + rad * 0.7 + oy, z - dz * ln / 2 + dx * ox))
+            rb.append((x + dx * ln / 2 - dz * ox * 0.7, y1 + rad * 0.5 + oy * 0.7, z + dz * ln / 2 + dx * ox * 0.7))
+        b.loft(ra, rb, wood)
+        b.cap(ra, shade(wood, 0.8), up=False); b.cap(rb, shade(wood, 0.8), up=True)
+        if rng.random() < 0.6:   # a broken branch stub
+            m = (x + dx * ln * 0.15, (y0 + y1) / 2 + rad, z + dz * ln * 0.15)
+            b.obox(m, (dx, 0, dz), (-dz * 0.5, 0.8, dx * 0.5), (-dz, 0, dx), 0.07, 0.4 + rng.random() * 0.3, 0.07, shade(wood, 0.9))
+        made += 1
+    # grass tufts: three crossed blades, on open grass only
+    made = 0
+    for _ in range(tufts * 20):
+        if made >= tufts: break
+        a, rel = rng.random() * TAU, 0.15 + math.sqrt(rng.random()) * 0.75
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        if y < 2.2 or y > isl.peak * 0.7 or isl.slope(x, z) > 0.4: continue
+        if isl.village(x, z) > 0.2 or isl.near_building(x, z, 1.5) or isl.near_path(x, z, 0.5): continue
+        hgt, wid = 0.35 + rng.random() * 0.35, 0.16 + rng.random() * 0.1
+        g = mix(T['grass'], T['dry'], rng.random() * 0.7)
+        base = shade(g, 0.75)
+        a0 = rng.random() * TAU
+        for k in range(4):
+            ang = a0 + k / 4 * TAU + rng.random() * 0.5
+            ox, oz = math.cos(ang), math.sin(ang)
+            px, pz = -oz * wid * 0.35, ox * wid * 0.35
+            bx, bz = x + ox * wid * 0.3, z + oz * wid * 0.3
+            hh = hgt * (0.7 + rng.random() * 0.5)
+            tip = (bx + ox * hh * 0.55, y + hh, bz + oz * hh * 0.55)
+            b.tri((bx - px, y - 0.04, bz - pz), (bx + px, y - 0.04, bz + pz), tip, g if k % 2 else base)
+            b.tri((bx + px, y - 0.04, bz + pz), (bx - px, y - 0.04, bz - pz), tip, g if k % 2 else base)
+        made += 1
+    return b, (logs, tufts), rng
+
+
+def build_decor(isl, quality, counts, rng):
+    T = isl.theme
+    logs, tufts = counts
+    b = Builder(isl.seed + 200)
+    # driftwood on the beach
+    b.use('decor', 0.08)
+    made = 0
+    for _ in range(logs * 30):
+        if made >= logs: break
+        a = rng.random() * TAU
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        rel = 0.9 + rng.random() * 0.08
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        if y < 0.25 or y > 1.0 or isl.near_building(x, z, 3.0) or isl.near_path(x, z, 1.5): continue
+        ln, rad, yaw = 1.8 + rng.random() * 2.4, 0.12 + rng.random() * 0.1, rng.random() * TAU
+        dx, dz = math.cos(yaw), math.sin(yaw)
+        y0, y1 = isl.height(x - dx * ln / 2, z - dz * ln / 2), isl.height(x + dx * ln / 2, z + dz * ln / 2)
+        wood = mix('#b8a88c', '#8f8068', rng.random())
+        # a 5-sided log along (dx, dz), lying on the sand
+        ra, rb = [], []
+        for i in range(5):
+            ang = i / 5 * TAU
+            ox, oy = math.cos(ang) * rad, math.sin(ang) * rad
+            ra.append((x - dx * ln / 2 - dz * ox, y0 + rad * 0.7 + oy, z - dz * ln / 2 + dx * ox))
+            rb.append((x + dx * ln / 2 - dz * ox * 0.7, y1 + rad * 0.5 + oy * 0.7, z + dz * ln / 2 + dx * ox * 0.7))
+        b.loft(ra, rb, wood)
+        b.cap(ra, shade(wood, 0.8), up=False); b.cap(rb, shade(wood, 0.8), up=True)
+        if rng.random() < 0.6:   # a broken branch stub
+            m = (x + dx * ln * 0.15, (y0 + y1) / 2 + rad, z + dz * ln * 0.15)
+            b.obox(m, (dx, 0, dz), (-dz * 0.5, 0.8, dx * 0.5), (-dz, 0, dx), 0.07, 0.4 + rng.random() * 0.3, 0.07, shade(wood, 0.9))
+        made += 1
+    # grass tufts: three crossed blades, on open grass only
+    made = 0
+    for _ in range(tufts * 20):
+        if made >= tufts: break
+        a, rel = rng.random() * TAU, 0.15 + math.sqrt(rng.random()) * 0.75
+        sr = isl.d['shore'][int(a / TAU * 360) % 360]
+        x, z = math.cos(a) * sr * rel, math.sin(a) * sr * rel
+        y = isl.height(x, z)
+        if y < 2.2 or y > isl.peak * 0.7 or isl.slope(x, z) > 0.4: continue
+        if isl.village(x, z) > 0.2 or isl.near_building(x, z, 1.5) or isl.near_path(x, z, 0.5): continue
+        hgt, wid = 0.35 + rng.random() * 0.35, 0.16 + rng.random() * 0.1
+        g = mix(T['grass'], T['dry'], rng.random() * 0.7)
+        base = shade(g, 0.75)
+        a0 = rng.random() * TAU
+        for k in range(3):
+            ang = a0 + k / 3 * math.pi
+            ox, oz = math.cos(ang) * wid, math.sin(ang) * wid
+            lean = (rng.random() - 0.5) * 0.25
+            b.quad2((x - ox, y - 0.03, z - oz), (x + ox, y - 0.03, z + oz), (x + ox * 1.5 + lean, y + hgt, z + oz * 1.5 + lean),
+                    (x - ox * 1.5 + lean, y + hgt * 0.85, z - oz * 1.5 + lean), base if k == 1 else g)
+        made += 1
+    return b
+
+
+def make(data, quality, out_dir, preview=None, blend=None):
+    reset_scene()
+    isl = Island(data)
+    terrain, tris = build_terrain(isl, quality)
+    rocks, counts, rng = build_rocks(isl, quality)
+    decor = build_decor(isl, quality, counts, rng)
+    if rocks.faces: rocks.to_object('Rocks')
+    if decor.faces: decor.to_object('Decor')
+    path = os.path.join(out_dir, f"{isl.id}.{quality}.glb")
+    size = export_glb(path)
+    total = tris + rocks.triangles() + decor.triangles()
+    print(f"ISLAND {isl.id} {quality}: terrain {tris} tris, rocks {rocks.triangles()}, decor {decor.triangles()}, total {total}, {size / 1024:.0f} KiB -> {path}")
+    if blend:
+        os.makedirs(blend, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(blend, f"{isl.id}.{quality}.blend"))
+    if preview:
+        os.makedirs(preview, exist_ok=True)
+        r = isl.radius
+        render_preview(os.path.join(preview, f"{isl.id}.{quality}.far.png"), target=(0, 0, 0), dist=r * 3.4, elev=32, azim=30)
+        render_preview(os.path.join(preview, f"{isl.id}.{quality}.beach.png"), target=(r * 0.55, 2, r * 0.55), dist=r * 0.55, elev=14, azim=40)
+        render_preview(os.path.join(preview, f"{isl.id}.{quality}.top.png"), target=(0, 0, 0), dist=r * 6, elev=89.9, azim=0, ortho=r * 3.2)
+
 
 def main():
-    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    def arg(name, default):
-        return argv[argv.index(name) + 1] if name in argv else default
-    which = arg('--island', 'all')
-    out = arg('--out', os.path.join(os.getcwd(), 'packages', 'client', 'public', 'models', 'islands'))
-    ids = list(ISLANDS) if which == 'all' else [which]
-    for i in ids:
-        if i not in ISLANDS: raise SystemExit(f'unknown island {i}; choose from {", ".join(ISLANDS)} or all')
-        make(i, out)
+    a = args()
+    root = repo_root()
+    data = json.load(open(a.get('data', os.path.join(root, 'tools', 'blender', '.data', 'world.json'))))
+    out = a.get('out', os.path.join(root, 'packages', 'client', 'public', 'models', 'islands'))
+    which = a.get('island', 'all')
+    quals = QUALITIES if a.get('quality', 'all') == 'all' else (a['quality'],)
+    for isl in data['islands']:
+        if which != 'all' and isl['id'] != which: continue
+        for q in quals: make(isl, q, out, a.get('preview'), a.get('blend'))
+
 
 if __name__ == '__main__':
     main()
