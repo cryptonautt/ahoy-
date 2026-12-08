@@ -77,6 +77,8 @@ export class SailingInput {
   private touchMove = { x: 0, y: 0 };
   private lastSent: { steer: number; sail: SailLevel } | null = null;
   private lastSwim: { dx: number; dz: number } | null = null;
+  /** Back to Ship pressed: the server auto-walks/swims you home until you steer, so there is no local walk intent to predict. */
+  private autoReturn = false;
   /** Ship id we seeded sail from (re-seed per voyage / ship). */
   private seededFor: string | null = null;
   private wasSea = false;
@@ -284,6 +286,8 @@ export class SailingInput {
   ownWalkIntent(): { dx: number; dz: number; speed: number } | null {
     if (!this.atSea() || !this.swimming() || this.onFoot?.state !== 'on_foot') return null;
     const v = this.swimVector();
+    // Auto-return with no steering: the server moves you, so draw you like any moving figure (walk pose, facing, no slide).
+    if (this.autoReturn && v.dx === 0 && v.dz === 0) return null;
     return { dx: v.dx, dz: v.dz, speed: this.onFoot.sprinting ? LAND.sprintSpeed : BOARDING.swimSpeed };
   }
 
@@ -317,6 +321,7 @@ export class SailingInput {
   private tick = (): void => {
     if (!this.atSea() || !this.store.snapshot?.you) return;
     const sw = this.swimmer();
+    if (this.autoReturn && !this.swimming()) this.autoReturn = false;
     this.syncWalkMode();
     if (!sw) { if (this.streams() && !this.walking()) this.send(); }
     else if (sw.phase === 'swimming') this.sendSwim();
@@ -359,7 +364,7 @@ export class SailingInput {
 
   /** R: head back to your ship while swimming / boarding. */
   returnToShip(): void {
-    if (this.context.canReturn) this.net.send({ t: 'return_to_ship' });
+    if (this.context.canReturn) { this.autoReturn = this.swimming(); this.net.send({ t: 'return_to_ship' }); }
   }
 
   /** Touch: analog steer -1..1 (aboard). */
