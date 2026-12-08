@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { ISLANDS, groundY, islandLayout, noise2, shoreRadius } from '@ahoy/shared';
 import { TERRAIN_STEP } from '../../packages/client/src/world/islands';
 import { floorY, padDepth } from '../../packages/client/src/world/settlements';
+import { hashStr } from '../../packages/client/src/world/mesher';
 
 const REACH = 2.1;
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
@@ -46,13 +47,15 @@ const islands = ISLANDS.map(def => {
     const key = `${b.kind}|${b.w}|${b.d}|${b.h}|${b.roof}`;
     const e = sizes.get(key) ?? { kind: b.kind, w: b.w, d: b.d, h: b.h, roof: b.roof, count: 0 };
     e.count++; sizes.set(key, e);
-    return { id: b.id, kind: b.kind, x: r3(b.x - def.x), z: r3(b.z - def.z), y: r3(b.y), yaw: b.yaw, w: b.w, d: b.d, h: b.h, roof: b.roof, floorY: r3(floorY(b)), padDepth: r3(padDepth(b)) };
+    return { id: b.id, kind: b.kind, x: r3(b.x - def.x), z: r3(b.z - def.z), y: r3(b.y), yaw: b.yaw, w: b.w, d: b.d, h: b.h, roof: b.roof, floorY: r3(floorY(b)), padDepth: r3(padDepth(b)), pick: hashStr(b.id, 9) };   // pick: the model variant choice, as pickBuildingModel()
   }));
   return {
     id: def.id, name: def.name, x: def.x, z: def.z, radius: def.radius, peak: def.peak, seed: def.seed, grids, rocks, shore, buildings,
     settlements: lay.settlements.map(s => ({ id: s.id, kind: s.kind, x: r3(s.x - def.x), z: r3(s.z - def.z), radius: s.radius })),
     paths: lay.paths.map(p => ({ width: p.width, points: p.points.map(q => ({ x: r3(q.x - def.x), z: r3(q.z - def.z) })) })),
-    trees: lay.trees.map(t => ({ x: r3(t.x - def.x), z: r3(t.z - def.z), y: r3(t.y), kind: t.kind, h: r3(t.h), r: t.r })),
+    trees: lay.trees.map(t => ({ x: r3(t.x - def.x), z: r3(t.z - def.z), y: r3(t.y), kind: t.kind, h: r3(t.h), r: t.r,
+      // the game's own picks (world/forest.ts): model variant, turn about the trunk
+      pick: hashStr(`${t.x},${t.z}`, 5), yaw: hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2 })),
   };
 });
 
