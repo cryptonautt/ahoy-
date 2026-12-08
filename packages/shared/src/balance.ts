@@ -69,17 +69,17 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntr
 ) as Record<ShipClassId, ShipClassStats>;
 
 /** Speed multiplier per sail level. */
-export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0, 1.25, 1.5] as const;
+export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0, 1.5, 2.2] as const;
 /** Highest sail setting. Levels: 0 furled, 1-3 as before (up to the old 5 m/s), 4 fast, 5 = "Speed 5" (top). */
 export const MAX_SAIL_LEVEL = 5;
 /** Speed 5 is the only stop allowed above SHIP_SPEED_CAP: its own ceiling, SHIP_SPEED_CAP × its sail factor, so the
- *  fastest class reaches 7.5 m/s (+50 % over the old 5 m/s maximum) while sail 1-3 keep the 5 m/s cap unchanged. */
+ *  fastest class reaches 11 m/s (+47 % over the previous 7.5 m/s Speed 5, +120 % over the old 5 m/s maximum) while sail 1-3 keep the 5 m/s cap unchanged. */
 export const SPEED5_SAIL_LEVEL = 5;
 export const SHIP_SPEED5_CAP = SHIP_SPEED_CAP * SAIL_SPEED_FACTOR[SPEED5_SAIL_LEVEL];
 /** Per-level ceiling: levels 0-3 keep SHIP_SPEED_CAP; levels 4-5 may exceed it by their sail factor. */
 export function sailSpeedCap(sail: number): number { return SHIP_SPEED_CAP * Math.max(1, SAIL_SPEED_FACTOR[sail] ?? 1); }
 /** Speed 5 trades agility for pace: turn rate is multiplied by this so the wider circle stays controllable. */
-export const SPEED5_TURN_FACTOR = 0.8;
+export const SPEED5_TURN_FACTOR = 0.85;
 
 // ───────── Factions (GDD §3, §3.6) — multipliers applied on top of ship stats ─────────
 export interface FactionMods {

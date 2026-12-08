@@ -149,7 +149,13 @@ export interface Animal {
 }
 export interface SimShip { id: string; x: number; z: number; heading: number; speed: number; length: number; beam?: number; sinking?: boolean }
 export interface Disturbance { x: number; z: number; radius: number }
-export interface Island { x: number; z: number; r: number }
+export interface Island {
+  x: number; z: number; r: number;
+  /** Metres from (x, z) to the real shoreline, negative on land. Overrides the circle `r` for irregular islands. */
+  edge?: (x: number, z: number) => number;
+}
+/** Metres of water between a point and the island: negative = inside it. */
+const islandGap = (i: Island, x: number, z: number): number => i.edge ? i.edge(x, z) : Math.hypot(x - i.x, z - i.z) - i.r;
 export interface MarineEnv {
   ships: readonly SimShip[];
   disturbances?: readonly Disturbance[];
@@ -249,7 +255,7 @@ export class MarineSim {
         if (a.species === 'fish') this.updateFish(a, g, dt, wt, env);
         else if (a.species === 'shark') this.updateShark(a, g, dt, wt, env);
         else this.updateDolphin(a, g, dt, wt, env);
-        a.hidden = islands.some(i => Math.hypot(a.x - i.x, a.z - i.z) < i.r);
+        a.hidden = islands.some(i => islandGap(i, a.x, a.z) < 0);
       }
       if (g.dying && g.members.every(a => a.fade <= 0 && !a.jump)) this.remove(g);
     }
@@ -313,8 +319,8 @@ export class MarineSim {
     const hx = g.homeX - L.x, hz = g.homeZ - L.z, hd = Math.hypot(hx, hz);
     if (hd > c.tether * 0.55) steerTo(Math.atan2(hx, hz), clamp((hd - c.tether * 0.55) / (c.tether * 0.45), 0, 1) * 0.6);
     for (const i of islands) {
-      const dx = L.x - i.x, dz = L.z - i.z, d = Math.hypot(dx, dz);
-      if (d < i.r + 45) steerTo(Math.atan2(dx, dz), 0.9 * (1 - clamp((d - i.r) / 45, 0, 1)));
+      const dx = L.x - i.x, dz = L.z - i.z, gap = islandGap(i, L.x, L.z);
+      if (gap < 45) steerTo(Math.atan2(dx, dz), 0.9 * (1 - clamp(gap / 45, 0, 1)));
     }
     const edge = HALF_WORLD - 60;
     if (Math.abs(L.x) > edge || Math.abs(L.z) > edge) steerTo(Math.atan2(-L.x, -L.z), 0.8);
@@ -370,8 +376,8 @@ export class MarineSim {
 
   private avoidIslands(a: Animal, env: MarineEnv, out: { x: number; z: number }): void {
     for (const i of env.islands ?? []) {
-      const dx = a.x - i.x, dz = a.z - i.z, d = Math.hypot(dx, dz);
-      if (d < i.r + 20 && d > 1e-3) { const w = 3 * (1 - (d - i.r) / 20); out.x += dx / d * w; out.z += dz / d * w; }
+      const dx = a.x - i.x, dz = a.z - i.z, d = Math.hypot(dx, dz), gap = islandGap(i, a.x, a.z);
+      if (gap < 20 && d > 1e-3) { const w = 3 * (1 - gap / 20); out.x += dx / d * w; out.z += dz / d * w; }
     }
   }
 
