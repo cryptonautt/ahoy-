@@ -4,7 +4,8 @@ AHOY tree models for Blender 5.3 (bpy).
     blender -b -P tools/blender/make_trees.py [-- --preview DIR --blend FILE]
 
 Writes packages/client/public/models/trees/trees.glb: for every tree kind of shared/src/settlements.ts (palm, broadleaf,
-pine, bush) a few variants, each as two meshes named  <kind>_<n>_trunk  and  <kind>_<n>_leaves  (plus the same with
+pine, bush) several variants (the last ones of each kind are tree types of their own: fan palm, twin palm, flame
+tree, mangrove, cypress, agave), each as two meshes named  <kind>_<n>_trunk  and  <kind>_<n>_leaves  (plus the same with
 `_mid` / `_low` for the medium and low graphics tiers). world/forest.ts instances them in place of its code-built shapes.
 
 Contract with the game:
@@ -210,6 +211,157 @@ def bush(variant, lod):
     return trunk, leaves
 
 
+def fan_palm(lod):
+    """A traveller's palm: a straight trunk and one flat fan of paddle leaves."""
+    trunk, leaves = Builder(131), Builder(132)
+    trunk.use('trunk', 0.06)
+    leaves.use('leaves', 0.05)
+    segs, sides = ((4, 6), (3, 5), (2, 5))[lod]
+    top_y = 0.56
+    pts = [(0.0, top_y * i / segs, 0.0) for i in range(segs + 1)]
+    radii = [0.06 * (1.4 if i == 0 else 1.0) - 0.02 * i / segs for i in range(segs + 1)]
+    tube(trunk, pts, radii, sides, BARK_PALM[0], BARK_PALM[1])
+    n = (9, 7, 5)[lod]
+    for k in range(n):
+        th = (k / (n - 1) - 0.5) * 2.5                       # angle from straight up, in the fan's plane
+        dx, dy = math.sin(th), math.cos(th)
+        px, py = dy, -dx
+        ln = 0.44 * (1.0 - 0.12 * abs(th))
+        z = 0.018 * (1 if k % 2 else -1)
+        base = (dx * 0.02, top_y - 0.02 + dy * 0.02, z)
+        def at(s, w): return (base[0] + dx * ln * s + px * w, base[1] + dy * ln * s + py * w - 0.05 * s * s * abs(dx), z)
+        lit = 0.86 + 0.14 * dy
+        c0, c1 = (lit, lit, lit * 0.92), (lit, lit * 0.97, lit * 0.7)
+        leaves.quad(at(0.0, 0.008), at(0.0, -0.008), at(0.42, -0.012), at(0.42, 0.012), (0.8, 0.86, 0.6))   # the stalk
+        leaves.quad(at(0.42, 0.012), at(0.42, -0.012), at(0.62, -0.085), at(0.62, 0.085), c0)                # the paddle
+        if lod == 0:
+            leaves.quad(at(0.62, 0.085), at(0.62, -0.085), at(0.86, -0.07), at(0.86, 0.07), c0)
+            leaves.tri(at(0.86, 0.07), at(0.86, -0.07), at(1.0, 0.0), c1)
+        else:
+            leaves.tri(at(0.62, 0.085), at(0.62, -0.085), at(1.0, 0.0), c1)
+    return trunk, leaves
+
+
+def twin_palm(lod):
+    """Two coconut palms from one root: a tall one and a shorter one leaning the other way."""
+    rng = random.Random(141)
+    trunk, leaves = Builder(141), Builder(142)
+    trunk.use('trunk', 0.06)
+    leaves.use('leaves', 0.05)
+    segs, sides = ((4, 5), (3, 5), (2, 5))[lod]
+    n = (5, 4, 3)[lod]
+    fsegs = (4, 3, 3)[lod]
+    for bend_x, bend_z, top_y, r0 in ((0.2, 0.03, 0.86, 0.046), (-0.22, -0.08, 0.6, 0.04)):
+        pts, radii = [], []
+        for i in range(segs + 1):
+            t = i / segs
+            pts.append((bend_x * t * t + (0.02 if bend_x > 0 else -0.02), top_y * t, bend_z * t * t))
+            radii.append((r0 * (1 - t) + 0.024 * t) * (1.4 if i == 0 else 1.0))
+        tube(trunk, pts, radii, sides, BARK_PALM[0], BARK_PALM[1])
+        top = pts[-1]
+        if lod == 0:
+            for k in range(2):
+                a = k * 2.4 + top_y * 9
+                trunk.cone(top[0] + math.cos(a) * 0.032, top[1] - 0.045, top[2] + math.sin(a) * 0.032, 0.024, 0.046, 4, '#4a3220', c2='#6a4a2c')
+        for k in range(n):
+            a = k / n * TAU + rng.random() * 0.5
+            frond(leaves, top, a, 0.36 * (0.9 + rng.random() * 0.2), 0.45 + rng.random() * 0.3, 0.95 + rng.random() * 0.4, 0.06, fsegs)
+    return trunk, leaves
+
+
+def flame_tree(lod):
+    """A flamboyant: a forked trunk, a wide flat crown and red blossom on top (blossom is in the untinted trunk mesh)."""
+    rng = random.Random(231)
+    trunk, leaves = Builder(231), Builder(232)
+    trunk.use('trunk', 0.06)
+    leaves.use('leaves', 0.05)
+    sides = 6 if lod == 0 else 5
+    tube(trunk, [(0, 0, 0), (0.0, 0.05, 0), (0.01, 0.3, 0.0)], [0.075, 0.048, 0.04], sides, BARK[0], BARK[1])
+    tube(trunk, [(0.01, 0.28, 0.0), (0.14, 0.46, 0.03), (0.26, 0.62, 0.04)], [0.034, 0.028, 0.018], 5, BARK[1], BARK[0])
+    tube(trunk, [(0.01, 0.28, 0.0), (-0.12, 0.47, -0.04), (-0.24, 0.64, -0.06)], [0.034, 0.028, 0.018], 5, BARK[0], BARK[1])
+    top_c, bot_c = (1.0, 1.0, 0.9), (0.56, 0.62, 0.58)
+    blobs = [(0.0, 0.76, 0.0, 0.42, 0.13, 0.36, 1), (0.3, 0.7, 0.06, 0.22, 0.1, 0.2, 0), (-0.29, 0.72, -0.08, 0.23, 0.1, 0.21, 0), (0.02, 0.71, -0.28, 0.2, 0.09, 0.18, 0)]
+    for x, y, z, rx, ry, rz, det in (blobs, blobs[:3], blobs[:3])[lod]:
+        leaves.blob(x, y, z, rx, ry, rz, (1, 1, 1), detail=det if lod == 0 else 0, rough=0.14, c_top=top_c, c_bot=bot_c, flat_bottom=-ry * 0.55)
+    reds = ['#e2452b', '#f0672a', '#d83a3a']
+    for k in range((9, 6, 4)[lod]):
+        a, r = rng.random() * TAU, 0.08 + rng.random() * 0.3
+        x, z = math.cos(a) * r, math.sin(a) * r * 0.85
+        y = 0.76 + 0.115 * math.sqrt(max(0.0, 1 - (x / 0.42) ** 2 - (z / 0.36) ** 2))
+        trunk.cone(x, y, z, 0.055, 0.04, 4, reds[k % 3], a0=rng.random())
+    return trunk, leaves
+
+
+def mangrove(lod):
+    """A mangrove: stilt roots (kept inside the solid trunk radius), a short trunk and a low, wide crown."""
+    trunk, leaves = Builder(241), Builder(242)
+    trunk.use('trunk', 0.06)
+    leaves.use('leaves', 0.05)
+    hub = (0.0, 0.3, 0.0)
+    n = (6, 5, 3)[lod]
+    for k in range(n):
+        a = k / n * TAU + 0.3
+        r = 0.066 if k % 2 == 0 else 0.05          # inside the server's solid trunk radius: nobody walks through a root
+        foot = (math.cos(a) * r, 0.0, math.sin(a) * r)
+        knee = (math.cos(a) * r * 1.5, 0.15, math.sin(a) * r * 1.5)
+        for p, q, w in (((foot, knee, 0.022), (knee, hub, 0.026)) if lod == 0 and k % 2 == 0 else ((foot, hub, 0.024),)):
+            ax = tuple(q[i] - p[i] for i in range(3))
+            ln = math.sqrt(sum(v * v for v in ax))
+            ay = tuple(v / ln for v in ax)
+            trunk.obox(p, (math.sin(a), 0, -math.cos(a)), ay, (0, 0, 1), w, ln, w, BARK[k % 2])
+    tube(trunk, [(0, 0.27, 0), (0.02, 0.42, 0.0), (0.03, 0.58, 0.01)], [0.05, 0.04, 0.03], 5, BARK[0], BARK[1])
+    top_c, bot_c = (1.0, 1.0, 0.9), (0.52, 0.6, 0.56)
+    blobs = [(0.03, 0.74, 0.0, 0.36, 0.2, 0.34, 1), (0.27, 0.62, 0.1, 0.2, 0.13, 0.2, 0), (-0.26, 0.63, -0.06, 0.22, 0.14, 0.2, 0), (0.0, 0.62, -0.26, 0.19, 0.12, 0.18, 0)]
+    for x, y, z, rx, ry, rz, det in (blobs, blobs[:3], blobs[:3])[lod]:
+        leaves.blob(x, y, z, rx, ry, rz, (1, 1, 1), detail=det if lod == 0 else 0, rough=0.16, c_top=top_c, c_bot=bot_c, flat_bottom=-ry * 0.5)
+    return trunk, leaves
+
+
+def cypress(lod):
+    """A tall, narrow cypress column."""
+    trunk, leaves = Builder(331), Builder(332)
+    trunk.use('trunk', 0.06)
+    leaves.use('leaves', 0.05)
+    tube(trunk, [(0, 0, 0), (0, 0.04, 0), (0, 0.2, 0)], [0.045, 0.03, 0.026], 5, BARK_PINE[0], BARK_PINE[1], cap=False)
+    sides = (7, 6, 5)[lod]
+    profile = ([(0.1, 0.05), (0.2, 0.105), (0.38, 0.12), (0.58, 0.105), (0.78, 0.07), (0.93, 0.03)],
+               [(0.1, 0.05), (0.24, 0.115), (0.55, 0.105), (0.82, 0.06)],
+               [(0.1, 0.06), (0.3, 0.115), (0.7, 0.08)])[lod]
+    rings = [leaves.ring(0.012 * math.sin(y * 9), y, 0.0, r, sides, i * 0.45) for i, (y, r) in enumerate(profile)]
+    for i in range(len(rings) - 1):
+        lit = 0.74 + 0.26 * (i + 1) / len(rings)
+        leaves.loft(rings[i], rings[i + 1], (lit, lit, lit * 0.94))
+    leaves.cap(rings[0], (0.5, 0.56, 0.55))
+    top = rings[-1]
+    apex = leaves.ring(0.0, 1.0, 0.0, 0.002, sides, 0.0)
+    leaves.loft(top, apex, (1.0, 1.0, 0.9))
+    return trunk, leaves
+
+
+def agave(lod):
+    """An agave rosette: thick upright blades and, at full detail, a tall flower spike."""
+    rng = random.Random(431)
+    trunk, leaves = Builder(431), Builder(432)
+    trunk.use('trunk', 0.0)
+    leaves.use('leaves', 0.05)
+    n = (9, 7, 6)[lod]
+    for k in range(n):
+        a = k / n * TAU + rng.random() * 0.3
+        inner = k % 3 == 0
+        b0 = len(leaves.faces)
+        frond(leaves, (0, 0.03, 0), a, 0.34 if inner else 0.5, 2.3 if inner else 1.25, 0.45, 0.085, 2, tip_col=(0.86, 0.96, 0.9), base_col=(0.92, 1.0, 0.95))
+        for idx, c, m in list(leaves.faces[b0:]):
+            leaves.faces.append((tuple(reversed(idx)), shade(c, 0.72), m))
+    trunk.cyl(0, 0, 0, 0.08, 0.06, 0.1, 5, '#7c8a5c', cap=True)
+    if lod == 0:
+        trunk.cyl(0, 0.1, 0, 0.018, 0.01, 0.8, 4, '#9aa56a', cap=True)
+        for k in range(5):
+            a = k * 2.2
+            trunk.cone(math.cos(a) * 0.05, 0.62 + k * 0.06, math.sin(a) * 0.05, 0.035, 0.05, 4, '#f0d24a')
+    return trunk, leaves
+
+
+EXTRA = {'palm': [fan_palm, twin_palm], 'broadleaf': [flame_tree, mangrove], 'pine': [cypress], 'bush': [agave]}
 KINDS = {'palm': (palm, 3), 'broadleaf': (broadleaf, 3), 'pine': (pine, 3), 'bush': (bush, 2)}
 
 
@@ -220,10 +372,10 @@ def main():
     reset_scene()
     made = []
     for kind, (fn, n) in KINDS.items():
-        for v in range(n):
+        for v in range(n + len(EXTRA[kind])):
             for lod in (0, 1, 2):
                 low = lod > 0
-                trunk, leaves = fn(v, lod)
+                trunk, leaves = fn(v, lod) if v < n else EXTRA[kind][v - n](lod)
                 suffix = ('', '_mid', '_low')[lod]
                 made.append((kind, v, low, trunk.to_object(f'{kind}_{v}_trunk{suffix}'), leaves.to_object(f'{kind}_{v}_leaves{suffix}'), trunk.triangles(), leaves.triangles()))
                 print(f"TREE {kind}_{v}{suffix}: trunk {trunk.triangles()} tris, leaves {leaves.triangles()} tris")
@@ -254,7 +406,7 @@ def main():
             bpy.ops.wm.save_as_mainfile(filepath=a['blend'])
         if a.get('preview'):
             os.makedirs(a['preview'], exist_ok=True)
-            render_preview(os.path.join(a['preview'], 'trees.png'), target=(x / 2 - 3, 4.2, 0), dist=58, elev=10, azim=0, res=(2200, 700))
+            render_preview(os.path.join(a['preview'], 'trees.png'), target=(x / 2 - 3, 4.2, 0), dist=58 * max(1.0, x / 72), elev=10, azim=0, res=(2600, 700))
             render_preview(os.path.join(a['preview'], 'trees_a.png'), target=(10, 4.5, 0), dist=30, elev=12, azim=20, res=(1600, 900))
             render_preview(os.path.join(a['preview'], 'trees_b.png'), target=(48, 4.5, 0), dist=34, elev=12, azim=-15, res=(1600, 900))
 
