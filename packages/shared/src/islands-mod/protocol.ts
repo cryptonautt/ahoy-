@@ -8,6 +8,12 @@ export type IslandsClientMsg =
   | { t: 'isl_upgrade'; merchantId: string; family: WeaponFamily };
 /** Try to open a gate (key/flags checked server-side, island flag set once). */
 export type IslandsGateMsg = { t: 'isl_gate'; gateId: string };
+/** Cast a line at a fishing spot (rod + bait checked server-side; the catch comes back as a normal quest_state item effect). */
+export type IslandsFishMsg = { t: 'isl_fish'; spot: string };
+/** Set the player's home port to a lighthouse bind point (must be standing at it; the server validates). */
+export type IslandsBindMsg = { t: 'isl_bind'; point: string };
+/** Rest at a tavern door: costs gold and skips the player's own voyage clock forward. */
+export type IslandsRestMsg = { t: 'isl_rest'; point: string };
 
 /** remaining: units left, or -1 for unlimited (permanent per-player unlocks such as recipes). */
 export interface ShopLineView { item: ItemId; price: number; remaining: number }
