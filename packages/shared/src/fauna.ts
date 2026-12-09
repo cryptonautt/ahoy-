@@ -131,7 +131,8 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
     put(placed < 9 ? 'crab' : 'tortoise', p.x, p.z); placed++;
   }
   // Forest: boars, monkeys and parrots among the trees (homes on tree positions).
-  const trees = lay.trees;
+  // Inland trees only, so a roaming animal never wanders off the beach into the sea.
+  const trees = lay.trees.filter(t => t.y > 2.5).length >= 8 ? lay.trees.filter(t => t.y > 2.5) : lay.trees;
   if (trees.length) {
     // Stand a couple of metres off the trunk so a home is never inside a tree.
     const beside = (t: { x: number; z: number }, k: number) => { const a = hash(k, 74, def.seed) * TAU; return { x: t.x + Math.cos(a) * 2.2, z: t.z + Math.sin(a) * 2.2 }; };

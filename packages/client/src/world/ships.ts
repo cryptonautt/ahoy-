@@ -669,7 +669,7 @@ function tatterTextureUv1(variant: number): THREE.DataTexture {
 // ───────── Ship visual ─────────
 
 /** Sail level → (height scale, billow scale). 0 = furled against the yard. */
-const SAIL_SHAPE = [[0.1, 0.2], [0.5, 0.65], [0.78, 0.85], [1, 1]] as const;
+const SAIL_SHAPE = [[0.1, 0.2], [0.5, 0.65], [0.78, 0.85], [1, 1], [1, 1.06], [1, 1.12]] as const;
 
 export class ShipVisual {
   /** World placement: position on the sea plane, rotation.y = heading. */
@@ -994,8 +994,8 @@ export class ShipVisual {
     // Sails ease toward their target level.
     const k = 1 - Math.exp(-dt * 2.5);
     this.sailLevel += (this.sailTarget - this.sailLevel) * k;
-    const lv = Math.max(0, Math.min(3, this.sailLevel));
-    const i0 = Math.floor(lv), i1 = Math.min(3, i0 + 1), f = lv - i0;
+    const lv = Math.max(0, Math.min(SAIL_SHAPE.length - 1, this.sailLevel));
+    const i0 = Math.floor(lv), i1 = Math.min(SAIL_SHAPE.length - 1, i0 + 1), f = lv - i0;
     const sy = SAIL_SHAPE[i0][0] + (SAIL_SHAPE[i1][0] - SAIL_SHAPE[i0][0]) * f;
     const sz = SAIL_SHAPE[i0][1] + (SAIL_SHAPE[i1][1] - SAIL_SHAPE[i0][1]) * f;
     const flutter = 1 + Math.sin(t * 2.3 + this.phase) * 0.04 * sz;

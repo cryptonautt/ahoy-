@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QUALITY_PRESETS, TOUCH_DEFAULT_QUALITY, presetFor } from '../world/quality';
+import { QUALITY_PRESETS, FIXED_QUALITY, presetFor } from '../world/quality';
 import { classifyDevice } from './device';
 import { keyboardInset } from './viewport';
 
@@ -39,8 +39,8 @@ describe('presetFor', () => {
   });
 });
 
-describe('TOUCH_DEFAULT_QUALITY', () => {
-  it('starts phones on low and tablets on medium', () => {
-    expect(TOUCH_DEFAULT_QUALITY).toEqual({ phone: 'low', tablet: 'medium' });
+describe('FIXED_QUALITY', () => {
+  it('is the single High profile', () => {
+    expect(FIXED_QUALITY).toBe('high');
   });
 });

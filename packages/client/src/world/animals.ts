@@ -13,7 +13,7 @@ import { loadAnimalModels } from './env-models';
 /** Animals are drawn within this distance (m) of the camera focus. */
 export const ANIMAL_RADIUS = 120;
 /** Most animals drawn at once. Low quality draws only the gulls. */
-export const ANIMAL_CAP: Record<Quality, number> = { low: 6, medium: 30, high: 60 };
+export const ANIMAL_CAP: Record<Quality, number> = { low: 60, medium: 60, high: 60 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 /** Seconds between samples of the shared position function; the display interpolates between them. */
 export const SAMPLE_DT = 0.12;
 /** Animals this close (m) to the local player react: crabs scuttle, chickens flutter, heads turn. */
@@ -26,7 +26,6 @@ export function selectVisible(animals: readonly Animal[], fx: number, fz: number
   const r2 = radius * radius;
   const list: { a: Animal; d2: number }[] = [];
   for (const a of animals) {
-    if (quality === 'low' && a.species !== 'seagull') continue;
     const d2 = (a.x - fx) ** 2 + (a.z - fz) ** 2;
     if (d2 <= r2) list.push({ a, d2 });
   }

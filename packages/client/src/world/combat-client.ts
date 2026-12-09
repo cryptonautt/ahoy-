@@ -3,7 +3,7 @@
 //   onEnemies(views) for each EnemyView snapshot in interest      update(dt, t)  every frame
 // and mounts `enemies.group` in the scene and `hud.el` over the canvas (if a `project` function is given).
 // On-foot input reaches `controller` through handleCombatKey / handleCombatPointer (ahoy-eb's setCombatHandler).
-import type { CombatEvent, CombatIntent, CombatResult, EnemyView, WeaponFamily } from '@ahoy/shared';
+import { WEAPONS, type CombatEvent, type CombatIntent, type CombatResult, type EnemyView, type WeaponFamily } from '@ahoy/shared';
 import type { Character } from './characters';
 import type { Quality } from '../state/store';
 import { addHitFeedback, newFx, propFor, reactionClip, stepFx, timeScale } from './combat-anim';
@@ -22,6 +22,7 @@ export interface CombatClientOpts {
   aim?(): number | null;
   active(): boolean;
   tiers(): Partial<Record<WeaponFamily, number>>;
+  equipped?(): string | undefined;
   groundY?(x: number, z: number): number;
   project?: Project;
   onDenied?(reason: string): void;
@@ -38,11 +39,13 @@ export class CombatClient {
     this.controller = installCombat({
       send: o.send,
       aim: () => o.aim?.() ?? o.walker()?.facing ?? null,
-      active: o.active, tiers: o.tiers,
+      active: o.active, tiers: o.tiers, equipped: o.equipped,
       playClip: (c) => o.local()?.play(c.pose, c.sec, c.hold),
       stopClip: () => o.local()?.stopPlay(),
       setStance: (s) => { const l = o.local(); if (!l) return; if (s) l.play(s, 3600, true); else l.stopPlay(); },
-      setWeaponProp: (w) => o.local()?.setWeapon(propFor(w)),
+      setWeaponProp: (w) => { const l = o.local(); if (l) { l.setWeapon(propFor(w)); l.setCarry(propFor(w)); } },
+      clearWeaponProp: () => o.local()?.setCarry(null),
+      setDrawn: (d) => o.local()?.setDrawn(d),
       denied: (r) => o.onDenied?.(r),
     });
     this.controller.sync();
@@ -65,6 +68,9 @@ export class CombatClient {
   get shake(): number { return this.fx.shake; }
   update(dt: number, t: number, project?: Project): void {
     this.controller.sync();
+    // The figure can appear (or be rebuilt) after the weapon was chosen: keep its carried weapon in step every frame.
+    const l = this.o.local(), wid = this.controller.weapon;
+    if (l) { const def = wid ? WEAPONS[wid] : null; l.setCarry(def && this.o.active() ? propFor(def) : null); }
     const scaled = dt * timeScale(this.fx);
     this.controller.step(dt);
     this.enemies.update(scaled, t);

@@ -2,7 +2,8 @@
 // and the underwater fetch quest data. Pure data + validators.
 
 import { ISLANDS, SEABED_CHESTS, DIVE, seabedDepth, landAt } from '../islands.js';
-import type { EnemyArchetypeId, ItemId, WorldFlagId, ZoneId } from '../mod/contract.js';
+import type { EnemyArchetypeId, ItemId, RewardBundle, WorldFlagId, ZoneId } from '../mod/contract.js';
+import { VOYAGE } from '../voyage/config.js';
 import { ENEMY_ARCHETYPES } from '../mod/contract.js';
 import { ITEM_BY_ID, LOOT_BY_ID } from './items.js';
 
@@ -35,7 +36,8 @@ export interface IslandBiome {
 
 export const BIOMES: readonly IslandBiome[] = [
   { islandId: 'saltborn_cay', biome: 'saltborn_shore', tier: 1, identity: 'Sand, scrub and the Net Landing; the safe starter.',
-    zones: [{ id: 'saltborn_shallows', name: 'Shallows and Reefs', loot: 'zone.reef_shallows', enemies: [{ archetype: 'beast', max: 4 }] }],
+    zones: [{ id: 'saltborn_shallows', name: 'Shallows and Reefs', loot: 'zone.reef_shallows', enemies: [{ archetype: 'beast', max: 4 }] },
+      { id: 'saltborn_salt_cave', name: 'The Salt Cave', loot: 'zone.reef_shallows', enemies: [] }],
     hazards: [], activities: ['fishing', 'foraging', 'dock repair'] },
   { islandId: 'sleepers_isle', biome: 'wreck_atoll', tier: 1, identity: 'Half-buried galleons, driftwood bridges and still water over the bearers\' graves.',
     zones: [
@@ -72,6 +74,7 @@ export const ZONE_OFFSETS: Record<ZoneId, { dx: number; dz: number; r: number }>
   sleepers_captains_deck: { dx: 0, dz: -30, r: 14 },
   rumour_ash_beach: { dx: -20, dz: 10, r: 16 },
   rumour_forge_ridge: { dx: 15, dz: -35, r: 14 },
+  saltborn_salt_cave: { dx: 30, dz: 118, r: 8 },
 };
 export const BOSS_ARENA_ZONE: ZoneId = 'sleepers_captains_deck';
 export interface ZoneSite { zone: ZoneId; islandId: string; x: number; z: number; r: number }
@@ -100,11 +103,20 @@ export interface Gate {
   prompt: string;
   /** Where the gate stands, as an offset (m) from its zone's centre, so gates sharing a zone get separate prompts. */
   at: { dx: number; dz: number };
+  /** Cache handed to EACH player once (by reward id `gate:<id>`) the first time they use the opened gate. */
+  reward?: RewardBundle;
 }
 export const GATES: readonly Gate[] = [
   { id: 'gate_wreck_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'wreck_manifest', opens: 'flag_captain_deck_open', hint: 'The manifest names the vault latch behind the captain\'s cabin.', prompt: 'Open the captain\'s deck', at: { dx: 0, dz: 9 } },
   { id: 'gate_captains_vault', islandId: 'sleepers_isle', zone: 'sleepers_captains_deck', key: 'key_wreck_vault', flags: ['flag_wreck_captain_down'], opens: 'flag_captains_vault_open', hint: 'A locked sea chest under the captain\'s bunk.', prompt: 'Unlock the captain\'s vault', at: { dx: 5, dz: -6 } },
   { id: 'gate_forge_ridge', islandId: 'rumour_rock', zone: 'rumour_forge_ridge', key: 'key_forge_gate', flags: ['flag_wreck_captain_down'], opens: 'flag_forge_ridge_open', hint: 'The forge gate takes the wreck captain\'s seal.', prompt: 'Open the forge gate', at: { dx: 0, dz: 0 } },
+  // Voyage loop gear gates: each faction reward opens one place. `hint` says in-world what the player needs.
+  { id: 'gate_saltborn_cave', islandId: 'saltborn_cay', zone: 'saltborn_salt_cave', key: 'gear_saltborn_lantern', opens: 'flag_salt_cave_open',
+    hint: 'A sea cave breathes cold air, and the dark inside swallows every torch. A Saltborn salt-ward lantern would show the way.', prompt: 'Light the salt-ward lantern',
+    at: { dx: 0, dz: 0 }, reward: { gold: VOYAGE.caches.saltCave.gold, items: [{ item: 'driftwood', qty: 4 }, { item: 'salvage_scrap', qty: 3 }] } },
+  { id: 'gate_rumour_barrier', islandId: 'rumour_rock', zone: 'rumour_forge_ridge', key: 'gear_ember_cannon', opens: 'flag_rumour_barrier_broken',
+    hint: 'Fallen rock walls off the forge ridge. Only an Ember breaching cannon would shift it.', prompt: 'Fire the breaching cannon',
+    at: { dx: -6, dz: 10 }, reward: { gold: VOYAGE.caches.rumourBarrier.gold, items: [{ item: 'salvage_scrap', qty: 5 }] } },
 ];
 
 /** World position of a gate (zone centre + its offset). */
@@ -128,7 +140,7 @@ export const FETCH_QUEST = {
   /** Its OWN seabed object (the campaign's 'first_bearer' chest stays untouched): ~35 m off the south shore, 4.6 m down, well within one breath.
    *  On the `dive` event the server grants `grantItem`, and the quest then consumes it with a `deliver` objective. */
   diveObjectId: 'rudder_pin_wreck',
-  x: -470, z: 620,
+  x: -486, z: 680,
   grantItem: 'ship_rudder_pin' as ItemId,
   clue: 'Brannock lost a rudder pin off the bearers\' graves. Dive in the still water south of the isle.',
   /** Guardian wildlife, current and breath danger are existing systems; the quest only reads them. */

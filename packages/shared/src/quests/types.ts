@@ -1,7 +1,7 @@
 // Quest, NPC and dialogue schemas (Goal 3). Pure data types: no logic, no imports from client/server.
 // Per-player progress is stored in the contract's LandProgress (shared/src/mod/contract.ts); the engine (engine.ts)
 // is a pure reducer over it, so the server and the client run the SAME function.
-import type { ItemId, NpcId, QuestId, RewardBundle, WorldFlagId, ZoneId } from '../mod/contract.js';
+import type { ItemId, ItemStack, NpcId, QuestId, RewardBundle, WorldFlagId, ZoneId } from '../mod/contract.js';
 
 // ───────── Objectives (spec §14.1) ─────────
 
@@ -63,6 +63,8 @@ export interface QuestDef {
   autoStart?: boolean;
   objectives: ObjectiveDef[];
   rewards: RewardBundle;
+  /** Items handed to the player when the quest STARTS (e.g. a chart fragment from the giver). Granted once per start. */
+  startItems?: ItemStack[];
   /** World-state flags set exactly once when the quest is CLAIMED (visible world changes). */
   worldChanges?: WorldFlagId[];
   /** Abandonable by the player (back to available; progress dropped). Default false for story quests. */

@@ -69,7 +69,17 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = Object.fromEntr
 ) as Record<ShipClassId, ShipClassStats>;
 
 /** Speed multiplier per sail level. */
-export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0] as const;
+export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0, 1.5, 2.2] as const;
+/** Highest sail setting. Levels: 0 furled, 1-3 as before (up to the old 5 m/s), 4 fast, 5 = "Speed 5" (top). */
+export const MAX_SAIL_LEVEL = 5;
+/** Speed 5 is the only stop allowed above SHIP_SPEED_CAP: its own ceiling, SHIP_SPEED_CAP × its sail factor, so the
+ *  fastest class reaches 11 m/s (+47 % over the previous 7.5 m/s Speed 5, +120 % over the old 5 m/s maximum) while sail 1-3 keep the 5 m/s cap unchanged. */
+export const SPEED5_SAIL_LEVEL = 5;
+export const SHIP_SPEED5_CAP = SHIP_SPEED_CAP * SAIL_SPEED_FACTOR[SPEED5_SAIL_LEVEL];
+/** Per-level ceiling: levels 0-3 keep SHIP_SPEED_CAP; levels 4-5 may exceed it by their sail factor. */
+export function sailSpeedCap(sail: number): number { return SHIP_SPEED_CAP * Math.max(1, SAIL_SPEED_FACTOR[sail] ?? 1); }
+/** Speed 5 trades agility for pace: turn rate is multiplied by this so the wider circle stays controllable. */
+export const SPEED5_TURN_FACTOR = 0.85;
 
 // ───────── Factions (GDD §3, §3.6) — multipliers applied on top of ship stats ─────────
 export interface FactionMods {
@@ -183,7 +193,7 @@ export const DECK = {
   /** claimTol on the light skiff (anchors are only ~0.85 m apart there). */
   claimTolSkiff: 1.5,
   /** Quick-travel (set_station without a spot, keys 1–5) costs distance ÷ walkSpeed, capped at this (s). */
-  travelCapSec: 5,
+  travelCapSec: 4,
   /** Client: proximity prompt radius (m). */
   promptR: 1.1,
   /** Client: deck_pos send rate while moving (Hz). */
@@ -279,6 +289,21 @@ export const MERCHANT = {
   lifetimeSec: 180,          // stays in place this long, then relocates (GDD §8.2)
   restockOnRelocate: true,
   minDistFromHarbor: 300,
+};
+/**
+ * Weapon acquisition (equipment panel, merchants, missions). Tier I weapons are bought in gold at island merchants
+ * (islands-mod/merchants.ts reads these) or earned from a mission (saltborn/quests.ts); upgrades stay with the smith
+ * (UPGRADE_COSTS). Combat stats live in combat/weapons.ts. `drawHoldSec` is how long a drawn weapon stays out after the
+ * last combat action before the character sheathes it (client combat-input.ts mirrors it as SHEATHE_AFTER_SEC).
+ */
+export const WEAPON_ECONOMY = {
+  /** Gold price of a tier-I weapon per family, at the merchants that stock it. */
+  price: { dagger: 60, cutlass: 100, deagle: 240 } as Record<'dagger' | 'cutlass' | 'deagle', number>,
+  /** Player level a merchant requires before it sells the pistol. */
+  deagleMinLevel: 3,
+  /** Mission reward: gold added to the earned weapon. */
+  missionGold: 15,
+  drawHoldSec: 4,
 };
 export const LOBBY = {
   ammoPackPrice: 30,
@@ -555,7 +580,7 @@ export const ACCOUNTS = { usernameMin: 3, usernameMax: 20, passwordMin: 8, passw
 // SERVER_TUNING: authoritative simulation and platform settings (C8).
 export const SERVER_TUNING = {
   /** Ship deceleration = acceleration × this when target speed is below current speed (sail lowered / damage). */
-  decelFactor: 1.5,
+  decelFactor: 1.7,
   /** Seconds a disconnected captain's ship stays at sea before being treated as abandoned (GDD §18.4). */
   disconnectGraceSec: 60,
   /** Seconds before a sunk NPC smuggler respawns elsewhere. */

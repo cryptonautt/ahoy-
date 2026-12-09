@@ -6,7 +6,7 @@ import {
   type DialogueDef, type IslandWorldState, type LandProgress, type NpcDef, type QuestC2S, type QuestDef, type QuestEffect,
   type QuestEvent, type QuestS2C,
 } from '@ahoy/shared';
-import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout } from '@ahoy/shared';
+import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout, normalizeWeapons } from '@ahoy/shared';
 
 export interface QuestCtx {
   progress(pid: string): LandProgress;
@@ -19,9 +19,11 @@ export interface QuestCtx {
   send(pid: string, msg: QuestS2C): void;
   /** Everyone sees world changes (repaired dock, cleared cove). */
   broadcast(msg: QuestS2C): void;
+  /** Optional: told about every batch of quest effects (the host reacts, e.g. starts a timer when a delivery completes). */
+  onEffects?(pid: string, effects: QuestEffect[]): void;
 }
 
-export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number } }
+export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number }; /** Extra visit/discover zones beyond Saltborn's own. */ zones?: { id: string; x: number; z: number; radius: number }[] }
 
 const CONTAINER_RANGE = 3.2, GATHER_RANGE = 2.8, STRUCT_RANGE = 4, NPC_SLACK = 1.5, ZONE_SLACK = 4;
 const GATHER_RESPAWN_MS = 90_000;
@@ -41,9 +43,13 @@ export class QuestService {
     const pos = c.positions ?? npcPosition;
     for (const n of c.npcs) { this.npcs.set(n.id, n); this.npcPos.set(n.id, pos(n)); }
     for (const d of c.dialogues) this.dialogues.set(d.id, d);
+    for (const z of c.zones ?? []) this.zones.set(z.id, z as never);
   }
 
   /** Call once when a player joins/loads: auto-starts quests and sends state + shared world flags. */
+  /** Resend the player's progress (after a merchant purchase changed items outside the quest engine). */
+  pushState(pid: string): void { this.ctx.send(pid, { t: 'quest_state', progress: this.ctx.progress(pid), effects: [] }); }
+
   onJoin(pid: string): void {
     const r = refresh(this.defs, this.ctx.progress(pid));
     this.commit(pid, r.state, r.effects);
@@ -55,6 +61,8 @@ export class QuestService {
     const r = applyEvent(this.defs, this.ctx.progress(pid), ev);
     this.commit(pid, r.state, r.effects);
   }
+  /** Re-send the player's current progress (e.g. after the server spent an item outside the engine). */
+  sync(pid: string): void { this.ctx.send(pid, { t: 'quest_state', progress: this.ctx.progress(pid), effects: [] }); }
   /** Server grants an item (loot drop, dive pickup, etc.). */
   grant(pid: string, item: string, qty: number): void {
     const r = grantItem(this.defs, this.ctx.progress(pid), item, qty);
@@ -154,7 +162,7 @@ export class QuestService {
   private showDialogue(pid: string, n: NpcDef, node: string | null, opens: ('shop' | 'train' | 'board')[]): void {
     const shown = node === null ? undefined : showNode(this.defs, this.ctx.progress(pid), this.dialogues.get(n.dialogue)!, node);
     this.ctx.send(pid, { t: 'dialogue', view: shown
-      ? { npc: n.id, node: shown.id, text: shown.text, choices: shown.choices.map(c => ({ index: c.index, text: c.choice.text })), opens }
+      ? { npc: n.id, node: shown.id, text: shown.text, choices: shown.choices.map(c => { const acc = c.choice.actions?.find(a => a.t === 'accept'); return { index: c.index, text: c.choice.text, ...(acc && acc.t === 'accept' ? { accept: acc.quest } : {}) }; }), opens }
       : opens.length ? { npc: n.id, node: '', text: '', choices: [], opens } : null });
   }
 
@@ -166,7 +174,9 @@ export class QuestService {
   }
 
   /** Persist new progress, pay out gold, publish world flags, and tell the client. */
-  private commit(pid: string, state: LandProgress, effects: QuestEffect[], notifyReject = false): void {
+  private commit(pid: string, st: LandProgress, effects: QuestEffect[], notifyReject = false): void {
+    // Weapons are single items: a reward claimed after a purchase never duplicates one, and tiers follow the items.
+    const state = normalizeWeapons(st);
     this.ctx.setProgress(pid, state);
     for (const e of effects) {
       if (e.t === 'gold') this.ctx.addGold(pid, e.amount);
@@ -175,5 +185,6 @@ export class QuestService {
     const rej = effects.find(e => e.t === 'rejected');
     if (rej && notifyReject) this.ctx.send(pid, { t: 'quest_result', ok: false, message: (rej as { reason: string }).reason });
     this.ctx.send(pid, { t: 'quest_state', progress: state, effects });
+    this.ctx.onEffects?.(pid, effects);
   }
 }

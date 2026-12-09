@@ -100,7 +100,7 @@ export class Game {
     this.accounts = new Accounts(opts.dataDir ?? null);
     this.persistence = new VoyagePersistence(opts.dataDir ?? null);
     this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId),
-      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => onPrizeTaken(this, playerId, prize) }, this.now());
+      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => { onPrizeTaken(this, playerId, prize); this.island.onPrizeSeized(playerId); } }, this.now());
     this.campaign = new CampaignDirector(this);
     this.world.story = this.campaign;
     this.persistence.restore(this);

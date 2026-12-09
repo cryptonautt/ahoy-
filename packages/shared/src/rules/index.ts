@@ -3,7 +3,7 @@
 // Owner: lead. Codex writes tests for these in rules/*.test.ts.
 
 import {
-  CARGO_VALUE, FACTIONS, FLOOD, HUNGER, MERCHANT_SELL_MULT, HARBOR_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR, SHIP_SPEED_CAP,
+  CARGO_VALUE, FACTIONS, FLOOD, HUNGER, MERCHANT_SELL_MULT, HARBOR_SELL_MULT, NPC_MODS, SAIL_SPEED_FACTOR, sailSpeedCap,
   SHIP_CLASSES, SHIP_REWARD_MULT, SINK, SAIL_DAMAGE, LIST, HOLE_PLACEMENT, STATION_SPOTS, type FactionMods,
 } from '../balance.js';
 import {
@@ -105,7 +105,7 @@ export function effectiveMaxSpeed(opts: {
   v *= 1 - (1 - SAIL_DAMAGE.speedAtFull) * clamp01(opts.sailDamage ?? 0);
   if (opts.hullFrac < FLOOD.lowHullThreshold) v *= FLOOD.lowHullSpeedFactor;
   v *= hungerPenalty(opts.hunger).speed;
-  return Math.min(v, SHIP_SPEED_CAP);
+  return Math.min(v, sailSpeedCap(opts.sail));
 }
 
 // ───────── Hunger ─────────

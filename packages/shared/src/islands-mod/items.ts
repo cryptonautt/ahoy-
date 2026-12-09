@@ -5,6 +5,7 @@
 import type { CargoKind } from '../types.js';
 import type { ItemCategory, ItemId } from '../mod/contract.js';
 import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
+import { VOYAGE } from '../voyage/config.js';
 
 export type { ItemCategory } from '../mod/contract.js';
 
@@ -28,6 +29,7 @@ export interface ItemDef {
 }
 
 const I = (d: ItemDef): ItemDef => d;
+const WEAPON_NAMES = { dagger: "Rigger's Dirk", cutlass: 'Pitted Deck Cutlass', deagle: 'Salvaged Hand-Cannon' } as const;
 
 export const ITEMS: readonly ItemDef[] = [
   // Food, supplies, tonics
@@ -52,6 +54,11 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'forge_ember', name: 'Forge Ember', desc: 'A coal that never cools. Tier III/IV crafting.', category: 'material', stack: 10, sell: 45 }),
   I({ id: 'trade_crate', name: 'Trade Crate', desc: 'Sealed cargo.', category: 'treasure', stack: 5, sell: 25, cargoKind: 'trade_goods' }),
   I({ id: 'gold_idol', name: 'Gold Idol', desc: 'Old and heavy.', category: 'treasure', stack: 3, sell: 120, cargoKind: 'treasure' }),
+  // Tier-I weapons: owned weapons are items (combat reads them through LandProgress.weaponTiers). One per family,
+  // never stackable, kept through death and sinking, not resellable (equipment, not cargo).
+  I({ id: 'dagger_t1', name: WEAPON_NAMES.dagger, desc: 'A rigger\'s dirk. Quick, light, and best from behind.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'cutlass_t1', name: WEAPON_NAMES.cutlass, desc: 'A pitted deck cutlass. Dependable, and it can guard.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'deagle_t1', name: WEAPON_NAMES.deagle, desc: 'A salvaged hand-cannon. Slow, loud, and it needs pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
   ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
   // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.
@@ -67,6 +74,21 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'key_wreck_vault', name: 'Wreck Captain\'s Key', desc: 'Opens the sunken captain\'s vault.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'key_forge_gate', name: 'Cinder Seal', desc: 'Opens the forge ridge gate.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'relic_tide_charm', name: 'Tidecaller\'s Charm', desc: 'Passive: breath lasts a quarter longer and currents pull less.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true, effect: { breathMult: 1.25, currentResist: 0.5 } }),
+  // Voyage loop (Tavern Guide chart-fragment chain): fragments, the assembled chart and one gear piece per faction.
+  I({ id: 'chart_fragment_tide', name: 'Chart Fragment: Crescent Bay', desc: 'Half a torn chart. The compass rose points at Crescent Bay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_ember', name: 'Chart Fragment: Lone Palm', desc: 'A scorched chart scrap. It points at Lone Palm.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_salt', name: 'Chart Fragment: Saltborn Cay', desc: 'A salt-stiffened scrap. It points back at Saltborn Cay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_storm', name: 'Chart Fragment: Rumour Rock', desc: 'A damp, ink-run scrap. It points at Rumour Rock.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_voyage_assembled', name: 'The Whole Chart', desc: 'Four fragments joined. It points at the Sunken Anchorage off Sleeper\'s Isle.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_tide_charm', name: 'Reaver\'s Tide Charm', desc: 'Opens the deep water at Sleeper\'s Isle to a diver.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_ember_cannon', name: 'Ember Breaching Cannon', desc: 'A short cannon that can break the rock barrier at Rumour Rock.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_saltborn_lantern', name: 'Salt-ward Lantern', desc: 'Shows the hidden ways around Saltborn Cay.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_stormcaller_sail', name: 'Stormcaller\'s Sail', desc: 'A sail that lets a ship pass through storm walls.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'hull_plating', name: 'Reinforced Hull Plating', desc: 'Wright Tolliver\'s work: every ship you launch has a stronger hull.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  // Voyage loop fishing economy (prices live in voyage/config.ts). Fish carry cargoKind 'fish' so every merchant that buys fish buys them.
+  I({ id: 'fishing_rod', name: 'Fishing Rod', desc: 'A sturdy rod. Cast it at any fishing rack with bait on the hook.', category: 'utility', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'bait', name: 'Bait', desc: 'A pinch of bait. One goes on the hook per cast.', category: 'utility', stack: VOYAGE.fishing.baitStackMax, sell: 0 }),
+  ...VOYAGE.fishing.fish.map(f => I({ id: f.id, name: f.name, desc: 'A fresh catch. The quartermaster pays by the fish.', category: 'food', stack: 30, sell: f.sell, cargoKind: 'fish' })),
 ];
 
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEMS.map(i => [i.id, i]));

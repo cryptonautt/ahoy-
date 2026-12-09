@@ -2,7 +2,7 @@
 // Fresnel sky reflection and broken crest foam. No render targets or texture downloads.
 import * as THREE from 'three';
 import { FOG_FAR, PALETTE, SUN_DIR } from './palette';
-import { WAVES, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter, waveScaleUniform } from './waves';
+import { SHOAL, SHOAL_CELL, WAVES, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter, waveScaleUniform } from './waves';
 
 const HALF = FOG_FAR * 2.2;
 /** Grid coordinate warp: x = HALF * (A*u + (1-A)*u^3), u in [-1, 1]. */
@@ -45,6 +45,9 @@ const vertexShader = /* glsl */ `
 uniform float uTime;
 uniform vec2 uCenter;
 uniform float uWaveScale;
+// Shoreline damping (waves.ts SHOAL): wave amplitude 0 at the waterline .. 1 in open water.
+uniform sampler2D uShoal;
+uniform vec4 uShoalRect; // x0, z0, 1/(w*cell), 1/(h*cell)
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vH;
@@ -71,8 +74,10 @@ void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   float fade = 1.0 - smoothstep(${WAVE_FADE_START.toFixed(1)}, ${WAVE_FADE_END.toFixed(1)}, distance(wp.xz, uCenter));
   // uWaveScale (weather) multiplies every amplitude exactly like the CPU sampler in waves.ts.
-  vec3 d = waveDisplace(wp.xz, uTime) * fade * uWaveScale;
-  vNormal = waveNormal(wp.xz, uTime, fade * uWaveScale);
+  // Outside the baked rect the clamped edge texel is 1 (open water), so no branch is needed.
+  float shoal = texture2D(uShoal, (wp.xz - uShoalRect.xy) * uShoalRect.zw).r;
+  vec3 d = waveDisplace(wp.xz, uTime) * fade * uWaveScale * shoal;
+  vNormal = waveNormal(wp.xz, uTime, fade * uWaveScale * shoal);
   wp.xyz += d;
   vWorld = wp.xyz;
   // Crest height normalized to the current sea state, so foam/crest shading keep their calm-sea distribution.
@@ -206,6 +211,16 @@ void main() {
 }
 `;
 
+/** The baked shoreline wave damping as an R8 texture (linear filtered; edge-clamped = open water). */
+function shoalTexture(): THREE.DataTexture {
+  const t = new THREE.DataTexture(SHOAL.data, SHOAL.w, SHOAL.h, THREE.RedFormat, THREE.UnsignedByteType);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
 export class Ocean {
   readonly mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
@@ -230,6 +245,8 @@ export class Ocean {
           uSunColor: { value: new THREE.Color(PALETTE.sun) },
           uSunDir: { value: SUN_DIR.clone() },
           uFoam: { value: new THREE.Color(PALETTE.foam) },
+          uShoal: { value: shoalTexture() },
+          uShoalRect: { value: new THREE.Vector4(SHOAL.x0 - 0.5 * SHOAL_CELL, SHOAL.z0 - 0.5 * SHOAL_CELL, 1 / (SHOAL.w * SHOAL_CELL), 1 / (SHOAL.h * SHOAL_CELL)) },
           uRain: { value: 0 },
           uFoamBoost: { value: 0 },
           uChop: { value: 1 },

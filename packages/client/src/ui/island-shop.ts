@@ -1,7 +1,7 @@
 // Island merchant panel (spec §13.1-2, §20.2). Renders the server's `isl_shop` / `isl_tx` replies; every action is a request the
 // server validates. Rules for what to enable come from shared/islands-mod/shop-model.ts (same functions the server runs).
 // ONE entry point for other goals: `openIslandShop(merchantId)` (ahoy-fd's dialogue `shop` action calls it).
-import { BRANNOCK, MERCHANTS, SALTBORN_NPCS, playerLevel, villageOf, merchantById, type IslandsServerMsg, type UpgradeRow } from '@ahoy/shared';
+import { BRANNOCK, MERCHANTS, SALTBORN_NPCS, VOYAGE_MERCHANT, VOYAGE_NPC, fishingSpots, playerLevel, villageOf, merchantById, type IslandsServerMsg, type UpgradeRow } from '@ahoy/shared';
 import { buyRows, sellRows, upgradeRows, type ShopSnapshot } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
@@ -9,6 +9,9 @@ import type { QuestWorld } from '../world/quest-world';
 import { interactRegistry } from '../world/interact';
 import { getOnFoot } from '../world/onfoot';
 import { button, h } from './dom';
+import { ICONS } from './content';
+import type { Modal } from './modal';
+import { showConfirmCard } from './confirm-card';
 import './island-shop.css';
 
 type Tab = 'buy' | 'sell' | 'upgrade';
@@ -16,6 +19,8 @@ const FAMILY_LABEL = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Desert Eag
 
 /** The merchant that trades for a given NPC (by island). Used to route dialogue `shop` actions. */
 export function merchantForNpc(npcId: string): string | null {
+  if (npcId === VOYAGE_NPC.fisher) return VOYAGE_MERCHANT.fisher;
+  if (npcId === VOYAGE_NPC.quartermaster) return VOYAGE_MERCHANT.quartermaster;
   const npc = [...SALTBORN_NPCS, BRANNOCK].find(n => n.id === npcId);
   return npc ? MERCHANTS.find(m => m.islandId === npc.island)?.id ?? null : null;
 }
@@ -28,6 +33,8 @@ export class IslandShop {
   private tab: Tab = 'buy';
   private note = '';
   private noteBad = false;
+  /** Set by mountIslandShop: buying and selling go through the shared ConfirmCard. */
+  confirmCard: Modal | null = null;
 
   constructor(private readonly store: Store, private readonly net: Connection, private readonly world: QuestWorld) {
     this.el = h('div', 'ishop-root', null, h('div', 'ishop-backdrop interactive', null), this.card);
@@ -101,8 +108,8 @@ export class IslandShop {
       body.append(h('div', 'ishop-row', null,
         h('div', 'ishop-info', null, h('strong', null, null, r.name), h('small', null, null, r.desc + (r.owned ? ` · you have ${r.owned}` : '') + (r.remaining !== null ? ` · ${r.remaining} left` : ''))),
         h('div', 'ishop-act', null, h('span', 'ishop-price', null, `${r.price}g`),
-          button('Buy', 'ui-btn is-primary', () => this.buy(r.item, 1), { disabled: !r.canBuy, title: r.why ?? '' }),
-          ...(r.canBuy && (r.remaining === null || r.remaining >= 5) && r.owned < 90 && !this.isUnique(r.item) ? [button('×5', 'ui-btn', () => this.buy(r.item, 5), { disabled: s.gold < r.price * 5 })] : []))));
+          button('Buy', 'ui-btn is-primary', () => this.buy(r.item, 1, r.name, r.price), { disabled: !r.canBuy, title: r.why ?? '' }),
+          ...(r.canBuy && (r.remaining === null || r.remaining >= 5) && r.owned < 90 && !this.isUnique(r.item) ? [button('×5', 'ui-btn', () => this.buy(r.item, 5, r.name, r.price), { disabled: s.gold < r.price * 5 })] : []))));
       if (!r.canBuy && r.why) body.lastElementChild!.querySelector('.ishop-info')!.append(h('small', 'ishop-why', null, r.why));
     }
   }
@@ -115,7 +122,7 @@ export class IslandShop {
     for (const r of rows) {
       const act = h('div', 'ishop-act');
       if (r.state === 'sellable') {
-        act.append(h('span', 'ishop-price', null, `${r.unit}g each`), button('Sell 1', 'ui-btn', () => this.sell(r.item, 1)), ...(r.qty > 1 ? [button(`All (${r.qty})`, 'ui-btn is-primary', () => this.sell(r.item, r.qty))] : []));
+        act.append(h('span', 'ishop-price', null, `${r.unit}g each`), button('Sell 1', 'ui-btn', () => this.sell(r.item, 1, r.name, r.unit)), ...(r.qty > 1 ? [button(`All (${r.qty})`, 'ui-btn is-primary', () => this.sell(r.item, r.qty, r.name, r.unit))] : []));
       }
       body.append(h('div', 'ishop-row' + (r.state === 'protected' ? ' is-protected' : ''), null,
         h('div', 'ishop-info', null, h('strong', null, null, `${r.name} ×${r.qty}`), r.note ? h('small', r.state === 'protected' ? 'ishop-warn' : 'ishop-why', null, (r.state === 'protected' ? '🔒 ' : '') + r.note) : ''), act));
@@ -136,8 +143,16 @@ export class IslandShop {
       h('div', 'ishop-act', null, r.to ? button('Upgrade', 'ui-btn is-primary', () => this.upgrade(r.family), { disabled: !r.canUpgrade, title: r.why ?? '' }) : ''));
   }
 
-  private buy(item: string, qty: number): void { if (this.merchantId) { this.note = ''; this.net.send({ t: 'isl_buy', merchantId: this.merchantId, item, qty }); } }
-  private sell(item: string, qty: number): void { if (this.merchantId) { this.note = ''; this.net.send({ t: 'isl_sell', merchantId: this.merchantId, item, qty }); } }
+  private buy(item: string, qty: number, name = item, unit = 0): void {
+    const go = () => { if (this.merchantId) { this.note = ''; this.net.send({ t: 'isl_buy', merchantId: this.merchantId, item, qty }); } };
+    if (!this.confirmCard) return go();
+    showConfirmCard(this.confirmCard, { title: `Buy ${name}?`, itemLabel: qty > 1 ? `${name} ×${qty}` : name, icon: ICONS.coin, price: { amount: unit * qty, kind: 'cost' }, onConfirm: go });
+  }
+  private sell(item: string, qty: number, name = item, unit = 0): void {
+    const go = () => { if (this.merchantId) { this.note = ''; this.net.send({ t: 'isl_sell', merchantId: this.merchantId, item, qty }); } };
+    if (!this.confirmCard) return go();
+    showConfirmCard(this.confirmCard, { title: `Sell ${name}?`, itemLabel: qty > 1 ? `${name} ×${qty}` : name, icon: ICONS.coin, price: { amount: unit * qty, kind: 'gain' }, onConfirm: go });
+  }
   private upgrade(family: UpgradeRow['family']): void { if (this.merchantId) { this.note = ''; this.net.send({ t: 'isl_upgrade', merchantId: this.merchantId, family }); } }
 }
 
@@ -146,8 +161,9 @@ let current: IslandShop | null = null;
 export function openIslandShop(merchantId: string): void { current?.open(merchantId); }
 
 /** Mount once from ui/index.ts after mountQuests. Also registers the merchant interactables (Saltborn's merchant is Marsa Quill's dialogue). */
-export function mountIslandShop(root: HTMLElement, store: Store, net: Connection, world: QuestWorld): IslandShop {
+export function mountIslandShop(root: HTMLElement, store: Store, net: Connection, world: QuestWorld, modal?: Modal): IslandShop {
   const shop = new IslandShop(store, net, world);
+  shop.confirmCard = modal ?? null;
   current = shop;
   root.append(shop.el);
   store.onMessage(m => {
@@ -161,6 +177,13 @@ export function mountIslandShop(root: HTMLElement, store: Store, net: Connection
     interactRegistry.register({
       id: m.id, kind: 'merchant', pos: { x: v.x, z: v.z }, range: 3.4, priority: 20,
       prompt: `Trade with ${m.name}`, valid: () => !shop.isOpen, activate: () => shop.open(m.id),
+    });
+  }
+  // Fishing racks: cast a line. The server checks rod, bait and distance and says what is missing, so the prompt is always offered.
+  for (const f of fishingSpots()) {
+    interactRegistry.register({
+      id: f.id, kind: 'custom', pos: { x: f.x, z: f.z }, range: 2.4, priority: 10,
+      prompt: 'Cast your line', valid: () => !shop.isOpen, activate: () => net.send({ t: 'isl_fish', spot: f.id }),
     });
   }
   return shop;

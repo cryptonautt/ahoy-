@@ -4,6 +4,7 @@
 // Snapshots are interest-managed (W5): entities that drop out of the snapshot fade + sink out over FADE_SEC (ships
 // keep coasting on their last heading/speed meanwhile), and newly appearing ones fade in. An id that comes back
 // while fading out simply fades back in — never a duplicate. Swimmers/boarders (W1) and sabotage visuals live here too.
+import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import {
   CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, wrapAngle,
@@ -117,6 +118,8 @@ export class EntityManager implements EffectsLookup {
   private myPlayerId: string | null = null;
   /** Locally-held sail level for the own ship while at the helm (instant W/S feedback), else null. */
   sailOverride: number | null = null;
+  /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
+  ownWalk: { dx: number; dz: number; speed: number } | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
   /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */
@@ -228,10 +231,11 @@ export class EntityManager implements EffectsLookup {
       myPlayerId: this.myPlayerId, myFaction,
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
+      ownWalk: this.ownWalk,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());
     this.seizes.update(snap.ships ?? [], {
-      t, dt, quality: store.settings.quality, myPlayerId: this.myPlayerId, fx,
+      t, dt, quality: FIXED_QUALITY, myPlayerId: this.myPlayerId, fx,
       // Ships fading out still count: a taken prize sinks out of view with its fallen crew on deck.
       ship: (id) => { const e = this.ships.get(id); return e ? { vis: e.vis, x: e.pose.x, z: e.pose.z, heading: e.pose.heading } : null; },
       factionOf: (id) => this.ships.get(id)?.data.faction ?? null,
@@ -408,7 +412,7 @@ export class EntityManager implements EffectsLookup {
    * the camera focus, then animate the visible figures. Runs after ships/merchants have been posed this frame.
    */
   private syncCrews(store: Store, t: number, dt: number): void {
-    const quality: Quality = store.settings.quality;
+    const quality: Quality = FIXED_QUALITY;
     const you = store.snapshot?.you ?? null;
     const ownAboard = !!you && !you.swimmer;
     const entries = this.budgetEntries;

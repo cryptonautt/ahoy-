@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -254,6 +254,8 @@ export function setDive(world: World, playerId: string, on: boolean): string | n
   if (sw.state.phase !== 'swimming') return 'You cannot dive from a ship\'s deck';
   if (landAt(sw.state.x, sw.state.z) || onPier(sw.state.x, sw.state.z)) return 'You cannot dive from dry land or the pier: step off the edge into the water';
   if (seabedDepth(sw.state.x, sw.state.z) < DIVE.minWater) return 'The water is too shallow to dive';
+  const blocked = world.diveHooks?.gate?.(playerId, sw.state.x, sw.state.z);
+  if (blocked) return blocked;
   if ((sw.breath ?? DIVE.maxBreath) < 5) return 'Catch your breath at the surface first';
   sw.wantDive = true; sw.returning = false;
   return null;
@@ -264,7 +266,8 @@ function stepDive(sw: Swimmer, dt: number, breathMult = 1): void {
   const s = sw.state;
   let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
   const bed = seabedDepth(s.x, s.z);
-  const ashore = !!landAt(s.x, s.z) || !!onPier(s.x, s.z);
+  // Walking vs swimming: dry land, the pier, or wading in water shallower than SHORE.wadeEnter (hysteresis up to wadeExit).
+  const ashore = walksAt(s.x, s.z, !!sw.ashore) || !!onPier(s.x, s.z);
   sw.ashore = ashore;
   if (ashore || s.phase !== 'swimming' || bed < DIVE.minWater) sw.wantDive = false;
   if (breath <= 0) sw.wantDive = false;
@@ -437,6 +440,14 @@ export function stepSwimmers(world: World, dt: number): void {
     if (sw.state.phase === 'dead') {
       sw.respawnIn -= dt;
       if (sw.respawnIn <= 0) {
+        // Home port: dying ashore on the island you bound to wakes you at its lighthouse, on foot, instead of back aboard.
+        const wake = sw.ashore ? world.respawnHook?.(pid, sw.state.x, sw.state.z) : null;
+        if (wake) {
+          sw.state = { ...sw.state, x: wake.x, z: wake.z, phase: 'swimming', hp: BOARDING.maxHp, carried: emptyCargo(), targetShipId: null, climbRemainingSec: 0, actionKey: null, actionProgressSec: 0 };
+          sw.respawnIn = 0; sw.pendingDamage = 0; sw.carriedGold = 0; sw.depth = 0; sw.breath = DIVE.maxBreath; sw.lastHit = null; sw.ashore = true;
+          sw.dir = { x: 0, z: 0 }; sw.action = null; sw.returning = false;
+          continue;
+        }
         world.swimmers.delete(pid);
         world.emit({ e: 'returned_aboard', playerId: pid, shipId: home.id });
       }
@@ -470,7 +481,7 @@ export function stepSwimmers(world: World, dt: number): void {
     sw.state = res.state;
     clampToWorld(sw.state);
     // Walking ashore: houses, huts and tree trunks are solid.
-    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; }
+    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; const b = world.walkBlock?.(q.x, q.z); if (b) { sw.state.x = b.x; sw.state.z = b.z; } }
     if (sw.state.phase !== 'climbing') sw.grip = null;
 
     if (sw.state.phase === 'dead') {

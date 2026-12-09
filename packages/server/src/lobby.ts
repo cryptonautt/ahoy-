@@ -1,6 +1,6 @@
 // Lobby actions (GDD §15.1): faction choice, ammo packs, crafting, launch, join crew.
 import {
-  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft,
+  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft, bindOf, bindPointById, islandById, VOYAGE,
   type ClientMessage,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
@@ -85,14 +85,19 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
   const lat = rand(game.rng, -35, 35);
   // Campaign stages may start you out at sea (stage 1: pulled from the water), heading for your harbor.
   const stageStart = stage !== undefined ? game.campaign.startPoint(stage, p.faction) : null;
-  const sx = stageStart ? stageStart.x : h.x + dx * out + -dz * lat, sz = stageStart ? stageStart.z : h.z + dz * out + dx * lat;
+  // Home port (voyage loop): a player bound to an island lighthouse starts their voyage in the open sea off that island.
+  const bind = stageStart ? undefined : bindPointById(bindOf(game.land.progress(player.id).flags));
+  const bindIsle = bind ? islandById(bind.islandId) : undefined;
+  const sx = stageStart ? stageStart.x : bind ? bind.seaX : h.x + dx * out + -dz * lat, sz = stageStart ? stageStart.z : bind ? bind.seaZ : h.z + dz * out + dx * lat;
   const ship = createShip({
     id: randId('s_', 4), name: `${p.name}'s ${cls.displayName}`, faction: p.faction, shipClass,
     x: sx, z: sz,
-    heading: stageStart ? Math.atan2(h.x - sx, h.z - sz) : Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
+    heading: stageStart ? Math.atan2(h.x - sx, h.z - sz) : bind && bindIsle ? Math.atan2(sx - bindIsle.x, sz - bindIsle.z) : Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
     ammo: maxAmmo, maxAmmo, now, npcCrew, shipDesign,
   });
   p.gold -= hireCost;
+  // Wright Tolliver's hull plating (voyage loop side quest): a permanent bonus on every ship this player launches.
+  if (game.land.itemCount(player.id, 'hull_plating') > 0) { ship.maxHull = Math.round(ship.maxHull * (1 + VOYAGE.shipwright.hullBonusFrac)); ship.hull = ship.maxHull; }
   ship.captainId = player.id;
   ship.crew.push({ playerId: player.id, name: p.name, station: 'helm', isCaptain: true });
   game.world.addShip(ship);

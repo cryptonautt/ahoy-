@@ -21,9 +21,11 @@ import { buildingModelsNow, loadBuildingModels, type BuildingModel, type Buildin
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
 export type Detail = 0 | 1 | 2;
-export const DETAIL: Record<Quality, Detail> = { low: 0, medium: 1, high: 2 };
+/** Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness). Props (barrels, crates, boats, ladders, rails) are content, so every level builds the full set. */
+export const DETAIL: Record<Quality, Detail> = { low: 2, medium: 2, high: 2 };
 /** Villagers instantiated at once (nearest first) per quality. */
-export const VILLAGER_CAP: Record<Quality, number> = { low: 0, medium: 16, high: 34 };
+/** Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness). */
+export const VILLAGER_CAP: Record<Quality, number> = { low: 34, medium: 34, high: 34 };
 /** Villagers appear inside this distance (m) of the camera focus and vanish beyond the second. */
 export const VILLAGER_NEAR = 140, VILLAGER_FAR = 175;
 

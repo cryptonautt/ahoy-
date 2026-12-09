@@ -13,7 +13,6 @@ export type WarEnded = Extract<ServerMessage, { t: 'war_ended' }>;
 export type Quality = 'low' | 'medium' | 'high';
 /** Per-device client settings, persisted in localStorage. UI edits them; world/audio read them. */
 export interface Settings {
-  quality: Quality;
   /** Master volume 0..1. */
   volume: number;
   muted: boolean;
@@ -36,11 +35,14 @@ export interface Settings {
   sabotageKey: string;
 }
 const SETTINGS_KEY = 'ahoy.settings';
-const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
+const DEFAULT_SETTINGS: Settings = { volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
   touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {}, sabotageKey: DEFAULT_SABOTAGE_KEY };
 function loadSettings(): Settings {
   try {
-    const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Record<string, unknown>;
+    // Graphics quality is no longer a setting (fixed High). Drop a legacy `quality` key, keep every other preference.
+    if ('quality' in saved) { delete saved.quality; try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch { /* ignore */ } }
+    const s: Settings = { ...DEFAULT_SETTINGS, ...saved };
     s.touchLayout = sanitizeTouchLayout(s.touchLayout);
     s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
     s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);

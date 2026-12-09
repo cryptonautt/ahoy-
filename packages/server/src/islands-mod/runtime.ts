@@ -156,6 +156,11 @@ export class IslandRuntime {
     const r = gateOpens(g, this.host.progress(pid).items, flags);
     if (!r.ok) return this.gateReply(pid, gateId, r);
     const opened = this.host.setWorldFlag(g.opens);
+    // Each player collects the gate's cache once (reward id is per player), even when someone else opened it first.
+    if (g.reward) {
+      const got = this.host.grantReward(pid, `gate:${g.id}`, g.reward);
+      if (got.ok && g.reward.gold) this.host.addGold(pid, g.reward.gold);   // items were granted by LandStore.grant
+    }
     return this.gateReply(pid, gateId, { ok: true, opened });
   }
   private gateReply(pid: string, gate: string, r: { ok: boolean; reason?: string; opened?: boolean }) { this.host.send(pid, { t: 'isl_gate', gate, ...r }); return r; }

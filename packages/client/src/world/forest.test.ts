@@ -1,25 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ISLANDS, islandLayout, landAt } from '@ahoy/shared';
-import { FOREST_KEEP, buildForest, countByKind, forestPlan } from './forest';
+import { buildForest, countByKind, forestPlan } from './forest';
 import type { Quality } from '../state/store';
 
 const Q: Quality[] = ['low', 'medium', 'high'];
 
 describe('forest plan', () => {
-  it.each(ISLANDS.map(i => [i.id, i] as const))('%s: high draws every tree, lower qualities a stable subset', (_id, def) => {
+  it.each(ISLANDS.map(i => [i.id, i] as const))('%s: every quality draws every tree, in the same places (fairness: trunks are solid)', (_id, def) => {
     const all = islandLayout(def).trees;
     const [low, med, high] = Q.map(q => forestPlan(def, q));
     expect(high).toHaveLength(all.length);
-    expect(low.length).toBeLessThan(med.length);
-    expect(med.length).toBeLessThan(high.length);
-    expect(low.length / all.length).toBeGreaterThan(FOREST_KEEP.low - 0.12);
-    expect(low.length / all.length).toBeLessThan(FOREST_KEEP.low + 0.12);
-    expect(med.length / all.length).toBeGreaterThan(FOREST_KEEP.medium - 0.12);
-    expect(med.length / all.length).toBeLessThan(FOREST_KEEP.medium + 0.12);
-    const key = (t: { x: number; z: number }) => `${t.x},${t.z}`;
-    const medSet = new Set(med.map(key));
-    for (const t of low) expect(medSet.has(key(t))).toBe(true); // nothing pops in or out when quality changes upward
+    expect(low).toEqual(high);
+    expect(med).toEqual(high);
     expect(forestPlan(def, 'medium')).toEqual(med); // deterministic
   });
 });
@@ -48,11 +41,11 @@ describe('forest meshes', () => {
     }
   });
 
-  it('draws fewer instances (draw work) on lower quality and keeps draw calls to a handful', () => {
+  it('draws the same trees on every quality (cheaper meshes on low) and keeps draw calls to a handful', () => {
     const def = ISLANDS[0];
     const [lo, me, hi] = Q.map(q => buildForest(def, q));
-    expect(lo.instances).toBeLessThan(me.instances);
-    expect(me.instances).toBeLessThan(hi.instances);
+    expect(lo.instances).toBe(hi.instances);
+    expect(me.instances).toBe(hi.instances);
     for (const f of [lo, me, hi]) expect(f.group.children.length).toBeLessThanOrEqual(7);
     [lo, me, hi].forEach(f => f.dispose());
   });

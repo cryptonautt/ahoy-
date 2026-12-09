@@ -3,13 +3,15 @@
 import type { QuestEffect } from '@ahoy/shared';
 import type { QuestWorld, QuestWorldHooks } from '../world/quest-world';
 import { button, h, setText } from './dom';
+import type { ConfirmCardOpts } from './confirm-card';
 import { journalView, trackerLine, type QuestCard } from './journal-model';
 
 type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialogue']>>[0]>;
 
 export class QuestUI {
   readonly el: HTMLElement;
-  private tracker = h('div', 'quest-tracker');
+  /** One-line tracker; the HUD hosts it in its quest row beside the JOURNAL button (ui/hud.ts questRow). */
+  readonly tracker = h('div', 'quest-tracker');
   private journal = h('div', 'quest-journal', { role: 'dialog', 'aria-label': 'Quest journal' });
   private box = h('div', 'npc-dialogue', { role: 'dialog', 'aria-live': 'polite' });
   private toast = h('div', 'quest-toast');
@@ -17,6 +19,8 @@ export class QuestUI {
   private npc: string | null = null;
   /** Host hook: the conversation closed (resume movement). */
   onClose: () => void = () => {};
+  /** Host hook: ask "Accept quest?" through the shared ConfirmCard before an accepting choice is sent (none = send straight away). */
+  confirm: ((o: ConfirmCardOpts) => void) | null = null;
   /** Host hook: journal opened/closed (pause on-foot movement while it is up). */
   onJournal: (open: boolean) => void = () => {};
   get dialogueOpen(): boolean { return !this.box.hidden; }
@@ -24,8 +28,9 @@ export class QuestUI {
 
   constructor(private readonly world: QuestWorld, private readonly names: { item(id: string): string; npc(id: string): string }) {
     this.journal.hidden = this.box.hidden = this.toast.hidden = this.tracker.hidden = true;
-    const btn = button('Journal', 'quest-journal-btn', () => this.toggleJournal(), { 'aria-label': 'Open quest journal (J)' });
-    this.el = h('div', 'quest-root', null, this.tracker, btn, this.journal, this.box, this.toast);
+    // The JOURNAL button lives in the HUD toolbar row (ui/hud.ts), not here: a free-floating top-right button sat on
+    // top of the HUD's own toolbar (Map / Crew / Skills / Settings) and covered it.
+    this.el = h('div', 'quest-root', null, this.journal, this.box, this.toast);
   }
 
   toggleJournal(): void { this.journal.hidden = !this.journal.hidden; if (!this.journal.hidden) this.renderJournal(); this.onJournal(!this.journal.hidden); }
@@ -41,7 +46,12 @@ export class QuestUI {
   showDialogue(view: DialogueView | null): void {
     if (!view || (!view.text && !view.choices.length)) { this.box.hidden = true; this.npc = null; this.onClose(); return; }
     this.npc = view.npc;
-    const choices = view.choices.map(c => button(c.text, 'npc-choice', () => this.world.choose(view.npc, view.node, c.index)));
+    const choices = view.choices.map(c => button(c.text, 'npc-choice', () => {
+      const send = () => this.world.choose(view.npc, view.node, c.index);
+      const q = c.accept ? this.world.defs.get(c.accept) : undefined;
+      if (q && this.confirm) this.confirm({ title: 'Accept this quest?', itemLabel: q.name, info: [q.summary], onConfirm: send });
+      else send();
+    }));
     if (!choices.length) choices.push(button('Goodbye', 'npc-choice', () => this.close()));
     this.box.replaceChildren(h('div', 'npc-name', null, this.names.npc(view.npc)), h('div', 'npc-text', null, view.text), h('div', 'npc-choices', null, ...choices));
     this.box.hidden = false;
