@@ -7,7 +7,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { ISLANDS, groundY, islandLayout, noise2, shoreRadius } from '@ahoy/shared';
+import { ISLANDS, animalAt, groundY, islandHomes, islandLayout, noise2, shoreRadius } from '@ahoy/shared';
 import { TERRAIN_STEP } from '../../packages/client/src/world/islands';
 import { floorY, padDepth } from '../../packages/client/src/world/settlements';
 import { hashStr } from '../../packages/client/src/world/mesher';
@@ -53,6 +53,8 @@ const islands = ISLANDS.map(def => {
     id: def.id, name: def.name, x: def.x, z: def.z, radius: def.radius, peak: def.peak, seed: def.seed, grids, rocks, shore, buildings,
     settlements: lay.settlements.map(s => ({ id: s.id, kind: s.kind, x: r3(s.x - def.x), z: r3(s.z - def.z), radius: s.radius })),
     paths: lay.paths.map(p => ({ width: p.width, points: p.points.map(q => ({ x: r3(q.x - def.x), z: r3(q.z - def.z) })) })),
+    // where each animal is at world time 0 (make_scene.py stands the Blender-made species there)
+    animals: islandHomes(def).map(h => { const a = animalAt(h, 0); return { id: h.id, species: h.species, x: r3(a.x - def.x), z: r3(a.z - def.z), y: r3(a.y), heading: a.heading }; }),
     trees: lay.trees.map(t => ({ x: r3(t.x - def.x), z: r3(t.z - def.z), y: r3(t.y), kind: t.kind, h: r3(t.h), r: t.r,
       // the game's own picks (world/forest.ts): model variant, turn about the trunk
       pick: hashStr(`${t.x},${t.z}`, 5), yaw: hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2 })),

@@ -7,12 +7,15 @@
 //   buildings.glb  nodes named <key>_<n> with extras { w, d, h } (the size the model was built at); every primitive's
 //                  MATERIAL NAME is `<slot>[@<minDetail>]`, slot = wall | roof | canvas | awning1 | awning2 | solid |
 //                  window | chimney.
+//   animals.glb    meshes named <species>_<n>: part n of that species in world/animals.ts, in the part's own space
+//                  (its joint is the origin), with real vertex colours.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { TreeKind } from '@ahoy/shared';
 
 export const TREES_URL = '/models/trees/trees.glb';
 export const BUILDINGS_URL = '/models/buildings/buildings.glb';
+export const ANIMALS_URL = '/models/animals/animals.glb';
 
 let enabled = true;
 /** Turn the Blender environment models off (the island viewer's models=0, to compare with the code-built world). */
@@ -202,3 +205,28 @@ export function loadBuildingModels(): Promise<BuildingModels | null> {
 }
 /** The building models if already loaded, null if there are none, undefined while loading (or before the first load). */
 export function buildingModelsNow(): BuildingModels | null | undefined { return buildingsReady; }
+
+// ───────── Animals ─────────
+
+const ANIMAL_PART = /^([a-z_]+)_(\d+)$/;
+
+/** The animal part shapes of a loaded scene, keyed `<species>:<part index>`. */
+export function parseAnimalModels(scene: THREE.Object3D): Map<string, THREE.BufferGeometry> {
+  const out = new Map<string, THREE.BufferGeometry>();
+  scene.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = ANIMAL_PART.exec(o.name);
+    if (m) out.set(`${m[1]}:${Number(m[2])}`, plainGeometry(o));
+  });
+  return out;
+}
+
+let animalsPromise: Promise<Map<string, THREE.BufferGeometry> | null> | null = null;
+/** Load the animal part shapes once (null where models cannot load or the file is missing). */
+export function loadAnimalModels(): Promise<Map<string, THREE.BufferGeometry> | null> {
+  animalsPromise ??= fetchGlb(ANIMALS_URL).then(scene => {
+    const parts = scene ? parseAnimalModels(scene) : null;
+    return parts && parts.size ? parts : null;
+  });
+  return animalsPromise;
+}

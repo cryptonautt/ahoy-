@@ -1,13 +1,15 @@
 // Island viewer (?island=saltborn_cay): one island drawn by the real IslandLayer (terrain or Blender model, forest,
 // village, weather, night life) over a flat sea, to check environment models without sailing there.
-//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|peak|top&time=0..1&storm=0..3&models=0|1
+//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|peak|top&time=0..1&storm=0..3&models=0|1&animal=<species>
+// animal=<species> stands the camera next to the first animal of that species (the world clock is frozen so it stays put).
 // models=0 turns the Blender island / tree / building models off, to compare with the code-built island.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ISLANDS, composeAtmosphere, groundY, villageOf } from '@ahoy/shared';
+import { ISLANDS, animalAt, composeAtmosphere, groundY, islandHomes, villageOf } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { IslandLayer } from './islands';
 import { setEnvModelsEnabled } from './env-models';
+import { AnimalLayer } from './animals';
 
 export function createIslandViewer(): void {
   const params = new URLSearchParams(location.search);
@@ -69,7 +71,17 @@ export function createIslandViewer(): void {
     controls.target.copy(at(vx, vz, 2.5));
   } else if (view === 'peak') { camera.position.copy(at(def.x + 4, def.z + 4, 5)); controls.target.copy(at(vx, vz, 2)); }
   else { camera.position.set(def.x + R * 1.55, R * 0.42, def.z + R * 1.3); controls.target.set(def.x, def.peak * 0.3, def.z); }
+  const look = params.get('animal');
+  const lookHome = look ? islandHomes(def).find(h => h.species === look) : undefined;
+  if (lookHome) {
+    const a = animalAt(lookHome, 0, sky);
+    const d = a.state === 'fly' ? 5 : 2.6;
+    const sgn = params.get('side') === '-1' ? -1 : 1;   // side=-1 looks from the other side (when a tree is in the way)
+    camera.position.set(a.x + d * sgn, a.y + d * 0.45, a.z + d * sgn);
+    controls.target.set(a.x, a.y + 0.3, a.z);
+  }
   controls.update();
+  const animals = new AnimalLayer(scene);
 
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
   const t0 = performance.now();
@@ -78,6 +90,7 @@ export function createIslandViewer(): void {
   const tick = (): void => {
     const now = performance.now();
     layer.update((now - t0) / 1000, focus.copy(controls.target));
+    animals.update({ t: (now - t0) / 1000, worldT: lookHome ? 0 : (now - t0) / 1000, focus: { x: controls.target.x, z: controls.target.z }, self: null, quality, atmo: sky });
     renderer.render(scene, camera);
     if (++frames % 30 === 0) { fps = 30000 / (now - last); last = now; }
     const v = layer.viewsById.get(def.id);

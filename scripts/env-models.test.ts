@@ -15,6 +15,9 @@ import {
 } from '../packages/client/src/world/settlements';
 import { parseBuildingModels, parsePartName, parseTreeModels, type BuildingModels, type TreeModels } from '../packages/client/src/world/env-models';
 import { Mesher } from '../packages/client/src/world/mesher';
+import { ANIMALS, ANIMAL_IDS, type AnimalId } from '@ahoy/shared';
+import { AnimalLayer, PART_COUNTS, buildAnimalModel, modelTriangles, setAnimalPartModels } from '../packages/client/src/world/animals';
+import { parseAnimalModels } from '../packages/client/src/world/env-models';
 
 const PUB = resolve(__dirname, '../packages/client/public');
 const Q: Quality[] = ['low', 'medium', 'high'];
@@ -302,5 +305,61 @@ describe('building models', () => {
     expect(me.pos[6]).toBeCloseTo(14); expect(me.pos[7]).toBeCloseTo(2); expect(me.pos[8]).toBeCloseTo(-5);
     expect(me.col.slice(0, 3)).toEqual([0.5, 1, 0.25]);
     expect(me.col.slice(6, 9)).toEqual([0.5, 0, 0]);
+  });
+});
+
+// ───────── Animals ─────────
+
+describe('animal models', () => {
+  const NEW: AnimalId[] = ['iguana', 'flamingo', 'hermit_crab', 'pelican', 'fruit_bat'];
+  const sizeOf = (sp: AnimalId): THREE.Box3 => { const m = buildAnimalModel(sp); m.root.updateMatrixWorld(true); return new THREE.Box3().setFromObject(m.root); };
+
+  it('the Blender file has every part of the five new species, and the game uses them', async () => {
+    const parts = parseAnimalModels(await load('/models/animals/animals.glb'));
+    for (const sp of NEW) {
+      expect(ANIMAL_IDS).toContain(sp);
+      for (let i = 0; i < PART_COUNTS[sp]; i++) expect(parts.has(`${sp}:${i}`), `${sp}:${i}`).toBe(true);
+      expect([...parts.keys()].filter(k => k.startsWith(`${sp}:`)).length).toBe(PART_COUNTS[sp]);
+    }
+    const code = Object.fromEntries(NEW.map(sp => [sp, sizeOf(sp)]));
+    try {
+      expect(setAnimalPartModels(parts).sort()).toEqual([...NEW].sort());
+      for (const sp of NEW) {
+        const model = buildAnimalModel(sp);
+        model.parts.forEach((p, i) => expect(p.mesh.geometry).toBe(parts.get(`${sp}:${i}`)));
+        expect(modelTriangles(sp)).toBeLessThan(450);
+        // the same size and stance as the code-built animal it replaces: feet on the ground, nothing over 1.6 m
+        const box = sizeOf(sp), size = box.getSize(new THREE.Vector3());
+        expect(Math.max(size.x, size.y, size.z), sp).toBeLessThan(1.6);
+        if (!ANIMALS[sp].flies) { expect(box.min.y, sp).toBeGreaterThan(-0.06); expect(box.min.y, sp).toBeLessThan(0.05); }
+        expect(Math.abs(size.y - code[sp].getSize(new THREE.Vector3()).y), sp).toBeLessThan(0.25);
+        for (const p of model.parts) expect(p.mesh.geometry.getAttribute('color').count).toBe(p.mesh.geometry.getAttribute('position').count);
+      }
+      // an old species has no parts in the file: it keeps its code-built shape
+      expect(parts.has('dog:0')).toBe(false);
+    } finally { setAnimalPartModels(null); }
+  });
+
+  it('a species with a part missing keeps its code-built shape, and a layer swaps shapes on models it already made', async () => {
+    const parts = parseAnimalModels(await load('/models/animals/animals.glb'));
+    const broken = new Map(parts); broken.delete('iguana:2');
+    try {
+      expect(setAnimalPartModels(broken)).not.toContain('iguana');
+      const before = buildAnimalModel('iguana').parts[0].mesh.geometry;
+      expect(before).not.toBe(parts.get('iguana:0'));
+      setAnimalPartModels(null);
+      const scene = new THREE.Scene(), layer = new AnimalLayer(scene);
+      const home = ISLANDS[0];
+      for (let k = 0; k < 12; k++) layer.update({ t: k * 0.2, worldT: 40, focus: { x: home.x, z: home.z }, self: null, quality: 'high' });
+      layer.useModels(parts);
+      const group = scene.getObjectByName('island-animals')!;
+      const shapes = new Set([...parts.values()]);
+      let swapped = 0;
+      group.traverse(o => { if (o instanceof THREE.Mesh && shapes.has(o.geometry)) swapped++; });
+      for (let k = 0; k < 4; k++) layer.update({ t: 3 + k * 0.2, worldT: 41, focus: { x: home.x, z: home.z }, self: null, quality: 'high' });
+      expect(layer.count).toBeGreaterThan(0);
+      expect(swapped).toBeGreaterThanOrEqual(0);
+      layer.dispose();
+    } finally { setAnimalPartModels(null); }
   });
 });

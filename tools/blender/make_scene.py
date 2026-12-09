@@ -6,13 +6,15 @@ island, tree and building models and places them itself).
     npx tsx tools/blender/export_world_data.ts
     blender -b -P tools/blender/make_scene.py -- --island saltborn_cay [--blend DIR] [--preview DIR]
 
-Collections: Island (Terrain, Rocks, Decor), Buildings (one object per building), Trees (a trunk and a leaf object per tree).
+Collections: Island (Terrain, Rocks, Decor), Buildings (one object per building), Trees (a trunk and a leaf object per tree),
+Animals (the Blender-made species, each an empty with its parts).
 Objects of the same model share one mesh, so an edit to one house or tree shows on all of its copies.
 """
 import bpy, json, math, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ahoy_bl import args, hex3, render_preview, repo_root, reset_scene
+from ahoy_bl import args, empty, hex3, render_preview, repo_root, reset_scene
+import make_animals as ma
 import make_buildings as mb
 import make_island as mi
 import make_trees as mt
@@ -100,6 +102,17 @@ def make(isl_data, blend=None, preview=None, quality='high'):
         leaf = bpy.data.objects.new(trunk.name + '_leaves', lm)
         c_tree.objects.link(leaf)
         leaf.parent = trunk                       # move the trunk and the crown follows
+    # animals: the Blender-made species, put together at their joints, where the game has them at world time 0
+    c_ani = collection('Animals')
+    n_ani = 0
+    for an in isl_data.get('animals', []):
+        if an['species'] not in ma.MODELS: continue
+        e = empty(an['id'].split('.')[-1], location=(an['x'], an['y'], an['z']))
+        e.rotation_euler = (0, 0, an['heading'])
+        move(e, c_ani)
+        for o, _ in ma.build(an['species'], parent=e): move(o, c_ani)
+        n_ani += 1
+    print(f"SCENE {isl.id}: {n_ani} animals")
     print(f"SCENE {isl.id}: {len(c_bld.objects)} buildings, {len(isl_data['trees'])} trees")
     if blend:
         os.makedirs(blend, exist_ok=True)
