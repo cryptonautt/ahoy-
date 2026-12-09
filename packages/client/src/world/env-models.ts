@@ -7,8 +7,9 @@
 //   buildings.glb  nodes named <key>_<n> with extras { w, d, h } (the size the model was built at); every primitive's
 //                  MATERIAL NAME is `<slot>[@<minDetail>]`, slot = wall | roof | canvas | awning1 | awning2 | solid |
 //                  window | chimney.
-//   animals.glb    meshes named <species>_<n>: part n of that species in world/animals.ts, in the part's own space
-//                  (its joint is the origin), with real vertex colours.
+//   animals.glb    meshes named <species>_<n> (sculpted skin, smooth normals) and optionally <species>_<n>_d (crisp details):
+//                  part n of that species in world/animals.ts, in the part's own space (its joint is the origin), with
+//                  real vertex colours.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { TreeKind } from '@ahoy/shared';
@@ -208,16 +209,46 @@ export function buildingModelsNow(): BuildingModels | null | undefined { return 
 
 // ───────── Animals ─────────
 
-const ANIMAL_PART = /^([a-z_]+)_(\d+)$/;
+const ANIMAL_PART = /^([a-z_]+)_(\d+)(_d)?$/;
 
-/** The animal part shapes of a loaded scene, keyed `<species>:<part index>`. */
+/** A mesh's triangles as plain arrays, keeping the file's own normals (smooth on sculpted skin, flat on details). */
+function shadedTriangles(mesh: THREE.Mesh): { pos: number[]; nor: number[]; col: number[] } {
+  const src = mesh.geometry.getIndex() ? mesh.geometry.toNonIndexed() : mesh.geometry;
+  if (!src.getAttribute('normal')) src.computeVertexNormals();
+  const p = src.getAttribute('position'), n = src.getAttribute('normal'), c = src.getAttribute('color');
+  const out = { pos: [] as number[], nor: [] as number[], col: [] as number[] };
+  for (let i = 0; i < p.count; i++) {
+    out.pos.push(p.getX(i), p.getY(i), p.getZ(i));
+    out.nor.push(n.getX(i), n.getY(i), n.getZ(i));
+    out.col.push(c ? c.getX(i) : 1, c ? c.getY(i) : 1, c ? c.getZ(i) : 1);
+  }
+  return out;
+}
+
+/**
+ * The animal part shapes of a loaded scene, keyed `<species>:<part index>`. A part's sculpted skin (`<species>_<n>`)
+ * and its crisp details (`<species>_<n>_d`) are merged into one geometry with the file's normals.
+ */
 export function parseAnimalModels(scene: THREE.Object3D): Map<string, THREE.BufferGeometry> {
-  const out = new Map<string, THREE.BufferGeometry>();
+  const acc = new Map<string, { pos: number[]; nor: number[]; col: number[] }>();
   scene.traverse(o => {
     if (!(o instanceof THREE.Mesh)) return;
     const m = ANIMAL_PART.exec(o.name);
-    if (m) out.set(`${m[1]}:${Number(m[2])}`, plainGeometry(o));
+    if (!m) return;
+    const key = `${m[1]}:${Number(m[2])}`, t = shadedTriangles(o);
+    const e = acc.get(key) ?? { pos: [], nor: [], col: [] };
+    e.pos.push(...t.pos); e.nor.push(...t.nor); e.col.push(...t.col);
+    acc.set(key, e);
   });
+  const out = new Map<string, THREE.BufferGeometry>();
+  for (const [key, e] of acc) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(e.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(e.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(e.col, 3));
+    g.computeBoundingSphere();
+    out.set(key, g);
+  }
   return out;
 }
 

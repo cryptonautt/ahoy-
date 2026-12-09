@@ -7,7 +7,9 @@ Writes packages/client/public/models/animals/animals.glb. world/animals.ts anima
 (body, head, tail, legs, wings, claws) that turn about a joint; this file supplies the SHAPE of each part.
 
 Contract with the game:
-  - one mesh per part, named <species>_<n>, n = the part's index in SPECS[species].parts of world/animals.ts;
+  - per part a mesh named <species>_<n>, n = the part's index in SPECS[species].parts of world/animals.ts: the sculpted
+    skin (ahoy_bl.Clay: lumps fused, smoothed and reduced by Blender; smooth normals). A part may also have
+    <species>_<n>_d: crisp details with flat faces (eyes, spikes, wing membranes). The game merges the two;
   - each mesh is in the part's own space: the joint (JOINTS below = the `pos` of that part in animals.ts) is the origin;
   - body space: +Z forward, +X right, +Y up, feet on y = 0 (flyers: the body centre is the origin), metres;
   - real vertex colours (not tinted); faces seen from both sides (wings) are doubled, the game draws front faces only.
@@ -16,7 +18,7 @@ A species whose parts are not all here keeps its code-built shape.
 import bpy, math, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ahoy_bl import Builder, args, empty, export_glb, render_preview, repo_root, reset_scene, shade
+from ahoy_bl import Builder, Clay, args, empty, export_glb, render_preview, repo_root, reset_scene, shade
 
 # The joints: (anim, (x, y, z)) per part, in the order of SPECS[species].parts in world/animals.ts.
 JOINTS = {
@@ -55,143 +57,183 @@ def both(b, pts, c, under=None):
     b.poly(tuple(reversed(pts)), under or shade(c, 0.75))
 
 
+class Part:
+    """One rigid part: a sculpted clay skin (smooth) plus crisp details (flat faces: eyes, spikes, wing membranes)."""
+    def __init__(self, i, joint):
+        self.joint = joint
+        self.clay = Clay(joint)
+        self.d = Builder(500 + i)
+        self.d.use('animal', 0.03)
+        self.d.transform(lambda p, j=joint: (p[0] - j[0], p[1] - j[1], p[2] - j[2]))
+        self.tris, self.smooth, self.voxel = 300, 3, None
+
+    def budget(self, tris, smooth=3, voxel=None):
+        self.tris, self.smooth, self.voxel = tris, smooth, voxel
+        return self
+
+
 def parts(species):
-    """One Builder per part; shapes are written in body space and stored relative to the part's joint."""
-    out = []
-    for i, (_, j) in enumerate(JOINTS[species]):
-        b = Builder(500 + i)
-        b.use('animal', 0.035)
-        b.transform(lambda p, j=j: (p[0] - j[0], p[1] - j[1], p[2] - j[2]))
-        out.append(b)
-    return out
+    return [Part(i, j) for i, (_, j) in enumerate(JOINTS[species])]
 
 
 def iguana():
-    body, head, tail, *legs = parts('iguana')
+    body, head, tail, *legs = ps = parts('iguana')
     G, D, BELLY = '#6f9a3c', '#4f7a2c', '#b9c77a'
-    body.blob(0, 0.13, 0, 0.085, 0.07, 0.27, G, detail=1, rough=0.05, c_top=D, c_bot=BELLY)
-    for k in range(7): body.cone(0, 0.185 - abs(k - 3) * 0.006, -0.2 + k * 0.065, 0.012, 0.045, 3, '#3f6a2a')
-    head.blob(0, 0.16, 0.33, 0.05, 0.045, 0.085, G, rough=0.04, c_top=D, c_bot=BELLY)
-    head.box(0, 0.075, 0.29, 0.012, 0.07, 0.07, '#c9d48a')                               # the dewlap
-    for sx in (-1, 1): head.box(sx * 0.042, 0.17, 0.35, 0.012, 0.02, 0.02, '#1a1411')
-    for k in range(2): head.cone(0, 0.195, 0.3 + k * 0.035, 0.01, 0.035, 3, '#3f6a2a')
-    limb(tail, (0, 0.12, -0.24), (0, 0.075, -0.5), 0.06, G)
-    limb(tail, (0, 0.075, -0.5), (0.03, 0.035, -0.74), 0.04, D)
-    limb(tail, (0.03, 0.035, -0.74), (0.08, 0.015, -0.95), 0.02, G)
-    for b, (_, j) in zip(legs, JOINTS['iguana'][3:]):
+    body.clay.ball((0, 0.13, 0), (0.08, 0.062, 0.25), G, BELLY)
+    body.clay.ball((0, 0.135, 0.13), (0.072, 0.06, 0.12), G, BELLY)           # shoulders
+    body.clay.ball((0, 0.125, -0.15), (0.066, 0.054, 0.13), D, BELLY)         # hips
+    body.budget(320)
+    for k in range(7): body.d.cone(0, 0.178 - abs(k - 3) * 0.006, -0.2 + k * 0.065, 0.012, 0.05, 3, '#3f6a2a')
+    head.clay.limb((0, 0.15, 0.22), (0, 0.165, 0.33), 0.052, 0.044, G)        # the neck
+    head.clay.ball((0, 0.165, 0.36), (0.045, 0.038, 0.06), G, BELLY)
+    head.clay.ball((0, 0.155, 0.41), (0.03, 0.024, 0.035), D, BELLY)          # the snout
+    head.clay.ball((0, 0.105, 0.3), (0.011, 0.045, 0.04), '#c9d48a')          # the dewlap
+    head.budget(260, smooth=2)
+    for sx in (-1, 1): head.d.box(sx * 0.04, 0.172, 0.365, 0.012, 0.018, 0.018, '#1a1411')
+    for k in range(2): head.d.cone(0, 0.195, 0.3 + k * 0.035, 0.01, 0.035, 3, '#3f6a2a')
+    tail.clay.chain([(0, 0.12, -0.2), (0, 0.075, -0.5), (0.03, 0.04, -0.74), (0.08, 0.022, -0.95)], [0.052, 0.032, 0.018, 0.007], G)
+    tail.budget(160, smooth=2)
+    for p, (_, j) in zip(legs, JOINTS['iguana'][3:]):
         sx = 1 if j[0] > 0 else -1
-        limb(b, j, (j[0] + sx * 0.07, 0.055, j[2] + 0.03), 0.04, D)
-        limb(b, (j[0] + sx * 0.07, 0.055, j[2] + 0.03), (j[0] + sx * 0.08, 0.012, j[2] + 0.05), 0.03, G)
-        b.box(j[0] + sx * 0.085, 0, j[2] + 0.07, 0.06, 0.018, 0.09, D)
-    return [body, head, tail, *legs]
+        knee, ankle = (j[0] + sx * 0.07, 0.06, j[2] + 0.03), (j[0] + sx * 0.082, 0.02, j[2] + 0.05)
+        p.clay.limb(j, knee, 0.03, 0.022, D)
+        p.clay.limb(knee, ankle, 0.022, 0.016, G)
+        p.clay.ball((j[0] + sx * 0.088, 0.013, j[2] + 0.075), (0.028, 0.013, 0.045), D)
+        p.budget(110, smooth=2)
+    return ps
 
 
 def flamingo():
-    body, head, wl, wr, ll, lr = parts('flamingo')
+    body, head, wl, wr, ll, lr = ps = parts('flamingo')
     P, DP, PALE, LEG = '#f08a9c', '#e8708a', '#f7c0c8', '#e07a8c'
-    body.blob(0, 0.72, 0, 0.12, 0.12, 0.2, P, detail=1, rough=0.05, c_top='#f4a0ae', c_bot=PALE)
-    limb(body, (0, 0.74, -0.16), (0, 0.69, -0.33), 0.08, DP, 0.04)                       # tail feathers
-    neck = [(0, 0.8, 0.16), (0, 0.95, 0.27), (0, 1.1, 0.22), (0, 1.22, 0.25)]
-    for a, b in zip(neck, neck[1:]): limb(head, a, b, 0.042, P)
-    head.blob(0, 1.25, 0.28, 0.045, 0.045, 0.06, P, rough=0.03, c_top='#f4a0ae', c_bot=PALE)
-    limb(head, (0, 1.25, 0.32), (0, 1.2, 0.4), 0.036, '#f3d9c0')
-    limb(head, (0, 1.2, 0.4), (0, 1.14, 0.41), 0.03, '#1f1a18')
-    for sx in (-1, 1): head.box(sx * 0.04, 1.255, 0.3, 0.01, 0.016, 0.016, '#f3e36a')
-    for b, sx in ((wl, -1), (wr, 1)):
-        b.blob(sx * 0.115, 0.75, -0.03, 0.028, 0.09, 0.17, DP, rough=0.04, c_top=P, c_bot=DP)
-        limb(b, (sx * 0.125, 0.7, -0.08), (sx * 0.125, 0.69, -0.24), 0.02, '#1f1a18', 0.05)   # black flight feathers
-    for b, sx in ((ll, -1), (lr, 1)):
-        limb(b, (sx * 0.05, 0.62, 0), (sx * 0.05, 0.33, 0.012), 0.022, LEG)
-        b.blob(sx * 0.05, 0.33, 0.012, 0.02, 0.02, 0.02, DP, rough=0.0)                        # the knee
-        limb(b, (sx * 0.05, 0.33, 0.012), (sx * 0.05, 0.015, 0), 0.02, LEG)
-        b.box(sx * 0.05, 0, 0.03, 0.07, 0.015, 0.1, DP)
-    return [body, head, wl, wr, ll, lr]
+    body.clay.ball((0, 0.72, 0), (0.112, 0.112, 0.2), P, PALE)
+    body.clay.ball((0, 0.745, 0.1), (0.08, 0.085, 0.09), '#f4a0ae', PALE)     # the chest
+    body.clay.limb((0, 0.74, -0.14), (0, 0.7, -0.32), 0.06, 0.018, DP)        # the tail
+    body.budget(320)
+    neck = [(0, 0.79, 0.15), (0, 0.95, 0.27), (0, 1.1, 0.225), (0, 1.22, 0.25)]
+    head.clay.chain(neck, [0.03, 0.022, 0.02, 0.02], P)
+    head.clay.ball((0, 1.25, 0.28), (0.04, 0.04, 0.052), P, PALE)
+    head.clay.limb((0, 1.25, 0.32), (0, 1.2, 0.4), 0.022, 0.018, '#f3d9c0')
+    head.clay.limb((0, 1.2, 0.4), (0, 1.145, 0.41), 0.018, 0.008, '#1f1a18')  # the black, bent tip of the bill
+    head.budget(340, smooth=2)
+    for sx in (-1, 1): head.d.box(sx * 0.036, 1.256, 0.3, 0.01, 0.014, 0.014, '#f3e36a')
+    for p, sx in ((wl, -1), (wr, 1)):
+        p.clay.ball((sx * 0.112, 0.75, -0.03), (0.03, 0.085, 0.17), DP)
+        p.clay.limb((sx * 0.118, 0.715, -0.08), (sx * 0.118, 0.69, -0.26), 0.03, 0.01, '#1f1a18')   # black flight feathers
+        p.budget(120)
+    for p, sx in ((ll, -1), (lr, 1)):
+        p.clay.limb((sx * 0.05, 0.62, 0), (sx * 0.05, 0.33, 0.012), 0.014, 0.011, LEG)
+        p.clay.ball((sx * 0.05, 0.33, 0.012), 0.019, DP)                                     # the knee
+        p.clay.limb((sx * 0.05, 0.33, 0.012), (sx * 0.05, 0.02, 0), 0.011, 0.01, LEG)
+        p.clay.ball((sx * 0.05, 0.012, 0.03), (0.034, 0.012, 0.05), DP)
+        p.budget(150, smooth=1)
+    return ps
 
 
 def hermit_crab():
-    body, cl, cr, *legs = parts('hermit_crab')
+    body, cl, cr, *legs = ps = parts('hermit_crab')
     SHELL, BAND, C = '#e8dcc0', '#b8703f', '#d9764a'
-    body.blob(0, 0.105, -0.03, 0.09, 0.08, 0.09, SHELL, detail=1, rough=0.04, c_top=BAND, c_bot=SHELL)
-    body.cone(0.015, 0.16, -0.055, 0.055, 0.06, 6, BAND, c2=SHELL)                       # the spire
-    body.cyl(0, 0.03, 0.035, 0.06, 0.05, 0.03, 6, shade(SHELL, 0.8))                     # the lip of the opening
-    body.box(0, 0.03, 0.07, 0.085, 0.045, 0.07, C, top=shade(C, 1.15))
+    body.clay.ball((0, 0.105, -0.03), (0.088, 0.078, 0.088), SHELL)
+    body.clay.ball((0.012, 0.165, -0.05), (0.055, 0.04, 0.055), BAND)                        # the whorls of the shell
+    body.clay.ball((0.02, 0.2, -0.06), (0.032, 0.028, 0.032), SHELL)
+    body.clay.ball((0.024, 0.225, -0.066), 0.014, BAND)
+    body.clay.ball((0, 0.05, 0.07), (0.046, 0.03, 0.046), C)                                 # the crab in the doorway
+    body.budget(340, smooth=2)
     for sx in (-1, 1):
-        body.box(sx * 0.025, 0.075, 0.1, 0.008, 0.045, 0.008, C)
-        body.box(sx * 0.025, 0.118, 0.1, 0.016, 0.016, 0.016, '#1a1411')
-    cl.blob(-0.075, 0.05, 0.145, 0.04, 0.032, 0.055, shade(C, 1.1), rough=0.03)          # the big left claw
-    cl.box(-0.06, 0.03, 0.19, 0.025, 0.02, 0.04, shade(C, 0.75))
-    cr.blob(0.07, 0.045, 0.135, 0.026, 0.022, 0.04, shade(C, 1.1), rough=0.03)
-    cr.box(0.062, 0.032, 0.17, 0.018, 0.015, 0.03, shade(C, 0.75))
-    for b, (_, j) in zip(legs, JOINTS['hermit_crab'][3:]):
+        body.d.box(sx * 0.025, 0.075, 0.1, 0.008, 0.045, 0.008, C)
+        body.d.box(sx * 0.025, 0.118, 0.1, 0.016, 0.016, 0.016, '#1a1411')
+    cl.clay.ball((-0.075, 0.05, 0.145), (0.04, 0.03, 0.055), shade(C, 1.1))                  # the big left claw
+    cl.clay.ball((-0.06, 0.042, 0.2), (0.02, 0.016, 0.03), shade(C, 0.72))
+    cl.budget(110, smooth=2)
+    cr.clay.ball((0.07, 0.045, 0.135), (0.026, 0.022, 0.04), shade(C, 1.1))
+    cr.clay.ball((0.062, 0.04, 0.175), (0.014, 0.012, 0.022), shade(C, 0.72))
+    cr.budget(90, smooth=2)
+    for p, (_, j) in zip(legs, JOINTS['hermit_crab'][3:]):
         sx = 1 if j[0] > 0 else -1
-        limb(b, j, (j[0] + sx * 0.05, 0.06, j[2] + 0.02), 0.016, C)
-        limb(b, (j[0] + sx * 0.05, 0.06, j[2] + 0.02), (j[0] + sx * 0.075, 0.004, j[2] + 0.035), 0.012, shade(C, 0.8))
-    return [body, cl, cr, *legs]
+        mid = (j[0] + sx * 0.05, 0.06, j[2] + 0.02)
+        p.clay.limb(j, mid, 0.01, 0.008, C)
+        p.clay.limb(mid, (j[0] + sx * 0.075, 0.008, j[2] + 0.035), 0.008, 0.004, shade(C, 0.8))
+        p.budget(60, smooth=1)
+    return ps
 
 
 def pelican():
-    body, head, wl, wr = parts('pelican')
+    body, head, wl, wr = ps = parts('pelican')
     B, DARK, W, BILL = '#8a7a68', '#3d3630', '#f3efe2', '#e0a43a'
-    body.blob(0, 0, 0, 0.11, 0.1, 0.27, B, detail=1, rough=0.05, c_top='#7a6c5c', c_bot='#e9e2d2')
-    limb(body, (0, 0.0, -0.24), (0, -0.01, -0.4), 0.13, DARK, 0.03)                      # the tail
-    for sx in (-1, 1): body.box(sx * 0.04, -0.11, -0.12, 0.035, 0.02, 0.09, '#5a5048')   # feet tucked back
-    limb(head, (0, 0.03, 0.2), (0, 0.12, 0.3), 0.075, W)
-    head.blob(0, 0.14, 0.33, 0.055, 0.055, 0.07, W, rough=0.03, c_top='#e8d48a', c_bot=W)
-    limb(head, (0, 0.145, 0.38), (0, 0.085, 0.7), 0.04, BILL, 0.03)
-    limb(head, (0, 0.105, 0.4), (0, 0.04, 0.64), 0.035, '#c9783a', 0.07)                 # the pouch
-    for sx in (-1, 1): head.box(sx * 0.05, 0.15, 0.35, 0.01, 0.018, 0.018, '#1a1411')
-    for b, sx in ((wl, -1), (wr, 1)):
+    body.clay.ball((0, 0, 0), (0.108, 0.1, 0.26), B, '#e9e2d2')
+    body.clay.ball((0, 0.012, 0.14), (0.09, 0.09, 0.1), '#7a6c5c', '#e9e2d2')
+    body.clay.limb((0, 0.0, -0.2), (0, -0.01, -0.4), 0.065, 0.02, DARK)                      # the tail
+    body.budget(320)
+    for sx in (-1, 1): body.d.box(sx * 0.04, -0.11, -0.12, 0.035, 0.02, 0.09, '#5a5048')    # feet tucked back
+    head.clay.limb((0, 0.03, 0.2), (0, 0.12, 0.3), 0.048, 0.042, W)
+    head.clay.ball((0, 0.14, 0.33), (0.054, 0.054, 0.068), W)
+    head.clay.ball((0, 0.17, 0.31), (0.035, 0.025, 0.04), '#e8d48a')                         # the yellow crown
+    head.clay.limb((0, 0.145, 0.38), (0, 0.085, 0.7), 0.024, 0.012, BILL)
+    head.clay.ball((0, 0.075, 0.5), (0.02, 0.046, 0.13), '#c9783a')                          # the pouch
+    head.budget(340, smooth=2)
+    for sx in (-1, 1): head.d.box(sx * 0.05, 0.15, 0.35, 0.01, 0.018, 0.018, '#1a1411')
+    for p, sx in ((wl, -1), (wr, 1)):
         y = 0.03
-        inner = [(sx * 0.09, y, 0.15), (sx * 0.42, y + 0.02, 0.13), (sx * 0.45, y + 0.02, -0.13), (sx * 0.09, y, -0.12)]
-        outer = [(sx * 0.42, y + 0.02, 0.13), (sx * 0.62, y + 0.01, 0.08), (sx * 0.6, y + 0.01, -0.12), (sx * 0.45, y + 0.02, -0.13)]
-        tip = [(sx * 0.62, y + 0.01, 0.08), (sx * 0.74, y, -0.04), (sx * 0.6, y + 0.01, -0.12)]
+        p.clay.limb((sx * 0.09, y, 0.12), (sx * 0.42, y + 0.02, 0.115), 0.026, 0.02, '#6e6052')   # the arm of the wing
+        p.clay.limb((sx * 0.42, y + 0.02, 0.115), (sx * 0.62, y + 0.01, 0.07), 0.02, 0.01, '#6e6052')
+        p.budget(90, smooth=2)
+        inner = [(sx * 0.09, y, 0.13), (sx * 0.42, y + 0.02, 0.12), (sx * 0.45, y + 0.02, -0.13), (sx * 0.09, y, -0.12)]
+        outer = [(sx * 0.42, y + 0.02, 0.12), (sx * 0.62, y + 0.01, 0.07), (sx * 0.6, y + 0.01, -0.12), (sx * 0.45, y + 0.02, -0.13)]
+        tip = [(sx * 0.62, y + 0.01, 0.07), (sx * 0.74, y, -0.04), (sx * 0.6, y + 0.01, -0.12)]
         for pts, c in ((inner, B), (outer, '#6e6052'), (tip, DARK)):
-            both(b, pts if sx < 0 else tuple(reversed(pts)), c, '#d9d2c2' if c != DARK else DARK)
-        limb(b, (sx * 0.09, y, 0.13), (sx * 0.6, y + 0.01, 0.09), 0.03, '#6e6052', 0.04)       # the leading edge
-    return [body, head, wl, wr]
+            both(p.d, pts if sx < 0 else tuple(reversed(pts)), c, '#d9d2c2' if c != DARK else DARK)
+    return ps
 
 
 def fruit_bat():
-    body, head, wl, wr = parts('fruit_bat')
+    body, head, wl, wr = ps = parts('fruit_bat')
     FUR, LIGHT, SKIN = '#5a4032', '#8a6a45', '#3a2a22'
-    body.blob(0, 0, 0, 0.05, 0.055, 0.1, FUR, rough=0.05, c_top=FUR, c_bot=LIGHT)
-    body.blob(0, 0.01, 0.06, 0.055, 0.05, 0.05, '#a8703a', rough=0.05)                   # the russet collar
-    for sx in (-1, 1): body.box(sx * 0.02, -0.06, -0.1, 0.012, 0.03, 0.03, SKIN)
-    head.blob(0, 0.03, 0.14, 0.04, 0.04, 0.05, '#7a5638', rough=0.03)
-    head.box(0, 0.005, 0.18, 0.03, 0.028, 0.04, FUR)                                     # a fox's snout
-    head.box(0, 0.012, 0.2, 0.014, 0.012, 0.01, '#1a1411')
-    for sx in (-1, 1):
-        head.cone(sx * 0.028, 0.06, 0.125, 0.016, 0.05, 3, SKIN)
-        head.box(sx * 0.03, 0.035, 0.17, 0.008, 0.012, 0.012, '#1a1411')
-    for b, sx in ((wl, -1), (wr, 1)):
+    body.clay.ball((0, 0, 0), (0.05, 0.055, 0.1), FUR, LIGHT)
+    body.clay.ball((0, 0.012, 0.06), (0.056, 0.05, 0.05), '#a8703a')                         # the russet collar
+    body.budget(260, smooth=2)
+    for sx in (-1, 1): body.d.box(sx * 0.02, -0.06, -0.1, 0.012, 0.03, 0.03, SKIN)
+    head.clay.ball((0, 0.03, 0.14), (0.04, 0.04, 0.05), '#7a5638')
+    head.clay.limb((0, 0.022, 0.16), (0, 0.014, 0.205), 0.022, 0.012, FUR)                   # a fox's snout
+    for sx in (-1, 1): head.clay.limb((sx * 0.026, 0.055, 0.125), (sx * 0.036, 0.108, 0.12), 0.015, 0.004, SKIN)   # ears
+    head.budget(260, smooth=1)
+    head.d.box(0, 0.012, 0.212, 0.012, 0.01, 0.008, '#1a1411')
+    for sx in (-1, 1): head.d.box(sx * 0.031, 0.036, 0.172, 0.008, 0.012, 0.012, '#1a1411')
+    for p, sx in ((wl, -1), (wr, 1)):
         y = 0.02
         S, W, T = (sx * 0.045, y, 0.04), (sx * 0.22, y + 0.02, 0.1), (sx * 0.45, y, 0.02)
         F1, F2, H = (sx * 0.36, y, -0.1), (sx * 0.22, y, -0.13), (sx * 0.045, y, -0.09)
-        M1, M2 = (sx * 0.4, y, -0.03), (sx * 0.29, y, -0.09)                             # the scalloped trailing edge
-        M3 = (sx * 0.13, y, -0.08)
+        M1, M2, M3 = (sx * 0.4, y, -0.03), (sx * 0.29, y, -0.09), (sx * 0.13, y, -0.08)    # the scalloped trailing edge
         for tri in ((S, W, M3), (S, M3, H), (W, F2, M3), (W, M2, F2), (W, F1, M2), (W, M1, F1), (W, T, M1)):
-            both(b, tri if sx < 0 else tuple(reversed(tri)), SKIN, shade(SKIN, 0.8))
-        limb(b, S, W, 0.014, FUR)
-        limb(b, W, T, 0.01, FUR)
-        limb(b, W, F1, 0.006, FUR)
-        limb(b, W, F2, 0.006, FUR)
-    return [body, head, wl, wr]
+            both(p.d, tri if sx < 0 else tuple(reversed(tri)), SKIN, shade(SKIN, 0.8))
+        p.clay.limb(S, W, 0.011, 0.008, FUR)                                                 # arm and finger bones
+        p.clay.limb(W, T, 0.008, 0.004, FUR)
+        p.clay.limb(W, F1, 0.005, 0.003, FUR)
+        p.clay.limb(W, F2, 0.005, 0.003, FUR)
+        p.budget(110, smooth=1, voxel=0.0025)
+    return ps
 
 
 MODELS = {'iguana': iguana, 'flamingo': flamingo, 'hermit_crab': hermit_crab, 'pelican': pelican, 'fruit_bat': fruit_bat}
 
 
-def build(species, parent=None, at=(0, 0, 0), scale=1.0):
-    """Create the part objects of one animal. With a parent, each part sits at its joint (an assembled animal)."""
-    objs = []
-    for i, b in enumerate(MODELS[species]()):
-        o = b.to_object(f'{species}_{i}')
-        if parent is not None:
-            j = JOINTS[species][i][1]
-            o.parent = parent
-            o.location = (j[0], -j[2], j[1])
-        objs.append((o, b.triangles()))
-    return objs
+def build(species, parent=None):
+    """Create the objects of one animal: per part a sculpted skin <species>_<n> and, if it has any, crisp details
+    <species>_<n>_d. With a parent, each sits at its joint (an assembled animal). Returns (objects, triangles)."""
+    objs, tris = [], 0
+    for i, p in enumerate(MODELS[species]()):
+        made = []
+        if p.clay.els:
+            made.append(p.clay.to_object(f'{species}_{i}', p.tris, p.smooth, p.voxel))
+            tris += p.clay.count
+        if p.d.faces:
+            made.append(p.d.to_object(f'{species}_{i}_d' if p.clay.els else f'{species}_{i}'))
+            tris += p.d.triangles()
+        for o in made:
+            if parent is not None:
+                o.parent = parent
+                o.location = (p.joint[0], -p.joint[2], p.joint[1])
+            objs.append(o)
+    return objs, tris
 
 
 def main():
@@ -200,8 +242,8 @@ def main():
     out = a.get('out', os.path.join(root, 'packages', 'client', 'public', 'models', 'animals', 'animals.glb'))
     reset_scene()
     for sp in MODELS:
-        made = build(sp)
-        print(f"ANIMAL {sp}: {len(made)} parts, {sum(t for _, t in made)} tris")
+        made, tris = build(sp)
+        print(f"ANIMAL {sp}: {len(JOINTS[sp])} parts, {tris} tris")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     size = export_glb(out)
     print(f"ANIMALS wrote {out} ({size / 1024:.0f} KiB)")

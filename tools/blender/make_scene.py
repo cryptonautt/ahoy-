@@ -110,7 +110,7 @@ def make(isl_data, blend=None, preview=None, quality='high'):
         e = empty(an['id'].split('.')[-1], location=(an['x'], an['y'], an['z']))
         e.rotation_euler = (0, 0, an['heading'])
         move(e, c_ani)
-        for o, _ in ma.build(an['species'], parent=e): move(o, c_ani)
+        for o in ma.build(an['species'], parent=e)[0]: move(o, c_ani)
         n_ani += 1
     print(f"SCENE {isl.id}: {n_ani} animals")
     print(f"SCENE {isl.id}: {len(c_bld.objects)} buildings, {len(isl_data['trees'])} trees")

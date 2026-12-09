@@ -332,3 +332,120 @@ def render_preview(path, target=(0, 0, 0), dist=30.0, elev=28.0, azim=35.0, res=
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     bpy.data.objects.remove(cam); bpy.data.objects.remove(tgt); bpy.data.objects.remove(sun)
+
+
+# ───────── clay: sculpted, smooth forms ─────────
+class Clay:
+    """
+    A sculpted form: balls and tapered limbs (game coordinates) that are fused into ONE smooth skin, like lumps of clay
+    pressed together. Blender does the fusing (voxel remesh), the smoothing and the reduction to a triangle budget; the
+    colour of each lump is painted onto the skin and blends softly into its neighbours.
+    """
+
+    def __init__(self, origin=(0, 0, 0)):
+        self.o = origin          # subtracted from every point (a part's joint)
+        self.els = []
+
+    def ball(self, c, r, colr, bot=None):
+        """An ellipsoid at c with radii r (a number or (rx, ry, rz)); `bot` = the colour of its underside."""
+        r = (r, r, r) if isinstance(r, (int, float)) else tuple(r)
+        self.els.append(('b', tuple(c), r, col(colr), col(bot) if bot is not None else None))
+        return self
+
+    def limb(self, p0, p1, r0, r1, colr):
+        """A round limb from p0 (radius r0) to p1 (radius r1)."""
+        self.els.append(('l', tuple(p0), tuple(p1), r0, r1, col(colr)))
+        return self
+
+    def chain(self, pts, radii, colr):
+        for i in range(len(pts) - 1): self.limb(pts[i], pts[i + 1], radii[i], radii[i + 1], colr)
+        return self
+
+    def _colour(self, p):
+        """The paint at game point p: the nearest lumps, blended over about a centimetre."""
+        tot, acc = 0.0, [0.0, 0.0, 0.0]
+        for e in self.els:
+            if e[0] == 'b':
+                _, c, r, c0, bot = e
+                q = [(p[i] - c[i]) / r[i] for i in range(3)]
+                d = (math.sqrt(sum(v * v for v in q)) - 1.0) * min(r)
+                cc = c0
+                if bot is not None:
+                    u = max(0.0, min(1.0, (q[1] + 0.7) / 0.8))
+                    u = u * u * (3 - 2 * u)
+                    cc = tuple(bot[i] + (c0[i] - bot[i]) * u for i in range(3))
+            else:
+                _, a, b, r0, r1, cc = e
+                ab = [b[i] - a[i] for i in range(3)]
+                l2 = sum(v * v for v in ab) or 1e-9
+                t = max(0.0, min(1.0, sum((p[i] - a[i]) * ab[i] for i in range(3)) / l2))
+                d = math.sqrt(sum((p[i] - a[i] - ab[i] * t) ** 2 for i in range(3))) - (r0 + (r1 - r0) * t)
+            w = math.exp(-max(d, 0.0) / 0.008)
+            tot += w
+            for i in range(3): acc[i] += cc[i] * w
+        return tuple(v / tot for v in acc) if tot > 1e-12 else self.els[0][3]
+
+    def to_object(self, name, tris=300, smooth=3, voxel=None, parent=None):
+        import bmesh
+        from mathutils import Matrix, Vector
+        g2b = lambda p: Vector((p[0], -p[2], p[1]))
+        bm = bmesh.new()
+        thin = 1e9
+        for e in self.els:
+            if e[0] == 'b':
+                _, c, r, _, _ = e
+                thin = min(thin, min(r))
+                bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=1.0, matrix=Matrix.Translation(g2b(c)) @ Matrix.Diagonal((r[0], r[2], r[1], 1.0)))
+            else:
+                _, a, b, r0, r1, _ = e
+                a, b = g2b(a), g2b(b)
+                d = b - a
+                thin = min(thin, max(min(r0, r1), max(r0, r1) * 0.5))
+                rot = Vector((0, 0, 1)).rotation_difference(d.normalized()).to_matrix().to_4x4()
+                bmesh.ops.create_cone(bm, cap_ends=True, segments=14, radius1=r0, radius2=r1, depth=d.length, matrix=Matrix.Translation((a + b) / 2) @ rot)
+                for q, r in ((a, r0), (b, r1)):
+                    bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=8, radius=r, matrix=Matrix.Translation(q))
+        raw = bpy.data.meshes.new(name + '_raw')
+        bm.to_mesh(raw); bm.free()
+        obj = bpy.data.objects.new(name, raw)
+        bpy.context.scene.collection.objects.link(obj)
+        rm = obj.modifiers.new('fuse', 'REMESH')
+        rm.mode = 'VOXEL'
+        rm.voxel_size = voxel or max(0.0025, min(0.012, thin * 0.45))
+        if smooth:
+            sm = obj.modifiers.new('smooth', 'SMOOTH')
+            sm.factor, sm.iterations = 0.5, smooth
+        def evaluated():
+            bpy.context.view_layer.update()
+            return bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        full = evaluated()
+        n = sum(len(pl.vertices) - 2 for pl in full.polygons)
+        bpy.data.meshes.remove(full)
+        dc = obj.modifiers.new('reduce', 'DECIMATE')
+        dc.ratio = max(0.01, min(1.0, tris / max(1, n)))
+        tri = obj.modifiers.new('tri', 'TRIANGULATE')
+        mesh = evaluated()
+        mesh.name = name
+        obj.modifiers.clear()
+        obj.data = mesh
+        bpy.data.meshes.remove(raw)
+        o = g2b(self.o)
+        vcol = []
+        for v in mesh.vertices:
+            vcol.append(self._colour((v.co.x, v.co.z, -v.co.y)))
+            v.co = v.co - o
+        attr = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
+        for lp in mesh.loops:
+            c = vcol[lp.vertex_index]
+            attr.data[lp.index].color = (c[0], c[1], c[2], 1.0)
+        try:
+            mesh.color_attributes.active_color = attr
+            mesh.color_attributes.render_color_index = 0
+        except Exception:
+            pass
+        for pl in mesh.polygons: pl.use_smooth = True
+        mesh.materials.append(material('animal'))
+        mesh.update()
+        if parent is not None: obj.parent = parent
+        self.count = len(mesh.polygons)
+        return obj

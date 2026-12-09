@@ -204,6 +204,14 @@ function animalMaterial(): THREE.MeshLambertMaterial {
   return material;
 }
 
+/** Sculpted Blender shapes bring their own smooth normals; the code-built boxes are flat-shaded. */
+let smoothMaterial: THREE.MeshLambertMaterial | null = null;
+function partMaterial(sp: AnimalId, i: number): THREE.MeshLambertMaterial {
+  if (!modelGeo.has(`${sp}:${i}`)) return animalMaterial();
+  if (!smoothMaterial) smoothMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+  return smoothMaterial;
+}
+
 export interface AnimalModel {
   species: AnimalId;
   root: THREE.Group;
@@ -217,7 +225,7 @@ export function buildAnimalModel(species: AnimalId): AnimalModel {
   const root = new THREE.Group();
   root.userData.skipAutoShadow = true;
   const parts: AnimalModel['parts'] = spec.parts.map((p, i) => {
-    const mesh = new THREE.Mesh(partGeometry(species, i), animalMaterial());
+    const mesh = new THREE.Mesh(partGeometry(species, i), partMaterial(species, i));
     mesh.position.set(...p.pos);
     mesh.userData.skipAutoShadow = true;
     mesh.frustumCulled = true;
@@ -383,7 +391,7 @@ export class AnimalLayer {
   useModels(parts: Map<string, THREE.BufferGeometry> | null): AnimalId[] {
     const used = setAnimalPartModels(parts);
     const all = [...this.active.values()].map(e => e.model).concat(...this.pool.values());
-    for (const m of all) m.parts.forEach((p, i) => { p.mesh.geometry = partGeometry(m.species, i); });
+    for (const m of all) m.parts.forEach((p, i) => { p.mesh.geometry = partGeometry(m.species, i); p.mesh.material = partMaterial(m.species, i); });
     return used;
   }
 
@@ -476,5 +484,6 @@ export class AnimalLayer {
     for (const g of geoCache.values()) g.dispose();
     geoCache.clear();
     material?.dispose(); material = null;
+    smoothMaterial?.dispose(); smoothMaterial = null;
   }
 }

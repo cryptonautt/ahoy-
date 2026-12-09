@@ -327,7 +327,12 @@ describe('animal models', () => {
       for (const sp of NEW) {
         const model = buildAnimalModel(sp);
         model.parts.forEach((p, i) => expect(p.mesh.geometry).toBe(parts.get(`${sp}:${i}`)));
-        expect(modelTriangles(sp)).toBeLessThan(450);
+        expect(modelTriangles(sp)).toBeLessThan(1500);   // sculpted skins: more than the code-built boxes, still light
+        for (const p of model.parts) {
+          const nor = p.mesh.geometry.getAttribute('normal');
+          expect(nor.count).toBe(p.mesh.geometry.getAttribute('position').count);
+          expect((p.mesh.material as THREE.MeshLambertMaterial).flatShading).toBe(false);
+        }
         // the same size and stance as the code-built animal it replaces: feet on the ground, nothing over 1.6 m
         const box = sizeOf(sp), size = box.getSize(new THREE.Vector3());
         expect(Math.max(size.x, size.y, size.z), sp).toBeLessThan(1.6);
