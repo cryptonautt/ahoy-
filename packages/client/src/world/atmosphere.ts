@@ -11,6 +11,7 @@
 // speeds the clock up; `atmo=0` starts disabled) or live from the console: `__ahoyAtmo.set({ tod: 0.25, weather: 'rain', instant: true })`,
 // `__ahoyAtmo.set({ tod: null, weather: null })` returns to the shared clock, `__ahoyAtmo.set({ enabled: false })`
 // restores the original static sunset (baseline for cost measurements).
+import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS } from '@ahoy/shared';
 import {
@@ -36,8 +37,10 @@ interface QualityPlan {
 
 /** Low = colours + fog only (sky band clouds); medium adds nearly-free extras; high everything. */
 export const ATMOSPHERE_QUALITY: Record<Quality, QualityPlan> = {
-  low: { rain: 0, clouds: 0, birdsHarbor: 0, birdsShip: 0, deck: false, oceanWeather: false, bolt: false, backdrop: false, envEvery: 60 },
-  medium: { rain: 450, clouds: 0, birdsHarbor: 0, birdsShip: 4, deck: false, oceanWeather: false, bolt: true, backdrop: true, envEvery: 30 },
+  // Weather, clouds, birds and the backdrop are the same on every level (fairness: quality never changes what is in the
+  // world, incl. how far a storm lets you see). Only the environment-map refresh cadence is cheaper on low/medium.
+  low: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 60 },
+  medium: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 30 },
   high: { rain: 6000, clouds: 56, birdsHarbor: 9, birdsShip: 9, deck: true, oceanWeather: true, bolt: true, backdrop: true, envEvery: 4 },
 };
 
@@ -257,7 +260,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
         setOwnVisible(false);
         return;
       }
-      if (store.settings.quality !== quality) applyQuality(store.settings.quality);
+      if (quality !== FIXED_QUALITY) applyQuality(FIXED_QUALITY);
       elapsed += dt;
 
       // ── state ──

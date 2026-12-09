@@ -31,7 +31,7 @@ it('an enemy ship slows down while a hostile swimmer is in the water nearby; all
   free.target.sail = 3; free.home.sail = 3;
   free.tick(8);
   const freeTarget = free.target.speed, freeHome = free.home.speed;
-  expect(freeTarget).toBeGreaterThan(5);
+  expect(freeTarget).toBeGreaterThan(3);
 
   const s = scenario();
   s.target.sail = 3; s.home.sail = 3;

@@ -10,7 +10,8 @@ type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialog
 
 export class QuestUI {
   readonly el: HTMLElement;
-  private tracker = h('div', 'quest-tracker');
+  /** One-line tracker; the HUD hosts it in its quest row beside the JOURNAL button (ui/hud.ts questRow). */
+  readonly tracker = h('div', 'quest-tracker');
   private journal = h('div', 'quest-journal', { role: 'dialog', 'aria-label': 'Quest journal' });
   private box = h('div', 'npc-dialogue', { role: 'dialog', 'aria-live': 'polite' });
   private toast = h('div', 'quest-toast');
@@ -27,8 +28,9 @@ export class QuestUI {
 
   constructor(private readonly world: QuestWorld, private readonly names: { item(id: string): string; npc(id: string): string }) {
     this.journal.hidden = this.box.hidden = this.toast.hidden = this.tracker.hidden = true;
-    const btn = button('Journal', 'quest-journal-btn', () => this.toggleJournal(), { 'aria-label': 'Open quest journal (J)' });
-    this.el = h('div', 'quest-root', null, this.tracker, btn, this.journal, this.box, this.toast);
+    // The JOURNAL button lives in the HUD toolbar row (ui/hud.ts), not here: a free-floating top-right button sat on
+    // top of the HUD's own toolbar (Map / Crew / Skills / Settings) and covered it.
+    this.el = h('div', 'quest-root', null, this.journal, this.box, this.toast);
   }
 
   toggleJournal(): void { this.journal.hidden = !this.journal.hidden; if (!this.journal.hidden) this.renderJournal(); this.onJournal(!this.journal.hidden); }

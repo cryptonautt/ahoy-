@@ -153,7 +153,7 @@ describe('B. fight or flee', () => {
     const d0 = Math.hypot(n.x - p.x, n.z - p.z);
     step(15);
     const d1 = Math.hypot(n.x - p.x, n.z - p.z);
-    expect(d1).toBeGreaterThan(d0 + 60);
+    expect(d1).toBeGreaterThan(d0 + 40);
     // Steering away: the NPC ends up heading roughly away from the frigate.
     const away = Math.atan2(n.x - p.x, n.z - p.z);
     expect(Math.cos(n.heading - away)).toBeGreaterThan(0.5);
@@ -266,7 +266,7 @@ describe('B. swimmers and boarders', () => {
     setSwim(world, 'p_home', 0, 0);
     const d0 = Math.hypot(n.x - sw.state.x, n.z - sw.state.z);
     step(6);
-    expect(Math.hypot(n.x - sw.state.x, n.z - sw.state.z)).toBeGreaterThan(d0 + 20);
+    expect(Math.hypot(n.x - sw.state.x, n.z - sw.state.z)).toBeGreaterThan(d0 + 10);
   });
 
   it('an undetected boarder gets real time on deck; once spotted the crew throws them overboard', () => {

@@ -10,15 +10,17 @@ import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/sha
 import type { Quality } from '../state/store';
 import { buildForest, type ForestView } from './forest';
 import { buildSettlementView, type SettlementView } from './settlements';
+import { buildPoiView, type PoiView } from './poi-props';
 import { IslandWeatherFx } from './islandweather';
 import { currentSky, currentFlash, lampLevel } from './islandlife';
 import { LightPool, NightLife, type PooledSpot } from './nightlife';
 import { windVector } from './islandlife';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
-export const TERRAIN_STEP: Record<Quality, number> = { low: 7, medium: 4.5, high: 3 };
+/** Terrain grid spacing (m). Same on every level (fairness): a coarser grid smoothed away cliffs, coves and paths. */
+export const TERRAIN_STEP: Record<Quality, number> = { low: 3, medium: 3, high: 3 };
 /** The terrain grid reaches this many mean radii from the centre (the shelf fades into the sea beyond). */
-const REACH = 2.1;
+const REACH = 1.75;
 /** Seabed below this is clamped (the opaque ocean hides it anyway) and triangles wholly beneath it are dropped. */
 const FLOOR = -3.5;
 
@@ -111,8 +113,15 @@ function buildRing(def: IslandDef, rel: number[], alpha: number[], rgb: THREE.Co
   g.setAttribute('color', new THREE.BufferAttribute(col, 4));
   g.setIndex(idx);
   g.computeBoundingSphere();
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
-  m.renderOrder = 2;
+  // Drawn in the OPAQUE pass (custom alpha blend, no depth write) between the ocean (-1) and the ships (0). As a normal
+  // transparent mesh these flat rings were drawn after every ship, so whenever a hull rode a wave trough below the ring
+  // plane (ocean swell is ±1.7 m, ring y 0.22-0.3) the turquoise/foam tint painted over the deck and hull. Drawn before
+  // the ships, a hull always overwrites the ring wherever it is in front of it, and the ring still blends over the sea.
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+    vertexColors: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  }));
+  m.renderOrder = -0.5;
   m.userData.skipAutoShadow = true;
   return m;
 }
@@ -130,6 +139,7 @@ interface IslandView {
   /** Wind, wetness, rain splashes, mist, flags (world/islandweather.ts) and the village's night lamps (world/nightlife.ts). */
   fx: IslandWeatherFx;
   night: NightLife;
+  pois: PoiView;
   terrainMat: THREE.MeshStandardMaterial;
 }
 
@@ -177,6 +187,7 @@ export class IslandLayer {
     v.settle.dispose();
     v.fx.dispose();
     v.night.dispose();
+    v.pois.dispose();
     v.terrainMat.dispose();
   }
 
@@ -208,10 +219,11 @@ export class IslandLayer {
     fx.addWet(terrainMat);
     for (const m of forest.materials) fx.addWet(m);
     for (const m of settle.wetMaterials) fx.addWet(m);
-    group.add(forest.group, settle.group, night.group, fx.group);
+    const pois = buildPoiView(def);
+    group.add(forest.group, settle.group, pois.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, terrainMat };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */

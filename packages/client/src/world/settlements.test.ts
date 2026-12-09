@@ -138,11 +138,19 @@ describe('effects and villagers', () => {
     expect(villagerPose('x', 'fisher')).toBe('haul');
     expect(VillagerCrowd.heightOf('child')).toBeLessThan(VillagerCrowd.heightOf('villager'));
   });
-  it('shows no villagers on low quality and caps them by quality', () => {
-    expect(VILLAGER_CAP.low).toBe(0);
-    expect(VILLAGER_CAP.medium).toBeLessThan(VILLAGER_CAP.high);
+  it('shows the same villagers on every quality (fairness)', () => {
+    expect(VILLAGER_CAP.high).toBeGreaterThan(0);
+    expect(VILLAGER_CAP.low).toBe(VILLAGER_CAP.high);
+    expect(VILLAGER_CAP.medium).toBe(VILLAGER_CAP.high);
   });
-  it('builds, animates and disposes a whole island view (low quality: no characters needed)', () => {
+  it('builds the same settlement props on every quality (fairness)', () => {
+    const def = ISLANDS[0];
+    const [lo, hi] = (['low', 'high'] as const).map(q => buildSettlementView(def, q));
+    expect(lo.stats.buildings).toBe(hi.stats.buildings);
+    expect(lo.stats.fires).toBe(hi.stats.fires);
+    lo.dispose(); hi.dispose();
+  });
+  it('builds, animates and disposes a whole island view on every quality', () => {
     const def = ISLANDS[0];
     for (const q of QUALITIES) {
       const v = buildSettlementView(def, q);
@@ -157,7 +165,6 @@ describe('effects and villagers', () => {
       if (q === 'low') {
         const vv = villageOf(def.id)!;
         v.update(3, 0.016, new THREE.Vector3(vv.x, 0, vv.z), 0.1); // night, in the village: effects animate
-        expect(v.crowd.active).toBe(0); // low quality never shows villagers
       }
       v.dispose();
     }

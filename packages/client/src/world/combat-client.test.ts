@@ -44,7 +44,7 @@ describe('CombatClient', () => {
   it('stops reacting to input when not on foot', () => {
     const { c, sent, ch } = client(false); const n = sent.length; c.controller.attackDown(); c.controller.step(0.1);
     expect(sent.length).toBe(n + 1); // controller itself still queues; the on-foot owner gates key/pointer routing via active()
-    expect(c.controller.key('KeyJ', true)).toBe(false); c.dispose(); ch.dispose();
+    expect(c.controller.key('Space', true)).toBe(false); c.dispose(); ch.dispose();
   });
 });
 

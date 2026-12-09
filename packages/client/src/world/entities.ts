@@ -4,6 +4,7 @@
 // Snapshots are interest-managed (W5): entities that drop out of the snapshot fade + sink out over FADE_SEC (ships
 // keep coasting on their last heading/speed meanwhile), and newly appearing ones fade in. An id that comes back
 // while fading out simply fades back in — never a duplicate. Swimmers/boarders (W1) and sabotage visuals live here too.
+import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import {
   CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, wrapAngle,
@@ -15,7 +16,7 @@ import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudget
 import { DeckProps } from './deck-props';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
 import { FadeState } from './fade';
-import { HullDamage, listRoll, sailTatter } from './hull-damage';
+import { HullDamage, listRoll, sailTatter, type HullDamageHost } from './hull-damage';
 import type { Labels } from './labels';
 import { ExtractionVisual, ChestVisual, WreckVisual } from './props';
 import { ShipVisual, lookFor } from './ships';
@@ -45,6 +46,8 @@ function interp<T extends { x: number; z: number; heading: number }>(prev: T | u
 interface ShipEntity {
   vis: ShipVisual; key: string; sinkStart: number | null; pose: Pose & { speed: number }; data: ShipPublic; fade: FadeState;
   crew: DeckCrew; crewFor: ShipPublic | null; dmg: HullDamage;
+  /** The hull HullDamage was built for (vis.damageHost changes once when a Blender model attaches). */
+  dmgHost: HullDamageHost;
   /** v4 Phase C: this frame's raw turn heel and list (rad), split for the on-board camera. */
   turnHeel: number; list: number;
   /** v4 Phase C (lane C3): ammo crate / cargo hatch / food store meshes + patch markers. Player ships only. */
@@ -115,6 +118,8 @@ export class EntityManager implements EffectsLookup {
   private myPlayerId: string | null = null;
   /** Locally-held sail level for the own ship while at the helm (instant W/S feedback), else null. */
   sailOverride: number | null = null;
+  /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
+  ownWalk: { dx: number; dz: number; speed: number } | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
   /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */
@@ -226,10 +231,11 @@ export class EntityManager implements EffectsLookup {
       myPlayerId: this.myPlayerId, myFaction,
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
+      ownWalk: this.ownWalk,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());
     this.seizes.update(snap.ships ?? [], {
-      t, dt, quality: store.settings.quality, myPlayerId: this.myPlayerId, fx,
+      t, dt, quality: FIXED_QUALITY, myPlayerId: this.myPlayerId, fx,
       // Ships fading out still count: a taken prize sinks out of view with its fallen crew on deck.
       ship: (id) => { const e = this.ships.get(id); return e ? { vis: e.vis, x: e.pose.x, z: e.pose.z, heading: e.pose.heading } : null; },
       factionOf: (id) => this.ships.get(id)?.data.faction ?? null,
@@ -271,7 +277,7 @@ export class EntityManager implements EffectsLookup {
         const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3, STATION_SPOTS[s.shipClass]);
         // Deck props follow the class (a class change re-creates the entity: `key` includes the class).
         const props = s.isNpc ? null : new DeckProps(s.shipClass, vis.deck);
-        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis), turnHeel: 0, list: 0, props };
+        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis.damageHost), dmgHost: vis.damageHost, turnHeel: 0, list: 0, props };
         this.ships.set(s.id, e);
       }
       e.fade.dir = 1;
@@ -322,6 +328,12 @@ export class EntityManager implements EffectsLookup {
     }
 
     const leaving = e.fade.dir < 0;
+    if (e.dmgHost !== vis.damageHost) {
+      // The ship's model just loaded: rebuild the hole decals on the model's hull (holes re-sync from the snapshot).
+      e.dmg.dispose();
+      e.dmg = new HullDamage(vis.damageHost);
+      e.dmgHost = vis.damageHost;
+    }
     e.dmg.update(t, dt, s, fx, { fade: eased, fx: !leaving && Math.hypot(pose.x - this.focus.x, pose.z - this.focus.z) < SABOTAGE_FX_DIST });
     if (!s.sinking && !leaving) fx.wake(pose.x, pose.z, pose.heading, pose.speed, vis.length, vis.beam, dt);
     else if (s.sinking && sinkP < 0.95 && Math.random() < dt * 30 * fx.emitScale) fx.bubbles(pose.x, pose.z, vis.length * 0.3);
@@ -400,7 +412,7 @@ export class EntityManager implements EffectsLookup {
    * the camera focus, then animate the visible figures. Runs after ships/merchants have been posed this frame.
    */
   private syncCrews(store: Store, t: number, dt: number): void {
-    const quality: Quality = store.settings.quality;
+    const quality: Quality = FIXED_QUALITY;
     const you = store.snapshot?.you ?? null;
     const ownAboard = !!you && !you.swimmer;
     const entries = this.budgetEntries;

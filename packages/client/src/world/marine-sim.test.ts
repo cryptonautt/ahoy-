@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ISLANDS, islandRel, landAt, seabedDepth, shoreRadius } from '@ahoy/shared';
 vi.setConfig({ testTimeout: 60_000 });
 import {
   CELL, MarineSim, SHARK_BODY_TOP, SHARK_FIN_TIP, cellEpoch, hullFrame, planCell, type Animal, type Group, type SimShip,
@@ -252,5 +253,26 @@ describe('shark realism', () => {
     const [lo, hi] = SPECIES_CFG.shark.scale;
     expect(lo * 3.52).toBeGreaterThanOrEqual(4.5);
     expect(hi * 3.52).toBeLessThanOrEqual(6.3);
+  });
+});
+
+describe('real island shores', () => {
+  it('no visible animal ever sits on or within 12 m of any real shoreline', () => {
+    const islands = ISLANDS.map(d => ({ x: d.x, z: d.z, r: d.radius, edge: (x: number, z: number) => (islandRel(d, x, z) - 1) * shoreRadius(d, Math.atan2(z - d.z, x - d.x)) - 12 }));
+    let seen = 0, hiddenCount = 0;
+    for (const d of ISLANDS) {
+      const sim = new MarineSim();
+      for (let t = 0; t < 240; t += 0.1) {
+        sim.update(0.1, t, { x: d.x, z: d.z }, { ships: [], islands });
+        for (const g of sim.groups.values()) for (const a of g.members) {
+          if (a.hidden) { hiddenCount++; continue; }
+          seen++;
+          expect(landAt(a.x, a.z)).toBeNull();
+          expect(seabedDepth(a.x, a.z)).toBeGreaterThan(0.5);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(1000);
+    console.log('visible samples', seen, 'hidden samples', hiddenCount);
   });
 });

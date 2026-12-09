@@ -16,6 +16,8 @@ import './ui/dive.css';
 
 if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/characters/viewer').then(m => m.createCastViewer());
+} else if (new URLSearchParams(location.search).get('ships') === '1') {
+  import('./world/ship-viewer').then(m => m.createShipViewer());
 } else {
 const store = new Store();
 const net = new Connection(store);

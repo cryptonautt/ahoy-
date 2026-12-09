@@ -2,12 +2,12 @@
 // vertex swim shader, plus one pooled splash/ripple/wake mesh. Behaviour lives in marine-sim.ts. No server traffic.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, type HarborPublic } from '@ahoy/shared';
+import { FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, ISLANDS, islandRel, shoreRadius, type HarborPublic } from '@ahoy/shared';
 import { WAVE_GLSL, waveHeight, waveScaleUniform } from './waves';
 import { dolphinGeometry } from './marine-geometry';
 import {
   CAPS, DESPAWN_R, MarineSim, SPECIES, renderDepth, shipBeam, shipLength,
-  type Disturbance, type MarineEvent, type SimShip, type Species,
+  type Disturbance, type Island, type MarineEvent, type SimShip, type Species,
 } from './marine-sim';
 import type { HunterShark, MarineHunters } from './shark-attack';
 
@@ -316,6 +316,8 @@ interface SnapshotLike {
 }
 export type ShipPoseLookup = (id: string) => { x: number; z: number; heading: number } | null;
 
+/** Fish keep this far (m) outside the waterline: the beach slope there is under ~1 m of water. */
+const SHORE_CLEAR = 12;
 const DEFAULT_HARBORS = FACTION_IDS.map(f => ({ ...HARBOR_POSITIONS[f], radius: HARBOR_RADIUS }));
 
 /**
@@ -445,10 +447,12 @@ export class Fish implements MarineHunters {
     (this.splashes.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
     const wt = this.clock();
     // Match the actual lighthouse island offset in HarborVisual, rather than excluding safe harbor water.
-    const islands = (harbors.length ? harbors : DEFAULT_HARBORS).map(h => {
+    const islands: Island[] = (harbors.length ? harbors : DEFAULT_HARBORS).map(h => {
       const length = Math.hypot(h.x, h.z) || 1;
       return { x: h.x + h.x / length * (h.radius + 30), z: h.z + h.z / length * (h.radius + 30), r: 32 };
     });
+    // The real, irregular island shores: fish stay in water and clear of the beach ramp (islandRel > 1).
+    for (const d of ISLANDS) islands.push({ x: d.x, z: d.z, r: d.radius, edge: (x, z) => (islandRel(d, x, z) - 1) * shoreRadius(d, Math.atan2(z - d.z, x - d.x)) - SHORE_CLEAR });
     const ships = this.shipBuf; ships.length = 0;
     for (const s of snapshot?.ships ?? []) {
       const p = poseOf?.(s.id) ?? s;

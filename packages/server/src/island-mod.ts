@@ -1,7 +1,7 @@
 // Integration host for the island upgrade (lead). Owns the QuestService, CombatSystem and merchant stock, and is the ONLY
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
-  COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
+  COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
@@ -105,7 +105,7 @@ export class IslandMod {
     }
   }
 
-  onJoin(player: Player): void { this.quests.onJoin(player.id); }
+  onJoin(player: Player): void { this.syncWeapons(player.id); this.quests.onJoin(player.id); }
   onLeave(player: Player): void { this.combat.forget(player.id); this.castAt.delete(player.id); this.stormNoticeAt.delete(player.id); }
 
   /** Returns true when the message belonged to the island upgrade (handled or refused). */
@@ -222,6 +222,8 @@ export class IslandMod {
     if (reply.t === 'isl_tx' && reply.ok) {
       prof.gold = facts.gold; prof.materials = facts.materials;
       this.game.land.setProgress(player.id, facts.land);
+      this.syncWeapons(player.id);
+      this.quests.pushState(player.id);   // the client's inventory / weapon slots follow the purchase
       this.game.profileChanged(player);
     }
     this.game.sendTo(player, reply);
@@ -229,13 +231,8 @@ export class IslandMod {
 
   /** Weapons found or bought are items (`dagger_t1`...); combat reads LandProgress.weaponTiers. Keep them in step. */
   private syncWeapons(pid: string): void {
-    const p = this.game.land.progress(pid);
-    for (const [item, qty] of Object.entries(p.items)) {
-      const m = /^(dagger|cutlass|deagle)_t([1-4])$/.exec(item);
-      if (!m || qty <= 0) continue;
-      const fam = m[1] as 'dagger' | 'cutlass' | 'deagle', tier = Number(m[2]) as 1 | 2 | 3 | 4;
-      if ((p.weaponTiers[fam] ?? 0) < tier) p.weaponTiers[fam] = tier;
-    }
+    const p = this.game.land.progress(pid), n = normalizeWeapons(p);
+    if (n !== p) this.game.land.setProgress(pid, n);
   }
 
   private nearSaltborn = new Set<string>();

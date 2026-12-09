@@ -29,6 +29,7 @@ export interface ItemDef {
 }
 
 const I = (d: ItemDef): ItemDef => d;
+const WEAPON_NAMES = { dagger: "Rigger's Dirk", cutlass: 'Pitted Deck Cutlass', deagle: 'Salvaged Hand-Cannon' } as const;
 
 export const ITEMS: readonly ItemDef[] = [
   // Food, supplies, tonics
@@ -53,6 +54,11 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'forge_ember', name: 'Forge Ember', desc: 'A coal that never cools. Tier III/IV crafting.', category: 'material', stack: 10, sell: 45 }),
   I({ id: 'trade_crate', name: 'Trade Crate', desc: 'Sealed cargo.', category: 'treasure', stack: 5, sell: 25, cargoKind: 'trade_goods' }),
   I({ id: 'gold_idol', name: 'Gold Idol', desc: 'Old and heavy.', category: 'treasure', stack: 3, sell: 120, cargoKind: 'treasure' }),
+  // Tier-I weapons: owned weapons are items (combat reads them through LandProgress.weaponTiers). One per family,
+  // never stackable, kept through death and sinking, not resellable (equipment, not cargo).
+  I({ id: 'dagger_t1', name: WEAPON_NAMES.dagger, desc: 'A rigger\'s dirk. Quick, light, and best from behind.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'cutlass_t1', name: WEAPON_NAMES.cutlass, desc: 'A pitted deck cutlass. Dependable, and it can guard.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'deagle_t1', name: WEAPON_NAMES.deagle, desc: 'A salvaged hand-cannon. Slow, loud, and it needs pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
   ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
   // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.
