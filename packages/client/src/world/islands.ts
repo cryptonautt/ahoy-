@@ -154,6 +154,28 @@ export function islandModelUrls(id: string, quality: Quality): string[] {
   return [`/models/islands/${id}.${quality}.glb`, `/models/islands/${id}.glb`];
 }
 
+/** How far (m) a model's terrain may sit from groundY() before the model is refused as stale. */
+export const MODEL_GROUND_TOLERANCE = 0.05;
+
+/**
+ * Whether a loaded island model's `Terrain` lies on the game's ground (groundY(), clamped at FLOOR). Trees, buildings,
+ * animals and collision all use groundY(), so a model exported before the island shape changed would leave them floating
+ * or buried: such a model is refused and the procedural terrain stays.
+ */
+export function islandModelFits(def: IslandDef, scene: THREE.Object3D): boolean {
+  let terrain: THREE.Mesh | undefined;
+  scene.traverse(o => { if (!terrain && o instanceof THREE.Mesh && o.name === 'Terrain') terrain = o; });
+  if (!terrain) return false;
+  scene.updateMatrixWorld(true);
+  const pos = terrain.geometry.getAttribute('position');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 7) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(terrain.matrixWorld);
+    if (Math.abs(v.y - Math.max(FLOOR, groundY(def.x + v.x, def.z + v.z))) > MODEL_GROUND_TOLERANCE) return false;
+  }
+  return true;
+}
+
 /** Put a loaded island model in place of the procedural terrain and boulders of a view. */
 export function applyIslandModel(v: Pick<IslandView, 'terrain' | 'extras' | 'group' | 'terrainMat' | 'decorMat'> & { model?: THREE.Object3D }, scene: THREE.Object3D): void {
   scene.traverse(o => {
@@ -301,6 +323,10 @@ export class IslandLayer {
         const gltf = await new GLTFLoader().parseAsync(buf, '');
         const v = this.views.get(def.id);
         if (!v || generation !== this.generation || v.model) return;
+        if (!islandModelFits(def, gltf.scene)) {
+          console.warn(`[models] ${url} does not match the island's ground (stale export); using the built-in terrain.`);
+          return;
+        }
         applyIslandModel(v, gltf.scene);
         return;
       } catch { /* optional asset: keep the procedural island */ }
