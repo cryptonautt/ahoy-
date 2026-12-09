@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
+  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -70,6 +70,7 @@ export class IslandMod {
       onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); },
       gate: (pid, x, z) => diveGateReason(game.land.progress(pid).items, x, z),   // tide charm at Sleeper's Isle
     };
+    w.walkBlock = (x, z) => barrierPush(x, z, game.land.world.flags);   // Rumour Rock fallen-rock barrier
     // Home port: dying ashore on the island you bound to wakes you at its lighthouse.
     w.respawnHook = (pid, x, z) => {
       const point = bindPointById(bindOf(game.land.progress(pid).flags));

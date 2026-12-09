@@ -480,7 +480,7 @@ export function stepSwimmers(world: World, dt: number): void {
     sw.state = res.state;
     clampToWorld(sw.state);
     // Walking ashore: houses, huts and tree trunks are solid.
-    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; }
+    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; const b = world.walkBlock?.(q.x, q.z); if (b) { sw.state.x = b.x; sw.state.z = b.z; } }
     if (sw.state.phase !== 'climbing') sw.grip = null;
 
     if (sw.state.phase === 'dead') {

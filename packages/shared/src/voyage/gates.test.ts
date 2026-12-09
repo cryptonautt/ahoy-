@@ -4,7 +4,7 @@ import { FETCH_QUEST, GATES, gateOpens, gatePos, validateBiomeData } from '../is
 import { ITEM_BY_ID } from '../islands-mod/items.js';
 import { VOYAGE } from './config.js';
 import { VOYAGE_CHAIN } from './chain.js';
-import { canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_ISLAND } from './gates.js';
+import { barrierPush, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_ISLAND } from './gates.js';
 import { VOYAGE_GATE, VOYAGE_GATE_FLAG, VOYAGE_ITEM } from './ids.js';
 
 describe('gear opens places: data', () => {
@@ -81,4 +81,18 @@ describe('stormcaller sail: storm wall', () => {
   it('does not swallow another island or a faction harbor', () => {
     for (const i of ISLANDS) if (i.id !== STORM_WALL_ISLAND) expect(Math.hypot(i.x - w.x, i.z - w.z), i.id).toBeGreaterThan(w.radius + i.radius);
   });
+});
+
+describe('Rumour Rock barrier is solid until broken', () => {
+  const gp = gatePos(GATES.find(g => g.id === VOYAGE_GATE.rumourBarrier)!)!;
+  it('pushes a walker inside the rocks out to the rim', () => {
+    const q = barrierPush(gp.x + 1, gp.z, [])!;
+    expect(q).not.toBeNull();
+    expect(Math.hypot(q.x - gp.x, q.z - gp.z)).toBeGreaterThanOrEqual(VOYAGE.barrier.blockRadiusM);
+  });
+  it('lets walkers outside through, and everyone through once the flag is set', () => {
+    expect(barrierPush(gp.x + VOYAGE.barrier.blockRadiusM + 1, gp.z, [])).toBeNull();
+    expect(barrierPush(gp.x + 1, gp.z, [VOYAGE_GATE_FLAG.rumourBarrier])).toBeNull();
+  });
+  it('leaves the gate prompt reachable (interact range is 3.2 m)', () => { expect(VOYAGE.barrier.blockRadiusM).toBeLessThan(3.2); });
 });

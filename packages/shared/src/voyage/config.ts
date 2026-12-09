@@ -26,6 +26,9 @@ export const VOYAGE = {
     /** Speed multiplier applied to a ship that hits the wall (0 = dead stop). tunable starting value */
     hitSpeedMult: 0.25,
   },
+  /** Rumour Rock fallen-rock barrier: radius (m) of the solid circle around the gate while it is unbroken.
+   *  Must stay under the gate interact range (3.2 m) so players can still reach the prompt. tunable starting value */
+  barrier: { blockRadiusM: 2.6 },
   /** One-off caches behind gear-locked gates (granted once per player). */
   caches: {
     saltCave: { gold: 60 },     // tunable starting value
