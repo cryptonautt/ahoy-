@@ -254,6 +254,8 @@ export function setDive(world: World, playerId: string, on: boolean): string | n
   if (sw.state.phase !== 'swimming') return 'You cannot dive from a ship\'s deck';
   if (landAt(sw.state.x, sw.state.z) || onPier(sw.state.x, sw.state.z)) return 'You cannot dive from dry land or the pier: step off the edge into the water';
   if (seabedDepth(sw.state.x, sw.state.z) < DIVE.minWater) return 'The water is too shallow to dive';
+  const blocked = world.diveHooks?.gate?.(playerId, sw.state.x, sw.state.z);
+  if (blocked) return blocked;
   if ((sw.breath ?? DIVE.maxBreath) < 5) return 'Catch your breath at the surface first';
   sw.wantDive = true; sw.returning = false;
   return null;

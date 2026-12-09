@@ -30,8 +30,8 @@ function talk(p: LandProgress, pick?: string): { p: LandProgress; said: string; 
 const kill = (p: LandProgress, champ: string) => applyEvent(defs, p, { kind: 'kill', target: champ }).state;
 
 describe('chain data', () => {
-  it('has one step per faction, each on a different island, in a fixed order', () => {
-    expect(VOYAGE_CHAIN.map(s => s.faction)).toEqual(['tide_reavers', 'ember_fleet', 'saltborn', 'stormcallers']);
+  it('has one step per faction, each on a different island, in a fixed order (the sail comes before the storm-walled island)', () => {
+    expect(VOYAGE_CHAIN.map(s => s.faction)).toEqual(['stormcallers', 'tide_reavers', 'saltborn', 'ember_fleet']);
     expect(new Set(VOYAGE_CHAIN.map(s => s.island)).size).toBe(4);
     for (const s of VOYAGE_CHAIN) expect(ISLANDS.some(i => i.id === s.island)).toBe(true);
   });

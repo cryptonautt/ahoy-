@@ -1,7 +1,7 @@
 // Voyage loop on the REAL Game (same harness as islands-mod/runtime-game.test.ts): Guide -> fragment -> champion -> defeat line
 // -> turn-in -> reward, then persistence through the land snapshot.
 import { describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_NPC, championSpot, gulletPosition } from '@ahoy/shared';
+import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
 import { Game } from './game.js';
 import { LandStore } from './land-store.js';
 
@@ -98,5 +98,75 @@ describe('voyage loop on the real Game', () => {
     expect(p.items[s0.gear]).toBe(1);
     expect(p.quests[s0.quest]).toBe('claimed');
     expect(p.flags).toContain(`flag_voyage_${s0.faction}_done`);
+  });
+});
+
+describe('gear that opens places (real Game)', () => {
+  const sleepers = islandById('sleepers_isle')!;
+
+  it('tide charm: no dive at Sleeper\'s Isle without it (with a reason), allowed with it', () => {
+    const t = setup();
+    // a diveable spot (deep enough) that is still inside the gate's reach of the isle
+    let water = { x: 0, z: 0 };
+    for (let r = sleepers.radius; r < sleepers.radius * 2.5; r += 2) {
+      const x = sleepers.x + r, z = sleepers.z;
+      if (islandNear(x, z, 2.5)?.id === 'sleepers_isle' && seabedDepth(x, z) >= DIVE.minWater + 0.5) { water = { x, z }; break; }
+    }
+    expect(water.x).not.toBe(0);
+    const swimAt = (x: number, z: number) => {
+      t.place(x, z);
+      const sw = t.game.world.swimmers.get(t.pid)!; sw.ashore = false; sw.state.phase = 'swimming'; sw.breath = 30;
+      return sw;
+    };
+    let sw = swimAt(water.x, water.z);
+    t.msgs.length = 0;
+    t.send({ t: 'dive', on: true });
+    expect(sw.wantDive).toBeFalsy();
+    expect(JSON.stringify(t.msgs)).toMatch(/Tide Reaver/);
+    t.game.land.grant(t.pid, 'test:charm', { items: [{ item: VOYAGE_ITEM.gearTide, qty: 1 }] });
+    t.send({ t: 'dive', on: true });
+    expect(sw.wantDive).toBe(true);
+  });
+
+  it('storm wall: a ship without the sail is stopped at the rim and told why; with the sail it sails in', () => {
+    const t = setup();
+    const w = stormWall();
+    const ship = [...t.game.world.ships.values()].find(s => s.captainId === t.pid)!;
+    ship.x = w.x + w.radius * 0.6; ship.z = w.z; ship.speed = 8;
+    t.msgs.length = 0;
+    t.steps(0.2);
+    expect(Math.hypot(ship.x - w.x, ship.z - w.z)).toBeGreaterThan(w.radius);
+    expect(ship.speed).toBeLessThan(8);
+    expect(t.last('quest_result')).toMatchObject({ ok: false });
+    expect(t.last('quest_result').message).toMatch(/Stormcaller/);
+    // notices are throttled
+    const n = t.msgs.filter(m => m.t === 'quest_result').length;
+    ship.x = w.x + w.radius * 0.6; t.steps(0.2);
+    expect(t.msgs.filter(m => m.t === 'quest_result').length).toBe(n);
+    // with the sail aboard the wall lets the ship through
+    t.game.land.grant(t.pid, 'test:sail', { items: [{ item: VOYAGE_ITEM.gearStorm, qty: 1 }] });
+    ship.x = w.x + w.radius * 0.6; ship.z = w.z; ship.speed = 0;
+    t.steps(0.5);
+    expect(Math.hypot(ship.x - w.x, ship.z - w.z)).toBeLessThan(w.radius);
+  });
+
+  it('gates: no gear -> hint, right gear -> opens once and the cache is paid once per player', () => {
+    const t = setup();
+    for (const [id, item, flag] of [[VOYAGE_GATE.saltCave, VOYAGE_ITEM.gearSalt, 'flag_salt_cave_open'], [VOYAGE_GATE.rumourBarrier, VOYAGE_ITEM.gearEmber, 'flag_rumour_barrier_broken']] as const) {
+      const g = GATES.find(x => x.id === id)!, p = gatePos(g)!;
+      t.place(p.x, p.z);
+      t.send({ t: 'isl_gate', gateId: id });
+      expect(t.last('isl_gate')).toMatchObject({ ok: false, reason: g.hint });
+      expect(t.game.land.hasWorldFlag(flag)).toBe(false);
+      t.game.land.grant(t.pid, `test:${item}`, { items: [{ item, qty: 1 }] });
+      const gold0 = t.game.store.get(t.pid)!.gold;
+      t.send({ t: 'isl_gate', gateId: id });
+      expect(t.last('isl_gate')).toMatchObject({ ok: true, opened: true });
+      expect(t.game.land.hasWorldFlag(flag)).toBe(true);
+      expect(t.game.store.get(t.pid)!.gold).toBe(gold0 + g.reward!.gold!);
+      t.send({ t: 'isl_gate', gateId: id });
+      expect(t.last('isl_gate')).toMatchObject({ ok: true, opened: false });
+      expect(t.game.store.get(t.pid)!.gold).toBe(gold0 + g.reward!.gold!);     // not paid twice
+    }
   });
 });

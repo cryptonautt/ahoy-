@@ -4,3 +4,4 @@ export * from './chain.js';
 export * from './quests.js';
 export * from './npcs.js';
 export * from './dialogue.js';
+export * from './gates.js';

@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, gulletPosition, stepByChampion,
+  anchoragePos, championSpot, gulletPosition, stepByChampion, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -58,7 +58,11 @@ export class IslandMod {
       rng: () => this.lootRng(),
     });
     this.combat.bossTarget = { pos: () => this.runtime.bossPos(), hit: (pid, dmg) => this.runtime.onPlayerHit(pid, dmg) };
-    w.diveHooks = { breathMult: pid => this.runtime.breathMultiplier(pid), onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); } };
+    w.diveHooks = {
+      breathMult: pid => this.runtime.breathMultiplier(pid),
+      onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); },
+      gate: (pid, x, z) => diveGateReason(game.land.progress(pid).items, x, z),   // tide charm at Sleeper's Isle
+    };
     this.armEncounters();
     this.armChampions();
   }
@@ -151,9 +155,35 @@ export class IslandMod {
     }
   }
 
+  private readonly sailShips = new Set<string>();
+  private readonly stormNoticeAt = new Map<string, number>();
+  /**
+   * Storm wall around Lone Palm: a player ship inside it without a Stormcaller's sail on board is stopped at the rim and
+   * told why (never a silent block). Cheap: a few ships, no allocation unless a ship actually hits the wall.
+   */
+  private stepStormWall(): void {
+    const wall = stormWall();
+    const sails = this.sailShips; sails.clear();
+    for (const pl of this.game.players.values()) if (pl.shipId && canPassStormWall(this.game.land.progress(pl.id).items)) sails.add(pl.shipId);
+    for (const pl of this.game.players.values()) {
+      const ship = pl.shipId ? this.game.world.ships.get(pl.shipId) : undefined;
+      if (!ship || sails.has(ship.id)) continue;
+      if (Math.abs(ship.x - wall.x) > wall.radius || Math.abs(ship.z - wall.z) > wall.radius) continue;
+      const push = stormWallPush(ship.x, ship.z);
+      if (!push) continue;
+      ship.x = push.x; ship.z = push.z; ship.speed *= VOYAGE.stormWall.hitSpeedMult;
+      const t = this.game.now(), last = this.stormNoticeAt.get(pl.id) ?? -Infinity;
+      if (t - last >= VOYAGE.stormWall.noticeCooldownSec * 1000) {
+        this.stormNoticeAt.set(pl.id, t);
+        this.game.send(pl.id, { t: 'quest_result', ok: false, message: STORM_WALL_NOTICE });
+      }
+    }
+  }
+
   /** Run after stepSwimmers each tick. */
   step(dt: number): void {
     this.checkDepartures(dt);
+    this.stepStormWall();
     const events = this.combat.step(dt);
     this.runtime.step(dt);
     if (!events.length && !this.combat.enemyCount()) return;

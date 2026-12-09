@@ -14,6 +14,23 @@ export const VOYAGE = {
     saltborn: { hp: 320, gold: 100 },      // tunable starting value
     stormcallers: { hp: 360, gold: 140 },  // tunable starting value
   },
+  /** Radius (m) around the starter rudder-pin dive object at Sleeper's Isle that stays diveable without the charm,
+   *  so the existing Brannock quest keeps working. tunable starting value */
+  starterDiveFreeRadiusM: 30,
+  /** Storm wall: a disc of storm around Lone Palm that ships cannot cross without the Stormcaller's sail. */
+  stormWall: {
+    /** Metres of storm beyond the island's own radius. tunable starting value */
+    padM: 150,
+    /** Seconds between "the storm turns you back" notices per player. tunable starting value */
+    noticeCooldownSec: 8,
+    /** Speed multiplier applied to a ship that hits the wall (0 = dead stop). tunable starting value */
+    hitSpeedMult: 0.25,
+  },
+  /** One-off caches behind gear-locked gates (granted once per player). */
+  caches: {
+    saltCave: { gold: 60 },     // tunable starting value
+    rumourBarrier: { gold: 90 } // tunable starting value
+  },
   /** Reward for reaching the final destination with the assembled chart. tunable starting value */
   finalGold: 250,
   /** Radius (m) of the final destination zone. tunable starting value */

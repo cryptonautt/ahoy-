@@ -18,43 +18,45 @@ export interface ChainStep {
   guide: { rumour: string; waiting: string; followUp: string };
 }
 
+// Order matters: the Stormcaller's sail (step 1) is what lets you reach Lone Palm's Admiral (step 4), and the Reaver's
+// charm (step 2) is what lets you dive at Sleeper's Isle, the final destination.
 export const VOYAGE_CHAIN: readonly ChainStep[] = [
+  { faction: 'stormcallers', quest: Q.storm, questName: 'Rumour: The Stormcaller of Rumour Rock', island: 'rumour_rock', islandName: 'Rumour Rock',
+    summary: 'The first chart fragment points at Rumour Rock, where the Stormcaller keeps the weather.',
+    fragment: I.fragStorm, gear: I.gearStorm,
+    champion: { id: 'champ_storm', name: 'The Stormcaller', title: 'Stormcaller', angle: 5.4,
+      defeatLine: 'The sky answered you, it seems. Take the sail. Let the storm walls learn your name.' },
+    guide: {
+      rumour: 'Every rumour I have is about the one who lives on Rumour Rock. The Stormcaller. She holds a scrap of chart, and a sail cut from the first thunderhead. Go quickly, the glass is falling.',
+      waiting: 'Rumour Rock, up the ash beach. Wait for no weather; she has already made it.',
+      followUp: 'You beat the sky itself! That sail will carry you through any storm wall at sea. Now, a smaller rumour with a bigger grin: Rook Harrowgate, holed up in Crescent Bay.' } },
   { faction: 'tide_reavers', quest: Q.tide, questName: 'Rumour: The Reaver of Crescent Bay', island: 'crescent_bay', islandName: 'Crescent Bay',
-    summary: 'The Gullet has a torn chart fragment that points at Crescent Bay, where Captain Rook Harrowgate holds the shallows.',
+    summary: 'A second chart fragment points at Crescent Bay, where Captain Rook Harrowgate holds the shallows.',
     fragment: I.fragTide, gear: I.gearTide,
     champion: { id: 'champ_tide', name: 'Captain Rook Harrowgate', title: 'Tide Reaver', angle: 2.4,
       defeatLine: 'Hah! The bay always collects its due. Take the charm off my belt, and tell the Gullet Rook sends his salt.' },
     guide: {
-      rumour: 'Pour yourself some air, Captain. Word off the pier: Rook Harrowgate has turned Crescent Bay into his boarding ground. He carries a charm that makes the water mind its manners, and I carry half a chart that says so. Take the scrap; go and ask him nicely.',
+      rumour: 'Rook Harrowgate has turned Crescent Bay into his boarding ground. He wears a charm that makes deep water mind its manners, and I hold the next half of the chart that says so. Go and ask him nicely.',
       waiting: 'Crescent Bay, past the turtle reef. Rook will not be hard to find. He will find you first.',
-      followUp: 'Rook down, and still grinning, I bet. Keep that charm close: it will steady your breath where the water goes still. Now, a different rumour: Ember lanterns, burning over Lone Palm.' } },
-  { faction: 'ember_fleet', quest: Q.ember, questName: 'Rumour: The Admiral of Lone Palm', island: 'lone_palm', islandName: 'Lone Palm',
-    summary: 'A second chart fragment points at Lone Palm, where Admiral Ceda Vance has planted her guns.',
-    fragment: I.fragEmber, gear: I.gearEmber,
-    champion: { id: 'champ_ember', name: 'Admiral Ceda Vance', title: 'Ember Fleet', angle: 0.6,
-      defeatLine: 'A fair fight, Captain, and I do not say that twice. Powder is cheaper than pride. Take my breaching charge and mind the recoil.' },
-    guide: {
-      rumour: 'The Ember Fleet has parked an Admiral on Lone Palm, and she counts every palm frond like a ledger. She guards the second scrap of the chart, and a cannon that does not care what stands in its way. Bring a steady hand.',
-      waiting: 'Lone Palm, the one tall tree. Vance keeps her guns by the coral shelf. Do not mistake politeness for mercy.',
-      followUp: 'The Admiral yielded? I will be telling that one for years. That cannon of hers eats rock for breakfast, so point it with care. Next whisper: a woman in sea-green watches the Saltborn shore.' } },
+      followUp: 'Rook down, and still grinning, I bet. That charm will steady a diver in the black water off Sleeper\'s Isle. Next whisper: a woman in sea-green on Saltborn Cay, who asks too many questions.' } },
   { faction: 'saltborn', quest: Q.salt, questName: 'Rumour: Wren of the Salt', island: 'saltborn_cay', islandName: 'Saltborn Cay',
     summary: 'The third fragment points back at Saltborn Cay, where Wren of the Salt waits above the shore.',
     fragment: I.fragSalt, gear: I.gearSalt,
     champion: { id: 'champ_saltborn', name: 'Wren of the Salt', title: 'Saltborn', angle: 4.0,
       defeatLine: 'You walk like someone who reads the tide. Keep my lantern lit; it shows what the salt hides.' },
     guide: {
-      rumour: 'The salt folk say Wren has been waiting on the cay for someone who can read a chart. I never believed them. She trades in favours, and this time the favour is the third scrap. Prove you can be trusted with it.',
+      rumour: 'The salt folk say Wren has waited on the cay for someone who can read a chart. I never believed them. She trades in favours, and this time the favour is the third scrap. Prove you can be trusted with it.',
       waiting: 'Saltborn Cay again, and not the village. Wren stands where the ground rises. She will ask what you want a crown for.',
-      followUp: 'Wren handed over her lantern? Then she thinks you are worth following. The last whisper is the loudest: the Stormcaller, up on Rumour Rock, where the weather is made.' } },
-  { faction: 'stormcallers', quest: Q.storm, questName: 'Rumour: The Stormcaller of Rumour Rock', island: 'rumour_rock', islandName: 'Rumour Rock',
-    summary: 'The last chart fragment points at Rumour Rock, where the Stormcaller keeps the weather.',
-    fragment: I.fragStorm, gear: I.gearStorm,
-    champion: { id: 'champ_storm', name: 'The Stormcaller', title: 'Stormcaller', angle: 5.4,
-      defeatLine: 'The sky answered you, it seems. Take the sail. Let the storm walls learn your name.' },
+      followUp: 'Wren handed over her lantern? Then she thinks you are worth following. Use it on the sea cave on the cay. Last rumour, and the hardest: the Ember Admiral on Lone Palm. A wall of storm rings that island. Your new sail knows the way through.' } },
+  { faction: 'ember_fleet', quest: Q.ember, questName: 'Rumour: The Admiral of Lone Palm', island: 'lone_palm', islandName: 'Lone Palm',
+    summary: 'The last chart fragment points at Lone Palm, ringed by a storm wall. Admiral Ceda Vance has planted her guns there.',
+    fragment: I.fragEmber, gear: I.gearEmber,
+    champion: { id: 'champ_ember', name: 'Admiral Ceda Vance', title: 'Ember Fleet', angle: 0.6,
+      defeatLine: 'A fair fight, Captain, and I do not say that twice. Powder is cheaper than pride. Take my breaching charge and mind the recoil.' },
     guide: {
-      rumour: 'Rumour Rock is aptly named: every rumour I have is about the one who lives on it. The Stormcaller. She holds the last scrap, and a sail cut from the first thunderhead. Go quickly, the glass is falling.',
-      waiting: 'Rumour Rock, up the ash beach. Wait for no weather; she has already made it.',
-      followUp: 'You beat the sky itself! Hand me that scrap, then; it is the last. Four halves, one whole chart. Sit down, Captain; this is the part I have been saving.' } },
+      rumour: 'The Ember Fleet has an Admiral on Lone Palm, behind a wall of storm that turns back any hull without a Stormcaller\'s sail. She guards the last scrap of the chart, and a cannon that does not care what stands in its way.',
+      waiting: 'Lone Palm, the one tall tree, inside the storm. Vance keeps her guns by the coral shelf. Do not mistake politeness for mercy.',
+      followUp: 'The Admiral yielded? I will be telling that one for years. That cannon of hers eats rock for breakfast: try it on the fallen rock at Rumour Rock. And the scrap you carry was the last. Four halves, one whole chart. Sit down, Captain; this is the part I have been saving.' } },
 ];
 
 export const CHAMPION_IDS: readonly string[] = VOYAGE_CHAIN.map(s => s.champion.id);
