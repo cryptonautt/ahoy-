@@ -1,0 +1,9 @@
+/* ConfirmCard: sits inside the parchment .modal-card; reuses its tokens. Touch targets stay >= 40px via .ui-btn. */
+.ahoy-ui .cc-item { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.ahoy-ui .cc-icon { width: 36px; height: 36px; display: grid; place-items: center; color: var(--ink, #2b1d0e); }
+.ahoy-ui .cc-icon:empty { display: none; }
+.ahoy-ui .cc-icon .icon { width: 28px; height: 28px; }
+.ahoy-ui .cc-item-name { font-weight: 700; color: var(--ink, #2b1d0e); }
+.ahoy-ui .cc-price { display: inline-block; margin: 2px 0 4px; padding: 2px 10px; border: 1px solid rgba(43, 29, 14, .45); border-radius: 6px; font-weight: 700; }
+.ahoy-ui .cc-price.is-gain { color: #2f6b2f; }
+.ahoy-ui .cc-price.is-cost { color: #8a4b0f; }
