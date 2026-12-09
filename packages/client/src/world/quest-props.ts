@@ -5,7 +5,7 @@
 // handful of boxes sharing two materials; figures are one skinned draw call each (6 NPCs). The whole group is built
 // lazily when the camera first nears the cay and hidden when far, so open sea pays nothing.
 import * as THREE from 'three';
-import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, groundY, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
+import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, groundY, gulletPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character } from './characters';
 import type { QuestWorld } from './quest-world';
@@ -71,6 +71,17 @@ export class QuestPropsLayer {
       ch.root.position.set(p.x, groundY(p.x, p.z), p.z);
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(n.services.includes('merchant') ? 'trade' : n.services.includes('training') ? 'attack' : 'idle');
+      this.group.add(ch.root);
+      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.owned.push(ch);
+    }
+    // The Tavern Guide (voyage loop) reuses the existing 'tavern-guide' reference model beside the tavern.
+    for (const n of VOYAGE_NPCS) {
+      const p = gulletPosition();
+      const ch = createCharacter({ look: 0, role: 'npc_sailor', owner: 'npc', quality, referenceId: 'tavern-guide' });
+      ch.root.position.set(p.x, groundY(p.x, p.z), p.z);
+      ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
+      ch.setPose('wave');
       this.group.add(ch.root);
       this.npcs.push({ n, ch, x: p.x, z: p.z });
       this.owned.push(ch);

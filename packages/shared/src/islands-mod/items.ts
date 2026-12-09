@@ -67,6 +67,16 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'key_wreck_vault', name: 'Wreck Captain\'s Key', desc: 'Opens the sunken captain\'s vault.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'key_forge_gate', name: 'Cinder Seal', desc: 'Opens the forge ridge gate.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'relic_tide_charm', name: 'Tidecaller\'s Charm', desc: 'Passive: breath lasts a quarter longer and currents pull less.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true, effect: { breathMult: 1.25, currentResist: 0.5 } }),
+  // Voyage loop (Tavern Guide chart-fragment chain): fragments, the assembled chart and one gear piece per faction.
+  I({ id: 'chart_fragment_tide', name: 'Chart Fragment: Crescent Bay', desc: 'Half a torn chart. The compass rose points at Crescent Bay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_ember', name: 'Chart Fragment: Lone Palm', desc: 'A scorched chart scrap. It points at Lone Palm.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_salt', name: 'Chart Fragment: Saltborn Cay', desc: 'A salt-stiffened scrap. It points back at Saltborn Cay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_storm', name: 'Chart Fragment: Rumour Rock', desc: 'A damp, ink-run scrap. It points at Rumour Rock.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_voyage_assembled', name: 'The Whole Chart', desc: 'Four fragments joined. It points at the Sunken Anchorage off Sleeper\'s Isle.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_tide_charm', name: 'Reaver\'s Tide Charm', desc: 'Opens the deep water at Sleeper\'s Isle to a diver.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_ember_cannon', name: 'Ember Breaching Cannon', desc: 'A short cannon that can break the rock barrier at Rumour Rock.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_saltborn_lantern', name: 'Salt-ward Lantern', desc: 'Shows the hidden ways around Saltborn Cay.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_stormcaller_sail', name: 'Stormcaller\'s Sail', desc: 'A sail that lets a ship pass through storm walls.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
 ];
 
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEMS.map(i => [i.id, i]));

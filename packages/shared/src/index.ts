@@ -29,3 +29,4 @@ export * from './combat/index.js';
 export * from './quests/index.js';
 export * from './saltborn/index.js';
 export * from './npcs-extra/index.js';
+export * from './voyage/index.js';

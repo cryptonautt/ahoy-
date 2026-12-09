@@ -21,7 +21,7 @@ export interface QuestCtx {
   broadcast(msg: QuestS2C): void;
 }
 
-export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number } }
+export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number }; /** Extra visit/discover zones beyond Saltborn's own. */ zones?: { id: string; x: number; z: number; radius: number }[] }
 
 const CONTAINER_RANGE = 3.2, GATHER_RANGE = 2.8, STRUCT_RANGE = 4, NPC_SLACK = 1.5, ZONE_SLACK = 4;
 const GATHER_RESPAWN_MS = 90_000;
@@ -41,6 +41,7 @@ export class QuestService {
     const pos = c.positions ?? npcPosition;
     for (const n of c.npcs) { this.npcs.set(n.id, n); this.npcPos.set(n.id, pos(n)); }
     for (const d of c.dialogues) this.dialogues.set(d.id, d);
+    for (const z of c.zones ?? []) this.zones.set(z.id, z as never);
   }
 
   /** Call once when a player joins/loads: auto-starts quests and sends state + shared world flags. */

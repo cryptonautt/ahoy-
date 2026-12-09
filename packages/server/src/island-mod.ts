@@ -3,6 +3,8 @@
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
+  SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
+  anchoragePos, championSpot, gulletPosition, stepByChampion,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -23,6 +25,7 @@ export class IslandMod {
   private readonly encounterOf = new Map<string, string>();
 
   constructor(private readonly game: Game) {
+    const anchorage = anchoragePos();
     this.quests = new QuestService({
       progress: pid => game.land.progress(pid),
       setProgress: (pid, p) => game.land.setProgress(pid, p),
@@ -32,6 +35,12 @@ export class IslandMod {
       now: () => game.now(),
       send: (pid, msg) => game.send(pid, msg),
       broadcast: msg => { for (const pl of game.players.values()) game.sendTo(pl, msg); },
+    }, {
+      quests: [...SALTBORN_QUESTS, ...VOYAGE_QUESTS],
+      npcs: [...SALTBORN_NPCS, ...VOYAGE_NPCS],
+      dialogues: [...SALTBORN_DIALOGUE, ...VOYAGE_DIALOGUES],
+      positions: n => (VOYAGE_NPCS.some(v => v.id === n.id) ? gulletPosition() : npcPosition(n)),
+      zones: [{ id: VOYAGE_ZONE.anchorage, x: anchorage.x, z: anchorage.z, radius: anchorage.radius }],
     });
     this.combat = new CombatSystem(worldCombatHost(game.world, game.land));
     const w = game.world;
@@ -51,6 +60,18 @@ export class IslandMod {
     this.combat.bossTarget = { pos: () => this.runtime.bossPos(), hit: (pid, dmg) => this.runtime.onPlayerHit(pid, dmg) };
     w.diveHooks = { breathMult: pid => this.runtime.breathMultiplier(pid), onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); } };
     this.armEncounters();
+    this.armChampions();
+  }
+
+  /** One named faction champion per island of the voyage chain. They return after `respawnSec` so a retry is always possible. */
+  private armChampions(): void {
+    for (const s of VOYAGE_CHAIN) {
+      const p = championSpot(s);
+      this.combat.spawn({
+        id: `${s.champion.id}:0`, archetype: 'elite', x: p.x, z: p.z, respawnSec: VOYAGE.champion.respawnSec, radius: VOYAGE.champion.leashRadius,
+        variant: { hp: VOYAGE.steps[s.faction].hp },
+      });
+    }
   }
 
   /** Spawn each Saltborn encounter's enemies unless that encounter was already cleared. */
@@ -154,7 +175,11 @@ export class IslandMod {
       // Loot is rolled server-side and granted through the quest engine, which updates LandProgress.items and any
       // 'collect' objective. A dead enemy emits one died event, so a drop cannot be granted twice.
       for (const d of rollLoot(e.lootTable, () => this.lootRng())) if (d.qty > 0) this.quests.grant(killer, d.item, d.qty);
-      this.quests.report(killer, { kind: 'kill', target: e.enemyId.split(':')[0] });
+      const prefix = e.enemyId.split(':')[0];
+      this.quests.report(killer, { kind: 'kill', target: prefix });
+      // A champion speaks their own defeat line (shown through the normal dialogue box; no choices).
+      const step = stepByChampion(prefix);
+      if (step) this.game.send(killer, { t: 'dialogue', view: { npc: step.champion.id, node: 'defeat', text: step.champion.defeatLine, choices: [], opens: [] } });
     }
     const enc = this.encounterOf.get(e.enemyId);
     const left = enc ? this.alive.get(enc) : undefined;

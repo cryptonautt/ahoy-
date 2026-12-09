@@ -1,6 +1,6 @@
 // Hooks the quest feature into the running client: server messages -> QuestWorld, interactables -> the shared registry,
 // J / Esc keys, movement pause while talking, and zone-entry reports. One call from ui/index.ts; nothing else is touched.
-import { BRANNOCK, ITEM_BY_ID, SALTBORN_NPCS, saltbornLayout, type QuestS2C } from '@ahoy/shared';
+import { BRANNOCK, ITEM_BY_ID, SALTBORN_NPCS, VOYAGE_CHAIN, VOYAGE_NPCS, VOYAGE_ZONE, anchoragePos, saltbornLayout, type QuestS2C } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { QuestWorld, setQuestWorld } from '../world/quest-world';
@@ -11,7 +11,9 @@ import { opensNotice } from './journal-model';
 import './quest.css';
 
 const QUEST_MSGS = new Set(['dialogue', 'quest_state', 'land_world', 'quest_result']);
-const NPC_NAMES = new Map([...SALTBORN_NPCS, BRANNOCK].map(n => [n.id, n.name]));
+const NPC_NAMES = new Map<string, string>([...SALTBORN_NPCS, ...VOYAGE_NPCS, BRANNOCK].map(n => [n.id, n.name]));
+// Faction champions speak their defeat line through the dialogue box under their own name.
+for (const s of VOYAGE_CHAIN) NPC_NAMES.set(s.champion.id, s.champion.name);
 
 export function mountQuests(root: HTMLElement, store: Store, net: Connection): { el: HTMLElement; world: QuestWorld; ui: QuestUI } {
   let ui!: QuestUI;
@@ -46,7 +48,8 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
   });
 
   // Report zone arrival once per entry (the server re-checks the position).
-  const zones = saltbornLayout().zones;
+  const anchorage = anchoragePos();
+  const zones = [...saltbornLayout().zones, { id: VOYAGE_ZONE.anchorage, x: anchorage.x, z: anchorage.z, radius: anchorage.radius }];
   const inside = new Set<string>();
   store.subscribe(() => {
     const w = getOnFoot()?.walker();
