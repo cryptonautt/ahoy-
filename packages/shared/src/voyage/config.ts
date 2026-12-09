@@ -48,6 +48,12 @@ export const VOYAGE = {
       { id: 'fish_gilded_eel', name: 'Gilded Eel', sell: 24, weight: 5 },
     ],
   },
+  /** Bind point (home port) at island lighthouses. */
+  bind: {
+    reachM: 4,            // how close to the lighthouse you must stand to set it. tunable starting value
+    launchOutM: 100,      // metres of open sea between the island's shore and a bound launch. tunable starting value
+    reviveHpFrac: 1,      // share of full health you wake with at the lighthouse (1 = full). tunable starting value
+  },
   /** Reward for reaching the final destination with the assembled chart. tunable starting value */
   finalGold: 250,
   /** Radius (m) of the final destination zone. tunable starting value */

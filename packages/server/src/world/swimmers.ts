@@ -439,6 +439,14 @@ export function stepSwimmers(world: World, dt: number): void {
     if (sw.state.phase === 'dead') {
       sw.respawnIn -= dt;
       if (sw.respawnIn <= 0) {
+        // Home port: dying ashore on the island you bound to wakes you at its lighthouse, on foot, instead of back aboard.
+        const wake = sw.ashore ? world.respawnHook?.(pid, sw.state.x, sw.state.z) : null;
+        if (wake) {
+          sw.state = { ...sw.state, x: wake.x, z: wake.z, phase: 'swimming', hp: BOARDING.maxHp, carried: emptyCargo(), targetShipId: null, climbRemainingSec: 0, actionKey: null, actionProgressSec: 0 };
+          sw.respawnIn = 0; sw.pendingDamage = 0; sw.carriedGold = 0; sw.depth = 0; sw.breath = DIVE.maxBreath; sw.lastHit = null; sw.ashore = true;
+          sw.dir = { x: 0, z: 0 }; sw.action = null; sw.returning = false;
+          continue;
+        }
         world.swimmers.delete(pid);
         world.emit({ e: 'returned_aboard', playerId: pid, shipId: home.id });
       }

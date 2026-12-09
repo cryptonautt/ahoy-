@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
+  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -63,6 +63,11 @@ export class IslandMod {
       onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); },
       gate: (pid, x, z) => diveGateReason(game.land.progress(pid).items, x, z),   // tide charm at Sleeper's Isle
     };
+    // Home port: dying ashore on the island you bound to wakes you at its lighthouse.
+    w.respawnHook = (pid, x, z) => {
+      const point = bindPointById(bindOf(game.land.progress(pid).flags));
+      return point && bindIslandAt(x, z) === point.islandId ? { x: point.x, z: point.z } : null;
+    };
     this.armEncounters();
     this.armChampions();
   }
@@ -107,10 +112,26 @@ export class IslandMod {
       if (st) this.game.sendTo(player, st);
       return true;
     }
+    if (t === 'isl_bind') { this.bind(player, (msg as unknown as { point: string }).point); return true; }
     if (t === 'isl_fish') { this.fish(player, (msg as unknown as { spot: string }).spot); return true; }
     if (t === 'isl_gate') { this.runtime.tryGate(player.id, (msg as { gateId: string }).gateId); return true; }
     if (has(ISLANDS_C2S_TYPES, t)) { this.merchant(player, msg as never); return true; }
     return false;
+  }
+
+  /** Set the player's home port. Must be ashore within reach of that lighthouse; says what happened either way. */
+  private bind(player: Player, pointId: string): void {
+    const say = (ok: boolean, message: string) => this.game.send(player.id, { t: 'quest_result', ok, message });
+    const sw = this.game.world.swimmers.get(player.id);
+    const point = bindPointById(pointId);
+    if (!point) return say(false, 'That is not a home port.');
+    if (!sw || !sw.ashore || sw.state.phase === 'dead') return say(false, 'You must be standing at the lighthouse.');
+    if (Math.hypot(sw.state.x - point.x, sw.state.z - point.z) > VOYAGE.bind.reachM + 1.5) return say(false, 'Too far from the lighthouse.');
+    const p = this.game.land.progress(player.id);
+    if (bindOf(p.flags) === point.id) return say(true, `${point.name} is already your home port.`);
+    p.flags = withBind(p.flags, point.id);
+    this.quests.sync(player.id);
+    say(true, `Home port set: ${point.name}.`);
   }
 
   private readonly castAt = new Map<string, number>();

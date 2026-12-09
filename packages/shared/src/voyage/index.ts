@@ -6,3 +6,4 @@ export * from './npcs.js';
 export * from './dialogue.js';
 export * from './gates.js';
 export * from './fishing.js';
+export * from './bind.js';

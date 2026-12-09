@@ -1,7 +1,7 @@
 // Voyage loop on the REAL Game (same harness as islands-mod/runtime-game.test.ts): Guide -> fragment -> champion -> defeat line
 // -> turn-in -> reward, then persistence through the land snapshot.
 import { describe, expect, it } from 'vitest';
-import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
+import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, bindPoints, bindOf, clearOfIslands, BOARDING, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
 import { Game } from './game.js';
 import { LandStore } from './land-store.js';
 
@@ -239,5 +239,73 @@ describe('fishing economy (real Game)', () => {
     expect(t.last('quest_result').message).toMatch(/Nothing bites/);
     expect(t.game.land.itemCount(t.pid, VOYAGE_BAIT)).toBe(0);
     expect(t.last('quest_state').progress.items[VOYAGE_BAIT]).toBeUndefined();   // client is told the bait is gone
+  });
+});
+
+describe('home port / bind point (real Game)', () => {
+  const [a, b] = bindPoints().filter(p => p.islandId !== 'sleepers_isle');
+  const kill = (t: ReturnType<typeof setup>) => { const sw = t.game.world.swimmers.get(t.pid)!; sw.pendingDamage = 9999; t.steps(0.2); return sw; };
+
+  it('set at the lighthouse: refused from afar, accepted in reach, replaced by a later choice, and saved', () => {
+    const t = setup();
+    t.place(0, 0);
+    t.msgs.length = 0; t.send({ t: 'isl_bind', point: a!.id });
+    expect(t.last('quest_result')).toMatchObject({ ok: false });
+    t.place(a!.x, a!.z);
+    t.send({ t: 'isl_bind', point: a!.id });
+    expect(t.last('quest_result')).toMatchObject({ ok: true, message: expect.stringContaining(a!.name) });
+    expect(bindOf(t.game.land.progress(t.pid).flags)).toBe(a!.id);
+    expect(bindOf(t.last('quest_state').progress.flags)).toBe(a!.id);       // the client is told
+    t.place(b!.x, b!.z);
+    t.send({ t: 'isl_bind', point: b!.id });
+    expect(bindOf(t.game.land.progress(t.pid).flags)).toBe(b!.id);
+    t.send({ t: 'isl_bind', point: 'bind_nowhere' });
+    expect(t.last('quest_result')).toMatchObject({ ok: false });
+    const reloaded = new LandStore();
+    reloaded.restore(JSON.parse(JSON.stringify(t.game.land.snapshot())));
+    expect(bindOf(reloaded.progress(t.pid).flags)).toBe(b!.id);
+  });
+
+  it('dying ashore on the bound island wakes you at its lighthouse, on foot, at full health', () => {
+    const t = setup();
+    t.place(a!.x, a!.z); t.send({ t: 'isl_bind', point: a!.id });
+    t.place(a!.x + 6, a!.z + 6);
+    const sw = kill(t);
+    expect(sw.state.phase).toBe('dead');
+    t.steps(6);                                                            // respawn timer
+    const after = t.game.world.swimmers.get(t.pid)!;
+    expect(after).toBeTruthy();                                            // still ashore, not sent back aboard
+    expect(after.state.phase).toBe('swimming');
+    expect(after.ashore).toBe(true);
+    expect(after.state.hp).toBe(BOARDING.maxHp);
+    expect(Math.hypot(after.state.x - a!.x, after.state.z - a!.z)).toBeLessThan(1);
+  });
+
+  it('dying ashore on a different island (or with no home port) goes back aboard exactly as before', () => {
+    const t = setup();
+    t.place(a!.x, a!.z); t.send({ t: 'isl_bind', point: a!.id });
+    t.place(b!.x, b!.z);
+    kill(t); t.steps(6);
+    expect(t.game.world.swimmers.get(t.pid)).toBeUndefined();
+    const u = setup();                                                     // never bound
+    u.place(a!.x, a!.z);
+    kill(u); u.steps(6);
+    expect(u.game.world.swimmers.get(u.pid)).toBeUndefined();
+  });
+
+  it('a bound player launches in open sea off the home port island; an unbound one at their faction harbor', () => {
+    const now = 1_800_000_000_000;
+    const game = new Game({ now: () => now, rng: () => 0.5, log: () => {} });
+    const msgs: any[] = [];
+    const conn = game.connect(m => msgs.push(m), () => {});
+    game.handle(conn, { t: 'hello', v: PROTOCOL_VERSION, name: 'Skipper' });
+    game.handle(conn, { t: 'choose_faction', faction: 'tide_reavers' });
+    const pid = msgs.find(m => m.t === 'welcome').playerId;
+    game.land.progress(pid).flags.push(`bind:${a!.id}`);
+    game.handle(conn, { t: 'launch', shipClass: 'light_skiff' });
+    const ship = [...game.world.ships.values()].find(s => s.captainId === pid)!;
+    expect(ship.x).toBeCloseTo(a!.seaX, 3);
+    expect(ship.z).toBeCloseTo(a!.seaZ, 3);
+    expect(clearOfIslands(ship.x, ship.z, 40)).toBe(true);
   });
 });

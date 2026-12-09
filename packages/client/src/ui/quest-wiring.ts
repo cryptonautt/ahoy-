@@ -44,7 +44,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
     const q = m as QuestS2C;
     world.onMessage(q);
     if (q.t === 'dialogue') { const n = opensNotice(q.view?.opens); if (n) store.toast(n, 'info'); }
-    if (q.t === 'quest_result' && !q.ok) store.toast(q.message, 'error');
+    if (q.t === 'quest_result') store.toast(q.message, q.ok ? 'good' : 'error');
   });
 
   // Report zone arrival once per entry (the server re-checks the position).
