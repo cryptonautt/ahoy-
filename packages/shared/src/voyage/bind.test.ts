@@ -40,5 +40,5 @@ describe('bind points', () => {
     expect(flags.filter(f => f.startsWith(BIND_PREFIX))).toHaveLength(1);
     expect(flags).toContain('met:npc_x');
   });
-  it('tunables are sane', () => { expect(VOYAGE.bind.reviveHpFrac).toBeGreaterThan(0); expect(VOYAGE.bind.reachM).toBeGreaterThan(0); });
+  it('tunables are sane', () => { expect(VOYAGE.bind.reachM).toBeGreaterThan(0); });
 });

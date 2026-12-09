@@ -151,4 +151,43 @@ Deviation from your priority list, with reason: **F5 ConfirmCard first** because
 Each step: typecheck + full tests + new unit tests + browser check + screenshot to `docs/voyage-loop-shots/` + commit.
 
 ## 8. Status
-Phase 0 complete. Nothing implemented. Tunables: none yet (will be listed with file:line in `shared/src/voyage/config.ts`).
+
+Branch `feature/voyage-loop`. All six features are built, unit-tested and committed. **Browser checks were NOT RUN** (no browser in this Codespace; you chose to verify visually yourself), so `docs/voyage-loop-shots/` does not exist and no screenshot was taken.
+
+| Feature | Commit | State |
+|---|---|---|
+| F5 ConfirmCard | 0b0e13d | Done. Used by buy, sell, accept quest, rest, set home port. |
+| F1 Chart-fragment chain | 0dbb6e2 | Done (land defeat only; "board the champion" deferred). |
+| F2 Gear that opens places | db30ec3 | Done. Barrier is a visual plus a gate, not a physical collider. |
+| F3 Fishing economy | 411c00d | Done. |
+| F6 Home port | 6d127fb | Done. |
+| F4 Shipwright + rest | b8c13e0 | Done. |
+
+### Left / known gaps
+- Browser run-through of every feature (NOT RUN).
+- Boarding a champion's ship as an alternative to the land fight.
+- Rumour Rock barrier does not physically block movement.
+- Storm wall is a server-side ship push-back plus a notice, with a simple cylinder visual.
+- The tide-charm gate also gates existing Sleeper's Isle diving (a 30 m rudder-pin pool is exempt), and the storm wall also gates existing Lone Palm access.
+- `?island=<id>` viewer does not exist, so it could not be checked.
+- `deck-parity.test.ts` fails on this branch and failed before my changes.
+- `package-lock.json` has an unrelated change that I left out of every commit.
+
+### Save impact
+No `PlayerProfile` change. Everything rides existing `LandProgress` (`flags`, `items`, `quests`, `claimedRewards`): `bind:<id>`, `rest:<n>`, `readyday:<n>`. Existing saves load unchanged.
+
+### Protocol additions (all additive)
+`isl_fish`, `isl_bind`, `isl_rest` (islands sub-protocol, `ClientMessage`); `QuestDef.startItems?`; `Gate.reward?`; `DialogueView.choices[].accept?`; `ConfirmOpts.onCancel?`.
+
+### Tunables (all in `packages/shared/src/voyage/config.ts`, each commented as a starting value)
+Line numbers are for commit time; `grep -n tunable` finds them.
+- champion respawn / leash: lines 5-8
+- per-faction champion hp and gold: 12-15
+- starterDiveFreeRadiusM: 19
+- stormWall padM / noticeCooldownSec / hitSpeedMult: 23, 25, 27
+- cave and barrier cache gold: 31-32
+- fishing: rodPrice 36, baitPrice 37, baitStock 38, baitStackMax 39, castCooldownSec 40, spotReachM 41, nothingWeight 42, fish table (4 types: price and weight) 44-49
+- bind: reachM, launchOutM: 53-54
+- shipwright: supplyItem, supplyQty, readyAfterDays, hullBonusFrac: 59-62
+- rest: price, days, reachM: 66-68
+- finalGold 70, finalZoneRadius 72

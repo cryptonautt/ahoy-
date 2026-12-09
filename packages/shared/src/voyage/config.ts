@@ -52,7 +52,6 @@ export const VOYAGE = {
   bind: {
     reachM: 4,            // how close to the lighthouse you must stand to set it. tunable starting value
     launchOutM: 100,      // metres of open sea between the island's shore and a bound launch. tunable starting value
-    reviveHpFrac: 1,      // share of full health you wake with at the lighthouse (1 = full). tunable starting value
   },
   /** Shipwright side quest (hull plating). */
   shipwright: {
