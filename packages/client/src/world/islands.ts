@@ -256,7 +256,7 @@ export class IslandLayer {
     group.add(forest.group, settle.group, pois.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat };
   }
 
   /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
