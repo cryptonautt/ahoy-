@@ -6,6 +6,7 @@ import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
 import type { WorldFlagId } from '../mod/contract.js';
 import { MERCHANT_SELL_MULT } from '../balance.js';
 import { ITEM_BY_ID, canSell } from './items.js';
+import { VOYAGE } from '../voyage/config.js';
 
 /** What a player must have achieved before a stock line appears (spec §13.2: no late gear at the first merchant). */
 export interface Unlock {
@@ -54,6 +55,11 @@ export const MERCHANTS: readonly MerchantDef[] = [
       L('forge_ember', 120, 2, { minTier: 3 }),
       L('ammo_pistol_piercing', 6, 30, { minTier: 4 }), L('ammo_pistol_shrapnel', 6, 30, { minTier: 4 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 4)}`, 900, 1, { items: [`recipe_${weaponId(f, 3)}`, 'key_forge_gate'] }))] },
+  // Voyage loop: Old Marrow sells the rod and bait; Quartermaster Vess buys fish. Both stand at Net Landing on Saltborn Cay.
+  { id: 'merch_fisher', islandId: 'saltborn_cay', name: 'Old Marrow\'s Tackle', buys: [], upgradeCeiling: 1,
+    stock: [L('fishing_rod', VOYAGE.fishing.rodPrice, 1), L('bait', VOYAGE.fishing.baitPrice, VOYAGE.fishing.baitStock)] },
+  { id: 'merch_quartermaster', islandId: 'saltborn_cay', name: 'Quartermaster Vess\'s Counter', buys: ['fish'], upgradeCeiling: 1,
+    stock: [L('ration', 5, 20)] },
   { id: 'merch_lonepalm', islandId: 'lone_palm', name: 'Pearl Diver\'s Stall', buys: ['fish', 'forage', 'treasure'], upgradeCeiling: 1,
     stock: [L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
   { id: 'merch_crescent', islandId: 'crescent_bay', name: 'Bay Chandler', buys: ['fish', 'forage', 'creature_drop'], upgradeCeiling: 2,

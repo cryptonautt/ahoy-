@@ -31,6 +31,23 @@ export const VOYAGE = {
     saltCave: { gold: 60 },     // tunable starting value
     rumourBarrier: { gold: 90 } // tunable starting value
   },
+  /** Fishing economy. All prices are gold before the merchant's MERCHANT_SELL_MULT. */
+  fishing: {
+    rodPrice: 40,            // tunable starting value
+    baitPrice: 3,            // tunable starting value
+    baitStock: 40,           // units the tackle stall restocks to. tunable starting value
+    baitStackMax: 30,        // tunable starting value
+    castCooldownSec: 4,      // seconds between casts per player. tunable starting value
+    spotReachM: 3.5,         // how close to a fishing rack you must stand. tunable starting value
+    nothingWeight: 25,       // weight of "no bite" against the fish weights below. tunable starting value
+    /** 4 fish types (brief: 3-5). `sell` is base gold; `weight` is relative bite chance. All tunable starting values. */
+    fish: [
+      { id: 'fish_sprat', name: 'Silver Sprat', sell: 3, weight: 45 },
+      { id: 'fish_mackerel', name: 'Reef Mackerel', sell: 6, weight: 30 },
+      { id: 'fish_snapper', name: 'Red Snapper', sell: 11, weight: 15 },
+      { id: 'fish_gilded_eel', name: 'Gilded Eel', sell: 24, weight: 5 },
+    ],
+  },
   /** Reward for reaching the final destination with the assembled chart. tunable starting value */
   finalGold: 250,
   /** Radius (m) of the final destination zone. tunable starting value */

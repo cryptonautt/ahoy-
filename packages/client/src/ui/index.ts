@@ -73,7 +73,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
 
   root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
   const quests = mountQuests(root, store, net);
-  mountIslandShop(root, store, net, quests.world);
+  mountIslandShop(root, store, net, quests.world, modal);
   mountIslandHud(root, store, net, quests.world);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);

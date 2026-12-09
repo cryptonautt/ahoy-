@@ -7,3 +7,6 @@
 .ahoy-ui .cc-price { display: inline-block; margin: 2px 0 4px; padding: 2px 10px; border: 1px solid rgba(43, 29, 14, .45); border-radius: 6px; font-weight: 700; }
 .ahoy-ui .cc-price.is-gain { color: #2f6b2f; }
 .ahoy-ui .cc-price.is-cost { color: #8a4b0f; }
+/* The shop panel sits at z-index 45; a confirm raised from inside it must appear above. */
+.ahoy-ui .modal-backdrop:has(.cc-marker) { z-index: 60; }
+.ahoy-ui .cc-marker { display: none; }

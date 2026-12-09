@@ -2,7 +2,7 @@
 // container, gatherable and structure of Saltborn Cay with the shared interaction registry (ahoy-eb's InteractRegistry),
 // so exactly one prompt ever wins. All actions go out as QuestC2S requests; the server decides.
 import {
-  SALTBORN_NPCS, SALTBORN_QUEST_DEFS, VOYAGE_NPCS, VOYAGE_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, gulletPosition, saltbornLayout,
+  SALTBORN_NPCS, SALTBORN_QUEST_DEFS, VOYAGE_NPCS, VOYAGE_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, voyageNpcPosition, saltbornLayout,
   type InteractRegistry, type LandProgress, type QuestC2S, type QuestDefs, type QuestEffect, type QuestS2C,
 } from '@ahoy/shared';
 
@@ -44,7 +44,7 @@ export class QuestWorld {
     this.dispose();
     const L = saltbornLayout();
     for (const n of [...SALTBORN_NPCS, ...VOYAGE_NPCS]) {
-      const pos = VOYAGE_NPCS.includes(n) ? gulletPosition() : npcPosition(n);
+      const pos = VOYAGE_NPCS.includes(n) ? voyageNpcPosition(n.id) : npcPosition(n);
       this.off.push(reg.register({
         id: n.id, kind: n.services.includes('merchant') ? 'merchant' : 'npc', pos, range: n.range, priority: 20,
         prompt: `Talk to ${n.name}`, valid: () => true, activate: () => this.send({ t: 'npc_talk', npc: n.id }),

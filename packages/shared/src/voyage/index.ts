@@ -5,3 +5,4 @@ export * from './quests.js';
 export * from './npcs.js';
 export * from './dialogue.js';
 export * from './gates.js';
+export * from './fishing.js';

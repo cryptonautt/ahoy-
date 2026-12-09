@@ -46,7 +46,7 @@ export function confirmCardView(o: ConfirmCardOpts): ConfirmCardView {
 
 export function showConfirmCard(modal: Modal, o: ConfirmCardOpts): void {
   const v = confirmCardView(o);
-  const body: Node[] = [];
+  const body: Node[] = [h('span', 'cc-marker')];
   if (o.icon || v.itemLabel) {
     const iconEl = h('span', 'cc-icon');
     if (o.icon) iconEl.innerHTML = o.icon; // trusted ICONS markup only

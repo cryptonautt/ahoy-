@@ -35,4 +35,14 @@ for (let i = VOYAGE_CHAIN.length - 1; i >= 0; i--) {
 }
 variants.push({ text: 'Nothing new, Captain. Come back when the tide has had time to talk.' });
 
-export const VOYAGE_DIALOGUES: DialogueDef[] = [{ id: VOYAGE_DIALOGUE, npc: VOYAGE_NPC.guide, start: 'hub', nodes: [{ id: 'hub', variants }] }];
+const shop: DialogueChoice = { text: 'Show me what you have.', actions: [{ t: 'shop' }] };
+const MARROW_DLG: DialogueDef = { id: 'dlg_marrow', npc: VOYAGE_NPC.fisher, start: 'hub', nodes: [{ id: 'hub', variants: [
+  { when: [{ item: 'fishing_rod' }], text: 'Rod in hand and the tide coming in. Cast at any fishing rack, one bait a cast. The bigger the fish, the fewer the bites.', choices: [{ text: 'More bait, then.', actions: [{ t: 'shop' }] }, later] },
+  { text: 'I found you in the water once, Captain, and I have fished the same rack ever since. A rod and a pinch of bait will keep you fed and paid. Take a look.', choices: [shop, later] },
+] }] };
+const VESS_DLG: DialogueDef = { id: 'dlg_vess', npc: VOYAGE_NPC.quartermaster, start: 'hub', nodes: [{ id: 'hub', variants: [
+  { when: [{ item: 'fish_gilded_eel' }], text: 'A gilded eel! Lay it on the counter and I will pay you properly.', choices: [{ text: 'Sell my catch.', actions: [{ t: 'shop' }] }, later] },
+  { text: 'The harbor pays by the fish, no haggling. Sprats are small coin, eels are gold. Show me what you caught.', choices: [{ text: 'Sell my catch.', actions: [{ t: 'shop' }] }, later] },
+] }] };
+
+export const VOYAGE_DIALOGUES: DialogueDef[] = [{ id: VOYAGE_DIALOGUE, npc: VOYAGE_NPC.guide, start: 'hub', nodes: [{ id: 'hub', variants }] }, MARROW_DLG, VESS_DLG];

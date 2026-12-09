@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, gulletPosition, stepByChampion, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
+  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -39,7 +39,7 @@ export class IslandMod {
       quests: [...SALTBORN_QUESTS, ...VOYAGE_QUESTS],
       npcs: [...SALTBORN_NPCS, ...VOYAGE_NPCS],
       dialogues: [...SALTBORN_DIALOGUE, ...VOYAGE_DIALOGUES],
-      positions: n => (VOYAGE_NPCS.some(v => v.id === n.id) ? gulletPosition() : npcPosition(n)),
+      positions: n => (VOYAGE_NPCS.some(v => v.id === n.id) ? voyageNpcPosition(n.id) : npcPosition(n)),
       zones: [{ id: VOYAGE_ZONE.anchorage, x: anchorage.x, z: anchorage.z, radius: anchorage.radius }],
     });
     this.combat = new CombatSystem(worldCombatHost(game.world, game.land));
@@ -93,7 +93,7 @@ export class IslandMod {
   }
 
   onJoin(player: Player): void { this.quests.onJoin(player.id); }
-  onLeave(player: Player): void { this.combat.forget(player.id); }
+  onLeave(player: Player): void { this.combat.forget(player.id); this.castAt.delete(player.id); this.stormNoticeAt.delete(player.id); }
 
   /** Returns true when the message belonged to the island upgrade (handled or refused). */
   handle(player: Player, msg: ClientMessage): boolean {
@@ -107,9 +107,29 @@ export class IslandMod {
       if (st) this.game.sendTo(player, st);
       return true;
     }
+    if (t === 'isl_fish') { this.fish(player, (msg as unknown as { spot: string }).spot); return true; }
     if (t === 'isl_gate') { this.runtime.tryGate(player.id, (msg as { gateId: string }).gateId); return true; }
     if (has(ISLANDS_C2S_TYPES, t)) { this.merchant(player, msg as never); return true; }
     return false;
+  }
+
+  private readonly castAt = new Map<string, number>();
+  /** Cast a line at a fishing rack: needs a rod and one bait (bait is spent either way). Every refusal says what is missing. */
+  private fish(player: Player, spotId: string): void {
+    const no = (message: string) => this.game.send(player.id, { t: 'quest_result', ok: false, message });
+    const sw = this.game.world.swimmers.get(player.id);
+    if (!sw || !sw.ashore || sw.state.phase === 'dead') return no('You must be standing ashore to fish.');
+    const spot = spotById(spotId);
+    if (!spot || Math.hypot(sw.state.x - spot.x, sw.state.z - spot.z) > VOYAGE.fishing.spotReachM + 1.5) return no('There is no fishing rack within reach.');
+    const chk = castCheck(this.game.land.progress(player.id).items);
+    if (!chk.ok) return no(chk.reason);
+    const now = this.game.now();
+    if (now - (this.castAt.get(player.id) ?? -Infinity) < VOYAGE.fishing.castCooldownSec * 1000) return no('Your line is still in the water.');
+    this.castAt.set(player.id, now);
+    this.game.land.spend(player.id, [{ item: VOYAGE_BAIT, qty: 1 }]);
+    const fish = rollCatch(() => this.lootRng());
+    if (!fish) { this.quests.sync(player.id); return no('Nothing bites. The bait is gone.'); }
+    this.quests.grant(player.id, fish, 1);   // quest_state carries the "+1 <fish>" toast and the new bait count
   }
 
   private merchant(player: Player, msg: Parameters<typeof handleMerchantMsg>[0]): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InteractRegistry, VOYAGE_NPC, emptyLandProgress, gulletPosition, saltbornLayout, type QuestC2S } from '@ahoy/shared';
+import { InteractRegistry, VOYAGE_NPC, emptyLandProgress, voyageNpcPosition, saltbornLayout, type QuestC2S } from '@ahoy/shared';
 import { QuestWorld } from './quest-world';
 
 const L = saltbornLayout();
@@ -9,8 +9,8 @@ describe('QuestWorld interactables', () => {
     const w = new QuestWorld(m => sent.push(m));
     const reg = new InteractRegistry();
     w.register(reg);
-    expect(reg.size).toBe(6 + 1 /* the Gullet (voyage loop) */ + L.containers.length + L.gatherables.length + L.structures.length);
-    const g = gulletPosition();
+    expect(reg.size).toBe(6 + 3 /* the Gullet, Old Marrow, Quartermaster Vess (voyage loop) */ + L.containers.length + L.gatherables.length + L.structures.length);
+    const g = voyageNpcPosition(VOYAGE_NPC.guide);
     expect(reg.interact({ x: g.x, z: g.z })?.id).toBe(VOYAGE_NPC.guide);
     expect(sent.pop()).toEqual({ t: 'npc_talk', npc: VOYAGE_NPC.guide });
     const c = L.containers.find(x => x.id === 'cont_wreck_barrel')!;

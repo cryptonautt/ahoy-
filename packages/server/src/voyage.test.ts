@@ -1,7 +1,7 @@
 // Voyage loop on the REAL Game (same harness as islands-mod/runtime-game.test.ts): Guide -> fragment -> champion -> defeat line
 // -> turn-in -> reward, then persistence through the land snapshot.
 import { describe, expect, it } from 'vitest';
-import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
+import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
 import { Game } from './game.js';
 import { LandStore } from './land-store.js';
 
@@ -168,5 +168,76 @@ describe('gear that opens places (real Game)', () => {
       expect(t.last('isl_gate')).toMatchObject({ ok: true, opened: false });
       expect(t.game.store.get(t.pid)!.gold).toBe(gold0 + g.reward!.gold!);     // not paid twice
     }
+  });
+});
+
+describe('fishing economy (real Game)', () => {
+  const F = VOYAGE.fishing;
+  const landing = () => voyageNpcPosition(VOYAGE_NPC.fisher);
+  const spot = () => fishingSpots().find(s => s.islandId === 'saltborn_cay')!;
+  it('buy rod + bait from Old Marrow, cast, sell the catch to the Quartermaster, and it all persists', () => {
+    const t = setup();
+    t.game.store.get(t.pid)!.gold = 500;
+    let gold = t.game.store.get(t.pid)!.gold;
+    // not ashore at a rack yet: refused with a reason
+    const sp = spot();
+    t.place(sp.x, sp.z);
+    t.msgs.length = 0;
+    t.send({ t: 'isl_fish', spot: sp.id });
+    expect(t.last('quest_result').message).toMatch(/fishing rod/);
+    // buy the tackle at Net Landing
+    const m = landing(); t.place(m.x, m.z);
+    t.send({ t: 'isl_buy', merchantId: VOYAGE_MERCHANT.fisher, item: VOYAGE_ROD, qty: 1 });
+    expect(t.last('isl_tx')).toMatchObject({ ok: true });
+    t.send({ t: 'isl_buy', merchantId: VOYAGE_MERCHANT.fisher, item: VOYAGE_BAIT, qty: 20 });
+    expect(t.last('isl_tx')).toMatchObject({ ok: true });
+    expect(t.game.store.get(t.pid)!.gold).toBe(gold - F.rodPrice - 20 * F.baitPrice);
+    expect(t.game.land.itemCount(t.pid, VOYAGE_ROD)).toBe(1);
+    // too far from any rack
+    t.place(0, 0);
+    t.msgs.length = 0; t.send({ t: 'isl_fish', spot: sp.id });
+    expect(t.last('quest_result').message).toMatch(/no fishing rack/);
+    // fish until the bait runs out; every cast costs one bait, the cooldown is honoured
+    t.place(sp.x, sp.z);
+    let caught = 0, casts = 0;
+    for (let i = 0; i < 20; i++) {
+      t.send({ t: 'isl_fish', spot: sp.id }); casts++;
+      t.send({ t: 'isl_fish', spot: sp.id });                       // immediate recast: refused by the cooldown
+      t.steps(F.castCooldownSec + 0.1);
+    }
+    for (const f of F.fish) caught += t.game.land.itemCount(t.pid, f.id);
+    expect(t.game.land.itemCount(t.pid, VOYAGE_BAIT)).toBe(0);
+    expect(casts).toBe(20);
+    expect(caught).toBeGreaterThan(5);                               // 20 casts at ~75% bite
+    expect(caught).toBeLessThanOrEqual(20);
+    t.msgs.length = 0; t.send({ t: 'isl_fish', spot: sp.id });
+    expect(t.last('quest_result').message).toMatch(/bait/);
+    // sell everything to the quartermaster
+    t.place(m.x, m.z);
+    gold = t.game.store.get(t.pid)!.gold;
+    let expected = 0;
+    for (const f of F.fish) {
+      const n = t.game.land.itemCount(t.pid, f.id);
+      if (!n) continue;
+      expected += n * Math.floor(f.sell * MERCHANT_SELL_MULT);
+      t.send({ t: 'isl_sell', merchantId: VOYAGE_MERCHANT.quartermaster, item: f.id, qty: n });
+      expect(t.last('isl_tx')).toMatchObject({ ok: true });
+    }
+    expect(t.game.store.get(t.pid)!.gold).toBe(gold + expected);
+    for (const f of F.fish) expect(t.game.land.itemCount(t.pid, f.id)).toBe(0);
+    // rod survives a reload
+    const reloaded = new LandStore();
+    reloaded.restore(JSON.parse(JSON.stringify(t.game.land.snapshot())));
+    expect(reloaded.progress(t.pid).items[VOYAGE_ROD]).toBe(1);
+  });
+  it('a miss still spends the bait and tells the player', () => {
+    const t = setup();
+    const sp = spot(); t.place(sp.x, sp.z);
+    t.game.land.grant(t.pid, 'test:rod', { items: [{ item: VOYAGE_ROD, qty: 1 }, { item: VOYAGE_BAIT, qty: 1 }] });
+    (t.game.island as any).lootRng = () => 0.9999;                  // force "no bite"
+    t.msgs.length = 0; t.send({ t: 'isl_fish', spot: sp.id });
+    expect(t.last('quest_result').message).toMatch(/Nothing bites/);
+    expect(t.game.land.itemCount(t.pid, VOYAGE_BAIT)).toBe(0);
+    expect(t.last('quest_state').progress.items[VOYAGE_BAIT]).toBeUndefined();   // client is told the bait is gone
   });
 });

@@ -56,6 +56,8 @@ export class QuestService {
     const r = applyEvent(this.defs, this.ctx.progress(pid), ev);
     this.commit(pid, r.state, r.effects);
   }
+  /** Re-send the player's current progress (e.g. after the server spent an item outside the engine). */
+  sync(pid: string): void { this.ctx.send(pid, { t: 'quest_state', progress: this.ctx.progress(pid), effects: [] }); }
   /** Server grants an item (loot drop, dive pickup, etc.). */
   grant(pid: string, item: string, qty: number): void {
     const r = grantItem(this.defs, this.ctx.progress(pid), item, qty);
