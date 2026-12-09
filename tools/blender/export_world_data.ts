@@ -8,11 +8,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { ISLANDS, animalAt, groundY, islandHomes, islandLayout, noise2, shoreRadius } from '@ahoy/shared';
-import { TERRAIN_STEP } from '../../packages/client/src/world/islands';
+import { REACH, TERRAIN_STEP } from '../../packages/client/src/world/islands';   // the same grid as buildTerrain()
 import { floorY, padDepth } from '../../packages/client/src/world/settlements';
 import { hashStr } from '../../packages/client/src/world/mesher';
 
-const REACH = 2.1;
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 
 const out = resolve(process.argv[2] ?? 'tools/blender/.data/world.json');
