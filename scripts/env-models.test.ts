@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ISLANDS, groundY, islandLayout } from '@ahoy/shared';
 import type { Quality } from '../packages/client/src/state/store';
-import { TERRAIN_STEP, applyIslandModel, buildTerrain, islandModelUrls } from '../packages/client/src/world/islands';
+import { TERRAIN_STEP, applyIslandModel, buildTerrain, islandModelFits, islandModelUrls } from '../packages/client/src/world/islands';
 import { MODEL_PALM_LEAN, buildForest, forestPlan, treeTier, treeVariant } from '../packages/client/src/world/forest';
 import {
   DETAIL, buildBuilding, buildIslandBuildings, buildingModelKey, hasChimney, modelScale, newBuildOut, pickBuildingModel, slotTint,
@@ -79,6 +79,17 @@ describe('island models', () => {
     expect(view.model).toBe(scene);
     expect(view.group.children).toContain(scene);
     for (const m of meshes(scene)) expect(m.material).toBe(m.name === 'Terrain' ? terrainMat : decorMat);
+  });
+
+  it('refuses a model whose ground is not the game ground (so trees never float over a stale export)', () => {
+    const def = ISLANDS[0];
+    const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP.low));
+    terrain.name = 'Terrain';
+    const scene = new THREE.Group(); scene.add(terrain);
+    expect(islandModelFits(def, scene)).toBe(true);
+    terrain.position.y = -1;
+    expect(islandModelFits(def, scene)).toBe(false);
+    expect(islandModelFits(def, new THREE.Group())).toBe(false);
   });
 
   it('asks for the quality file first, then the plain one', () => {
