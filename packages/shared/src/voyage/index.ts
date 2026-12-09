@@ -9,3 +9,4 @@ export * from './fishing.js';
 export * from './bind.js';
 export * from './clock.js';
 export * from './rest.js';
+export * from './boarding.js';

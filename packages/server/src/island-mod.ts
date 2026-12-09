@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
+  anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -168,6 +168,18 @@ export class IslandMod {
     if (!timerDue(p.flags, this.game.now())) return false;
     p.flags = [...withReadyDay(p.flags, undefined), VOYAGE_HULL_READY_FLAG];
     return true;
+  }
+  /** A ship was seized: it counts toward the player's active chain step. The last one needed breaks the fleet, same as beating the champion. */
+  onPrizeSeized(pid: string): void {
+    const p = this.game.land.progress(pid);
+    const step = activeChampionStep(p);
+    if (!step) return;
+    const r = countPrize(p.flags, step);
+    p.flags = r.flags;
+    const left = VOYAGE.boarding.prizesNeeded - r.n;
+    if (!r.defeated) { this.game.send(pid, { t: 'quest_result', ok: true, message: `Prize taken from ${step.champion.name}'s fleet. ${left} more to break it.` }); return; }
+    this.quests.report(pid, { kind: 'kill', target: step.champion.id });
+    this.game.send(pid, { t: 'dialogue', view: { npc: step.champion.id, node: 'defeat', text: step.champion.defeatLine, choices: [], opens: [] } });
   }
   private timerAcc = 0;
   private checkTimers(dt: number): void {

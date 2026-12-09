@@ -165,8 +165,8 @@ Branch `feature/voyage-loop`. All six features are built, unit-tested and commit
 
 ### Left / known gaps
 - Browser run-through of every feature (NOT RUN).
-- Boarding a champion's ship as an alternative to the land fight.
-- Rumour Rock barrier does not physically block movement.
+- ~~Boarding a champion's ship~~ Done as a faction-agnostic route: NPC hulls have no faction, so seizing `VOYAGE.boarding.prizesNeeded` (3) ships while a chain step is active counts as beating that champion (`shared/src/voyage/boarding.ts`, `IslandMod.onPrizeSeized`). Counter is a `board:<quest>:<n>` flag in `LandProgress.flags`. Not play-tested.
+- Rumour Rock barrier now blocks walkers with a 2.6 m solid circle (`barrierPush`, `world.walkBlock`); players can likely still walk around it. Not play-tested.
 - Storm wall is a server-side ship push-back plus a notice, with a simple cylinder visual.
 - The tide-charm gate also gates existing Sleeper's Isle diving (a 30 m rudder-pin pool is exempt), and the storm wall also gates existing Lone Palm access.
 - `?island=<id>` viewer does not exist, so it could not be checked.

@@ -14,7 +14,7 @@ const stepQuests: QuestDef[] = VOYAGE_CHAIN.map((s, i) => ({
   prerequisites: i === 0 ? undefined : { quests: [VOYAGE_CHAIN[i - 1]!.quest] },
   startItems: [{ item: s.fragment, qty: 1 }],
   objectives: [
-    { id: 'champion', kind: 'kill', target: s.champion.id, text: `Defeat ${s.champion.name} on ${s.islandName}`, hint: s.guide.waiting },
+    { id: 'champion', kind: 'kill', target: s.champion.id, text: `Defeat ${s.champion.name} on ${s.islandName}, or seize ${VOYAGE.boarding.prizesNeeded} ships at sea to break their fleet`, hint: s.guide.waiting },
     { id: 'report', kind: 'return', target: VOYAGE_NPC.guide, after: ['champion'], text: 'Return to the Gullet at the Saltwick tavern' },
   ],
   rewards: { gold: VOYAGE.steps[s.faction].gold, items: [{ item: s.gear, qty: 1 }], flags: [stepFlag(s.faction)] },
