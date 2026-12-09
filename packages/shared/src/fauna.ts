@@ -3,13 +3,16 @@
 // has spotted) and the client (which draws them) always agree.
 //
 // Land: chickens, pigs, dogs and goats live in the villages; boars, monkeys and parrots in the forest; crabs and tortoises on
-// the beaches; goats on the high ground. Gulls wheel over the coast and the villages.
+// the beaches; goats on the high ground. Gulls wheel over the coast and the villages. Later arrivals: iguanas bask on the dry
+// ground behind the beach, flamingos stand in small flocks at the water's edge, hermit crabs share the sand, pelicans glide
+// along the coast and fruit bats leave the trees at dusk.
 
 import { ISLANDS, groundY, hash, islandRel, shoreRadius, type IslandDef } from './islands.js';
 import { islandLayout, pushOutOfStructures } from './settlements.js';
 import type { AtmosphereState } from './atmosphere.js';
 
-export type AnimalId = 'chicken' | 'pig' | 'dog' | 'goat' | 'boar' | 'monkey' | 'parrot' | 'crab' | 'tortoise' | 'seagull';
+export type AnimalId = 'chicken' | 'pig' | 'dog' | 'goat' | 'boar' | 'monkey' | 'parrot' | 'crab' | 'tortoise' | 'seagull'
+  | 'iguana' | 'flamingo' | 'hermit_crab' | 'pelican' | 'fruit_bat';
 
 export interface AnimalSpecies {
   id: AnimalId;
@@ -37,6 +40,11 @@ export const ANIMALS: Record<AnimalId, AnimalSpecies> = {
   crab: { id: 'crab', name: 'Sand Crab', color: '#e07a4a', habitat: 'beach', flies: false, speed: 0.8, roam: 6, blurb: 'Scuttles sideways into its burrow when you get close.' },
   tortoise: { id: 'tortoise', name: 'Giant Tortoise', color: '#6a7a4a', habitat: 'beach', flies: false, speed: 0.15, roam: 4, blurb: 'Older than the war. It will outlive it too.' },
   seagull: { id: 'seagull', name: 'Seagull', color: '#f2f2ee', habitat: 'coast_air', flies: true, speed: 4, roam: 30, blurb: 'Wheeling over the shore, the first sign of land from the sea.' },
+  iguana: { id: 'iguana', name: 'Green Iguana', color: '#6f9a3c', habitat: 'beach', flies: false, speed: 0.4, roam: 5, blurb: 'Basking on the warm ground behind the beach. It bobs its head at rivals, and at you.' },
+  flamingo: { id: 'flamingo', name: 'Flamingo', color: '#f08a9c', habitat: 'beach', flies: false, speed: 0.3, roam: 3, blurb: 'Standing in a small flock at the edge of the water, sieving the shallows.' },
+  hermit_crab: { id: 'hermit_crab', name: 'Hermit Crab', color: '#d9764a', habitat: 'beach', flies: false, speed: 0.3, roam: 3, blurb: 'Carries a borrowed shell along the tideline and trades up when it finds a better one.' },
+  pelican: { id: 'pelican', name: 'Brown Pelican', color: '#8a7a68', habitat: 'coast_air', flies: true, speed: 3.5, roam: 30, blurb: 'Glides low along the shore on wide wings, watching for fish.' },
+  fruit_bat: { id: 'fruit_bat', name: 'Fruit Bat', color: '#5a4032', habitat: 'forest', flies: true, speed: 3, roam: 14, blurb: 'Hangs in the trees all day and comes out over the forest at dusk.' },
 };
 export const ANIMAL_IDS = Object.keys(ANIMALS) as AnimalId[];
 
@@ -74,6 +82,11 @@ export function animalMood(species: AnimalId, a: AtmosphereState): { awake: bool
     case 'boar': awake = a.daylight < 0.7; break; // crepuscular
     case 'crab': awake = a.daylight < 0.55; break; // out at dusk and after dark, burrowed by day
     case 'seagull': awake = true; present = a.daylight > 0.2 && a.storm < 0.6 && a.windStrength < 0.9; break;
+    case 'flamingo': awake = day; break;
+    case 'iguana': awake = a.daylight > 0.45; break; // needs the sun to warm up
+    case 'hermit_crab': awake = a.daylight > 0.3; break; // out by day, when the sand crabs are burrowed
+    case 'pelican': awake = true; present = a.daylight > 0.2 && a.storm < 0.6 && a.windStrength < 0.9; break;
+    case 'fruit_bat': awake = a.daylight < 0.3; break; // roosts by day
   }
   return { awake, shelter: wet && present, present };
 }
@@ -139,6 +152,36 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
     const p = i < 2 ? { x: village.x, z: village.z } : polar(def, hash(i, 91, def.seed) * TAU, 0.95);
     put('seagull', p.x, p.z);
   }
+  // Later arrivals. Keep these AFTER the original ten: every home's id and wander come from its place in this list.
+  // Iguanas bask on the dry ground behind the beach.
+  for (let k = 0, placed = 0; k < 200 && placed < 3; k++) {
+    const p = polar(def, hash(k, 101, def.seed) * TAU, 0.6 + 0.24 * hash(k, 102, def.seed));
+    const g = groundY(p.x, p.z);
+    if (g < 1.5 || g > 9 || pushOutOfStructures(p.x, p.z, 0.8).blocked) continue;
+    put('iguana', p.x, p.z); placed++;
+  }
+  // Flamingos stand in two small flocks at the water's edge.
+  for (let k = 0, flocks = 0; k < 160 && flocks < 2; k++) {
+    const p = polar(def, hash(k, 111, def.seed) * TAU, 0.93 + 0.05 * hash(k, 112, def.seed));
+    const g = groundY(p.x, p.z);
+    if (g < 0.45 || g > 1.4 || pushOutOfStructures(p.x, p.z, 2.5).blocked) continue;
+    for (let j = 0; j < 3; j++) {
+      const a = hash(k, 113 + j, def.seed) * TAU, q = { x: p.x + Math.cos(a) * 1.8, z: p.z + Math.sin(a) * 1.8 };
+      if (groundY(q.x, q.z) >= 0.45) put('flamingo', q.x, q.z);
+    }
+    flocks++;
+  }
+  // Hermit crabs on the sand.
+  for (let k = 0, placed = 0; k < 160 && placed < 5; k++) {
+    const p = polar(def, hash(k, 121, def.seed) * TAU, 0.9 + 0.08 * hash(k, 122, def.seed));
+    const g = groundY(p.x, p.z);
+    if (g < 0.5 || g > 2.2) continue;
+    put('hermit_crab', p.x, p.z); placed++;
+  }
+  // Fruit bats roost in the trees.
+  if (trees.length) for (let i = 0; i < 4; i++) { const t = trees[Math.floor(hash(i, 131, def.seed) * trees.length)]; put('fruit_bat', t.x, t.z); }
+  // Pelicans patrol the shore.
+  for (let i = 0; i < 2; i++) { const p = polar(def, hash(i, 141, def.seed) * TAU, 0.98); put('pelican', p.x, p.z); }
   homesCache.set(def.id, out);
   return out;
 }
@@ -171,7 +214,7 @@ export function animalAt(home: AnimalHome, t: number, atmo?: AtmosphereState): A
       return { id: home.id, species: home.species, islandId: home.islandId, x, y: groundY(x, z), z, heading: home.phase, state: 'idle', asleep: !mood.awake, sheltering: mood.shelter };
     }
     if (sp0.flies && (!mood.awake || mood.shelter)) {
-      // A parrot roosts (perched, low) or a storm drives it into the trees.
+      // A parrot or a bat roosts (perched, low), or a storm drives it into the trees.
       const x = home.x, z = home.z;
       return { id: home.id, species: home.species, islandId: home.islandId, x, y: groundY(x, z) + 3, z, heading: home.phase, state: 'idle', asleep: !mood.awake, sheltering: mood.shelter };
     }
@@ -180,12 +223,13 @@ export function animalAt(home: AnimalHome, t: number, atmo?: AtmosphereState): A
   const def = ISLANDS.find(i => i.id === home.islandId)!;
   const a = home.phase + t * (home.speed / Math.max(2, home.radius));
   if (sp.flies) {
-    // Wheel in a wide circle (gulls) or flit between trees (parrots), well above the ground.
-    const rad = home.species === 'seagull' ? home.radius * 1.4 + 20 : home.radius;
-    const x = home.x + Math.cos(a) * rad, z = home.z + Math.sin(a * (home.species === 'seagull' ? 1 : 0.7)) * rad * (home.species === 'seagull' ? 1 : 0.6);
-    const base = home.species === 'seagull' ? 14 : 5;
-    const y = Math.max(groundY(x, z), 0) + base + 3 * Math.sin(a * 3 + home.phase);
-    const vx = -Math.sin(a), vz = Math.cos(a * (home.species === 'seagull' ? 1 : 0.7)) * (home.species === 'seagull' ? 1 : 0.42);
+    // Wheel in a wide circle (gulls, pelicans) or flit between trees (parrots, bats), well above the ground.
+    const soars = home.species === 'seagull' || home.species === 'pelican';
+    const rad = soars ? home.radius * 1.4 + 20 : home.radius;
+    const x = home.x + Math.cos(a) * rad, z = home.z + Math.sin(a * (soars ? 1 : 0.7)) * rad * (soars ? 1 : 0.6);
+    const base = home.species === 'seagull' ? 14 : home.species === 'pelican' ? 8 : home.species === 'fruit_bat' ? 7 : 5;
+    const y = Math.max(groundY(x, z), 0) + base + (home.species === 'pelican' ? 1.5 : 3) * Math.sin(a * 3 + home.phase);
+    const vx = -Math.sin(a), vz = Math.cos(a * (soars ? 1 : 0.7)) * (soars ? 1 : 0.42);
     return { id: home.id, species: home.species, islandId: home.islandId, x, y, z, heading: Math.atan2(vx, vz), state: 'fly' };
   }
   // Walkers: a lazy figure-eight, stopping now and then (idle ~ a third of the time).

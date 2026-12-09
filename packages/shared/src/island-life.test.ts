@@ -94,7 +94,7 @@ describe('animals through the day and the weather', () => {
     for (const i of ISLANDS) for (const h of islandHomes(i)) {
       for (const a of [sky(MIDNIGHT, 'clear'), sky(NOON, 'storm'), sky(DUSK, 'rain')]) {
         const x = animalAt(h, 123.4, a), y = animalAt(h, 987.6, a);
-        if (x.hidden) { expect(h.species).toBe('seagull'); continue; }
+        if (x.hidden) { expect(['seagull', 'pelican']).toContain(h.species); continue; }
         if (x.asleep || x.sheltering) {
           expect(x.state).toBe('idle');
           expect([x.x, x.z]).toEqual([y.x, y.z]);
@@ -112,7 +112,7 @@ describe('animals through the day and the weather', () => {
   it('is unchanged when no atmosphere is given', () => {
     const h = islandHomes(ISLANDS[0])[0];
     expect(animalAt(h, 50)).toEqual(animalAt(h, 50, undefined));
-    expect(ANIMAL_IDS.length).toBe(10);
+    expect(ANIMAL_IDS.length).toBe(15);
     expect(atmosphereAt(MS).time).toBe(MS);
   });
 });

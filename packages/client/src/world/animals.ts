@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { ANIMALS, animalsNear, type Animal, type AnimalId, type AtmosphereState } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { Mesher, hashStr } from './mesher';
+import { loadAnimalModels } from './env-models';
 
 /** Animals are drawn within this distance (m) of the camera focus. */
 export const ANIMAL_RADIUS = 120;
@@ -131,14 +132,67 @@ const SPECS: Record<AnimalId, Spec> = {
     { anim: 'wing', pos: [-0.06, 0.02, 0.02], side: -1, build: m => { m.box(-0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(-0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
     { anim: 'wing', pos: [0.06, 0.02, 0.02], side: 1, build: m => { m.box(0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
   ] },
+  // The later arrivals. Their part order and joints are mirrored in tools/blender/make_animals.py (JOINTS), which supplies
+  // the finer Blender shapes; the boxes below are what is drawn until that file has loaded, or if it is missing.
+  iguana: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
+    { anim: 'body', pos: [0, 0.13, 0], build: m => { m.box(0, -0.06, 0, 0.16, 0.12, 0.5, SK('iguana'), shade(SK('iguana'), 0.8)); for (let i = 0; i < 5; i++) m.pyramid(0, 0.06, -0.18 + i * 0.09, 0.03, 0.05, 0.05, '#3f6a2a'); } },
+    { anim: 'head', pos: [0, 0.15, 0.27], build: m => { m.box(0, -0.04, 0.07, 0.1, 0.09, 0.16, SK('iguana')); m.box(0, -0.09, 0.03, 0.012, 0.06, 0.06, '#c9d48a'); } },
+    { anim: 'tail', pos: [0, 0.12, -0.25], build: m => { m.box(0, -0.03, -0.2, 0.07, 0.06, 0.4, SK('iguana')); m.box(0, -0.025, -0.5, 0.04, 0.035, 0.24, shade(SK('iguana'), 0.8)); } },
+    leg(-0.1, 0.09, 0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), 0, '#4f7a2c'), leg(0.1, 0.09, 0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), Math.PI, '#4f7a2c'),
+    leg(-0.1, 0.09, -0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), Math.PI, '#4f7a2c'), leg(0.1, 0.09, -0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), 0, '#4f7a2c'),
+  ] },
+  flamingo: { scale: 1, yawOffset: 0, amp: 0.45, parts: [
+    { anim: 'body', pos: [0, 0.72, 0], build: m => { m.box(0, -0.11, 0, 0.2, 0.22, 0.4, SK('flamingo'), lighten(SK('flamingo'), 0.15)); m.box(0, -0.02, -0.26, 0.08, 0.04, 0.14, '#e8708a'); } },
+    { anim: 'head', pos: [0, 0.8, 0.17], build: m => { m.box(0, 0, 0.03, 0.05, 0.4, 0.05, SK('flamingo')); m.box(0, 0.38, 0.07, 0.09, 0.09, 0.12, lighten(SK('flamingo'), 0.1)); m.box(0, 0.33, 0.16, 0.04, 0.07, 0.08, '#1f1a18'); } },
+    { anim: 'wing', pos: [-0.11, 0.76, 0], side: -1, build: m => m.box(-0.015, -0.12, -0.02, 0.03, 0.18, 0.34, '#e8708a') },
+    { anim: 'wing', pos: [0.11, 0.76, 0], side: 1, build: m => m.box(0.015, -0.12, -0.02, 0.03, 0.18, 0.34, '#e8708a') },
+    leg(-0.05, 0.62, 0, 0.62, 0.025, '#e07a8c', 0, '#e8708a'), leg(0.05, 0.62, 0, 0.62, 0.025, '#e07a8c', Math.PI, '#e8708a'),
+  ] },
+  hermit_crab: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
+    { anim: 'body', pos: [0, 0.06, 0], build: m => { m.cyl(0, -0.02, -0.03, 0.09, 0.06, 0.1, 6, '#e8dcc0', true); m.cone(0, 0.08, -0.04, 0.06, 0.07, 6, '#b8703f'); m.box(0, -0.03, 0.07, 0.085, 0.045, 0.07, SK('hermit_crab')); } },
+    { anim: 'claw', pos: [-0.06, 0.05, 0.1], side: -1, build: m => m.box(-0.015, -0.03, 0.04, 0.06, 0.05, 0.09, shade(SK('hermit_crab'), 1.1)) },
+    { anim: 'claw', pos: [0.06, 0.05, 0.1], side: 1, build: m => m.box(0.01, -0.02, 0.035, 0.04, 0.035, 0.07, shade(SK('hermit_crab'), 1.1)) },
+    ...[0.06, 0].flatMap((z, i) => [-1, 1].map((sd): PartSpec => ({ anim: 'leg', pos: [sd * 0.07, 0.05, z], phase: i * 2.1 + (sd > 0 ? Math.PI : 0), side: sd, build: m => m.box(sd * 0.04, -0.046, 0.02, 0.08, 0.014, 0.014, shade(SK('hermit_crab'), 0.8)) }))),
+  ] },
+  pelican: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
+    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.09, 0, 0.2, 0.18, 0.5, SK('pelican'), shade(SK('pelican'), 0.85)); m.box(0, -0.02, -0.32, 0.13, 0.03, 0.16, '#3d3630'); } },
+    { anim: 'head', pos: [0, 0.08, 0.26], build: m => { m.box(0, -0.02, 0.05, 0.11, 0.13, 0.14, '#f3efe2'); m.box(0, 0.0, 0.27, 0.05, 0.04, 0.32, '#e0a43a'); m.box(0, -0.06, 0.24, 0.04, 0.06, 0.2, '#c9783a'); } },
+    { anim: 'wing', pos: [-0.09, 0.03, 0.02], side: -1, build: m => { m.box(-0.27, 0, 0, 0.54, 0.025, 0.26, SK('pelican')); m.box(-0.59, 0, -0.02, 0.1, 0.026, 0.2, '#3d3630'); } },
+    { anim: 'wing', pos: [0.09, 0.03, 0.02], side: 1, build: m => { m.box(0.27, 0, 0, 0.54, 0.025, 0.26, SK('pelican')); m.box(0.59, 0, -0.02, 0.1, 0.026, 0.2, '#3d3630'); } },
+  ] },
+  fruit_bat: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
+    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.05, 0, 0.09, 0.1, 0.18, SK('fruit_bat'), lighten(SK('fruit_bat'), 0.1)); m.box(0, -0.04, 0.06, 0.1, 0.09, 0.07, '#a8703a'); } },
+    { anim: 'head', pos: [0, 0.02, 0.11], build: m => { m.box(0, -0.02, 0.03, 0.08, 0.08, 0.09, '#7a5638'); m.box(0, -0.015, 0.09, 0.03, 0.03, 0.04, SK('fruit_bat')); m.pyramid(-0.028, 0.06, 0.02, 0.03, 0.03, 0.05, '#3a2a22'); m.pyramid(0.028, 0.06, 0.02, 0.03, 0.03, 0.05, '#3a2a22'); } },
+    { anim: 'wing', pos: [-0.045, 0.02, 0], side: -1, build: m => m.box(-0.2, 0, -0.01, 0.4, 0.012, 0.2, '#3a2a22') },
+    { anim: 'wing', pos: [0.045, 0.02, 0], side: 1, build: m => m.box(0.2, 0, -0.01, 0.4, 0.012, 0.2, '#3a2a22') },
+  ] },
 };
 
 /** Every species has a model. */
 export const MODEL_SPECIES = Object.keys(SPECS) as AnimalId[];
 
+/** How many parts each species has (the Blender file must supply exactly these). */
+export const PART_COUNTS: Record<string, number> = Object.fromEntries(MODEL_SPECIES.map(sp => [sp, SPECS[sp].parts.length]));
+
 const geoCache = new Map<string, THREE.BufferGeometry>();
+/** Part shapes from the Blender file (world/env-models.ts), keyed `<species>:<part>`; empty until it has loaded. */
+const modelGeo = new Map<string, THREE.BufferGeometry>();
+/** Use Blender-made part shapes where a species has ALL of its parts in `parts`; null goes back to the code-built shapes. */
+export function setAnimalPartModels(parts: Map<string, THREE.BufferGeometry> | null): AnimalId[] {
+  modelGeo.clear();
+  const used: AnimalId[] = [];
+  if (parts) for (const sp of MODEL_SPECIES) {
+    const n = SPECS[sp].parts.length;
+    if (!Array.from({ length: n }, (_, i) => parts.has(`${sp}:${i}`)).every(Boolean)) continue;
+    for (let i = 0; i < n; i++) modelGeo.set(`${sp}:${i}`, parts.get(`${sp}:${i}`)!);
+    used.push(sp);
+  }
+  return used;
+}
 function partGeometry(sp: AnimalId, i: number): THREE.BufferGeometry {
   const key = `${sp}:${i}`;
+  const fromFile = modelGeo.get(key);
+  if (fromFile) return fromFile;
   let g = geoCache.get(key);
   if (!g) { const m = new Mesher().base(0, 0, 0, 0); SPECS[sp].parts[i].build(m); g = m.toGeometry(); geoCache.set(key, g); }
   return g;
@@ -147,6 +201,14 @@ let material: THREE.MeshLambertMaterial | null = null;
 function animalMaterial(): THREE.MeshLambertMaterial {
   if (!material) material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   return material;
+}
+
+/** Sculpted Blender shapes bring their own smooth normals; the code-built boxes are flat-shaded. */
+let smoothMaterial: THREE.MeshLambertMaterial | null = null;
+function partMaterial(sp: AnimalId, i: number): THREE.MeshLambertMaterial {
+  if (!modelGeo.has(`${sp}:${i}`)) return animalMaterial();
+  if (!smoothMaterial) smoothMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+  return smoothMaterial;
 }
 
 export interface AnimalModel {
@@ -162,7 +224,7 @@ export function buildAnimalModel(species: AnimalId): AnimalModel {
   const root = new THREE.Group();
   root.userData.skipAutoShadow = true;
   const parts: AnimalModel['parts'] = spec.parts.map((p, i) => {
-    const mesh = new THREE.Mesh(partGeometry(species, i), animalMaterial());
+    const mesh = new THREE.Mesh(partGeometry(species, i), partMaterial(species, i));
     mesh.position.set(...p.pos);
     mesh.userData.skipAutoShadow = true;
     mesh.frustumCulled = true;
@@ -233,7 +295,9 @@ export function animateModel(model: AnimalModel, c: AnimCtx): void {
         else if (sp === 'pig' || sp === 'boar') pitch = c.state === 'idle' ? 0.35 + Math.sin(c.t * 2 + c.seed * 5) * 0.12 : 0;           // rooting
         else if (sp === 'goat') pitch = c.state === 'idle' ? 0.4 * Math.max(0, Math.sin(c.t * 0.6 + c.seed * 7)) : 0;                       // grazing
         else if (sp === 'tortoise') pitch = Math.sin(c.t * 0.5 + c.seed * 3) * 0.12;
-        else if (sp === 'seagull' || sp === 'parrot') pitch = Math.sin(c.t * 1.3 + c.seed * 6) * 0.1;
+        else if (sp === 'seagull' || sp === 'parrot' || sp === 'pelican' || sp === 'fruit_bat') pitch = Math.sin(c.t * 1.3 + c.seed * 6) * 0.1;
+        else if (sp === 'flamingo') pitch = c.state === 'idle' ? 1.15 * Math.max(0, Math.sin(c.t * 0.7 + c.seed * 9)) : 0;                    // head down, sieving the shallows
+        else if (sp === 'iguana') pitch = c.state === 'idle' && Math.sin(c.t * 0.9 + c.seed * 11) > 0.2 ? -0.3 * Math.abs(Math.sin(c.t * 7)) : 0; // head bobs
         // Asleep: head down on the chest; hunched: tucked in against the rain.
         mesh.rotation.x = pitch * (1 - rest) + rest * 1.0 + hunch * 0.45;
         mesh.rotation.y = clamp(c.look, -0.9, 0.9) * c.near * (1 - rest); // turns to watch the player (not when asleep)
@@ -248,7 +312,12 @@ export function animateModel(model: AnimalModel, c: AnimCtx): void {
       case 'wing': {
         const side = p.side ?? 1;
         if (rest > 0.5 || hunch > 0.5) mesh.rotation.z = -side * 0.12; // folded
-        else if (fly) mesh.rotation.z = side * Math.sin(c.t * (sp === 'seagull' ? 3.6 : 16) + c.seed * 9) * (sp === 'seagull' ? 0.42 : 0.7); // flap (gentle glide for gulls)
+        else if (fly) {
+          // flap: a gentle glide for gulls and pelicans, slow deep beats for bats, a blur for parrots
+          const soars = sp === 'seagull' || sp === 'pelican';
+          const rate = sp === 'seagull' ? 3.6 : sp === 'pelican' ? 2.6 : sp === 'fruit_bat' ? 9 : 16;
+          mesh.rotation.z = side * Math.sin(c.t * rate + c.seed * 9) * (soars ? 0.42 : sp === 'fruit_bat' ? 0.85 : 0.7);
+        }
         else if (sp === 'chicken' && scared) mesh.rotation.z = side * (0.5 + Math.sin(c.t * 30) * 0.5); // flutter
         else mesh.rotation.z = -side * 0.12; // folded
         break;
@@ -266,7 +335,7 @@ export function animateModel(model: AnimalModel, c: AnimCtx): void {
     }
   }
   // Gulls bank into their wide circle; parrots dip a little as they flit.
-  model.root.rotation.z = sp === 'seagull' ? -0.3 : 0;
+  model.root.rotation.z = sp === 'seagull' ? -0.3 : sp === 'pelican' ? -0.22 : 0;
   model.root.rotation.x = sp === 'parrot' ? Math.sin(c.t * 5 + c.seed * 7) * 0.12 : 0;
 }
 
@@ -308,9 +377,21 @@ export class AnimalLayer {
   private lastQuality: Quality = 'medium';
   private lastT = 0;
 
+  private disposed = false;
+
   constructor(private scene: THREE.Scene) {
     this.group.name = 'island-animals';
     scene.add(this.group);
+    // The Blender shapes arrive a moment later (or never): swap them into the models already made.
+    void loadAnimalModels().then(parts => { if (parts && !this.disposed) this.useModels(parts); });
+  }
+
+  /** Switch to Blender-made part shapes (null = back to the code-built ones), also on models already drawn or pooled. */
+  useModels(parts: Map<string, THREE.BufferGeometry> | null): AnimalId[] {
+    const used = setAnimalPartModels(parts);
+    const all = [...this.active.values()].map(e => e.model).concat(...this.pool.values());
+    for (const m of all) m.parts.forEach((p, i) => { p.mesh.geometry = partGeometry(m.species, i); p.mesh.material = partMaterial(m.species, i); });
+    return used;
   }
 
   /** How many animals are currently drawn (tests and budgets). */
@@ -395,11 +476,13 @@ export class AnimalLayer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.scene.remove(this.group);
     this.active.clear();
     this.pool.clear();
     for (const g of geoCache.values()) g.dispose();
     geoCache.clear();
     material?.dispose(); material = null;
+    smoothMaterial?.dispose(); smoothMaterial = null;
   }
 }
