@@ -1,8 +1,9 @@
 // Voyage loop on the REAL Game (same harness as islands-mod/runtime-game.test.ts): Guide -> fragment -> champion -> defeat line
 // -> turn-in -> reward, then persistence through the land snapshot.
 import { describe, expect, it } from 'vitest';
-import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, bindPoints, bindOf, clearOfIslands, BOARDING, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
+import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, DAY_LENGTH_MS, VOYAGE_HULL_READY_FLAG, VOYAGE_QUEST, VOYAGE_ITEM as VI, TOLLIVER, restPoints, readyDay, voyageDay, bindPoints, bindOf, clearOfIslands, BOARDING, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
 import { Game } from './game.js';
+import { SHIP_CLASSES } from '@ahoy/shared';
 import { LandStore } from './land-store.js';
 
 function setup() {
@@ -10,6 +11,7 @@ function setup() {
   const rng = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
   const game = new Game({ now: () => now, rng, log: () => {} });
   const steps = (sec: number) => { for (let i = 0; i < sec * TICK_RATE; i++) { now += 1000 / TICK_RATE; game.step(); } };
+  const jump = (ms: number) => { now += ms; };
   const msgs: any[] = [];
   const conn = game.connect(m => msgs.push(m), () => {});
   const send = (m: unknown) => game.handle(conn, m);
@@ -45,7 +47,7 @@ function setup() {
     e.lastAttacker = pid; e.self.hp = 0;
     steps(0.2);
   };
-  return { game, steps, send, pid, msgs, place, last, talk, slay };
+  return { game, steps, send, pid, msgs, place, last, talk, slay, jump };
 }
 
 describe('voyage loop on the real Game', () => {
@@ -307,5 +309,102 @@ describe('home port / bind point (real Game)', () => {
     expect(ship.x).toBeCloseTo(a!.seaX, 3);
     expect(ship.z).toBeCloseTo(a!.seaZ, 3);
     expect(clearOfIslands(ship.x, ship.z, 40)).toBe(true);
+  });
+});
+
+describe('shipwright + tavern rest (real Game)', () => {
+  const S = VOYAGE.shipwright;
+  const wright = () => voyageNpcPosition(VOYAGE_NPC.wright);
+  const rest = () => restPoints().find(r => r.islandId === 'saltborn_cay')!;
+  const talkTo = (t: ReturnType<typeof setup>, pick?: string) => {
+    const w = wright(); t.place(w.x, w.z);
+    t.send({ t: 'npc_talk', npc: VOYAGE_NPC.wright });
+    const view = t.last('dialogue').view;
+    if (pick) { const c = view.choices.find((x: any) => x.text.includes(pick)); expect(c, pick).toBeTruthy(); t.send({ t: 'npc_choose', npc: VOYAGE_NPC.wright, node: view.node, index: c.index }); }
+    return view;
+  };
+  const flags = (t: ReturnType<typeof setup>) => t.game.land.progress(t.pid).flags;
+
+  it('accept hint: the dialogue view tells the client which choice starts a quest', () => {
+    const t = setup();
+    const view = talkTo(t);
+    expect(view.choices.find((c: any) => c.accept)?.accept).toBe(VOYAGE_QUEST.hull);
+  });
+
+  it('deliver supplies -> timer starts -> not ready -> rest pays and finishes it -> plating -> stronger hull, and it all persists', () => {
+    const t = setup();
+    t.game.store.get(t.pid)!.gold = 100;
+    talkTo(t, 'fetch');
+    t.game.land.grant(t.pid, 'test:wood', { items: [{ item: S.supplyItem, qty: S.supplyQty }] });
+    talkTo(t, 'Hand over');
+    expect(t.game.land.itemCount(t.pid, S.supplyItem)).toBe(0);
+    const day0 = voyageDay(flags(t), t.game.now());
+    expect(readyDay(flags(t))).toBe(day0 + S.readyAfterDays);               // "ready by tomorrow"
+    expect(flags(t)).not.toContain(VOYAGE_HULL_READY_FLAG);
+    expect(talkTo(t).text).toMatch(/ready by tomorrow/i);
+    // rest at the tavern: refused from afar, charged at the door
+    t.place(0, 0); t.msgs.length = 0; t.send({ t: 'isl_rest', point: rest().id });
+    expect(t.last('quest_result')).toMatchObject({ ok: false });
+    t.place(rest().x, rest().z);
+    t.send({ t: 'isl_rest', point: rest().id });
+    expect(t.last('quest_result')).toMatchObject({ ok: true });
+    expect(t.game.store.get(t.pid)!.gold).toBe(100 - VOYAGE.rest.price);
+    expect(voyageDay(flags(t), t.game.now())).toBe(day0 + VOYAGE.rest.days);
+    expect(flags(t)).toContain(VOYAGE_HULL_READY_FLAG);
+    expect(readyDay(flags(t))).toBeUndefined();
+    // collect the plating
+    talkTo(t, 'Fit it');
+    expect(t.game.land.itemCount(t.pid, VI.plating)).toBe(1);
+    // every ship launched afterwards is plated
+    const base = SHIP_CLASSES.light_skiff.maxHull;
+    t.send({ t: 'launch', shipClass: 'light_skiff' });
+    const ship = [...t.game.world.ships.values()].find(s => s.captainId === t.pid)!;
+    expect(ship.maxHull).toBeGreaterThan(Math.round(base * 0.5));
+    expect(ship.maxHull).toBe(ship.hull);
+    const reloaded = new LandStore();
+    reloaded.restore(JSON.parse(JSON.stringify(t.game.land.snapshot())));
+    expect(reloaded.progress(t.pid).items[VI.plating]).toBe(1);
+    expect(reloaded.progress(t.pid).quests[VOYAGE_QUEST.hull]).toBe('claimed');
+  });
+
+  it('plating really adds the configured share of hull', () => {
+    const plain = setup(), plated = setup();
+    plated.game.land.grant(plated.pid, 'test:plate', { items: [{ item: VI.plating, qty: 1 }] });
+    // setup() launches immediately, so compare a second launch after returning to the lobby is unnecessary: relaunch both fresh
+    const hullOf = (t: ReturnType<typeof setup>) => [...t.game.world.ships.values()].find(s => s.captainId === t.pid)!.maxHull;
+    const a = hullOf(plain);
+    // launch a second ship for the plated player on a fresh game
+    const g = new Game({ now: () => 1_800_000_000_000, rng: () => 0.5, log: () => {} });
+    const msgs: any[] = []; const conn = g.connect(m => msgs.push(m), () => {});
+    g.handle(conn, { t: 'hello', v: PROTOCOL_VERSION, name: 'P' }); g.handle(conn, { t: 'choose_faction', faction: 'tide_reavers' });
+    const pid = msgs.find(m => m.t === 'welcome').playerId;
+    g.land.grant(pid, 'test:plate', { items: [{ item: VI.plating, qty: 1 }] });
+    g.handle(conn, { t: 'launch', shipClass: 'light_skiff' });
+    const b = [...g.world.ships.values()].find(s => s.captainId === pid)!.maxHull;
+    expect(b).toBe(Math.round(a * (1 + S.hullBonusFrac)));
+    void hullOf(plated);
+  });
+
+  it('real time also finishes the work: a day passing flags it without any rest', () => {
+    const t = setup();
+    talkTo(t, 'fetch');
+    t.game.land.grant(t.pid, 'test:wood', { items: [{ item: S.supplyItem, qty: S.supplyQty }] });
+    talkTo(t, 'Hand over');
+    t.steps(2);
+    expect(flags(t)).not.toContain(VOYAGE_HULL_READY_FLAG);
+    t.jump(DAY_LENGTH_MS + 1000);
+    t.steps(2);
+    expect(flags(t)).toContain(VOYAGE_HULL_READY_FLAG);
+    expect(t.last('quest_result').message).toMatch(/hull/);
+  });
+
+  it('refuses to rest without the gold, and never charges for the refusal', () => {
+    const t = setup();
+    t.game.store.get(t.pid)!.gold = VOYAGE.rest.price - 1;
+    t.place(rest().x, rest().z);
+    t.send({ t: 'isl_rest', point: rest().id });
+    expect(t.last('quest_result')).toMatchObject({ ok: false });
+    expect(t.game.store.get(t.pid)!.gold).toBe(VOYAGE.rest.price - 1);
+    expect(flags(t).some(f => f.startsWith('rest:'))).toBe(false);
   });
 });

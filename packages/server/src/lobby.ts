@@ -1,6 +1,6 @@
 // Lobby actions (GDD §15.1): faction choice, ammo packs, crafting, launch, join crew.
 import {
-  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft, bindOf, bindPointById, islandById,
+  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft, bindOf, bindPointById, islandById, VOYAGE,
   type ClientMessage,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
@@ -96,6 +96,8 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
     ammo: maxAmmo, maxAmmo, now, npcCrew, shipDesign,
   });
   p.gold -= hireCost;
+  // Wright Tolliver's hull plating (voyage loop side quest): a permanent bonus on every ship this player launches.
+  if (game.land.itemCount(player.id, 'hull_plating') > 0) { ship.maxHull = Math.round(ship.maxHull * (1 + VOYAGE.shipwright.hullBonusFrac)); ship.hull = ship.maxHull; }
   ship.captainId = player.id;
   ship.crew.push({ playerId: player.id, name: p.name, station: 'helm', isCaptain: true });
   game.world.addShip(ship);

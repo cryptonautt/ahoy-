@@ -73,7 +73,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
   root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
-  const quests = mountQuests(root, store, net);
+  const quests = mountQuests(root, store, net, modal);
   mountIslandShop(root, store, net, quests.world, modal);
   mountVoyage(net, quests.world, modal);
   mountIslandHud(root, store, net, quests.world);

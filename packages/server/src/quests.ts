@@ -19,6 +19,8 @@ export interface QuestCtx {
   send(pid: string, msg: QuestS2C): void;
   /** Everyone sees world changes (repaired dock, cleared cove). */
   broadcast(msg: QuestS2C): void;
+  /** Optional: told about every batch of quest effects (the host reacts, e.g. starts a timer when a delivery completes). */
+  onEffects?(pid: string, effects: QuestEffect[]): void;
 }
 
 export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number }; /** Extra visit/discover zones beyond Saltborn's own. */ zones?: { id: string; x: number; z: number; radius: number }[] }
@@ -157,7 +159,7 @@ export class QuestService {
   private showDialogue(pid: string, n: NpcDef, node: string | null, opens: ('shop' | 'train' | 'board')[]): void {
     const shown = node === null ? undefined : showNode(this.defs, this.ctx.progress(pid), this.dialogues.get(n.dialogue)!, node);
     this.ctx.send(pid, { t: 'dialogue', view: shown
-      ? { npc: n.id, node: shown.id, text: shown.text, choices: shown.choices.map(c => ({ index: c.index, text: c.choice.text })), opens }
+      ? { npc: n.id, node: shown.id, text: shown.text, choices: shown.choices.map(c => { const acc = c.choice.actions?.find(a => a.t === 'accept'); return { index: c.index, text: c.choice.text, ...(acc && acc.t === 'accept' ? { accept: acc.quest } : {}) }; }), opens }
       : opens.length ? { npc: n.id, node: '', text: '', choices: [], opens } : null });
   }
 
@@ -178,5 +180,6 @@ export class QuestService {
     const rej = effects.find(e => e.t === 'rejected');
     if (rej && notifyReject) this.ctx.send(pid, { t: 'quest_result', ok: false, message: (rej as { reason: string }).reason });
     this.ctx.send(pid, { t: 'quest_state', progress: state, effects });
+    this.ctx.onEffects?.(pid, effects);
   }
 }

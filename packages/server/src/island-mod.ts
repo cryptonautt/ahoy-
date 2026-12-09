@@ -4,7 +4,7 @@ import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, makeRng,
   islandById, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
-  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
+  anchoragePos, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
 import { CombatSystem, worldCombatHost } from './combat.js';
@@ -35,6 +35,13 @@ export class IslandMod {
       now: () => game.now(),
       send: (pid, msg) => game.send(pid, msg),
       broadcast: msg => { for (const pl of game.players.values()) game.sendTo(pl, msg); },
+      // Shipwright: once the supplies are delivered, "ready by tomorrow" starts on the player's own voyage clock.
+      onEffects: (pid, fx) => {
+        if (fx.some(e => e.t === 'objective_done' && e.quest === VOYAGE_QUEST.hull && e.objective === 'supplies')) {
+          const p = game.land.progress(pid);
+          p.flags = withReadyDay(p.flags, voyageDay(p.flags, game.now()) + VOYAGE.shipwright.readyAfterDays);
+        }
+      },
     }, {
       quests: [...SALTBORN_QUESTS, ...VOYAGE_QUESTS],
       npcs: [...SALTBORN_NPCS, ...VOYAGE_NPCS],
@@ -112,6 +119,7 @@ export class IslandMod {
       if (st) this.game.sendTo(player, st);
       return true;
     }
+    if (t === 'isl_rest') { this.rest(player, (msg as unknown as { point: string }).point); return true; }
     if (t === 'isl_bind') { this.bind(player, (msg as unknown as { point: string }).point); return true; }
     if (t === 'isl_fish') { this.fish(player, (msg as unknown as { spot: string }).spot); return true; }
     if (t === 'isl_gate') { this.runtime.tryGate(player.id, (msg as { gateId: string }).gateId); return true; }
@@ -132,6 +140,42 @@ export class IslandMod {
     p.flags = withBind(p.flags, point.id);
     this.quests.sync(player.id);
     say(true, `Home port set: ${point.name}.`);
+  }
+
+  /** Sleep at a tavern door: pays the price, skips this player's own voyage clock forward, and finishes any work that is due. */
+  private rest(player: Player, pointId: string): void {
+    const say = (ok: boolean, message: string) => this.game.send(player.id, { t: 'quest_result', ok, message });
+    const sw = this.game.world.swimmers.get(player.id);
+    const point = restPointById(pointId);
+    if (!point) return say(false, 'There is no bed here.');
+    if (!sw || !sw.ashore || sw.state.phase === 'dead') return say(false, 'You must be standing at the tavern door.');
+    if (Math.hypot(sw.state.x - point.x, sw.state.z - point.z) > VOYAGE.rest.reachM + 1.5) return say(false, 'Too far from the tavern door.');
+    const prof = player.profile;
+    if (prof.gold < VOYAGE.rest.price) return say(false, `A bed costs ${VOYAGE.rest.price} gold, and you do not have it.`);
+    prof.gold -= VOYAGE.rest.price;
+    this.game.profileChanged(player);
+    const p = this.game.land.progress(player.id);
+    p.flags = withRest(p.flags, VOYAGE.rest.days);
+    const done = this.finishDueWork(player.id);
+    this.quests.sync(player.id);
+    say(true, `You sleep until morning. It is day ${voyageDay(p.flags, this.game.now())} of your voyage.${done ? ' Wright Tolliver\'s work on your hull is done.' : ''}`);
+  }
+
+  /** Shipwright timer: when the player's voyage day reaches the ready day, flag the work as done. Returns true if it just finished. */
+  private finishDueWork(pid: string): boolean {
+    const p = this.game.land.progress(pid);
+    if (!timerDue(p.flags, this.game.now())) return false;
+    p.flags = [...withReadyDay(p.flags, undefined), VOYAGE_HULL_READY_FLAG];
+    return true;
+  }
+  private timerAcc = 0;
+  private checkTimers(dt: number): void {
+    this.timerAcc += dt; if (this.timerAcc < 1) return; this.timerAcc = 0;
+    for (const pl of this.game.players.values()) {
+      if (!this.finishDueWork(pl.id)) continue;
+      this.quests.sync(pl.id);
+      this.game.send(pl.id, { t: 'quest_result', ok: true, message: 'Wright Tolliver\'s work on your hull should be done by now.' });
+    }
   }
 
   private readonly castAt = new Map<string, number>();
@@ -224,6 +268,7 @@ export class IslandMod {
   /** Run after stepSwimmers each tick. */
   step(dt: number): void {
     this.checkDepartures(dt);
+    this.checkTimers(dt);
     this.stepStormWall();
     const events = this.combat.step(dt);
     this.runtime.step(dt);

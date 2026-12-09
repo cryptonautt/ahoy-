@@ -6,6 +6,7 @@ import { doorOf, islandLayout, type Building } from '../settlements.js';
 import { saltbornLayout, saltbornStandable } from '../saltborn/zones.js';
 import { SALTBORN_NPCS, npcPosition } from '../saltborn/npcs.js';
 import { VOYAGE_DIALOGUE, VOYAGE_NPC } from './ids.js';
+import { restPoints } from './rest.js';
 
 export const GULLET: NpcDef = {
   id: VOYAGE_NPC.guide, name: 'The Gullet', title: 'Tavern Gossip', island: 'saltborn_cay', services: ['dialogue', 'rumors'], range: 3.2,
@@ -19,13 +20,18 @@ export const VESS: NpcDef = {
   id: VOYAGE_NPC.quartermaster, name: 'Quartermaster Vess', title: 'Harbor Quartermaster', island: 'saltborn_cay', services: ['dialogue', 'merchant'], range: 3.2,
   look: 'tally-slate, brass buttons', anchor: { by: 'building', settlement: 'hamlet', hamlet: 'Net Landing', building: 'campfire' }, dialogue: 'dlg_vess',
 };
-export const VOYAGE_NPCS: NpcDef[] = [GULLET, MARROW, VESS];
+export const TOLLIVER: NpcDef = {
+  id: VOYAGE_NPC.wright, name: 'Wright Tolliver', title: 'Shipwright', island: 'saltborn_cay', services: ['dialogue', 'workbench'], range: 3.2,
+  look: 'sawdust apron, tarred hands', anchor: { by: 'building', settlement: 'village', building: 'boat_shed' }, dialogue: 'dlg_tolliver',
+};
+export const VOYAGE_NPCS: NpcDef[] = [GULLET, MARROW, VESS, TOLLIVER];
 
 /** The cast-viewer reference model each NPC wears, and the pose they hold. */
-export const VOYAGE_NPC_STYLE: Record<string, { model: 'tavern-guide' | 'fisher-deckhand' | 'harbor-quartermaster'; pose: 'wave' | 'fishing' | 'idle' }> = {
+export const VOYAGE_NPC_STYLE: Record<string, { model: 'tavern-guide' | 'fisher-deckhand' | 'harbor-quartermaster' | 'shipwright-repair-master'; pose: 'wave' | 'fishing' | 'idle' | 'repair' }> = {
   [VOYAGE_NPC.guide]: { model: 'tavern-guide', pose: 'wave' },
   [VOYAGE_NPC.fisher]: { model: 'fisher-deckhand', pose: 'fishing' },
   [VOYAGE_NPC.quartermaster]: { model: 'harbor-quartermaster', pose: 'idle' },
+  [VOYAGE_NPC.wright]: { model: 'shipwright-repair-master', pose: 'repair' },
 };
 
 const memo = new Map<string, { x: number; z: number }>();
@@ -34,7 +40,7 @@ export const NPC_CLEARANCE = 4.5;
 /** Every existing interactable post on Saltborn Cay (structures, containers, gatherables, named NPCs). */
 export function saltbornInteractables(): { x: number; z: number }[] {
   const L = saltbornLayout();
-  return [...L.structures, ...L.containers, ...L.gatherables, ...SALTBORN_NPCS.map(n => npcPosition(n))].map(o => ({ x: o.x, z: o.z }));
+  return [...L.structures, ...L.containers, ...L.gatherables, ...SALTBORN_NPCS.map(n => npcPosition(n)), ...restPoints()].map(o => ({ x: o.x, z: o.z }));
 }
 function standBy(b: Building | undefined, fallback: { x: number; z: number }, laterals: number[], taken: { x: number; z: number }[]): { x: number; z: number } {
   if (!b) return fallback;
@@ -65,6 +71,7 @@ export function voyageNpcPosition(id: string): { x: number; z: number } {
   if (id === VOYAGE_NPC.guide) p = standBy(village.buildings.find(b => b.kind === 'tavern'), village, wide, taken);
   else if (id === VOYAGE_NPC.fisher) p = standBy(landing.buildings.find(b => b.kind === 'fishing_rack'), landing, [1.8, -1.8, ...wide], taken);
   else if (id === VOYAGE_NPC.quartermaster) p = standBy(landing.buildings.find(b => b.kind === 'campfire'), landing, wide, taken);
+  else if (id === VOYAGE_NPC.wright) p = standBy(village.buildings.find(b => b.kind === 'boat_shed'), village, wide, taken);
   else p = { x: village.x, z: village.z };
   memo.set(id, p);
   return p;

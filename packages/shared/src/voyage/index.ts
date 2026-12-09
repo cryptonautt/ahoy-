@@ -7,3 +7,5 @@ export * from './dialogue.js';
 export * from './gates.js';
 export * from './fishing.js';
 export * from './bind.js';
+export * from './clock.js';
+export * from './rest.js';

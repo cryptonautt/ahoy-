@@ -7,6 +7,8 @@ import { QuestWorld, setQuestWorld } from '../world/quest-world';
 import { interactRegistry } from '../world/interact';
 import { getOnFoot } from '../world/onfoot';
 import { QuestUI } from './quest-ui';
+import { showConfirmCard } from './confirm-card';
+import type { Modal } from './modal';
 import { opensNotice } from './journal-model';
 import './quest.css';
 
@@ -15,7 +17,7 @@ const NPC_NAMES = new Map<string, string>([...SALTBORN_NPCS, ...VOYAGE_NPCS, BRA
 // Faction champions speak their defeat line through the dialogue box under their own name.
 for (const s of VOYAGE_CHAIN) NPC_NAMES.set(s.champion.id, s.champion.name);
 
-export function mountQuests(root: HTMLElement, store: Store, net: Connection): { el: HTMLElement; world: QuestWorld; ui: QuestUI } {
+export function mountQuests(root: HTMLElement, store: Store, net: Connection, modal?: Modal): { el: HTMLElement; world: QuestWorld; ui: QuestUI } {
   let ui!: QuestUI;
   let talking = false;
   const setTalking = (on: boolean) => {
@@ -33,6 +35,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection): {
     item: id => ITEM_BY_ID.get(id)?.name ?? id,
     npc: id => NPC_NAMES.get(id) ?? id,
   });
+  if (modal) ui.confirm = o => showConfirmCard(modal, o);
   ui.onClose = () => setTalking(false);
   ui.onJournal = open => { const o = getOnFoot()?.overlay; if (open) o?.openModal('journal'); else o?.closeModal('journal'); };
   world.register(interactRegistry);

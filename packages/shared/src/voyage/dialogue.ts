@@ -2,7 +2,7 @@
 // First matching variant wins; the latest step is listed first (progress is monotonic, so at most one step is relevant).
 import type { DialogueChoice, DialogueDef, DialogueCond } from '../quests/types.js';
 import { VOYAGE_CHAIN } from './chain.js';
-import { VOYAGE_DIALOGUE, VOYAGE_NPC, VOYAGE_QUEST } from './ids.js';
+import { VOYAGE_DIALOGUE, VOYAGE_HULL_READY_FLAG, VOYAGE_NPC, VOYAGE_QUEST } from './ids.js';
 
 const st = (quest: string, status: string | string[]): DialogueCond => ({ quest, status: status as never });
 const claim = (text: string, quest: string): DialogueChoice => ({ text, next: 'hub',
@@ -45,4 +45,21 @@ const VESS_DLG: DialogueDef = { id: 'dlg_vess', npc: VOYAGE_NPC.quartermaster, s
   { text: 'The harbor pays by the fish, no haggling. Sprats are small coin, eels are gold. Show me what you caught.', choices: [{ text: 'Sell my catch.', actions: [{ t: 'shop' }] }, later] },
 ] }] };
 
-export const VOYAGE_DIALOGUES: DialogueDef[] = [{ id: VOYAGE_DIALOGUE, npc: VOYAGE_NPC.guide, start: 'hub', nodes: [{ id: 'hub', variants }] }, MARROW_DLG, VESS_DLG];
+const hq = VOYAGE_QUEST.hull;
+const TOLLIVER_DLG: DialogueDef = { id: 'dlg_tolliver', npc: VOYAGE_NPC.wright, start: 'hub', nodes: [{ id: 'hub', variants: [
+  { when: [st(hq, 'claimed')], text: 'She rides lower in the water than she ought, and she will not sink. Good plating, if I say so myself.' },
+  { when: [st(hq, 'active'), { objective: { quest: hq, id: 'supplies' }, done: true }, { flag: VOYAGE_HULL_READY_FLAG }],
+    text: 'Plated and pitched, as promised. Every hull you launch will carry it.',
+    choices: [{ text: 'Fit it.', actions: [{ t: 'event', event: { kind: 'return', target: VOYAGE_NPC.wright } }, { t: 'claim', quest: hq }] }] },
+  { when: [st(hq, 'completed')], text: 'Plated and pitched, as promised.', choices: [{ text: 'Fit it.', actions: [{ t: 'claim', quest: hq }] }] },
+  { when: [st(hq, 'active'), { objective: { quest: hq, id: 'supplies' }, done: true }],
+    text: 'Good timber. The plating will be ready by tomorrow. Sleep at the Saltwick tavern if you cannot wait the night out.' },
+  { when: [st(hq, 'active'), { item: 'driftwood', qty: 6 }], text: 'That is the driftwood. Hand it over and I will start tonight.',
+    choices: [{ text: 'Hand over six driftwood.', actions: [{ t: 'event', event: { kind: 'deliver', target: 'driftwood', qty: 6 } }] }] },
+  { when: [st(hq, 'active')], text: 'Six lengths of driftwood, Captain, off the Saltborn shore. Anything less and the plating will not hold.' },
+  { when: [st(hq, 'available')], text: 'That hull of yours has seen better days. Bring me six lengths of driftwood and I will plate her so she shrugs off cannon fire. Ready by tomorrow.',
+    choices: [{ text: 'I will fetch the timber.', actions: [{ t: 'accept', quest: hq }] }, later] },
+  { text: 'Mind the shavings.' },
+] }] };
+
+export const VOYAGE_DIALOGUES: DialogueDef[] = [{ id: VOYAGE_DIALOGUE, npc: VOYAGE_NPC.guide, start: 'hub', nodes: [{ id: 'hub', variants }] }, MARROW_DLG, VESS_DLG, TOLLIVER_DLG];

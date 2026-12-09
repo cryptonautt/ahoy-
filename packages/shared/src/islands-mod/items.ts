@@ -78,6 +78,7 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'gear_ember_cannon', name: 'Ember Breaching Cannon', desc: 'A short cannon that can break the rock barrier at Rumour Rock.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'gear_saltborn_lantern', name: 'Salt-ward Lantern', desc: 'Shows the hidden ways around Saltborn Cay.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'gear_stormcaller_sail', name: 'Stormcaller\'s Sail', desc: 'A sail that lets a ship pass through storm walls.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'hull_plating', name: 'Reinforced Hull Plating', desc: 'Wright Tolliver\'s work: every ship you launch has a stronger hull.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   // Voyage loop fishing economy (prices live in voyage/config.ts). Fish carry cargoKind 'fish' so every merchant that buys fish buys them.
   I({ id: 'fishing_rod', name: 'Fishing Rod', desc: 'A sturdy rod. Cast it at any fishing rack with bait on the hook.', category: 'utility', stack: 1, sell: 0, persistent: true }),
   I({ id: 'bait', name: 'Bait', desc: 'A pinch of bait. One goes on the hook per cast.', category: 'utility', stack: VOYAGE.fishing.baitStackMax, sell: 0 }),

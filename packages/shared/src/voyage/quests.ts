@@ -38,5 +38,16 @@ const finalQuest: QuestDef = {
   rewards: { gold: VOYAGE.finalGold, flags: [VOYAGE_FLAG.complete] },
 };
 
-export const VOYAGE_QUESTS: QuestDef[] = [...stepQuests, finalQuest];
+/** Side quest: Wright Tolliver plates the player's hull once the supplies are delivered and a day has passed. */
+const hullQuest: QuestDef = {
+  id: VOYAGE_QUEST.hull, name: 'A Stronger Hull', island: 'saltborn_cay', giver: VOYAGE_NPC.wright, abandonable: true,
+  summary: 'Wright Tolliver will plate your hull for good if you bring him driftwood. The work is ready by tomorrow: rest at a tavern to pass the night.',
+  objectives: [
+    { id: 'supplies', kind: 'deliver', target: VOYAGE.shipwright.supplyItem, count: VOYAGE.shipwright.supplyQty, text: `Bring ${VOYAGE.shipwright.supplyQty} driftwood to Wright Tolliver`, hint: 'Driftwood washes up along the Saltborn Cay shore.' },
+    { id: 'collect', kind: 'return', target: VOYAGE_NPC.wright, after: ['supplies'], text: 'Collect the plating from Wright Tolliver (ready by tomorrow)' },
+  ],
+  rewards: { items: [{ item: VOYAGE_ITEM.plating, qty: 1 }] },
+};
+
+export const VOYAGE_QUESTS: QuestDef[] = [...stepQuests, finalQuest, hullQuest];
 export const VOYAGE_QUEST_DEFS = indexQuests(VOYAGE_QUESTS);
