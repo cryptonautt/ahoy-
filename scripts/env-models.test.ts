@@ -155,7 +155,7 @@ describe('tree models', () => {
         const t = find(p.x, p.z)!;
         expect(t).toBeDefined();
         expect(p.y).toBeCloseTo(t.y - 0.1, 4);
-        expect(s.x).toBeCloseTo(t.h, 4); expect(s.y).toBeCloseTo(t.h, 4); expect(s.z).toBeCloseTo(t.h, 4);
+        expect(s.x).toBeCloseTo(t.h * (t.w ?? 1), 4); expect(s.y).toBeCloseTo(t.h, 4); expect(s.z).toBeCloseTo(t.h * (t.w ?? 1), 4);
         seen++;
       }
       expect(seen).toBe(plan.length * 2);

@@ -9,8 +9,12 @@ export interface CombatPorts {
   send(intent: CombatIntent): void;
   /** Facing/aim in the 0 = +Z, + toward +X convention, or null when not available. */
   aim(): number | null;
-  /** True only while standing on land with no modal open. */
+  /** True only while the weapons are usable: on land or walking the deck, never at the helm or in the water, no modal open. */
   active(): boolean;
+  /** Where the fighter is: 'deck' limits keys to the few that do not clash with ship controls. Absent = 'island'. */
+  mode?(): 'island' | 'deck';
+  /** Found (single-tier) weapons the player holds, e.g. the Old Rusty Sword. */
+  found?(): WeaponId[];
   /** Highest unlocked tier per family (LandProgress.weaponTiers). */
   tiers(): Partial<Record<WeaponFamily, number>>;
   /** The persisted equipped weapon (LandProgress.equipped), used to restore the loadout after a reconnect. */
@@ -34,9 +38,14 @@ export interface CombatPorts {
 export const SHEATHE_AFTER_SEC = 4;
 /** On-foot combat keys. J / K stay with the Journal / Skills panels (they used to double-fire as attack / guard), and
  *  Space and Z are unused on land. I opens the equipment panel, Y draws / sheathes the weapon. */
-export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
+export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3', 'Digit4'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
 /** Pointer buttons: 0 = left (attack), 2 = right (guard). */
 export const BUTTONS = { attack: 0, guard: 2 } as const;
+
+/** Number-key order: the forgeable families, then the Old Rusty Sword. */
+const SLOT_FAMILIES = [...WEAPON_FAMILIES, 'sword'] as const;
+/** On the ship's deck Q/E/R and 1-5 belong to the ship (broadsides, stations), so only these keys fight. */
+const DECK_KEYS = new Set<string>(['Space', 'KeyZ', 'KeyI', 'KeyY']);
 
 export class CombatController {
   weapon: WeaponId | null = null;
@@ -58,6 +67,7 @@ export class CombatController {
   owned(): WeaponId[] {
     const t = this.ports.tiers(); const out: WeaponId[] = [];
     for (const f of WEAPON_FAMILIES) { const tier = t[f] ?? 0; if (tier >= 1) out.push(weaponId(f, Math.min(4, tier) as 1 | 2 | 3 | 4)); }
+    for (const id of this.ports.found?.() ?? []) if (WEAPONS[id]) out.push(id);
     return out;
   }
   private def(): WeaponDef | null { return this.weapon ? WEAPONS[this.weapon] ?? null : null; }
@@ -156,6 +166,7 @@ export class CombatController {
 
   key(code: string, down: boolean): boolean {
     if (!this.ports.active()) return false;
+    if (this.ports.mode?.() === 'deck' && down && !DECK_KEYS.has(code)) return false;
     if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.attackDown() : this.attackUp(); return true; }
     if ((KEYS.guard as readonly string[]).includes(code)) { down ? this.guardDown() : this.guardUp(); return true; }
     if ((KEYS.equipment as readonly string[]).includes(code)) { if (down) this.ports.toggleEquipment?.(); return true; }
@@ -165,11 +176,11 @@ export class CombatController {
     if ((KEYS.next as readonly string[]).includes(code)) { this.cycle(1); return true; }
     if ((KEYS.prev as readonly string[]).includes(code)) { this.cycle(-1); return true; }
     const slot = (KEYS.slots as readonly string[]).indexOf(code);
-    if (slot >= 0) { const fam = WEAPON_FAMILIES[slot]; const id = this.owned().find((w) => WEAPONS[w].family === fam); if (id) this.switchTo(id); return true; }
+    if (slot >= 0) { const fam = SLOT_FAMILIES[slot]; const id = this.owned().find((w) => WEAPONS[w].family === fam); if (id) this.switchTo(id); return true; }
     return false;
   }
   pointer(button: number, down: boolean): boolean {
-    if (!this.ports.active()) return false;
+    if (!this.ports.active() || this.ports.mode?.() === 'deck') return false;   // the deck's mouse belongs to the camera and prompts
     if (button === BUTTONS.attack) { down ? this.attackDown() : this.attackUp(); return true; }
     if (button === BUTTONS.guard) { down ? this.guardDown() : this.guardUp(); return true; }
     return false;

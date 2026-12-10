@@ -8,7 +8,7 @@ import {
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
 } from '@ahoy/shared';
-import type { EnemyArchetypeId, ItemId, WeaponId } from '../../shared/src/mod/contract.js';
+import { isFoundWeapon, type EnemyArchetypeId, type ItemId, type WeaponId } from '../../shared/src/mod/contract.js';
 import type { Vec2 } from '../../shared/src/types.js';
 import { landAt, pushOutOfStructures } from '@ahoy/shared';
 
@@ -28,7 +28,13 @@ export const COMBAT_SERVER = {
   maxIntentsPerSec: 12,
 } as const;
 
-export interface CombatantView { id: string; x: number; z: number; hp: number; maxHp: number; alive: boolean; ashore: boolean }
+/** Where a combatant is, which decides whether on-foot weapons work: `island` / `deck` fight; `helm` (steering), `post` (working
+ *  a station) and `water` (swimming / diving) do not. */
+export type Stance = 'island' | 'deck' | 'helm' | 'post' | 'water';
+export interface CombatantView { id: string; x: number; z: number; hp: number; maxHp: number; alive: boolean; ashore: boolean; /** Absent = derived from `ashore` (island / water). */ stance?: Stance }
+export const stanceOf = (c: Pick<CombatantView, 'ashore' | 'stance'>): Stance => c.stance ?? (c.ashore ? 'island' : 'water');
+/** Weapons work only standing on land or walking the deck. */
+export const canFight = (c: Pick<CombatantView, 'ashore' | 'stance'>): boolean => { const s = stanceOf(c); return s === 'island' || s === 'deck'; };
 export interface CombatHost {
   /** Single accessor so only one place changes if the on-foot state moves out of swimmers. null = vanished. */
   getCombatant(id: string): CombatantView | null;
@@ -40,6 +46,8 @@ export interface CombatHost {
   spendItem(id: string, item: ItemId, qty: number): boolean;
   /** Highest unlocked tier per family (LandProgress.weaponTiers) plus persisted equipped weapon. */
   unlockedTier(id: string, family: string): number;
+  /** Found (single-tier) weapons are owned by holding the item. Optional: hosts without them own none. */
+  ownsFound?(id: string, weapon: WeaponId): boolean;
   equipped(id: string): WeaponId | undefined;
   setEquipped(id: string, weapon: WeaponId): void;
   /** True when the straight line between two points is blocked (walls, huts, trees). */
@@ -114,7 +122,9 @@ export class CombatSystem {
     }
     return p;
   }
-  private unlocked(id: string, w: WeaponDef): boolean { return this.host.unlockedTier(id, w.family) >= w.tier; }
+  private unlocked(id: string, w: WeaponDef): boolean { return isFoundWeapon(w.id) ? !!this.host.ownsFound?.(id, w.id) : this.host.unlockedTier(id, w.family) >= w.tier; }
+  /** Position + stance of a player for event interest and enemy views (deck players are not swimmers). */
+  where(id: string): CombatantView | null { return this.host.getCombatant(id); }
   /** Mirror authoritative hp/pos into the Defender before resolving anything against the player. */
   private sync(id: string, p: PlayerCombat, c: CombatantView, aim?: number): void {
     p.def.maxHp = c.maxHp; p.def.hp = c.hp; p.def.pos = { x: c.x, z: c.z }; if (aim !== undefined) p.def.heading = aim;
@@ -124,7 +134,9 @@ export class CombatSystem {
     const c = this.host.getCombatant(id);
     if (!c) return deny(intent.seq, 'not_ashore');
     if (!c.alive) return deny(intent.seq, 'dead');
-    if (!c.ashore) return deny(intent.seq, 'not_ashore');
+    // Choosing which weapon is equipped is allowed anywhere; swinging, guarding and reloading need a free pair of hands:
+    // never at the helm, never working a station, never swimming.
+    if (intent.t !== 'combat_switch' && !canFight(c)) { const st = stanceOf(c); return deny(intent.seq, st === 'helm' ? 'helm' : st === 'post' ? 'at_post' : 'swimming'); }
     const p = this.player(id);
     // rate limit
     p.intentWindow = p.intentWindow.filter((t) => this.clock - t < 1);
@@ -173,6 +185,8 @@ export class CombatSystem {
         const ammo = w.kind === 'ranged' ? (p.magKind as 'standard' | 'piercing' | 'shrapnel') : undefined;
         const impact = weaponTiming(w, r.comboIndex).impactSec;
         // The blade lands when the animation's cut does, not when the button was pressed.
+        // Tell everyone nearby the swing happened (remote animation). Emitted here, after validation, never relayed from the client.
+        this.events.push({ t: 'combat_swing', playerId: id, weapon: w.id, comboIndex: r.comboIndex, aim: intent.aim, x: c.x, z: c.z });
         if (impact > 0) this.strikes.push({ at: this.clock + impact, id, comboIndex: r.comboIndex, riposte, aim: intent.aim });
         else this.resolveSwing(id, p, from, intent.aim, r.comboIndex, riposte, ammo);
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
@@ -191,7 +205,7 @@ export class CombatSystem {
     this.strikes = this.strikes.filter((x) => x.at > this.clock);
     for (const st of due) {
       const p = this.players.get(st.id), c = this.host.getCombatant(st.id);
-      if (!p || !c || !c.alive || !c.ashore || p.def.staggerLeft > 0) continue;
+      if (!p || !c || !c.alive || !canFight(c) || p.def.staggerLeft > 0) continue;
       this.resolveSwing(st.id, p, { x: c.x, z: c.z }, st.aim, st.comboIndex, st.riposte);
     }
   }
@@ -248,7 +262,7 @@ export class CombatSystem {
       this.sync(id, p, c);
       stepDefender(p.def, dt); stepWeapon(p.ws, p.weapon, dt);
       p.riposteLeft = Math.max(0, p.riposteLeft - dt);
-      if (!c.alive || !c.ashore) { setGuard(p.def, false); }
+      if (!c.alive || !canFight(c)) { setGuard(p.def, false); }
     }
     this.flushStrikes();
     const noises = this.noises; this.noises = [];
@@ -343,6 +357,7 @@ const wrap = (a: number) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -
 
 // ───────── adapter onto the existing swimmer state (integration owner wires the call site) ─────────
 import type { World } from './world/world.js';
+import { presencePos } from './world/deck.js';
 /** The slice of LandStore / LandProgress this system needs. */
 export interface LandLike {
   itemCount(playerId: string, item: ItemId): number;
@@ -359,14 +374,27 @@ export const islandTerrain = {
     return false;
   },
 };
+/** A player who is aboard (not a swimmer): helm, a station post, or walking the deck. World position = ship pose + deck offset. */
+function aboardView(world: World, id: string): CombatantView | null {
+  const ship = world.shipOfPlayer(id); if (!ship) return null;
+  const crew = ship.crew.find(c => c.playerId === id); if (!crew) return null;
+  const pres = world.deck.get(id);
+  const walking = pres?.atPost === false;
+  const stance: Stance = walking ? 'deck' : crew.station === 'helm' ? 'helm' : 'post';
+  // Ship-local (+X port, +Z bow) to world, rotated by the heading.
+  const p = pres ? presencePos(pres, world.lastNow) : { x: 0, z: 0 };
+  const sin = Math.sin(ship.heading), cos = Math.cos(ship.heading);
+  return { id, x: ship.x + p.x * cos + p.z * sin, z: ship.z - p.x * sin + p.z * cos, hp: 30, maxHp: 30, alive: !ship.sinking, ashore: false, stance };
+}
 export function worldCombatHost(world: World, land: LandLike, terrain: { standable(x: number, z: number): boolean; occluded(a: Vec2, b: Vec2): boolean } = islandTerrain): CombatHost {
   const view = (id: string): CombatantView | null => {
-    const sw = world.swimmers.get(id); if (!sw) return null;
-    return { id, x: sw.state.x, z: sw.state.z, hp: sw.state.hp, maxHp: 30, alive: sw.state.phase !== 'dead' && sw.state.hp > 0 && sw.respawnIn <= 0, ashore: !!sw.ashore };
+    const sw = world.swimmers.get(id);
+    if (sw) return { id, x: sw.state.x, z: sw.state.z, hp: sw.state.hp, maxHp: 30, alive: sw.state.phase !== 'dead' && sw.state.hp > 0 && sw.respawnIn <= 0, ashore: !!sw.ashore, stance: sw.ashore ? 'island' : 'water' };
+    return aboardView(world, id);
   };
   return {
     getCombatant: view,
-    combatants: () => [...world.swimmers.keys()].map(view).filter((v): v is CombatantView => !!v),
+    combatants: () => [...world.swimmers.keys()].map(view).filter((v): v is CombatantView => !!v),   // swimmers only: enemies never target the deck
     damagePlayer: (id, amount) => { const sw = world.swimmers.get(id); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
     itemCount: (id, item) => land.itemCount(id, item),
     spendItem: (id, item, qty) => land.spend(id, [{ item, qty }]),
@@ -376,6 +404,7 @@ export function worldCombatHost(world: World, land: LandLike, terrain: { standab
       for (let t = 4; t > best; t--) if ((p.items?.[`${family}_t${t}`] ?? 0) > 0) { best = t; break; }
       return best;
     },
+    ownsFound: (id, w) => (land.progress(id).items?.[w] ?? 0) > 0,
     equipped: (id) => land.progress(id).equipped,
     setEquipped: (id, w) => { land.progress(id).equipped = w; },
     occluded: terrain.occluded, standable: terrain.standable,

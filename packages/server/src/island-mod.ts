@@ -2,12 +2,12 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
-  islandById, type ClientMessage, type ServerMessage,
+  islandById, ISLANDS, islandLayout, caveSnakes, type ClientMessage, type ServerMessage,
   SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
-import { CombatSystem, worldCombatHost } from './combat.js';
+import { CombatSystem, canFight, islandTerrain, worldCombatHost } from './combat.js';
 import { QuestService } from './quests.js';
 import { IslandRuntime } from './islands-mod/runtime.js';
 import { handleMerchantMsg, type StockState } from './islands-mod/merchant-handler.js';
@@ -78,6 +78,30 @@ export class IslandMod {
     };
     this.armEncounters();
     this.armChampions();
+    this.armWildlife();
+  }
+
+  /** Combat wildlife (separate from the decorative fauna): snakes in the caves, a boar defends each island's high ground. */
+  private armWildlife(): void {
+    // Snakes live in the cave interiors (shared/caves.ts owns their homes); a short leash keeps them on the open floor.
+    for (const s of caveSnakes()) this.combat.spawn({ id: `wild:snake:${s.id}`, archetype: 'snake', x: s.x, z: s.z, heading: 0, respawnSec: 90, radius: 3 });
+    for (const def of ISLANDS) {
+      const pois = islandLayout(def).pois;
+      const place = (kind: string, archetype: 'snake' | 'boar', count: number, ring: number, tag: string) => {
+        for (const poi of pois.filter(p => p.kind === kind)) for (let i = 0; i < count; i++) {
+          // Walk a ring around the site until a standable spot turns up.
+          for (let k = 0; k < 12; k++) {
+            const a = (i * 2.4 + k * 0.9) + poi.yaw, r = ring + (k % 3);
+            const x = poi.x + Math.sin(a) * r, z = poi.z + Math.cos(a) * r;
+            if (!islandTerrain.standable(x, z)) continue;
+            this.combat.spawn({ id: `wild:${tag}:${poi.id}:${i}`, archetype, x, z, heading: a + Math.PI, respawnSec: 120, radius: 14 });
+            break;
+          }
+        }
+      };
+      place('ridge', 'boar', 1, 5, 'boar');
+      place('lookout', 'boar', 1, 5, 'boar');
+    }
   }
 
   /** One named faction champion per island of the voyage chain. They return after `respawnSec` so a retry is always possible. */
@@ -290,9 +314,9 @@ export class IslandMod {
   }
 
   private nearEvent(pid: string, e: object): boolean {
-    const sw = this.game.world.swimmers.get(pid); if (!sw) return false;
+    const me = this.combat.where(pid); if (!me) return false;   // swimmers and players aboard alike
     const { x, z } = e as { x?: number; z?: number };
-    return x === undefined || z === undefined || Math.hypot(sw.state.x - x, sw.state.z - z) < 90;
+    return x === undefined || z === undefined || Math.hypot(me.x - x, me.z - z) < 90;
   }
 
   private onEnemyDied(e: { enemyId: string; lootTable: string; killerId: string | null }): void {
@@ -325,9 +349,9 @@ export class IslandMod {
 
   /** Per-snapshot interest view for an ashore player. */
   enemiesFor(pid: string): ServerMessage | null {
-    const sw = this.game.world.swimmers.get(pid);
-    if (!sw || !sw.ashore) return null;
-    const enemies = this.combat.views({ x: sw.state.x, z: sw.state.z });
+    const me = this.combat.where(pid);
+    if (!me || !canFight(me)) return null;   // ashore or walking the deck; not at the helm, a post, or in the water
+    const enemies = this.combat.views({ x: me.x, z: me.z });
     return enemies.length ? { t: 'combat_enemies', enemies } : null;
   }
 }

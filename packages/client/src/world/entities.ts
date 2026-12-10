@@ -190,7 +190,15 @@ export class EntityManager implements EffectsLookup {
   }
 
   /** Your own swimmer/walker figure (combat plays clips on it), or null when not shown. */
-  ownCharacter(): Character | null { return this.swimmers.ownCharacter(this.myPlayerId); }
+  ownCharacter(): Character | null { return this.myPlayerId ? this.characterOf(this.myPlayerId) : null; }
+
+  /** Any human's figure: their swimmer/walker ashore, else their body on a ship's deck (combat clips play on it). */
+  characterOf(playerId: string): Character | null {
+    const sw = this.swimmers.ownCharacter(playerId);
+    if (sw) return sw;
+    for (const e of this.ships.values()) { const c = e.crew.character(playerId); if (c) return c; }
+    return null;
+  }
 
   /** Your swimmer / boarder world position, when you are overboard. */
   ownSwimmerPose(): { x: number; y: number; z: number; phase: SwimmerPublic['phase'] } | null {

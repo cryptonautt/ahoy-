@@ -6,6 +6,7 @@
 // huts, tents and fishing racks), dirt PATHS joining them, and a FOREST on every part of the land they do not occupy.
 
 import { placePois, type Poi } from './island-pois.js';
+import { scatterRocks, rockSolidR, type Rock } from './island-scatter.js';
 import { ISLANDS, ISLAND_SCALE, groundY, hash, islandRel, keepShoreDistance, noise2, shoreRadius, type IslandDef } from './islands.js';
 
 export type BuildingKind =
@@ -64,7 +65,11 @@ export interface Settlement {
 }
 
 export type TreeKind = 'palm' | 'broadleaf' | 'pine' | 'bush';
-export interface Tree { x: number; z: number; y: number; kind: TreeKind; h: number; /** Trunk radius (m): walkers cannot pass through it. */ r: number }
+export interface Tree {
+  x: number; z: number; y: number; kind: TreeKind; h: number;
+  /** Trunk radius (m): walkers cannot pass through it. */ r: number;
+  /** Canopy / girth scale (1 = the standard tree of that height): older trees are broad, saplings slim. */ w?: number;
+}
 
 export interface IslandLayout {
   islandId: string;
@@ -73,6 +78,8 @@ export interface IslandLayout {
   trees: Tree[];
   /** Points of interest (coves, ruins, wreckage, camps, lookouts, caves...): see island-pois.ts. */
   pois: Poi[];
+  /** Rocks, stones and formations (see island-scatter.ts); the solid ones are collision circles. */
+  rocks: Rock[];
 }
 
 // ───────── Names ─────────
@@ -315,8 +322,9 @@ export function islandLayout(def: IslandDef): IslandLayout {
     paths.push(trailTo(def, nearest, p, 40 + i));
   });
   // Forest everywhere else.
-  const trees = growForest(def, settlements, paths, pois);
-  const layout: IslandLayout = { islandId: def.id, settlements, paths, trees, pois };
+  const rocks = scatterRocks(def, settlements, paths, pois);
+  const trees = growForest(def, settlements, paths, pois, rocks);
+  const layout: IslandLayout = { islandId: def.id, settlements, paths, trees, pois, rocks };
   cache.set(def.id, layout);
   return layout;
 }
@@ -347,31 +355,183 @@ function distToPath(x: number, z: number, path: Path): number {
   return best;
 }
 
-function growForest(def: IslandDef, settlements: Settlement[], paths: Path[], pois: Poi[]): Tree[] {
+/**
+ * The vegetation of one island, grown in clusters instead of on a grid:
+ *   jungle   big irregular stands (dense canopy, bushes underneath) where the forest noise is high;
+ *   groves   small knots of one or two kinds of tree;
+ *   thickets bush-only tangles;
+ *   solitary trees standing alone in the open ground between;
+ *   shore palms in short loose rows behind the beach;
+ * plus bushes round the roots of clustered trees, round the larger rocks and in front of cave mouths. What is left stays
+ * open meadow, beach and bare rock, so every island has open, enclosed and overgrown stretches.
+ */
+function growForest(def: IslandDef, settlements: Settlement[], paths: Path[], pois: Poi[], rocks: Rock[]): Tree[] {
   const trees: Tree[] = [];
-  const target = Math.round(def.radius * def.radius * 0.022);
-  const clear = [...settlements.map(s => ({ x: s.x, z: s.z, r: s.radius + 5 })), ...pois.map(p => ({ x: p.x, z: p.z, r: p.radius + 3 }))];
-  for (let k = 0; k < target * 10 && trees.length < target; k++) {
-    const a = hash(k, 301, def.seed) * TAU, rel = 0.12 + 0.88 * Math.sqrt(hash(k, 302, def.seed));
-    const p = polar(def, a, rel);
+  const s = def.seed;
+  const target = Math.round(def.radius * def.radius * 0.022);       // trunks (not bushes) the island may hold
+  const bushCap = Math.round(target * 0.55);
+  const clear = [...settlements.map(c => ({ x: c.x, z: c.z, r: c.radius + 5 })), ...pois.filter(p => p.kind !== 'cave' && p.kind !== 'cliff').map(p => ({ x: p.x, z: p.z, r: p.radius + 3 })), ...pois.filter(p => p.kind === 'cave' || p.kind === 'cliff').map(p => ({ x: p.x, z: p.z, r: p.radius + 0.2 }))];
+  const solidRocks = rocks.filter(r => r.solid);
+  // Spacing grid (6 m cells) so trunks keep their distance.
+  const grid = new Map<number, Tree[]>();
+  const gk = (i: number, j: number): number => i * 73856 + j;
+  const near = (x: number, z: number): Tree[] => {
+    const out: Tree[] = [], ci = Math.floor(x / 6), cj = Math.floor(z / 6);
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) { const l = grid.get(gk(i, j)); if (l) out.push(...l); }
+    return out;
+  };
+  let trunks = 0, bushes = 0;
+  /** Try to plant; returns the tree or null when the spot is water, built on, on a trail, on a rock or crowded. */
+  const plant = (x: number, z: number, kind: TreeKind, h: number, w: number, spacing = 1.0): Tree | null => {
+    const y = groundY(x, z);
+    if (y < 0.55) return null;
+    const r = kind === 'bush' ? 0.3 + 0.12 * w : (kind === 'palm' ? 0.26 : 0.36) * (0.75 + 0.25 * w);
+    if (clear.some(c => Math.hypot(x - c.x, z - c.z) < c.r)) return null;
+    if (paths.some(pa => distToPath(x, z, pa) < pa.width + (kind === 'bush' ? 0.9 : 1.8))) return null;
+    for (const c of settlements) {
+      if (Math.hypot(x - c.x, z - c.z) > c.radius + 12) continue;
+      for (const b of c.buildings) if (Math.hypot(x - b.x, z - b.z) < Math.max(b.w, b.d) * 0.7 + (kind === 'bush' ? 1.6 : 2.5)) return null;
+    }
+    for (const k of solidRocks) if (Math.abs(k.x - x) < k.r + 1 && Math.abs(k.z - z) < k.r + 1 && Math.hypot(k.x - x, k.z - z) < rockSolidR(k) + r + 0.2) return null;
+    for (const o of near(x, z)) {
+      const gap = Math.hypot(o.x - x, o.z - z) - o.r - r;
+      if (gap < (o.kind === 'bush' || kind === 'bush' ? 0.35 : spacing)) return null;
+    }
+    const t: Tree = { x, z, y, kind, h, r, w };
+    trees.push(t);
+    const k = gk(Math.floor(x / 6), Math.floor(z / 6)), l = grid.get(k);
+    if (l) l.push(t); else grid.set(k, [t]);
+    if (kind === 'bush') bushes++; else trunks++;
+    return t;
+  };
+  /** The species for a spot from its height, the way the island climbs from beach palms to summit pines. */
+  const speciesAt = (y: number, roll: number, dense: number): TreeKind => {
+    if (y < 2.8) return roll < 0.8 ? 'palm' : 'bush';
+    if (y < def.peak * 0.5) return roll < 0.5 + 0.2 * dense ? 'broadleaf' : roll < 0.82 ? 'palm' : 'bush';
+    return roll < 0.75 ? 'pine' : roll < 0.9 ? 'broadleaf' : 'bush';
+  };
+  const dims = (kind: TreeKind, y: number, k: number, salt: number, age: number): { h: number; w: number } => {
+    const v = hash(k, salt, s);
+    const w = 0.78 + 0.5 * hash(k, salt + 1, s) + age * 0.15;
+    const base = kind === 'palm' ? 5.2 + v * 4.2 : kind === 'broadleaf' ? 5.5 + v * 5.5 : kind === 'pine' ? 6.5 + v * 6.5 : 0.9 + v * 0.9;
+    // Trees up on the exposed ground stay shorter.
+    return { h: base * (y > def.peak * 0.65 ? 0.82 : 1) * (0.9 + age * 0.2), w };
+  };
+  const forestness = (x: number, z: number): number => noise2(x / 62, z / 62, s + 5) * 0.65 + noise2(x / 24, z / 24, s + 6) * 0.35;
+  const pt = (a: number, rel: number): { x: number; z: number } => { const r = shoreRadius(def, a) * rel; return { x: def.x + Math.cos(a) * r, z: def.z + Math.sin(a) * r }; };
+  const centres: { x: number; z: number; rad: number; dense: number }[] = [];
+
+  // 1. Jungle: large stands. Centres sit where the forest noise is high; density fades towards the edge of each stand.
+  const jungles = Math.max(3, Math.round(def.radius / 26));
+  for (let k = 0, made = 0; k < 400 && made < jungles; k++) {
+    const c = pt(hash(k, 310, s) * TAU, 0.2 + 0.6 * Math.sqrt(hash(k, 311, s)));
+    if (groundY(c.x, c.z) < 2.2 || forestness(c.x, c.z) < 0.52) continue;
+    if (centres.some(o => Math.hypot(o.x - c.x, o.z - c.z) < (o.rad + 20))) continue;
+    const rad = 15 + hash(k, 312, s) * 17;
+    centres.push({ ...c, rad, dense: 0.6 + hash(k, 313, s) * 0.4 });
+    made++;
+  }
+  const jungleTrunks = Math.round(target * 0.55);
+  centres.forEach((c, ci) => {
+    const share = Math.round((jungleTrunks * c.rad * c.rad) / centres.reduce((a, o) => a + o.rad * o.rad, 0));
+    for (let k = 0, got = 0; k < share * 7 && got < share && trunks < target; k++) {
+      const a = hash(k, 320 + ci, s) * TAU, d = c.rad * Math.pow(hash(k, 321 + ci, s), 0.65);
+      // ragged edge: the stand's outline wobbles with the angle
+      if (d > c.rad * (0.7 + 0.5 * noise2(Math.cos(a) * 1.7 + ci * 9, Math.sin(a) * 1.7, s + 7))) continue;
+      const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d, y = groundY(x, z);
+      const kind = speciesAt(y, hash(k, 322 + ci, s), c.dense);
+      const { h, w } = dims(kind, y, k * 7 + ci, 330, 1 - d / c.rad);
+      if (plant(x, z, kind, h, w, kind === 'bush' ? 0 : 0.9 - c.dense * 0.5)) got++;
+    }
+  });
+  // 2. Groves: small knots of one kind, scattered where the forest noise is middling.
+  const groves = Math.round(def.radius / 8);
+  for (let k = 0, made = 0; k < groves * 10 && made < groves && trunks < target * 0.85; k++) {
+    const c = pt(hash(k, 340, s) * TAU, 0.15 + 0.78 * Math.sqrt(hash(k, 341, s)));
+    const y = groundY(c.x, c.z);
+    if (y < 1.0 || forestness(c.x, c.z) < 0.34) continue;
+    if (centres.some(o => Math.hypot(o.x - c.x, o.z - c.z) < o.rad * 0.8)) continue;
+    const kind = speciesAt(y, hash(k, 342, s) * 0.7, 0.5);
+    const kind2 = hash(k, 343, s) < 0.3 ? speciesAt(y, 0.55, 0.5) : kind;
+    const n = 4 + Math.floor(hash(k, 344, s) * 6), rad = 4.5 + hash(k, 345, s) * 4.5;
+    let got = 0;
+    for (let i = 0; i < n * 4 && got < n; i++) {
+      const a = hash(i, 346 + k, s) * TAU, d = rad * Math.sqrt(hash(i, 347 + k, s));
+      const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+      const kk = i % 3 === 2 ? kind2 : kind;
+      const { h, w } = dims(kk, y, k * 11 + i, 350, hash(i, 351 + k, s));
+      if (kk !== 'bush' && plant(x, z, kk, h, w)) got++;
+    }
+    if (got) { made++; centres.push({ ...c, rad: rad * 1.2, dense: 0.4 }); }
+  }
+  // 3. Shore palms: short loose rows behind the beach, with gaps for open sand.
+  const rows = Math.round(def.radius / 22);
+  for (let k = 0; k < rows * 6; k++) {
+    const a0 = hash(k, 360, s) * TAU;
+    if (noise2(Math.cos(a0) * 2.6 + 9, Math.sin(a0) * 2.6 + 9, s + 140) > 0.6 && hash(k, 361, s) < 0.7) continue;   // rocky coast: fewer palms
+    const n = 2 + Math.floor(hash(k, 362, s) * 4);
+    for (let i = 0; i < n; i++) {
+      const p = pt(a0 + i * (0.035 + hash(i, 363 + k, s) * 0.03), 0.82 + hash(i, 364 + k, s) * 0.1);
+      const y = groundY(p.x, p.z);
+      if (y < 0.9 || y > 3.2) continue;
+      const { h, w } = dims('palm', y, k * 5 + i, 365, hash(i, 366 + k, s));
+      plant(p.x, p.z, 'palm', h, w, 1.6);
+    }
+  }
+  // 4. Solitary trees in open ground: one at a time, well apart from everything else.
+  const lone = Math.round(def.radius / 6);
+  for (let k = 0, made = 0; k < lone * 12 && made < lone && trunks < target; k++) {
+    const p = pt(hash(k, 370, s) * TAU, 0.18 + 0.75 * Math.sqrt(hash(k, 371, s)));
     const y = groundY(p.x, p.z);
-    if (y < 0.55) continue;
-    // Forest patches: clumps of noise, thinner toward the beach and on the bare summit.
-    const patch = noise2(p.x / 38, p.z / 38, def.seed + 5);
-    if (patch < 0.38 && y > 2.5) continue;
-    if (y > def.peak * 0.82 && hash(k, 303, def.seed) < 0.85) continue;
-    if (clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r)) continue;
-    if (paths.some(pa => distToPath(p.x, p.z, pa) < pa.width + 1.8)) continue;
-    // Keep clear of every building and the pier.
-    let blocked = false;
-    for (const s of settlements) for (const b of s.buildings) if (Math.hypot(p.x - b.x, p.z - b.z) < Math.max(b.w, b.d) * 0.7 + 2.5) { blocked = true; break; }
-    if (blocked) continue;
-    const roll = hash(k, 304, def.seed);
-    let kind: TreeKind, h: number, r: number;
-    if (y < 2.8) { kind = roll < 0.75 ? 'palm' : 'bush'; h = kind === 'palm' ? 5.5 + hash(k, 305, def.seed) * 3.5 : 1.1 + roll; r = kind === 'palm' ? 0.28 : 0.4; }
-    else if (y < def.peak * 0.5) { kind = roll < 0.65 ? 'broadleaf' : roll < 0.8 ? 'palm' : 'bush'; h = kind === 'broadleaf' ? 6 + hash(k, 305, def.seed) * 4 : kind === 'palm' ? 6 + hash(k, 305, def.seed) * 3 : 1.2; r = kind === 'bush' ? 0.4 : 0.4; }
-    else { kind = roll < 0.7 ? 'pine' : 'bush'; h = kind === 'pine' ? 7 + hash(k, 305, def.seed) * 5 : 1.2; r = kind === 'pine' ? 0.35 : 0.4; }
-    trees.push({ x: p.x, z: p.z, y, kind, h, r });
+    if (y < 1.0 || y > def.peak * 0.8 || forestness(p.x, p.z) > 0.5) continue;       // only in the open
+    if (near(p.x, p.z).length || centres.some(o => Math.hypot(o.x - p.x, o.z - p.z) < o.rad * 1.1)) continue;
+    const kind = speciesAt(y, hash(k, 372, s) * 0.8, 0.2);
+    if (kind === 'bush') continue;
+    const { h, w } = dims(kind, y, k * 13, 373, 0.8 + hash(k, 374, s) * 0.2);
+    if (plant(p.x, p.z, kind, h * 1.05, w * 1.1)) made++;
+  }
+  // 5. Thickets: bush-only tangles in the open and on the margins of the stands.
+  const thickets = Math.round(def.radius / 9);
+  for (let k = 0, made = 0; k < thickets * 10 && made < thickets && bushes < bushCap * 0.5; k++) {
+    const c = pt(hash(k, 380, s) * TAU, 0.2 + 0.72 * Math.sqrt(hash(k, 381, s)));
+    const y = groundY(c.x, c.z);
+    if (y < 1.0 || y > def.peak * 0.75) continue;
+    const n = 5 + Math.floor(hash(k, 382, s) * 9), rad = 3.5 + hash(k, 383, s) * 4;
+    let got = 0;
+    for (let i = 0; i < n * 3 && got < n; i++) {
+      const a = hash(i, 384 + k, s) * TAU, d = rad * Math.sqrt(hash(i, 385 + k, s));
+      const { h, w } = dims('bush', y, k * 17 + i, 386, hash(i, 387 + k, s));
+      if (plant(c.x + Math.cos(a) * d, c.z + Math.sin(a) * d, 'bush', h, w)) got++;
+    }
+    if (got) made++;
+  }
+  // 6. Understory: bushes at the roots of clustered trees, at the foot of the bigger rocks and by the cave mouths.
+  const clustered = trees.filter(t => t.kind !== 'bush');
+  for (let i = 0; i < clustered.length && bushes < bushCap; i++) {
+    const t = clustered[i];
+    if (hash(i, 390, s) > 0.3 || !near(t.x, t.z).some(o => o !== t && o.kind !== 'bush' && Math.hypot(o.x - t.x, o.z - t.z) < 5)) continue;   // not for loners
+    const a = hash(i, 391, s) * TAU, d = t.r + 0.6 + hash(i, 392, s) * 1.4;
+    const { h, w } = dims('bush', t.y, i, 393, hash(i, 394, s));
+    plant(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d, 'bush', h * 0.8, w);
+  }
+  rocks.forEach((r, i) => {
+    if ((r.cls !== 'rock' && r.cls !== 'boulder') || bushes >= bushCap || hash(i, 395, s) > 0.6) return;
+    for (let n = 0; n < 1 + Math.floor(hash(i, 396, s) * 2.5); n++) {
+      const a = hash(i, 397 + n, s) * TAU, d = r.r * (1.0 + hash(i, 398 + n, s) * 0.9) + 0.5;
+      const { h, w } = dims('bush', r.y, i * 3 + n, 399, hash(i, 400 + n, s));
+      plant(r.x + Math.cos(a) * d, r.z + Math.sin(a) * d, 'bush', h * 0.75, w);
+    }
+  });
+  for (const p of pois) {
+    if (p.kind !== 'cave' && p.kind !== 'cliff') continue;
+    const faceA = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
+    for (let i = 0; i < 14; i++) {
+      const a = faceA + 0.75 + (i / 14) * (TAU - 1.5) + (hash(i, 410, s) - 0.5) * 0.3, d = p.radius + 0.6 + hash(i, 411, s) * 5;
+      const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      const { h, w } = dims('bush', p.y, i, 412, hash(i, 413, s));
+      if (i % 4 === 3 && hash(i, 414, s) < 0.7) { plant(x, z, 'broadleaf', 5 + hash(i, 415, s) * 3, 0.8 + hash(i, 416, s) * 0.3, 0.6); continue; }
+      plant(x, z, 'bush', h, w);
+    }
   }
   return trees;
 }
@@ -440,6 +600,13 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
           const dx = x - o.x, dz = z - o.z, r = o.r + radius, d = Math.hypot(dx, dz);
           if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }
         }
+      }
+      for (const k of lay.rocks) {
+        if (!k.solid) continue;
+        const dx = x - k.x, dz = z - k.z;
+        if (Math.abs(dx) > k.r + radius + 0.5 || Math.abs(dz) > k.r + radius + 0.5) continue;
+        const r = rockSolidR(k) + radius, d = Math.hypot(dx, dz);
+        if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = k.x + ux * r; z = k.z + uz * r; }
       }
       for (const t of lay.trees) {
         const dx = x - t.x, dz = z - t.z;

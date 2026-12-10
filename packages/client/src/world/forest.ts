@@ -191,7 +191,7 @@ function populateModels(group: THREE.Group, def: IslandDef, trees: readonly Tree
         const lean = kind === 'palm' ? (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45 * MODEL_PALM_LEAN : 0;
         treeRot(t, lean);
         _p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
-        _m.compose(_p, _q, _s.setScalar(t.h));
+        _m.compose(_p, _q, _s.set(t.h * (t.w ?? 1), t.h, t.h * (t.w ?? 1)));
         trunks.setMatrixAt(i, _m); leaves.setMatrixAt(i, _m);
         treeTint(kind, t, leaves, i);
       });
@@ -224,11 +224,11 @@ function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree
       const lean = (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45;
       rot(t, lean);
       p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
-      m.compose(p, q, s.set(1.2, t.h, 1.2)); trunks.setMatrixAt(i, m);
+      m.compose(p, q, s.set(1.2 * (t.w ?? 1), t.h, 1.2 * (t.w ?? 1))); trunks.setMatrixAt(i, m);
       // Crown at the trunk top: the lean tilts the trunk toward +Z in its yaw frame.
       const up = new THREE.Vector3(0, t.h, 0).applyQuaternion(q);
       p.add(up);
-      m.compose(p, q, s.set(1, 1, 1)); crowns.setMatrixAt(i, m);
+      m.compose(p, q, s.set(t.w ?? 1, 1, t.w ?? 1)); crowns.setMatrixAt(i, m);
       tint('palm', t, crowns, i);
     });
   }
@@ -239,9 +239,9 @@ function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree
     broad.forEach((t, i) => {
       rot(t, (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.12);
       p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
-      m.compose(p, q, s.set(1.7, t.h * 0.55, 1.7)); trunks.setMatrixAt(i, m);
+      m.compose(p, q, s.set(1.7 * (t.w ?? 1), t.h * 0.55, 1.7 * (t.w ?? 1))); trunks.setMatrixAt(i, m);
       p.y += t.h * 0.5;
-      m.compose(p, q, s.set(t.h * 0.34, t.h * 0.3, t.h * 0.34)); canopy.setMatrixAt(i, m);
+      m.compose(p, q, s.set(t.h * 0.34 * (t.w ?? 1), t.h * 0.3, t.h * 0.34 * (t.w ?? 1))); canopy.setMatrixAt(i, m);
       tint('broadleaf', t, canopy, i);
     });
   }
@@ -252,9 +252,9 @@ function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree
     pines.forEach((t, i) => {
       rot(t, 0);
       p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
-      m.compose(p, q, s.set(1.4, t.h * 0.3, 1.4)); trunks.setMatrixAt(i, m);
+      m.compose(p, q, s.set(1.4 * (t.w ?? 1), t.h * 0.3, 1.4 * (t.w ?? 1))); trunks.setMatrixAt(i, m);
       p.y += t.h * 0.18;
-      m.compose(p, q, s.set(t.h * 0.2, t.h * 0.82, t.h * 0.2)); cones.setMatrixAt(i, m);
+      m.compose(p, q, s.set(t.h * 0.2 * (t.w ?? 1), t.h * 0.82, t.h * 0.2 * (t.w ?? 1))); cones.setMatrixAt(i, m);
       tint('pine', t, cones, i);
     });
   }
@@ -265,7 +265,7 @@ function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree
     bushes.forEach((t, i) => {
       rot(t, 0);
       p.set(t.x - def.x, t.y + t.h * 0.2, t.z - def.z);
-      m.compose(p, q, s.set(t.h * 0.55, t.h * 0.42, t.h * 0.55)); shrub.setMatrixAt(i, m);
+      m.compose(p, q, s.set(t.h * 0.55 * (t.w ?? 1), t.h * 0.42, t.h * 0.55 * (t.w ?? 1))); shrub.setMatrixAt(i, m);
       tint('bush', t, shrub, i);
     });
   }

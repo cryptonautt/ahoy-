@@ -40,7 +40,7 @@ export interface EnemyDef {
   /** Default drop table id (owned by islands-mod/items.ts LOOT_TABLES); zones override it per island via enemyVariant. */
   lootTable: string;
   /** Look kit for the procedural character (mapped outside Appearance packing). */
-  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean };
+  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean; /** Wildlife: drawn as this animal instead of a humanoid. */ animal?: 'snake' | 'boar' };
   xpTier: 1 | 2 | 3;
 }
 const A = (a: Partial<EnemyAttack> & Pick<EnemyAttack, 'id' | 'kind' | 'windupSec' | 'reach' | 'damage'>): EnemyAttack => ({
@@ -65,6 +65,11 @@ export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
     attacks: [A({ id: 'bite', kind: 'melee', windupSec: 0.4, reach: 1.4, damage: 9 }), A({ id: 'pounce', kind: 'pounce', windupSec: 0.8, activeSec: 0.4, reach: 5, minDist: 3, damage: 15, staggerPower: 5, knockback: 1.5 })], kit: { build: 1, scale: 0.9, hat: 'none', coat: 'hide', prop: 'none', mask: false } },
   elite: { id: 'elite', name: 'Champion', hp: 240, armor: 0.3, poise: 16, moveSpeed: 2, chaseSpeed: 4, perception: P(18, 12, 0.5, 2.4), blockChance: 0.3, evadeChance: 0.2, preferredDist: 0, flanks: false, callRadius: 14, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.elite', xpTier: 3,
     attacks: [A({ id: 'combo_a', kind: 'melee', windupSec: 0.5, reach: 2, damage: 14 }), A({ id: 'rend', kind: 'melee', windupSec: 1.1, recoverSec: 1, reach: 2.4, halfArc: 1, damage: 30, staggerPower: 10, knockback: 2, parryable: false }), A({ id: 'dash', kind: 'charge', windupSec: 0.9, activeSec: 0.5, reach: 6, minDist: 4, damage: 18, staggerPower: 6, knockback: 2 })], kit: { build: 2, scale: 1.15, hat: 'tricorn', coat: 'longcoat', prop: 'cutlass', mask: false } },
+  // Wildlife. Separate from the decorative island animals (fauna.ts): these have health, a perception cone and bite back.
+  snake: { id: 'snake', name: 'Cave Snake', hp: 14, armor: 0, poise: 1, moveSpeed: 0.9, chaseSpeed: 3, perception: P(6, 5, 0.35, 2.4, 4), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.snake',
+    attacks: [A({ id: 'strike', kind: 'melee', windupSec: 0.4, recoverSec: 0.9, reach: 1.2, halfArc: 0.5, damage: 7, staggerPower: 1, knockback: 0.2 })], kit: { build: 0, scale: 0.6, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'snake' }, xpTier: 1 },
+  boar: { id: 'boar', name: 'Wild Boar', hp: 38, armor: 0, poise: 4, moveSpeed: 1.1, chaseSpeed: 4.6, perception: P(5, 6, 0.6, 2.2, 5), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.boar',
+    attacks: [A({ id: 'gore', kind: 'melee', windupSec: 0.6, recoverSec: 1, reach: 1.5, halfArc: 0.6, damage: 10, staggerPower: 4, knockback: 1.2 })], kit: { build: 1, scale: 0.8, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'boar' }, xpTier: 1 },
 };
 
 export const getEnemy = (id: EnemyArchetypeId): EnemyDef | undefined => ENEMIES[id];
