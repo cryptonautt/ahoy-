@@ -86,11 +86,48 @@ export const SHORE = {
 /** Open-sea depth (m) away from every island. */
 export const OPEN_DEPTH = 34;
 
+/** Land detail fades to nothing between these two shoreline fractions, so the waterline, beach slope and wade rules are untouched. */
+const LAND_DETAIL_FADE = [0.82, 0.96] as const;
+
+/**
+ * Small natural unevenness on top of the island's smooth dome (m, positive = higher): rolling ground, low ridges, rocky
+ * mounds and shallow dips. Gentle on purpose (steepest slope about 0.25): walkers, NPCs and the camera need no special
+ * handling, only the colouring and the rock scatter notice it. Pure and deterministic, so the server's collision and
+ * the client's mesh agree. Zero beyond LAND_DETAIL_FADE[1].
+ */
+export function landDetail(def: IslandDef, x: number, z: number, r: number): number {
+  const w = 1 - smooth(LAND_DETAIL_FADE[0], LAND_DETAIL_FADE[1], r);
+  if (w <= 0) return 0;
+  const s = def.seed;
+  // Some stretches of the island are calm, some are rough.
+  const wild = 0.45 + 0.9 * noise2(x / 85, z / 85, s + 111);
+  let h = (noise2(x / 19, z / 19, s + 101) - 0.5) * 1.0 + (noise2(x / 8.5, z / 8.5, s + 102) - 0.5) * 0.36;
+  // Low ridges (ridged noise: the crest line of a noise field), only where the ground is 'wild'.
+  const ridge = 1 - Math.abs(2 * noise2(x / 38, z / 38, s + 103) - 1);
+  h += Math.pow(ridge, 3) * 0.95 * smooth(0.5, 1.0, wild);
+  h *= wild;
+  // Mounds and dips: one candidate per 40 m cell, Gaussian, so they never pile up.
+  const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const ix = cx + i, iz = cz + j, roll = hash(ix, iz, s + 120);
+    if (roll > 0.5) continue;
+    const mx = (ix + 0.15 + 0.7 * hash(ix, iz, s + 121)) * 40, mz = (iz + 0.15 + 0.7 * hash(ix, iz, s + 122)) * 40;
+    const sig = 3.8 + 3.4 * hash(ix, iz, s + 123);
+    const d2 = ((x - mx) ** 2 + (z - mz) ** 2) / (2 * sig * sig);
+    if (d2 > 6) continue;
+    // About a third of the features are dips (hollows that hold mud), the rest mounds up to ~1.9 m.
+    const amp = roll < 0.16 ? -(0.35 + 0.35 * hash(ix, iz, s + 124)) : 0.7 + 1.2 * hash(ix, iz, s + 124);
+    h += amp * Math.exp(-d2);
+  }
+  return h * w;
+}
+
 function groundNear(def: IslandDef, x: number, z: number): number {
   const r = islandRel(def, x, z);
   if (r < 1) {
     const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
-    return def.peak * Math.pow(1 - r * r, 1.25) * dunes;
+    const base = def.peak * Math.pow(1 - r * r, 1.25) * dunes;
+    return r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
   }
   // Seabed: a shallow shelf (reef) near the shore that drops away into open water. The first SHORE.beachRamp
   // shorelines are a continuous beach slope from the waterline (0) down to the shelf, so there is no ledge at the

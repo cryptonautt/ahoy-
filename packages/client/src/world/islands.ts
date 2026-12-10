@@ -7,7 +7,7 @@
 // same grid and heights; the forest and the village are still drawn by the game on top of it.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { ISLANDS, groundY, noise2, shoreRadius, type IslandDef } from '@ahoy/shared';
+import { ISLANDS, groundY, noise2, shoreRadius, islandRel, landDetail, islandLayout, gravelField, type IslandDef, type Rock } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { buildForest, type ForestView } from './forest';
 import { buildSettlementView, type SettlementView } from './settlements';
@@ -34,21 +34,82 @@ const ROCK = new THREE.Color('#847b70');
 const ROCK_DARK = new THREE.Color('#5d564e');
 const SEABED = new THREE.Color('#9fb88f');
 
+const SOIL = new THREE.Color('#8c6f48');
+const SOIL_DARK = new THREE.Color('#6d5538');
+const MUD = new THREE.Color('#5f5238');
+const DRY_GRASS = new THREE.Color('#a7a456');
+const GRASS_LUSH = new THREE.Color('#3f7a33');
+const GRAVEL = new THREE.Color('#9b9283');
+const _t = new THREE.Color();
+
+/** Where the ground is more than a smooth dome: the terrain bulge (m, landDetail) and the rock scatter's gravel (0..1). */
+export interface GroundExtra { detail: number; gravel: number; x: number; z: number; seed: number }
+
+const sm = (a: number, b: number, v: number): number => { const t = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
 /**
  * Colour of a terrain point from its height above the sea (m), the island's peak and the surface slope (0 = flat,
- * 1 = vertical). Pure, so it can be unit-tested. Writes into `out` and returns it.
+ * 1 = vertical). `ex` (optional) adds the natural patchwork: dry-grass and lush stretches, bare soil, mud in hollows,
+ * gravel round rocks and bare stone on mounds, every one blended in with smooth masks so there is no hard boundary.
+ * Pure, so it can be unit-tested. Writes into `out` and returns it.
  */
-export function terrainColor(y: number, peak: number, slope: number, noise: number, out = new THREE.Color()): THREE.Color {
+export function terrainColor(y: number, peak: number, slope: number, noise: number, out = new THREE.Color(), ex?: GroundExtra): THREE.Color {
   if (y < 0) return out.copy(SEABED).lerp(SAND_WET, THREE.MathUtils.clamp(1 + y / 2.5, 0, 1));
-  if (slope > 0.62 || y > peak * 0.78) return out.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6);
-  if (y < 0.55) return out.copy(SAND_WET).lerp(SAND, THREE.MathUtils.clamp(y / 0.55, 0, 1));
-  if (y < 1.7) return out.copy(SAND).lerp(GRASS_LOW, THREE.MathUtils.clamp((y - 1.0) / 0.7, 0, 1));
-  const t = THREE.MathUtils.clamp(y / (peak * 0.7), 0, 1);
-  return out.copy(GRASS_LOW).lerp(GRASS_HIGH, t).lerp(ROCK, THREE.MathUtils.clamp((slope - 0.35) * 2, 0, 0.7)).multiplyScalar(0.9 + noise * 0.2);
+  if (!ex) {
+    if (slope > 0.62 || y > peak * 0.78) return out.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6);
+    if (y < 0.55) return out.copy(SAND_WET).lerp(SAND, THREE.MathUtils.clamp(y / 0.55, 0, 1));
+    if (y < 1.7) return out.copy(SAND).lerp(GRASS_LOW, THREE.MathUtils.clamp((y - 1.0) / 0.7, 0, 1));
+    const t = THREE.MathUtils.clamp(y / (peak * 0.7), 0, 1);
+    return out.copy(GRASS_LOW).lerp(GRASS_HIGH, t).lerp(ROCK, THREE.MathUtils.clamp((slope - 0.35) * 2, 0, 0.7)).multiplyScalar(0.9 + noise * 0.2);
+  }
+  const { x, z, seed, detail, gravel } = ex;
+  const mid = noise2(x / 13, z / 13, seed + 201), big = noise2(x / 41, z / 41, seed + 202), fine = noise2(x / 5, z / 5, seed + 203);
+  // Beach: wet sand, dry sand, and a band where sand and scrub interleave.
+  const grassLine = 1.0 + mid * 0.9;
+  if (y < 0.55) out.copy(SAND_WET).lerp(SAND, THREE.MathUtils.clamp(y / 0.55, 0, 1));
+  else if (y < grassLine + 0.7) out.copy(SAND).lerp(GRASS_LOW, sm(grassLine, grassLine + 0.7, y + (fine - 0.5) * 0.5));
+  else {
+    // Vegetation: lush where it is high and sheltered, dry and yellowed in the open patches.
+    out.copy(GRASS_LOW).lerp(GRASS_HIGH, THREE.MathUtils.clamp(y / (peak * 0.7), 0, 1));
+    out.lerp(GRASS_LUSH, sm(0.5, 0.85, big) * 0.65);
+    out.lerp(DRY_GRASS, sm(0.58, 0.8, mid + (fine - 0.5) * 0.25) * (1 - sm(0.3, 0.6, slope)) * 0.85);
+    // Bare earth: patches on gentle ground, and mud in the hollows (landDetail < 0).
+    const soil = sm(0.68, 0.84, noise2(x / 9.5, z / 9.5, seed + 204) + (fine - 0.5) * 0.2) * (1 - sm(0.3, 0.55, slope));
+    out.lerp(_t.copy(SOIL).lerp(SOIL_DARK, fine), soil * 0.75);
+    const mud = sm(-0.12, -0.45, detail) * (1 - sm(4, 8, y));
+    out.lerp(MUD, mud * 0.9);
+  }
+  // Stone: steep faces, the summit, bare tops of mounds, and gravel round the rocks.
+  const mound = sm(1.0, 1.7, detail) * (0.55 + fine * 0.45);
+  const rocky = Math.max(sm(0.5, 0.7, slope), sm(peak * 0.74, peak * 0.9, y), mound * 0.8);
+  if (rocky > 0) out.lerp(_t.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6), rocky);
+  if (gravel > 0) out.lerp(y < 1.4 ? _t.copy(GRAVEL).lerp(SAND, 0.35) : GRAVEL, Math.min(0.85, gravel));
+  if (y >= 0.55) out.multiplyScalar(0.93 + noise * 0.12);
+  return out;
+}
+
+/** A unit rock shape: the solid's vertices pushed in and out a little (deterministic from `seed`), so no two shapes read as a ball. */
+function rockGeometry(g: THREE.BufferGeometry, seed: number): THREE.BufferGeometry {
+  const src = g.index ? g.toNonIndexed() : g;
+  if (src !== g) g.dispose();
+  const pos = src.getAttribute('position');
+  const memo = new Map<string, number>();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const k = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
+    let f = memo.get(k);
+    if (f === undefined) { f = 0.78 + 0.4 * noise2(v.x * 3.1 + seed, v.y * 3.1 + v.z * 2.3, seed); memo.set(k, f); }
+    v.multiplyScalar(f);
+    pos.setXYZ(i, v.x, Math.max(v.y, -0.55), v.z);   // flat-ish underside: it is half buried anyway
+  }
+  src.computeVertexNormals();
+  return src;
 }
 
 /** Heightfield geometry around an island, in island-local coordinates (origin = island centre). */
 export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry {
+  const gravel = gravelField(islandLayout(def).rocks);
   const half = def.radius * 1.22 * REACH;
   const n = Math.max(8, Math.ceil((half * 2) / step));
   const size = (half * 2) / n;
@@ -72,7 +133,9 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
       const l = heights[iz * (n + 1) + Math.max(0, ix - 1)], r = heights[iz * (n + 1) + Math.min(n, ix + 1)];
       const u = heights[Math.max(0, iz - 1) * (n + 1) + ix], d = heights[Math.min(n, iz + 1) * (n + 1) + ix];
       const slope = Math.min(1, Math.hypot(r - l, d - u) / (2 * size) / 1.4);
-      terrainColor(heights[i], def.peak, slope, noise2((def.x + pos[i * 3]) / 9, (def.z + pos[i * 3 + 2]) / 9, def.seed + 31), c);
+      const wx = def.x + pos[i * 3], wz = def.z + pos[i * 3 + 2];
+      terrainColor(heights[i], def.peak, slope, noise2(wx / 9, wz / 9, def.seed + 31), c,
+        { x: wx, z: wz, seed: def.seed, gravel: gravel(wx, wz), detail: heights[i] > 0 ? landDetail(def, wx, wz, islandRel(def, wx, wz)) : 0 });
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
   }
@@ -147,6 +210,9 @@ interface IslandView {
   model?: THREE.Object3D;
   /** Material of the model's rocks and decoration (registered for wetness with the terrain). */
   decorMat: THREE.MeshStandardMaterial;
+  /** The instanced rocks and stones of the layout (always shown) and their material. */
+  rocks: THREE.Group;
+  rockMat: THREE.MeshStandardMaterial;
 }
 
 /** File names tried for an island's model, best first. */
@@ -196,9 +262,9 @@ export class IslandLayer {
   private views = new Map<string, IslandView>();
   private quality: Quality = 'medium';
   private built = false;
-  private rock = new THREE.DodecahedronGeometry(1, 0);
+  /** Three angular, slightly lumpy rock shapes shared by every island (unit radius; instances scale them). */
+  private rockShapes: THREE.BufferGeometry[] = [rockGeometry(new THREE.IcosahedronGeometry(1, 0), 11), rockGeometry(new THREE.DodecahedronGeometry(1, 0), 23), rockGeometry(new THREE.IcosahedronGeometry(1, 1), 37)];
   private lights: LightPool | null = null;
-  private matRock = new THREE.MeshStandardMaterial({ color: '#7d756b', roughness: 1, flatShading: true });
   /** Bumped on every rebuild so a model that finishes loading for an old set of views is dropped. */
   private generation = 0;
   private lastT = 0;
@@ -234,6 +300,8 @@ export class IslandLayer {
     v.shallows.geometry.dispose(); (v.shallows.material as THREE.Material).dispose();
     v.foam.geometry.dispose(); (v.foam.material as THREE.Material).dispose();
     for (const e of v.extras) if (e instanceof THREE.InstancedMesh) e.dispose();
+    v.rocks.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+    v.rockMat.dispose();
     v.forest.dispose();
     v.settle.dispose();
     v.fx.dispose();
@@ -260,8 +328,9 @@ export class IslandLayer {
     group.add(shallows, foam);
 
     const extras: THREE.Object3D[] = [];
-    const rocks = this.rockInstances(def);
-    if (rocks) { group.add(rocks); extras.push(rocks); }
+    const rockMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, metalness: 0, flatShading: true });
+    const rocks = this.rockInstances(def, rockMat);
+    group.add(rocks);
 
     // Forest, village, hamlets, paths and villagers sit on top of the terrain (they keep drawing over a GLB island: the
     // Blender terrain follows the same shared height function).
@@ -272,38 +341,49 @@ export class IslandLayer {
     const decorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true, side: THREE.DoubleSide });
     fx.addWet(terrainMat);
     fx.addWet(decorMat);
+    fx.addWet(rockMat);
     for (const m of forest.materials) fx.addWet(m);
     for (const m of settle.wetMaterials) fx.addWet(m);
     const pois = buildPoiView(def);
     group.add(forest.group, settle.group, pois.group, night.group, fx.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat };
+    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rockMat };
   }
 
-  /** Boulders on the beach and the rocky summit, deterministic from the island seed. */
-  private rockInstances(def: IslandDef): THREE.InstancedMesh | null {
-    const spots: { x: number; z: number; s: number }[] = [];
-    for (let i = 0; i < 70 && spots.length < 16; i++) {
-      const a = noise2(i * 3.7, 1.3, def.seed) * Math.PI * 2 * 3 % (Math.PI * 2);
-      const r = 0.55 + noise2(i * 1.9, 7.7, def.seed) * 0.5;
-      const x = def.x + Math.cos(a) * shoreRadius(def, a) * r, z = def.z + Math.sin(a) * shoreRadius(def, a) * r;
-      const g = groundY(x, z);
-      if (g < 0.1 || g > def.peak * 0.95) continue;
-      spots.push({ x, z, s: 0.6 + noise2(i, 4.1, def.seed) * 1.8 });
-    }
-    if (!spots.length) return null;
-    const mesh = new THREE.InstancedMesh(this.rock, this.matRock, spots.length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    spots.forEach((sp, i) => {
-      e.set(sp.x * 0.37, sp.z * 0.61, 0);
-      q.setFromEuler(e);
-      m.compose(new THREE.Vector3(sp.x - def.x, groundY(sp.x, sp.z) + sp.s * 0.2, sp.z - def.z), q, new THREE.Vector3(sp.s, sp.s * 0.7, sp.s));
-      mesh.setMatrixAt(i, m);
+  /**
+   * Every rock of the island's layout (shared/island-scatter.ts: pebbles to boulders, embedded in the ground) as instanced
+   * meshes, three shapes per island: a handful of draw calls however many stones there are. Drawn over the procedural
+   * terrain AND over a Blender model, because the layout (not the model) decides where the solid ones stand.
+   */
+  private rockInstances(def: IslandDef, mat: THREE.MeshStandardMaterial): THREE.Group {
+    const g = new THREE.Group();
+    g.name = `rocks:${def.id}`;
+    const rocks = islandLayout(def).rocks;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+    const light = new THREE.Color('#aaa294'), dark = new THREE.Color('#5d564e'), moss = new THREE.Color('#6a7f4c');
+    this.rockShapes.forEach((geo, shape) => {
+      const mine = rocks.filter(r => r.shape === shape);
+      if (!mine.length) return;
+      const im = new THREE.InstancedMesh(geo, mat, mine.length);
+      mine.forEach((r: Rock, i) => {
+        e.set((r.tone - 0.5) * 0.35, r.yaw, (r.x * 0.37 % 1 - 0.5) * 0.3);
+        q.setFromEuler(e);
+        p.set(r.x - def.x, r.y + r.h * 0.35, r.z - def.z);
+        sc.set(r.r, r.h * 0.75, r.r * (0.85 + r.tone * 0.3));
+        m.compose(p, q, sc);
+        im.setMatrixAt(i, m);
+        c.copy(dark).lerp(light, r.tone);
+        if (r.y < 1.6) c.lerp(light, 0.25);                                         // sun-bleached on the shore
+        else if (r.cls !== 'pebble' && (r.x * 7.3 + r.z * 3.1) % 1 > 0.62) c.lerp(moss, 0.28);   // some are mossy
+        im.setColorAt(i, c);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.frustumCulled = false; im.userData.skipAutoShadow = true;
+      g.add(im);
     });
-    mesh.frustumCulled = false;
-    mesh.userData.skipAutoShadow = true;
-    return mesh;
+    return g;
   }
 
   /**
@@ -360,6 +440,7 @@ export class IslandLayer {
   dispose(): void {
     for (const v of this.views.values()) this.disposeView(v);
     this.views.clear();
+    for (const g of this.rockShapes) g.dispose();
     this.lights?.dispose(); this.lights = null;
   }
 }
