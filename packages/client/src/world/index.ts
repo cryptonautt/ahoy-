@@ -19,6 +19,7 @@ import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
 import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
+import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
 import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
@@ -83,6 +84,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
+  const caves = new CaveLayer(scene); // island cave entrances + interiors (caves.ts)
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
@@ -99,6 +101,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   entities.setMarine(fish); // hunting sharks swim in the marine renderer's instanced shark layer
   effects = new Effects(scene, entities);
   const fx = effects;
+  store.onEvent(e => { if (e.e === 'cave_pass' && e.playerId === store.playerId) caves.flash(); });
   const rig = new CameraRig(extCam, host, () => store.mode === 'sea' && ob.view === 'external');
   const deckRig = new DeckCameraRig(host, () => store.mode === 'sea' && ob.view === 'onboard');
   const ob = new OnBoardController(store, net, entities, deckRig, () => rig.forwardXZ());
@@ -430,6 +433,13 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
     atmosphere.update(dt, t, camera);
     sky.update(t, camera);
+    {
+      // Caves: after the atmosphere (which rewrites fog and lights every frame), before the render. Inside, the island is hidden.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      const inCave = caves.update({ t, dt, camera, own: own && own.phase === 'swimming' ? own : null });
+      if (inCave && own) caves.clampCamera(camera, own);
+      labels.range = inCave ? 40 : Infinity;
+    }
     // Underwater look: after the atmosphere (which rewrites fog and background every frame), before the render.
     const pose = diving ? entities.ownSwimmerPose() : null;
     underwater.update({

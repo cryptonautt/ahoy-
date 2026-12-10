@@ -6,7 +6,7 @@ import {
   type DialogueDef, type IslandWorldState, type LandProgress, type NpcDef, type QuestC2S, type QuestDef, type QuestEffect,
   type QuestEvent, type QuestS2C,
 } from '@ahoy/shared';
-import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout, normalizeWeapons } from '@ahoy/shared';
+import { DEPART, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, saltbornLayout, normalizeWeapons, allCaveContainers, type Container } from '@ahoy/shared';
 
 export interface QuestCtx {
   progress(pid: string): LandProgress;
@@ -32,7 +32,7 @@ export class QuestService {
   readonly defs; private readonly npcs = new Map<string, NpcDef>(); private readonly dialogues = new Map<string, DialogueDef>();
   private readonly npcPos = new Map<string, { x: number; z: number }>();
   private readonly gatherReady = new Map<string, number>();   // `${pid}|${gatherable}` -> time it regrows (not persisted)
-  private readonly container = new Map(saltbornLayout().containers.map(c => [c.id, c]));
+  private readonly container = new Map<string, Container>([...saltbornLayout().containers, ...allCaveContainers()].map(c => [c.id, c as Container]));
   private readonly gather = new Map(saltbornLayout().gatherables.map(g => [g.id, g]));
   private readonly struct = new Map(saltbornLayout().structures.map(s => [s.id, s]));
   private readonly zones = new Map(saltbornLayout().zones.map(z => [z.id, z]));

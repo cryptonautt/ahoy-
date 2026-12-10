@@ -189,6 +189,7 @@ export class SwimmerLayer {
       if (e && (e.faction !== s.faction || e.fig.look !== look || e.fig.quality !== quality)) { this.remove(s.playerId); e = undefined; }
       if (!e) {
         const fig = new SwimmerFigure(s.faction, look, quality);
+        fig.root.userData.keepInCave = true; // still drawn while the island is hidden inside a cave (caves.ts)
         this.scene.add(fig.root);
         e = {
           fig, data: s, faction: s.faction, fade: new FadeState(c.instant), phaseSince: c.now, facing: 0, speed: 0,
