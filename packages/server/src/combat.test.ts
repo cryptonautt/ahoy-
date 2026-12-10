@@ -7,7 +7,7 @@ function fake() {
   const players = new Map<string, CombatantView>();
   const items = new Map<string, number>();
   const unlocked: Record<string, number> = { cutlass: 1, dagger: 1, deagle: 1 };
-  const dmg: Record<string, number> = {};
+  const dmg: Record<string, number> = {}; const found = new Set<string>();
   let equipped: string | undefined; let blocked = false; let ground: (x: number, z: number) => boolean = () => true;
   const host: CombatHost = {
     getCombatant: (id) => players.get(id) ?? null,
@@ -16,11 +16,12 @@ function fake() {
     itemCount: (_id, item) => items.get(item) ?? 0,
     spendItem: (_id, item, q) => { const n = items.get(item) ?? 0; if (n < q) return false; items.set(item, n - q); return true; },
     unlockedTier: (_id, f) => unlocked[f] ?? 0,
+    ownsFound: (_id, w) => found.has(w),
     equipped: () => equipped, setEquipped: (_id, w) => { equipped = w; },
     occluded: () => blocked, standable: (x, z) => ground(x, z),
   };
   const add = (id: string, x: number, z: number, o: Partial<CombatantView> = {}) => players.set(id, { id, x, z, hp: 30, maxHp: 30, alive: true, ashore: true, ...o });
-  return { host, players, items, unlocked, dmg, add, setBlocked: (b: boolean) => { blocked = b; }, setGround: (g: (x: number, z: number) => boolean) => { ground = g; }, get equipped() { return equipped; } };
+  return { host, players, items, unlocked, found, dmg, add, setBlocked: (b: boolean) => { blocked = b; }, setGround: (g: (x: number, z: number) => boolean) => { ground = g; }, get equipped() { return equipped; } };
 }
 let seq = 0;
 const atk = (weapon: string, aim = 0, ammo?: 'standard' | 'piercing') => ({ t: 'combat_attack' as const, seq: ++seq, weapon, aim, ...(ammo ? { ammo } : {}) });
@@ -30,7 +31,7 @@ describe('CombatSystem intents', () => {
   it('rejects players who are not ashore or are dead', () => {
     const f = fake(); const c = new CombatSystem(f.host);
     f.add('a', 0, 0, { ashore: false }); f.add('b', 0, 0, { alive: false });
-    expect(c.handle('a', atk('cutlass_t1'))).toMatchObject({ ok: false, reason: 'not_ashore' });
+    expect(c.handle('a', atk('cutlass_t1'))).toMatchObject({ ok: false, reason: 'swimming' });
     expect(c.handle('b', atk('cutlass_t1'))).toMatchObject({ ok: false, reason: 'dead' });
     expect(c.handle('ghost', atk('cutlass_t1'))).toMatchObject({ ok: false, reason: 'not_ashore' });
   });
@@ -236,7 +237,7 @@ describe('hooks', () => {
 describe('worldCombatHost adapter', () => {
   it('reads swimmers, queues damage, and goes through the land store', () => {
     const sw = { state: { x: 3, z: 4, hp: 30, phase: 'swimming' }, ashore: true, respawnIn: 0, pendingDamage: 0, lastHit: null as string | null };
-    const world = { swimmers: new Map([['p', sw]]) } as never;
+    const world = { swimmers: new Map([['p', sw]]), shipOfPlayer: () => null, deck: new Map() } as never;
     const prog = { weaponTiers: { cutlass: 2 } as Record<string, number>, equipped: undefined as string | undefined };
     const spent: unknown[] = [];
     const host = worldCombatHost(world, { itemCount: () => 5, spend: (_i, c) => { spent.push(c); return true; }, progress: () => prog });
@@ -251,5 +252,82 @@ describe('worldCombatHost adapter', () => {
     host.setEquipped('p', 'cutlass_t2'); expect(prog.equipped).toBe('cutlass_t2');
     expect(host.spendItem('p', 'ammo_pistol', 3)).toBe(true); expect(spent).toEqual([[{ item: 'ammo_pistol', qty: 3 }]]);
     sw.respawnIn = 5; expect(host.getCombatant('p')?.alive).toBe(false);
+  });
+});
+
+describe('on-foot combat: Old Rusty Sword, deck and helm', () => {
+  const sword = (seq0 = 1) => ({ t: 'combat_attack' as const, seq: seq0, weapon: 'old_rusty_sword', aim: 0 });
+  const equip = (c: CombatSystem) => c.handle('p', { t: 'combat_switch', seq: 99, weapon: 'old_rusty_sword' });
+
+  it('can be equipped and used only when owned', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0);
+    expect(equip(c)).toMatchObject({ ok: false, reason: 'locked' });
+    f.found.add('old_rusty_sword');
+    expect(equip(c)).toMatchObject({ ok: true, weapon: 'old_rusty_sword' });
+    expect(f.equipped).toBe('old_rusty_sword');
+    expect(c.handle('p', sword())).toMatchObject({ ok: true });
+  });
+  it('hits an animal in front within reach, not one behind or out of reach, and one swing hits it once', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0); f.found.add('old_rusty_sword'); equip(c);
+    c.spawn({ id: 'front', archetype: 'snake', x: 0, z: 1.5 }); c.spawn({ id: 'behind', archetype: 'snake', x: 0, z: -1.5 }); c.spawn({ id: 'far', archetype: 'snake', x: 0, z: 5 });
+    expect(c.handle('p', sword())).toMatchObject({ ok: true });
+    const hits = tick(c, 1).filter((e) => e.t === 'combat_hit' && e.attackerId === 'p');
+    expect(hits.map((h) => h.t === 'combat_hit' && h.targetId)).toEqual(['front']);
+    expect(c.enemy('front')!.self.hp).toBeLessThan(14);
+    expect(c.enemy('behind')!.self.hp).toBe(14); expect(c.enemy('far')!.self.hp).toBe(14);
+  });
+  it('does not hit through a wall', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0); f.found.add('old_rusty_sword'); equip(c);
+    c.spawn({ id: 's', archetype: 'snake', x: 0, z: 1.5 }); f.setBlocked(true);
+    c.handle('p', sword()); tick(c, 1);
+    expect(c.enemy('s')!.self.hp).toBe(14);
+  });
+  it('enforces the attack cooldown server-side', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0); f.found.add('old_rusty_sword'); equip(c);
+    expect(c.handle('p', sword(1))).toMatchObject({ ok: true });
+    expect(c.handle('p', sword(2))).toMatchObject({ ok: false, reason: 'cooldown' });
+    tick(c, 0.8);
+    expect(c.handle('p', sword(3))).toMatchObject({ ok: true });
+  });
+  it('kills a snake in a few swings and reports the death once', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0); f.found.add('old_rusty_sword'); equip(c);
+    c.spawn({ id: 's', archetype: 'snake', x: 0, z: 1.2 });
+    const evs = []; for (let i = 0; i < 4; i++) { c.handle('p', sword(10 + i)); evs.push(...tick(c, 0.8)); }
+    expect(evs.filter((e) => e.t === 'combat_enemy_died')).toHaveLength(1);
+  });
+  it('the snake bites back when approached', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0);
+    c.spawn({ id: 's', archetype: 'snake', x: 0, z: 2.5, heading: Math.PI });
+    tick(c, 4);
+    expect(f.dmg.p ?? 0).toBeGreaterThan(0);
+  });
+
+  it('allows swinging while walking the deck, and announces it for other players', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0, { ashore: false, stance: 'deck' }); f.found.add('old_rusty_sword'); equip(c);
+    expect(c.handle('p', sword())).toMatchObject({ ok: true });
+    const swing = tick(c, 0.1).find((e) => e.t === 'combat_swing');
+    expect(swing).toMatchObject({ playerId: 'p', weapon: 'old_rusty_sword', comboIndex: 0 });
+  });
+  it('refuses attacks and guard at the helm or a station post, but still lets you pick a weapon', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.found.add('old_rusty_sword');
+    f.add('p', 0, 0, { ashore: false, stance: 'helm' });
+    expect(equip(c)).toMatchObject({ ok: true });
+    expect(c.handle('p', sword())).toMatchObject({ ok: false, reason: 'helm' });
+    expect(c.handle('p', { t: 'combat_guard', seq: 5, on: true, aim: 0 })).toMatchObject({ ok: false, reason: 'helm' });
+    f.players.get('p')!.stance = 'post';
+    expect(c.handle('p', sword(7))).toMatchObject({ ok: false, reason: 'at_post' });
+    expect(tick(c, 1).some((e) => e.t === 'combat_swing')).toBe(false);
+  });
+  it('drops a swing in flight when the attacker takes the helm before the blade lands', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0); f.found.add('old_rusty_sword'); equip(c);
+    c.spawn({ id: 's', archetype: 'snake', x: 0, z: 1.2 });
+    expect(c.handle('p', sword())).toMatchObject({ ok: true });
+    f.players.get('p')!.stance = 'helm'; f.players.get('p')!.ashore = false;
+    tick(c, 1);
+    expect(c.enemy('s')!.self.hp).toBe(14);
+  });
+  it('a client cannot name damage: the intent carries no damage field and unknown weapons are refused', () => {
+    const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 0);
+    expect(c.handle('p', { ...sword(), weapon: 'god_sword' })).toMatchObject({ ok: false });
   });
 });

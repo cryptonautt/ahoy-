@@ -443,7 +443,7 @@ export class Hud {
   /** Contextual actions (ui/context-actions.ts) as `.ui-btn`s; with touch controls on, world/touch.ts draws them. */
   private renderContextActions(): void {
     const list = this.touchMode ? [] : visibleContextActions();
-    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}`).join('|');
+    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}:${a.cls ?? ''}`).join('|');
     if (key === this.ctxKey) return;
     this.ctxKey = key;
     this.ctxWrap.replaceChildren(...list.map((a) => {
@@ -451,9 +451,13 @@ export class Hud {
       const press = () => contextActions().find((x) => x.id === a.id)?.onPress();
       // Fires on press, not on release: timing actions (the SABOTAGE meter) must not lag by the length of a click.
       // A keyboard "click" (detail 0: Enter / Space on the focused button) still works.
-      const btn = button(frag(icon, h('span', 'ui-lbl', null, a.label)), 'ui-btn hud-ctx-btn',
+      const btn = button(frag(icon, h('span', 'ui-lbl', null, a.label)), `ui-btn hud-ctx-btn${a.cls ? ' ' + a.cls : ''}`,
         (e) => { if (e.detail === 0) press(); }, { 'data-ctx-action': a.id, title: a.label });
-      btn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); press(); } });
+      btn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); btn.classList.add('pressed'); press(); } });
+      // Hold actions (attack, guard) must be released, or an auto-repeating attack would never stop.
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, () => {
+        if (btn.classList.contains('pressed')) { btn.classList.remove('pressed'); contextActions().find((x) => x.id === a.id)?.onRelease?.(); }
+      });
       return btn;
     }));
     setHidden(this.ctxWrap, list.length === 0);

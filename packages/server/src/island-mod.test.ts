@@ -43,7 +43,7 @@ describe('IslandMod wiring', () => {
     const r = t.last('isl_tx');
     expect(r?.ok).toBe(false);
     t.send({ t: 'combat_attack', seq: 1, weapon: 'cutlass_t1', aim: 0 });
-    expect(t.last('combat_result')).toMatchObject({ ok: false, reason: 'not_ashore' });
+    expect(t.last('combat_result')).toMatchObject({ ok: false, reason: 'helm' });   // the captain starts at the helm
   });
   it('talks to a Saltborn NPC only when ashore and in range', () => {
     const t = setup();

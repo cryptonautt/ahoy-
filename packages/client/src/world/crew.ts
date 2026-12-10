@@ -507,6 +507,9 @@ export class DeckCrew {
     if (f.slot) this.walkTo(f, this.spot(f.slot));
   }
 
+  /** The figure's character (combat plays attack clips on it), when built and not leaving. */
+  character(id: string): Character | null { const f = this.figs.get(id); return f && !f.leaving ? f.char : null; }
+
   /** v4: hide one figure (the own body in first person); null = none. */
   setHidden(id: string | null): void { this.hideId = id; }
 
