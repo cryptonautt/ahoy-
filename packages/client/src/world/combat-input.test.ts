@@ -78,3 +78,41 @@ describe('module surface', () => {
     getCombat()!.sync(); expect(handleCombatKey('Space', true)).toBe(true); expect(handleCombatPointer(2, true)).toBe(true); expect(handleCombatKey('KeyO', true)).toBe(false);
   });
 });
+
+describe('CombatController: Old Rusty Sword and deck mode', () => {
+  function swordRig(mode: 'island' | 'deck' = 'island') {
+    const sent: CombatIntent[] = [], clips: Clip[] = [];
+    let active = true, m = mode;
+    const ports: CombatPorts = {
+      send: (i) => sent.push(i), aim: () => 0.5, active: () => active, mode: () => m, tiers: () => ({}), found: () => ['old_rusty_sword'],
+      playClip: (c) => clips.push(c), stopClip: () => {}, setStance: () => {}, setWeaponProp: () => {},
+    };
+    const c = new CombatController(ports); c.sync();
+    return { c, sent, clips, setActive: (a: boolean) => { active = a; }, setMode: (x: 'island' | 'deck') => { m = x; } };
+  }
+  it('a found sword is a valid, auto-equipped weapon; a single slash swing, no combo', () => {
+    const r = swordRig(); expect(r.c.weapon).toBe('old_rusty_sword'); expect(r.sent[0]).toMatchObject({ t: 'combat_switch', weapon: 'old_rusty_sword' });
+    r.c.attackDown(); r.c.attackUp(); r.c.step(0.8); r.c.attackDown();
+    expect(r.clips.map((c) => c.pose)).toEqual(['slash', 'slash']);
+  });
+  it('cannot be equipped when not owned', () => {
+    const r = rig({}); r.c.switchTo('old_rusty_sword'); expect(r.c.weapon).toBeNull();
+  });
+  it('on the deck only Space / Z / I / Y act, so Q, E, R and the number keys stay with the ship', () => {
+    const r = swordRig('deck'); r.sent.length = 0;
+    for (const k of ['KeyQ', 'KeyE', 'KeyR', 'Digit1', 'Digit4']) expect(r.c.key(k, true)).toBe(false);
+    expect(r.c.key('Space', true)).toBe(true); expect(r.sent[0]).toMatchObject({ t: 'combat_attack', weapon: 'old_rusty_sword' });
+    expect(r.c.pointer(0, true)).toBe(false);   // the deck mouse belongs to the camera
+  });
+  it('ignores every input while weapons are not usable (helm, water, modal)', () => {
+    const r = swordRig(); r.setActive(false); r.sent.length = 0;
+    expect(r.c.key('Space', true)).toBe(false); expect(r.c.pointer(0, true)).toBe(false); expect(r.sent).toEqual([]);
+    r.c.step(0.1); r.c.attackDown(); r.c.step(0.1);   // a held attack is dropped the moment weapons stop being usable
+    expect(r.sent.filter((i) => i.t === 'combat_attack').length).toBeLessThanOrEqual(1);
+  });
+  it('slot 4 selects the sword when other weapons are held', () => {
+    const sent: CombatIntent[] = [];
+    const c = new CombatController({ send: (i) => sent.push(i), aim: () => 0, active: () => true, tiers: () => ({ dagger: 1 }), found: () => ['old_rusty_sword'], playClip() {}, stopClip() {}, setStance() {}, setWeaponProp() {} });
+    c.sync(); expect(c.weapon).toBe('dagger_t1'); c.key('Digit4', true); expect(c.weapon).toBe('old_rusty_sword');
+  });
+});

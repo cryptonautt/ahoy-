@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { ENEMIES, type CombatEvent, type EnemyView, type HitEvent } from '@ahoy/shared';
 import { createCharacter, type Character, type Pose } from './characters';
+import { AnimalFigure } from './animal-figure';
 import { enemyAttackClip, enemyLook, kitProp, reactionClip, type Clip } from './combat-anim';
 import type { Quality } from '../state/store';
 
@@ -47,7 +48,8 @@ export class EnemyViews {
   }
   private spawn(v: EnemyView): Entry {
     const def = ENEMIES[v.archetype];
-    const ch = createCharacter({ look: enemyLook(v.id, def.kit), role: 'npc_sailor', owner: 'npc', quality: this.quality });
+    // Wildlife is drawn as the animal; everyone else as a procedural humanoid. AnimalFigure implements the slice of Character used here.
+    const ch = def.kit.animal ? new AnimalFigure(def.kit.animal, v.id.length * 31 + v.id.charCodeAt(v.id.length - 1)) as unknown as Character : createCharacter({ look: enemyLook(v.id, def.kit), role: 'npc_sailor', owner: 'npc', quality: this.quality });
     ch.setWeapon(kitProp(def.kit));
     ch.root.scale.setScalar(def.kit.scale);
     ch.root.position.set(v.x, this.groundY(v.x, v.z), v.z); ch.root.rotation.y = v.heading;
