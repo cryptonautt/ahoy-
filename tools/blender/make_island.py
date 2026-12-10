@@ -21,7 +21,7 @@ from ahoy_bl import Builder, args, export_glb, hex3, material, mix, render_previ
 FLOOR = -3.5
 QUALITIES = ('low', 'medium', 'high')
 # Decoration counts per quality: shore stones, outcrops, driftwood logs, grass tufts, satellite rocks per boulder.
-DECOR = {'low': (0, 12, 0, 0, 0), 'medium': (70, 36, 4, 160, 2), 'high': (130, 70, 8, 420, 3)}
+DECOR = {'low': (0, 8, 0, 0, 0), 'medium': (28, 28, 4, 160, 0), 'high': (50, 50, 8, 420, 0)}
 
 # A look per island, from its blurb in shared/src/islands.ts.
 THEMES = {
@@ -65,6 +65,8 @@ class Island:
         g = data['grids']['high']
         self.half, self.n, self.hts = g['half'], g['n'], g['heights']
         self.size = self.half * 2 / self.n
+        # Per grid vertex, from the game's shared functions: gravel round the rocks (0..1) and the terrain bulge (m).
+        self.gravel, self.detail = data.get('gravel'), data.get('detail')
         # Tree density on a 10 m grid (darker forest floor under the trees).
         self.cell = 10.0
         self.dens = {}
@@ -129,7 +131,7 @@ class Island:
             if abs(t['x'] - x) < margin + 0.5 and abs(t['z'] - z) < margin + 0.5 and math.hypot(t['x'] - x, t['z'] - z) < t['r'] + margin: return True
         return False
 
-    def colour(self, x, z, y, slope):
+    def colour(self, x, z, y, slope, gravel=0.0, detail=0.0):
         T, s = self.theme, self.seed
         wx, wz = x + self.d['x'], z + self.d['z']
         if y < 0:
@@ -149,12 +151,19 @@ class Island:
             g = mix(T['dry'], T['grass'], smooth(0.0, 0.35, t + (big - 0.5) * 0.5))
             g = mix(g, T['lush'], smooth(0.35, 0.9, t + (mid - 0.5) * 0.5))
             g = mix(g, T['floor'], min(0.75, self.density(x, z) * 0.22))
+            # natural patchwork: yellowed dry stretches in the open, bare soil, mud in the hollows (detail < 0)
+            open_ = 1 - min(1.0, self.density(x, z) * 0.35)
+            g = mix(g, T['dry'], smooth(0.55, 0.8, noise(wx / 13, wz / 13, s + 201) + (fine - 0.5) * 0.25) * open_ * (1 - smooth(0.3, 0.6, slope)) * 0.9)
+            soil = smooth(0.66, 0.84, noise(wx / 9.5, wz / 9.5, s + 204) + (fine - 0.5) * 0.2) * (1 - smooth(0.3, 0.55, slope))
+            g = mix(g, mix(T['earth'], shade(T['earth'], 0.8), fine), soil * 0.8)
+            g = mix(g, shade(T['earth'], 0.6), smooth(-0.12, -0.45, detail) * (1 - smooth(4, 8, y)) * 0.9)
             edge = smooth(grass_line, grass_line + 0.5, y)            # dithered sand-to-grass edge
             c = mix(mix(T['sand'], T['sand2'], fine), g, edge)
             v = self.village(x, z)
             if v > 0: c = mix(c, mix(T['earth'], shade(T['earth'], 0.86), fine), v * 0.8)
-        # rock: steep faces and the summit, with strata that follow the height
-        rocky = max(smooth(0.42, 0.66, slope + (fine - 0.5) * 0.12), smooth(self.peak * 0.76, self.peak * 0.92, y + (mid - 0.5) * 2.5))
+        # rock: steep faces, the summit and the bare tops of mounds, with strata that follow the height
+        rocky = max(smooth(0.42, 0.66, slope + (fine - 0.5) * 0.12), smooth(self.peak * 0.76, self.peak * 0.92, y + (mid - 0.5) * 2.5),
+                    smooth(1.0, 1.7, detail) * (0.55 + fine * 0.45) * 0.8)
         rocky *= 1 - 0.85 * self.village(x, z)                 # trodden earth, not bare rock, under a village
         if rocky > 0:
             band = 0.5 + 0.5 * math.sin(y * 2.4 + mid * 4.0)
@@ -162,6 +171,8 @@ class Island:
             r = mix(r, T['rock'], 0.35)
             r = mix(r, T['moss'], smooth(0.55, 0.8, big) * (1 - smooth(0.5, 0.85, slope)) * 0.7)
             c = mix(c, r, rocky)
+        if gravel > 0:
+            c = mix(c, mix(T['rock_light'], T['sand2'], 0.35 if y < 1.4 else 0.0), min(0.85, gravel))
         return shade(c, 0.95 + fine * 0.1)
 
 
@@ -179,7 +190,7 @@ def build_terrain(isl, quality):
             u, d = hts[max(0, iz - 1) * n1 + ix], hts[min(n, iz + 1) * n1 + ix]
             slope = min(1.0, math.hypot(r - l, d - u) / (2 * size) / 1.4)
             verts.append((lx, -lz, max(FLOOR, y)))
-            cols.append(isl.colour(lx, lz, y, slope))
+            cols.append(isl.colour(lx, lz, y, slope, isl.gravel[i] if isl.gravel else 0.0, isl.detail[i] if isl.detail else 0.0))
     faces = []
     for iz in range(n):
         for ix in range(n):

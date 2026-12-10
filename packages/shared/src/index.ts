@@ -19,6 +19,7 @@ export * from './campaign.js';
 export * from './islands.js';
 export * from './settlements.js';
 export * from './island-pois.js';
+export * from './island-scatter.js';
 export * from './fauna.js';
 export * from './docking.js';
 export * from './island-life.js';
