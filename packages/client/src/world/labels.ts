@@ -84,6 +84,8 @@ export class Labels {
   /** Quality: distance multiplier and max labels shown at once. */
   distScale = 1;
   maxShown = 60;
+  /** Other people's labels farther than this (m) are hidden (inside a cave nothing far away is in view). */
+  range = Infinity;
 
   constructor(host: HTMLElement) {
     this.layer = document.createElement('div');
@@ -119,7 +121,7 @@ export class Labels {
       const dist = a.distanceTo(camera.position);
       const maxDist = l.own ? l.maxDist : l.maxDist * this.distScale;
       this.v.copy(a).project(camera);
-      if (dist > maxDist || l.alpha <= 0.02 || this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1.2 || Math.abs(this.v.y) > 1.2) {
+      if (dist > maxDist || dist > this.range || l.alpha <= 0.02 || this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1.2 || Math.abs(this.v.y) > 1.2) {
         l.hide();
         continue;
       }
