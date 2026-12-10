@@ -59,26 +59,29 @@ const TREE_NAME = /^(palm|broadleaf|pine|bush)_(\d+)_(trunk|leaves)(?:_(mid|low)
 
 const triCount = (g: THREE.BufferGeometry): number => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
 
-/** A copy of a mesh's geometry with only what the forest needs: position, normal and an RGB float `color`. */
+/** A copy of a mesh's geometry with only what the forest needs: position, normal (the file's own, else flat) and an RGB float `color`. */
 function plainGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   const src = mesh.geometry;
-  const pos = src.getAttribute('position'), col = src.getAttribute('color');
+  const pos = src.getAttribute('position'), col = src.getAttribute('color'), nor = src.getAttribute('normal');
   const g = new THREE.BufferGeometry();
-  const p = new Float32Array(pos.count * 3), c = new Float32Array(pos.count * 3);
+  const p = new Float32Array(pos.count * 3), c = new Float32Array(pos.count * 3), n = new Float32Array(pos.count * 3);
   const v = new THREE.Vector3();
   mesh.updateMatrix();
+  const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrix);
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrix);
     p[i * 3] = v.x; p[i * 3 + 1] = v.y; p[i * 3 + 2] = v.z;
     c[i * 3] = col ? col.getX(i) : 1; c[i * 3 + 1] = col ? col.getY(i) : 1; c[i * 3 + 2] = col ? col.getZ(i) : 1;
+    if (nor) { v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); n[i * 3] = v.x; n[i * 3 + 1] = v.y; n[i * 3 + 2] = v.z; }
   }
   g.setAttribute('position', new THREE.BufferAttribute(p, 3));
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  if (nor) g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
   const idx = src.getIndex();
   if (idx) g.setIndex(Array.from(idx.array as ArrayLike<number>));
-  const out = g.toNonIndexed();   // flat shading: one normal per face
+  const out = g.toNonIndexed();   // one entry per triangle corner; the file's own normals are kept (smooth on sculpted skin, flat where the model is flat)
   g.dispose();
-  out.computeVertexNormals();
+  if (!nor) out.computeVertexNormals();   // a model without normals gets flat faces
   out.computeBoundingSphere();
   return out;
 }

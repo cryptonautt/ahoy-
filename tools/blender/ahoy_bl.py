@@ -71,6 +71,7 @@ class Builder:
         self.rng = random.Random(seed)
         self.jit = 0.0       # per-face brightness jitter (0 = none)
         self._m = None       # optional transform (function p -> p)
+        self.vn = {}         # vertex index -> explicit (smooth) normal, for vertices made by smesh()
 
     # -- state --
     def use(self, mat, jit=None):
@@ -176,6 +177,26 @@ class Builder:
             self.tri(pv[a], pv[b], pv[cc], colr)
         return self
 
+    def smesh(self, verts, faces, vcols, normals):
+        """
+        A SMOOTH patch of shared vertices: positions, faces (index lists into `verts`), one colour and one unit normal per vertex.
+        The glTF export keeps the normals, so a thatch roof or plastered wall lights as one soft surface instead of facets.
+        """
+        base = len(self.verts)
+        for i, p in enumerate(verts):
+            q = tuple(p)
+            n = normals[i]
+            if self._m:
+                q = self._m(q)
+                n2 = self._m((p[0] + n[0], p[1] + n[1], p[2] + n[2]))
+                z0 = self._m((p[0], p[1], p[2]))
+                n = (n2[0] - z0[0], n2[1] - z0[1], n2[2] - z0[2])
+            self.verts.append(q)
+            self.vn[base + i] = n
+        for f in faces:
+            self.faces.append((tuple(base + i for i in f), tuple(col(vcols[i]) for i in f), self.mat))
+        return self
+
     # -- output --
     def triangles(self):
         return sum(len(f[0]) - 2 for f in self.faces)
@@ -193,16 +214,35 @@ class Builder:
         li = 0
         for pi, f in enumerate(self.faces):
             mesh.polygons[pi].material_index = mats.index(f[2])
-            mesh.polygons[pi].use_smooth = smooth
-            c = (f[1][0], f[1][1], f[1][2], 1.0)
-            for _ in f[0]:
-                data[li].color = c; li += 1
+            mesh.polygons[pi].use_smooth = smooth or bool(self.vn)
+            per = isinstance(f[1][0], tuple)       # one colour per corner (smooth patches) or one for the face
+            for k in range(len(f[0])):
+                cc = f[1][k] if per else f[1]
+                data[li].color = (cc[0], cc[1], cc[2], 1.0); li += 1
         try:
             mesh.color_attributes.active_color = attr
             mesh.color_attributes.render_color_index = 0
         except Exception:
             pass
         mesh.update()
+        if self.vn:
+            # smooth patches keep their own normals; every other vertex belongs to one flat face and gets that face's normal
+            nrm = [None] * len(self.verts)
+            for k, n in self.vn.items(): nrm[k] = n
+            for f in self.faces:
+                if all(nrm[i] is not None for i in f[0]): continue
+                ax = ay = az = 0.0
+                for i in range(len(f[0])):
+                    p, q = self.verts[f[0][i]], self.verts[f[0][(i + 1) % len(f[0])]]
+                    ax += (p[1] - q[1]) * (p[2] + q[2]); ay += (p[2] - q[2]) * (p[0] + q[0]); az += (p[0] - q[0]) * (p[1] + q[1])
+                l = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
+                for i in f[0]:
+                    if nrm[i] is None: nrm[i] = (ax / l, ay / l, az / l)
+            nrm = [n if n is not None else (0.0, 1.0, 0.0) for n in nrm]
+            try:
+                mesh.normals_split_custom_set_from_vertices([(n[0], -n[2], n[1]) for n in nrm])
+            except Exception as e:
+                print('custom normals not set:', e)
         obj = bpy.data.objects.new(name, mesh)
         bpy.context.scene.collection.objects.link(obj)
         if parent is not None: obj.parent = parent
@@ -318,6 +358,20 @@ def render_preview(path, target=(0, 0, 0), dist=30.0, elev=28.0, azim=35.0, res=
     sun.rotation_euler = (math.radians(52), 0, math.radians(azim + 55))
     scene.collection.objects.link(sun)
     done = False
+    if os.environ.get('AHOY_PREVIEW') == 'fast':
+        # Workbench: no shadows but seconds instead of minutes on a machine without a GPU. Shows the vertex colours and normals.
+        scene.render.engine = 'BLENDER_WORKBENCH'
+        sh = scene.display.shading
+        sh.light = 'STUDIO'; sh.color_type = 'VERTEX'; sh.show_cavity = False; sh.show_shadows = False
+        try: scene.display.render_aa = '8'
+        except Exception: pass
+        scene.render.film_transparent = False
+        scene.render.resolution_x, scene.render.resolution_y = res
+        scene.view_settings.view_transform = 'Standard'
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        bpy.data.objects.remove(cam); bpy.data.objects.remove(tgt); bpy.data.objects.remove(sun)
+        return
     for engine in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
         try:
             scene.render.engine = engine; done = True; break
