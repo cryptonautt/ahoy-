@@ -1,4 +1,5 @@
-import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
+import { isShipDesign, SHIP_CLASSES, SNAPSHOT_RATE, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
+import { SNAP_CLOCK, SnapshotClock } from './snap-clock';
 // Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { CampaignRunPublic, CastId, GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
@@ -88,6 +89,17 @@ export class Store {
   /** performance.now() when `snapshot` arrived. */
   snapshotAt = 0;
   prevSnapshotAt = 0;
+  /** Recent snapshots, oldest → newest (newest === snapshot), for jitter-free interpolation (state/snap-clock.ts). */
+  history: Snapshot[] = [];
+  /** Smooth server clock estimated from snapshot timing: use clock.serverNow(now) instead of serverTime + age. */
+  readonly clock = new SnapshotClock(1000 / SNAPSHOT_RATE);
+  /** Smoothed server time now (ms), or null before the first snapshot of a voyage. */
+  serverNow(now = performance.now()): number | null { return this.snapshot && this.clock.synced ? this.clock.serverNow(now) : null; }
+  private clearSnapshots(): void {
+    this.snapshot = this.prevSnapshot = null;
+    this.history = [];
+    this.clock.reset();
+  }
   chat: ChatLine[] = [];
   /** Set when a war_ended message arrives; UI shows the results and clears it via dismissWarEnded(). */
   warEnded: WarEnded | null = null;
@@ -154,7 +166,7 @@ export class Store {
       case 'lobby': this.lobby = msg; this.war = msg.war; break;
       case 'voyage_start':
         this.mode = 'sea';
-        this.snapshot = this.prevSnapshot = null;
+        this.clearSnapshots();
         break;
       case 'voyage_end':
         this.mode = 'lobby';
@@ -166,7 +178,7 @@ export class Store {
         this.hails = [];
         if (msg.result.outcome === 'extracted') this.toast(extractionToast(msg.result), 'good');
         this.profile = msg.profile;
-        this.snapshot = this.prevSnapshot = null;
+        this.clearSnapshots();
         break;
       case 'snapshot': {
         const prev = this.snapshot;
@@ -180,6 +192,15 @@ export class Store {
         this.prevSnapshotAt = this.snapshotAt;
         this.snapshot = full;
         this.snapshotAt = performance.now();
+        // Out-of-order / duplicate packets never enter the interpolation timeline.
+        let last: Snapshot | undefined = this.history[this.history.length - 1];
+        // A big step back is a server restart, not reordering: start the timeline over.
+        if (last && full.serverTime < last.serverTime - 1000) { this.history = []; this.clock.reset(); last = undefined; }
+        if (!last || full.serverTime > last.serverTime) {
+          this.history.push(full);
+          if (this.history.length > SNAP_CLOCK.history) this.history.shift();
+          this.clock.observe(full.serverTime, this.snapshotAt);
+        }
         for (const e of msg.events) for (const l of this.eventListeners) l(e);
         break;
       }
