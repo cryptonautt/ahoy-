@@ -144,6 +144,10 @@ export interface SwimmerContext {
   instant: boolean;
   /** Your own walk input while on foot ashore (world/walk-predict.ts); null/absent = no local prediction. */
   ownWalk?: WalkIntent | null;
+  /** Your own entry in the newest snapshot (the list above may be an older, interpolated one). */
+  ownLatest?: SwimmerPublic | null;
+  /** How far the newest snapshot lags real time for the input round trip (s); walk prediction lead. */
+  ownLeadSec?: number;
 }
 
 /** Own figure turns toward the held direction at this rate (1/s): fast, but eased, so it never snaps. */
@@ -181,7 +185,12 @@ export class SwimmerLayer {
 
   update(list: SwimmerPublic[], prev: Map<string, SwimmerPublic>, c: SwimmerContext): void {
     const seen = new Set<string>();
-    for (const s of list) {
+    // Walking ashore, your own figure is predicted from the newest snapshot, so it must be in the list even when the
+    // interpolated (older) one doesn't have it yet.
+    const ownNew = c.ownWalk && c.ownLatest && c.ownLatest.phase === 'swimming' ? c.ownLatest : null;
+    if (ownNew && !list.some(x => x.playerId === ownNew.playerId)) list = [...list, ownNew];
+    for (let s of list) {
+      if (ownNew && s.playerId === ownNew.playerId) s = ownNew;
       seen.add(s.playerId);
       let e = this.entries.get(s.playerId);
       const look = swimmerLook(s);
@@ -205,7 +214,7 @@ export class SwimmerLayer {
       const walk = s.playerId === c.myPlayerId && s.phase === 'swimming' ? c.ownWalk ?? null : null;
       if (walk) {
         // Your own walker ashore: predicted locally, reconciled to the server (walk-predict.ts).
-        const lead = Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
+        const lead = c.ownLeadSec ?? Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
         const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; });
         x = q.x; z = q.z;
         const len = Math.hypot(walk.dx, walk.dz);
