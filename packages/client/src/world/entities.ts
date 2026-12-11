@@ -26,6 +26,7 @@ import type { Character } from './characters';
 import { SwimmerLayer, type ShipRef } from './swimmers';
 import { SharkAttackLayer, type HullObstacle, type MarineHunters } from './shark-attack';
 import { SeizeLayer } from './seize-layer';
+import { bracket } from '../state/snap-clock';
 
 const SNAP_DIST = 60; // m — larger jumps between snapshots are teleports (spawn / relocation), not motion
 const MAX_PROJECTILES = 256;
@@ -54,11 +55,13 @@ interface ShipEntity {
   props: DeckProps | null;
 }
 
-/** v4 Phase C: remote deck walkers are interpolated over one deck_pos interval (DECK.posHz = 5 → 200 ms). */
+/** v4 Phase C: remote deck walkers are interpolated over one deck_pos interval (DECK.posHz = 5 → 200 ms). The window
+ *  follows the measured gap between this walker's updates (+10 %), so jittered packets glide instead of stop-start. */
 const WALK_INTERP_SEC = 0.2;
+const WALK_INTERP_MIN = 0.12, WALK_INTERP_MAX = 0.4;
 /** A remote figure counts as walking (walk cycle) for this long after its pos last changed. */
 const WALK_HOLD_SEC = 0.35;
-interface WalkInterp { fx: number; fz: number; fyaw: number; tx: number; tz: number; tyaw: number; t0: number; lastMove: number }
+interface WalkInterp { fx: number; fz: number; fyaw: number; tx: number; tz: number; tyaw: number; t0: number; lastMove: number; dur: number }
 interface MerchantEntity { vis: ShipVisual; pose: Pose; fade: FadeState; crew: DeckCrew }
 
 /** Figures on a merchant ship (client-generated). */
@@ -108,7 +111,6 @@ export class EntityManager implements EffectsLookup {
   private w1 = new THREE.Vector3();
   private w2 = new THREE.Vector3();
   private interval = 1000 / SNAPSHOT_RATE;
-  private lastAt = 0;
   /** First update after a reset: everything already in range appears without fading in. */
   private fresh = true;
   private focus = new THREE.Vector3();
@@ -206,33 +208,39 @@ export class EntityManager implements EffectsLookup {
   }
 
   update(store: Store, now: number, t: number, dt: number, focus?: THREE.Vector3): void {
-    const snap = store.snapshot;
-    if (!snap) { this.clear(); return; }
+    const latest = store.snapshot;
+    if (!latest) { this.clear(); return; }
     if (focus) this.focus.copy(focus);
-    const prev = store.prevSnapshot;
-    if (store.snapshotAt !== this.lastAt) {
-      this.lastAt = store.snapshotAt;
-      if (prev && store.prevSnapshotAt > 0) {
-        const d = store.snapshotAt - store.prevSnapshotAt;
-        if (d > 0) this.interval = Math.max(40, Math.min(300, this.interval * 0.8 + d * 0.2));
-      }
-    }
-    this.alpha = Math.max(0, Math.min(1.25, (now - store.snapshotAt) / this.interval));
+    // Moving things (ships, merchants, swimmers, cannonballs) are drawn at the smooth render clock between the two
+    // snapshots that bracket it (state/snap-clock.ts), not from packet arrival times: network jitter no longer shows.
+    // Everything else (you, chests, wrecks, zones) reads the newest snapshot.
+    const pair = store.clock.synced ? bracket(store.history, store.clock.renderTime(now)) : null;
+    const snap = pair?.cur ?? latest;
+    const prev = pair ? pair.prev : store.prevSnapshot;
+    if (pair && pair.spanMs > 0) this.interval = pair.spanMs;
+    else this.interval = store.clock.intervalMs;
+    this.alpha = pair ? pair.alpha : 1;
     const a = prev ? this.alpha : 1;
     const pIdx = this.prevIdx.get(prev);
-    this.ownShipId = snap.you?.shipId ?? null;
+    this.ownShipId = latest.you?.shipId ?? null;
     this.myPlayerId = store.playerId;
     const myFaction = store.profile?.faction ?? null;
     const fx = this.fx();
 
     this.syncShips(snap.ships ?? [], pIdx, a, now, t, dt, myFaction, fx);
     this.syncMerchants(snap.merchants ?? [], pIdx, a, t, dt);
-    this.syncChests(snap.chests ?? [], t, dt);
-    this.syncWrecks(snap.wrecks ?? [], t, dt);
-    this.syncZones(snap.extractions ?? [], t, dt);
+    this.syncChests(latest.chests ?? [], t, dt);
+    this.syncWrecks(latest.wrecks ?? [], t, dt);
+    this.syncZones(latest.extractions ?? [], t, dt);
     this.syncProjectiles(snap.projectiles ?? [], prev ? prev.projectiles ?? [] : [], pIdx, fx);
     this.syncCrews(store, t, dt);
-    const sw = snap.you?.swimmer;
+    const sw = latest.you?.swimmer;
+    // Own walker prediction reconciles against the newest server position, `lead` = how far that lags real time
+    // (its age on the smooth clock, ≤ one interval, + one interval for the input's trip), as before.
+    const me = this.myPlayerId;
+    const ownLatest = me ? (latest.swimmers ?? []).find(x => x.playerId === me) ?? null : null;
+    const ivSec = store.clock.intervalMs / 1000;
+    const age = store.clock.synced ? Math.max(0, Math.min(ivSec, (store.clock.serverNow(now) - latest.serverTime) / 1000)) : 0;
     this.swimmers.update(snap.swimmers ?? [], pIdx.swimmers, {
       t, dt, now, alpha: a, intervalSec: this.interval / 1000,
       ship: (id) => this.shipRef(id),
@@ -240,6 +248,7 @@ export class EntityManager implements EffectsLookup {
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
       ownWalk: this.ownWalk,
+      ownLatest, ownLeadSec: age + ivSec,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());
     this.seizes.update(snap.ships ?? [], {
@@ -465,14 +474,17 @@ export class EntityManager implements EffectsLookup {
       this.walkSeen.add(key);
       const [px, pz, pyaw] = c.pos;
       let w = this.walkInterp.get(key);
-      if (!w) { w = { fx: px, fz: pz, fyaw: pyaw, tx: px, tz: pz, tyaw: pyaw, t0: t, lastMove: -Infinity }; this.walkInterp.set(key, w); }
+      if (!w) { w = { fx: px, fz: pz, fyaw: pyaw, tx: px, tz: pz, tyaw: pyaw, t0: t, lastMove: -Infinity, dur: WALK_INTERP_SEC }; this.walkInterp.set(key, w); }
       if (w.tx !== px || w.tz !== pz || w.tyaw !== pyaw) {
-        const u = Math.min(1, (t - w.t0) / WALK_INTERP_SEC);
+        const u = Math.min(1, (t - w.t0) / w.dur);
         w.fx = lerp(w.fx, w.tx, u); w.fz = lerp(w.fz, w.tz, u); w.fyaw = lerpAngle(w.fyaw, w.tyaw, u);
+        // Only gaps while walking say anything about the update rate (a start after standing is just a long pause).
+        const gap = t - w.t0;
+        if (t - w.lastMove < WALK_HOLD_SEC && gap > 0) w.dur = Math.max(WALK_INTERP_MIN, Math.min(WALK_INTERP_MAX, w.dur * 0.7 + gap * 1.1 * 0.3));
         if (Math.hypot(px - w.tx, pz - w.tz) > 0.02) w.lastMove = t;
         w.tx = px; w.tz = pz; w.tyaw = pyaw; w.t0 = t;
       }
-      const u = Math.min(1, (t - w.t0) / WALK_INTERP_SEC);
+      const u = Math.min(1, (t - w.t0) / w.dur);
       const moving = t - w.lastMove < WALK_HOLD_SEC;
       // Standing at a patch point: hammering pose; at the crate / anywhere else: idle.
       const pose = c.station === 'repair' ? 'repair' as const : 'idle' as const;
