@@ -6,7 +6,9 @@
 // Positions are interpolated like ships; leaving/entering interest range fades (W5).
 import * as THREE from 'three';
 import { BOARDING, defaultLook, type FactionId, type SwimmerPublic } from '@ahoy/shared';
-import { standY } from './footing';
+import { footSink, standNormal, standY } from './footing';
+import { GroundFx, contactStrength, footSurface } from './ground-fx';
+import { GaitState, type Locomotion } from './characters/locomotion';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character } from './characters';
 import { FadeState } from './fade';
@@ -15,7 +17,7 @@ import { PALETTE } from './palette';
 import type { ShipVisual } from './ships';
 import { waveHeight } from './waves';
 import { OwnWalkPredictor, type WalkIntent } from './walk-predict';
-import { pushOutOfStructures } from '@ahoy/shared';
+import { limitClimb, pushOutOfStructures } from '@ahoy/shared';
 
 const SNAP_DIST = 40;
 /** Climb: feet height below the waterline at the start, and below the deck at the end (hands reach the gunwale). */
@@ -24,7 +26,7 @@ const CLIMB_FEET_BELOW_DECK = 2.0;
 /** The kit's climb pose expects the hull face ~0.3 m ahead of the root. */
 const CLIMB_STANDOFF = 0.3;
 
-type SwimPose = 'tread' | 'swim' | 'climb' | 'board' | 'work' | 'walk' | 'idle';
+type SwimPose = 'tread' | 'swim' | 'climb' | 'board' | 'work' | 'walk' | 'run' | 'idle';
 
 function hashId(id: string): number { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return Math.abs(h); }
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -53,6 +55,9 @@ export class SwimmerFigure {
     this.char = createCharacter({ look, role: 'crew', owner: faction, quality });
     this.root.add(this.char.root);
   }
+
+  /** Terrain-walking input for the character (distance-driven gait, ground-planted feet); null = in-place animation. */
+  setLocomotion(l: Locomotion | null): void { this.char.setLocomotion?.(l); }
 
   /** The underlying procedural character (combat plays one-shot clips on it). */
   character(): Character { return this.char; }
@@ -123,6 +128,15 @@ interface Entry {
   y: number;
   /** Ashore or diving last frame (the height is smoothed instead of snapped). */
   special: boolean;
+  /** Walking ashore: distance-driven gait, locomotion input for the figure, turn rate, hysteresis for "moving". */
+  gait: GaitState;
+  loco: Locomotion;
+  /** Root frame the loco.groundAt sampler reads (world x, z, facing, root height). */
+  cell: { x: number; z: number; f: number; y: number };
+  prevFacing: number;
+  moving: boolean;
+  /** Cached ground normal under the figure and where it was sampled. */
+  nrm: { x: number; y: number; z: number; sx: number; sz: number };
 }
 
 /** How fast (1/s) the figure's height follows the ground / the dive depth. */
@@ -148,6 +162,8 @@ export interface SwimmerContext {
   ownLatest?: SwimmerPublic | null;
   /** How far the newest snapshot lags real time for the input round trip (s); walk prediction lead. */
   ownLeadSec?: number;
+  /** Camera position when the caller has it (else the layer learns it from the renderer): gates footprints and blobs by distance. */
+  camera?: { x: number; y: number; z: number };
 }
 
 /** Own figure turns toward the held direction at this rate (1/s): fast, but eased, so it never snaps. */
@@ -159,6 +175,10 @@ export class SwimmerLayer {
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private predict = new OwnWalkPredictor();
+  /** Contact shadows, footprints, dust and splashes for walkers ashore (ground-fx.ts), rebuilt when the quality changes. */
+  private fx: GroundFx | null = null;
+  private camPos = new THREE.Vector3(NaN, 0, 0);
+  private camProbe: THREE.Mesh | null = null;
 
   constructor(private scene: THREE.Scene, private labels: Labels) {}
 
@@ -200,9 +220,19 @@ export class SwimmerLayer {
         const fig = new SwimmerFigure(s.faction, look, quality);
         fig.root.userData.keepInCave = true; // still drawn while the island is hidden inside a cave (caves.ts)
         this.scene.add(fig.root);
+        const cell = { x: s.x, z: s.z, f: 0, y: 0 };
+        const loco: Locomotion = {
+          speed: 0, phase: 0, stride: 1, yawRate: 0, sink: 0,
+          // Ground height under a root-local point, relative to the figure's own root height.
+          groundAt: (lx, lz) => {
+            const cs = Math.cos(cell.f), sn = Math.sin(cell.f);
+            return standY(cell.x + lx * cs + lz * sn, cell.z - lx * sn + lz * cs) - cell.y;
+          },
+        };
         e = {
           fig, data: s, faction: s.faction, fade: new FadeState(c.instant), phaseSince: c.now, facing: 0, speed: 0,
           lastX: s.x, lastZ: s.z, world: new THREE.Vector3(s.x, 0, s.z), y: 0, special: false,
+          gait: new GaitState(), loco, cell, prevFacing: 0, moving: false, nrm: { x: 0, y: 1, z: 0, sx: NaN, sz: NaN },
         };
         this.entries.set(s.playerId, e);
       }
@@ -215,7 +245,7 @@ export class SwimmerLayer {
       if (walk) {
         // Your own walker ashore: predicted locally, reconciled to the server (walk-predict.ts).
         const lead = c.ownLeadSec ?? Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
-        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; });
+        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; }, limitClimb);
         x = q.x; z = q.z;
         const len = Math.hypot(walk.dx, walk.dz);
         const v = len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
@@ -241,6 +271,7 @@ export class SwimmerLayer {
       this.place(e, e.lastX, e.lastZ, c);
       if (e.fade.gone) this.remove(id);
     }
+    this.fx?.update(c.dt, this.scene);
   }
 
   private place(e: Entry, x: number, z: number, c: SwimmerContext): void {
@@ -299,8 +330,17 @@ export class SwimmerLayer {
       e.special = special;
       root.position.set(x, e.y, z);
       root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, e.facing);
-      const moving = e.speed > 0.6 && s.phase === 'swimming';
-      const pose: SwimPose = s.ashore ? (moving ? 'walk' : 'idle') : moving ? 'swim' : 'tread';
+      const swimming = s.phase === 'swimming';
+      // Hysteresis: starts moving above 0.7 m/s, stops below 0.4, so a creeping speed doesn't flicker the pose.
+      e.moving = swimming && (e.moving ? e.speed > (s.ashore ? 0.4 : 0.6) : e.speed > (s.ashore ? 0.7 : 0.6));
+      const moving = e.moving;
+      let pose: SwimPose = s.ashore ? (moving ? 'walk' : 'idle') : moving ? 'swim' : 'tread';
+      if (s.ashore && swimming) {
+        pose = this.walkAshore(e, x, z, moving, c);
+      } else {
+        fig.setLocomotion(null);
+        e.gait.reset();
+      }
       fig.animate(pose, c.t, c.dt);
     }
     e.world.copy(root.position);
@@ -317,6 +357,76 @@ export class SwimmerLayer {
     } else this.labels.remove(`w:${s.playerId}`);
   }
 
+  /** Walking ashore: advance the gait by distance, hand the figure its terrain input, leave footfall effects and a contact shadow. */
+  private walkAshore(e: Entry, x: number, z: number, moving: boolean, c: SwimmerContext): SwimPose {
+    const fig = e.fig, dt = c.dt;
+    const fx = this.ensureFx(c.quality ?? 'medium', c.camera);
+    const cell = e.cell;
+    cell.x = x; cell.z = z; cell.f = e.facing; cell.y = e.y;
+    // Turn rate (smoothed) from the facing change.
+    const yr = dt > 1e-4 ? wrap(e.facing - e.prevFacing) / dt : 0;
+    e.prevFacing = e.facing;
+    const L = e.loco;
+    L.yawRate += (Math.max(-12, Math.min(12, yr)) - L.yawRate) * (1 - Math.exp(-dt * 10));
+    const v = moving ? e.speed : 0;
+    const hit = e.gait.update(v, dt);
+    L.speed = e.speed; L.phase = e.gait.phase; L.stride = e.gait.stride;
+    const gy = standY(x, z);
+    L.sink = footSink(x, z, gy);
+    fig.setLocomotion(L);
+    // Distance to the camera gates the extras (only near figures leave marks; far ones keep just a faint blob).
+    const dist = Number.isFinite(this.camPos.x) ? Math.hypot(x - this.camPos.x, gy - this.camPos.y, z - this.camPos.z) : 0;
+    const fade = e.fade.eased;
+    if (hit && fade > 0.5) {
+      const cs = Math.cos(e.facing), sn = Math.sin(e.facing);
+      for (const side of [1, -1] as const) {
+        if (!(hit & (side > 0 ? 1 : 2))) continue;
+        const lx = side * 0.12, lz = 0.12;
+        const fxp = x + lx * cs + lz * sn, fzp = z - lx * sn + lz * cs;
+        const fy = standY(fxp, fzp);
+        fx.footfall(fxp, fy, fzp, e.facing, side, footSurface(fy), e.speed, dist, [e.nrm.x, e.nrm.y, e.nrm.z]);
+      }
+    }
+    const str = contactStrength(fx.quality, dist) * fade * (1 - Math.max(0, Math.min(1, (-gy - 0.05) / 0.35)));
+    if (str > 0.01 && gy > -0.4) {
+      const n = e.nrm;
+      if (!(Math.hypot(x - n.sx, z - n.sz) < 0.35)) {   // refresh the cached normal when the figure has moved
+        if (dist < 60) standNormal(x, z, n); else { n.x = 0; n.y = 1; n.z = 0; }
+        n.sx = x; n.sz = z;
+      }
+      fx.shadow(x, Math.max(gy, e.y), z, n.x, n.y, n.z, 1, str);
+    }
+    return moving ? (e.gait.kind === 'run' ? 'run' : 'walk') : 'idle';
+  }
+
+  private ensureFx(q: Quality, cam?: { x: number; y: number; z: number }): GroundFx {
+    if (this.fx && this.fx.quality !== q) this.disposeFx();
+    if (!this.fx) {
+      this.fx = new GroundFx(this.scene, q);
+      // The renderer tells us the camera each frame (SwimmerContext has none): a degenerate, invisible probe mesh.
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      const m = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+      const probe = new THREE.Mesh(g, m);
+      probe.frustumCulled = false; probe.userData.skipAutoShadow = true; probe.userData.keepInCave = true;
+      probe.onBeforeRender = (_r, _s, camera) => { camera.getWorldPosition(this.camPos); };
+      this.scene.add(probe);
+      this.camProbe = probe;
+    }
+    if (cam) this.camPos.set(cam.x, cam.y, cam.z);
+    return this.fx;
+  }
+
+  private disposeFx(): void {
+    this.fx?.dispose(); this.fx = null;
+    if (this.camProbe) {
+      this.camProbe.removeFromParent();
+      this.camProbe.geometry.dispose();
+      (this.camProbe.material as THREE.Material).dispose();
+      this.camProbe = null;
+    }
+  }
+
   private remove(id: string): void {
     const e = this.entries.get(id);
     if (!e) return;
@@ -325,5 +435,5 @@ export class SwimmerLayer {
     this.labels.remove(`w:${id}`);
   }
 
-  clear(): void { for (const id of [...this.entries.keys()]) this.remove(id); this.predict.reset(); }
+  clear(): void { for (const id of [...this.entries.keys()]) this.remove(id); this.predict.reset(); this.disposeFx(); }
 }

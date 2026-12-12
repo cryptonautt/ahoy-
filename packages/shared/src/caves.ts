@@ -12,6 +12,7 @@
 // height, roof height and the mesh. Nothing here is a hard-coded island coordinate: entrances are SEARCHED on the ground.
 
 import { ISLANDS, groundY, hash, noise2, shoreRadius, type IslandDef } from './islands.js';
+import { FALLS_MOUTH, HUSHWATER_ID, waterfallOf } from './hushwater.js';
 import { ZONE_OFFSETS } from './islands-mod/biomes.js';
 import { islandLayout, type Settlement } from './settlements.js';
 import type { Poi, PoiPart } from './island-pois.js';
@@ -49,6 +50,17 @@ const TEMPLATES: Record<string, Template> = {
     nodes: [{ u: 0, v: 0, r: 2 }, { u: 2, v: 8, r: 2.4 }, { u: 0, v: 20, r: 8.5 }, { u: -9, v: 30, r: 2.4 }, { u: -14, v: 38, r: 3.6 }, { u: 10, v: 28, r: 2.2 }, { u: 15, v: 35, r: 3.2 }],
     edges: [[0, 1], [1, 2], [2, 3], [3, 4], [2, 5], [5, 6]], pool: 2, treasure: [4, 6], wild: [2, 3, 5],
   },
+  // Hushwater's cave behind the waterfall (about 150 m deep): the great entrance hall, a pool hall, a winding gallery with a side
+  // vault and an east alcove, a long tunnel, and at the very back a huge circular boss arena (node 8, r 34, see `CaveDef.arena`).
+  cavern: {
+    nodes: [
+      { u: 0, v: 0, r: 8.6 }, { u: 0, v: 12, r: 10 }, { u: -4, v: 27, r: 14 },            // 0-2: mouth, antechamber, pool hall
+      { u: 6, v: 44, r: 6 }, { u: 15, v: 54, r: 8.5 }, { u: 26, v: 68, r: 12 },             // 3-5: winding gallery
+      { u: 15, v: 84, r: 6.5 }, { u: 2, v: 96, r: 7.5 }, { u: 0, v: 124, r: 34 },           // 6-8: long tunnel, boss arena
+      { u: -24, v: 33, r: 7 }, { u: -33, v: 49, r: 9 }, { u: 44, v: 76, r: 8 },             // 9-11: side vault, east alcove
+    ],
+    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [2, 9], [9, 10], [5, 11]], pool: 2, treasure: [10, 11], wild: [2, 5, 3],
+  },
   crevice: {
     nodes: [{ u: 0, v: 0, r: 1.6 }, { u: 3, v: 7, r: 1.7 }, { u: -1, v: 14, r: 1.8 }, { u: -5, v: 22, r: 2.6 }, { u: -2, v: 30, r: 4 }, { u: 5, v: 36, r: 1.9 }, { u: 9, v: 44, r: 4.2 }],
     edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]], pool: 4, treasure: [4, 6], wild: [3, 4, 2],
@@ -72,6 +84,8 @@ interface CaveSpec {
   sword?: boolean;
   /** Where the entrance faces, to spread caves round the island (radians from +X); optional. */
   angle?: [number, number];
+  /** The entrance is built into the terrain (Hushwater's waterfall): its site and size are fixed, not searched. */
+  fixed?: boolean;
 }
 
 /** The one place the first weapon lies: the deepest nook of Tidewatch Hollow on Saltborn Cay (where the trainer lives). */
@@ -84,7 +98,7 @@ const SPECS: Record<string, CaveSpec[]> = {
     { key: 'smugglers_grotto', name: 'Smugglers\' Grotto', blurb: 'A pool cave the Saltborn say was a smugglers\' stash. The crates are still down there.', template: 'grotto', rel: [0.3, 0.88], hidden: 0.3, creatures: [{ kind: 'crab', n: 4 }, { kind: 'snake', n: 1 }], treasure: ['common', 'rich'] },
   ],
   sleepers_isle: [
-    { key: 'echo_hollow', name: 'Hollow of Echoes', blurb: 'A cave that answers a half-second late.', template: 'fork', rel: [0.2, 0.85], hidden: 0.5, creatures: [{ kind: 'bat', n: 6 }], treasure: ['common', 'rich'] },
+    { key: 'echo_hollow', name: 'Hollow of Echoes', blurb: 'A vast cavern behind Hushfall, the waterfall that never stops. It answers a half-second late.', template: 'cavern', rel: [0.2, 0.85], hidden: 0, creatures: [{ kind: 'bat', n: 9 }, { kind: 'crab', n: 3 }], treasure: ['common', 'rich'], fixed: true },
     { key: 'drowned_vault', name: 'Drowned Vault', blurb: 'A pool cave at the foot of the barrow hill. Something was buried down there on purpose.', template: 'crevice', rel: [0.3, 0.85], hidden: 0.8, creatures: [{ kind: 'snake', n: 2 }, { kind: 'bat', n: 2 }], treasure: [null, 'rich'] },
   ],
   lone_palm: [
@@ -103,6 +117,8 @@ const SPECS: Record<string, CaveSpec[]> = {
 /** Stable slot of every cave (island order, then spec order): decides where its interior sits. */
 const SLOTS: string[] = ISLANDS.flatMap(i => (SPECS[i.id] ?? []).map(s => `${i.id}.${s.key}`));
 const SLOT_X0 = -1000, SLOT_DX = 220, SLOT_Z = -1128;
+/** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep. */
+const INTERIOR_REACH = 170;
 
 // ───────── Public types ─────────
 
@@ -145,6 +161,8 @@ export interface CaveDef {
   solids: { x: number; z: number; r: number }[];
   /** Decor sites (world coords, interior): lanterns, bones, crates, glow moss. */
   decor: { kind: 'lantern' | 'bones' | 'crate' | 'barrel' | 'moss' | 'skull'; x: number; z: number; yaw: number }[];
+  /** A big open circular chamber reserved for a set-piece fight (Hushwater's boss arena); absent in ordinary caves. */
+  arena?: { x: number; z: number; r: number };
   /** Bounding box of the interior (world). */
   bounds: { x0: number; z0: number; x1: number; z1: number };
   seed: number;
@@ -190,7 +208,8 @@ export function caveFloorY(c: CaveDef, x: number, z: number): number {
   return y + (1 - s) * H * 0.5;
 }
 function caveRoofHeight(c: CaveDef, x: number, z: number, r: number): number {
-  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72);
+  // (halls wider than 9 m, such as Hushwater's, get proper vaults; every older cave is narrower, so none of them changes)
+  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72) + Math.min(5.5, Math.max(0, r - 9) * 1.1) + Math.min(9, Math.max(0, r - 16) * 0.5);
 }
 export function caveRoofY(c: CaveDef, x: number, z: number): number {
   const { d, r } = caveDepth(c, x, z);
@@ -272,7 +291,7 @@ export function mouthHalfWidthAt(m: Mouth, y: number): number {
 }
 
 /** A cave's mouth: its style, size and the rocks of its face. Deterministic from the cave's seed, so every cave differs. */
-function mouthFor(seed: number, hidden: number, slot: number): Mouth {
+function mouthFor(seed: number, hidden: number, slot: number, big = false): Mouth {
   const h = (i: number, k = 31): number => hash(i, k, seed);
   const style = MOUTH_STYLES[(Math.max(0, slot) + Math.floor(h(1) * 3)) % MOUTH_STYLES.length]!;
   const d = MOUTH_DIMS[style];
@@ -313,7 +332,17 @@ function mouthFor(seed: number, hidden: number, slot: number): Mouth {
   for (let i = 0; i < 7; i++) add((h(110 + i) - 0.5) * 2 * (halfW - 0.4), 0.3 + h(118 + i) * 5.4, 0.18 + h(126 + i) * 0.34, 0.18 + h(134 + i) * 0.3, i % 3 === 0 ? 'rock' : 'pebble', -0.05, 110 + i);
   const ferns = Array.from({ length: 4 + Math.round(hidden * 5) }, (_, i) => ({ u: (i % 2 ? 1 : -1) * (halfW + 0.6 + h(140 + i) * 3.6), w: 0.4 + h(150 + i) * 4.4, s: 0.8 + h(160 + i) * 0.9 }));
   const vines = Array.from({ length: 3 + Math.round(h(170) * 5) }, (_, i) => (h(171 + i) - 0.5) * 1.7 * halfW);
+  if (big) return bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines });
   return { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+}
+
+/** The waterfall cave's mouth: a tall, wide arch (hushwater.ts holds its size, because the terrain is shaped round it). */
+function bigMouth(m: Mouth): Mouth {
+  const F = FALLS_MOUTH;
+  // The rocks of the face scale with the opening; the mass behind the back wall stays where the cliff is.
+  const k = F.halfW / Math.max(m.halfW, 0.1);
+  const rocks = m.rocks.map(r => ({ ...r, u: r.u * k, r: r.r * Math.min(1.6, k), h: r.h * Math.min(1.8, F.height / Math.max(m.height, 0.1)) }));
+  return { ...m, style: 'arch', halfW: F.halfW, height: F.height, depth: F.depth, exp: F.exp, skew: 0, thick: F.thick, rocks, ferns: m.ferns.map(f => ({ ...f, u: f.u * k })), vines: m.vines.map(u => u * k) };
 }
 
 function entranceFrame(x: number, z: number, yaw: number) {
@@ -371,6 +400,7 @@ interface Site { x: number; z: number; yaw: number; padY: number; lowY: number }
 
 /** Best spot for an entrance: dry, a flat step to stand on, ground rising behind it (a hillside to dig into). */
 function findSite(def: IslandDef, spec: CaveSpec, si: number, mouth: Mouth, settlements: Settlement[], pois: Poi[], taken: { x: number; z: number }[]): Site | null {
+  if (spec.fixed && def.id === HUSHWATER_ID) { const f = waterfallOf(def); return { x: f.x, z: f.z, yaw: f.yaw, padY: f.padY + 0.04, lowY: f.padY }; }
   const pier = settlements[0]?.buildings.find(b => b.kind === 'dock');
   const avoid: { x: number; z: number; r: number }[] = [];
   for (const o of Object.values(ZONE_OFFSETS)) avoid.push({ x: def.x + o.dx, z: def.z + o.dz, r: o.r });
@@ -499,6 +529,13 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
     const p = wallSpot(ni, 80 + i);
     cave.decor.push({ kind: i % 3 === 0 ? 'bones' : i % 3 === 1 ? 'moss' : 'barrel', x: p.x, z: p.z, yaw: hash(i, 3, seed) * TAU });
   });
+  if (spec.template === 'cavern') {
+    // The deep cave: lanterns hung along the way in, then a ring of them round the arena, which is kept clear of creatures and clutter.
+    const ar = nodes[8]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r };
+    for (const ni of [3, 4, 5, 6, 7]) { const nd = nodes[ni]!; cave.decor.push({ kind: 'lantern', x: nd.x + nd.r * 0.45, z: nd.z, yaw: 0 }); }
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; cave.decor.push({ kind: 'lantern', x: ar.x + Math.cos(a) * ar.r * 0.86, z: ar.z + Math.sin(a) * ar.r * 0.86, yaw: a }); }
+    for (let k = 0; k < 6; k++) { const a = hash(k, 91, seed) * TAU, rr = ar.r * (0.55 + 0.3 * hash(k, 92, seed)); cave.decor.push({ kind: k % 2 ? 'skull' : 'bones', x: ar.x + Math.cos(a) * rr, z: ar.z + Math.sin(a) * rr, yaw: hash(k, 93, seed) * TAU }); }
+  }
   if (cave.pool) cave.decor.push({ kind: 'moss', x: cave.pool.x + cave.pool.r + 0.8, z: cave.pool.z, yaw: 0 });
   return { cave, parts: [], solids: ent.solids };
 }
@@ -510,7 +547,7 @@ function placeCaves(def: IslandDef, settlements: Settlement[], pois: Poi[]): Cav
   const taken: { x: number; z: number }[] = [];
   specs.forEach((spec, si) => {
     const slot = SLOTS.indexOf(`${def.id}.${spec.key}`);
-    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot);
+    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed);
     const site = findSite(def, spec, si, mouth, settlements, pois, taken);
     if (!site) return;
     taken.push(site);
@@ -562,7 +599,7 @@ export const caveSnakes = (): { id: string; cave: string; x: number; z: number }
 
 /** Which cave interior contains this world point (interiors lie in their own strip of the sea, so position alone says it). */
 export function caveAt(x: number, z: number): CaveDef | null {
-  if (z > SLOT_Z + 70 || z < SLOT_Z - 8) return null;
+  if (z > SLOT_Z + INTERIOR_REACH || z < SLOT_Z - 8) return null;
   for (const c of allCaves()) if (x >= c.bounds.x0 && x <= c.bounds.x1 && z >= c.bounds.z0 && z <= c.bounds.z1) return c;
   return null;
 }

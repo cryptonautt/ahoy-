@@ -104,11 +104,11 @@ describe('walking into caves on the real server', () => {
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       expect(t.sw().ashore).toBe(true);
       // Visit every node: the walls hold, nothing is unreachable.
-      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n).filter(k => k !== 0)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3), `${cave.id} node ${k}`).toBe(true);
+      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n).filter(k => k !== 0)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3, 70), `${cave.id} node ${k}`).toBe(true);
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       // Back out through the mouth.
       for (const k of [...pathTo(cave, nodeNear(cave, t.sw().state))].reverse().filter(k => k !== 0)) t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3);
-      expect(t.walkTo(cave.exit.x, cave.exit.z, 0.05, 25, () => !caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
+      expect(t.walkTo(cave.exit.x, cave.exit.z, 0.05, 70, () => !caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)).toBeNull();
       expect(Math.hypot(t.sw().state.x - cave.outside.x, t.sw().state.z - cave.outside.z)).toBeLessThan(2);

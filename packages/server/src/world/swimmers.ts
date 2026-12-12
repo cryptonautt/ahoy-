@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding, stepCaveWalker, caveAt,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, limitClimb, canReboard, findLanding, stepCaveWalker, caveAt,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -477,8 +477,11 @@ export function stepSwimmers(world: World, dt: number): void {
     const damage = sw.pendingDamage;
     sw.pendingDamage = 0;
     if (sw.state.phase === 'swimming') { stepDive(sw, dt, world.diveHooks?.breathMult(pid) ?? 1); world.diveHooks?.onDiver(pid, sw.state.x, sw.state.z, sw.depth ?? 0); } else { sw.depth = 0; sw.wantDive = false; sw.ashore = false; }
+    const prevX = sw.state.x, prevZ = sw.state.z;
     const res = stepBoarder(sw.state, dt, command, { target: target ? rawPublic(target) : undefined, incomingDamage: damage, ashore: !!sw.ashore || inIslandShallows(sw.state.x, sw.state.z) });
     sw.state = res.state;
+    // Walking ashore: a face too steep to climb turns you aside, and hills slow you (same rule as the client's prediction).
+    if (sw.ashore && sw.state.phase === 'swimming') { const lim = limitClimb(prevX, prevZ, sw.state.x, sw.state.z); sw.state.x = lim.x; sw.state.z = lim.z; }
     clampToWorld(sw.state);
     // Walking ashore: houses, huts and tree trunks are solid.
     if (sw.ashore && sw.state.phase === 'swimming') {

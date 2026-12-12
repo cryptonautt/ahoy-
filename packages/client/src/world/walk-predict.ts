@@ -13,6 +13,8 @@
 // respawn, knock-back, being blocked) snaps. The server still owns position; this changes only what you see.
 export interface WalkIntent { dx: number; dz: number; speed: number }
 export type Collide = (x: number, z: number) => { x: number; z: number };
+/** Optional extra rule on a step (the slope limit): from the previous position to the wanted one. */
+export type StepLimit = (px: number, pz: number, nx: number, nz: number) => { x: number; z: number };
 
 /** Tuning (kept together, not scattered): pull-to-server rate (1/s), snap distance (m), lead cap (s), allowed
  *  distance ahead of the server beyond velocity × lead (m). */
@@ -25,7 +27,7 @@ export class OwnWalkPredictor {
   reset(): void { this.active = false; }
 
   /** `server` = latest snapshot position; `leadSec` = how far behind real time it is (snapshot age + one interval). */
-  step(server: { x: number; z: number }, leadSec: number, intent: WalkIntent, dt: number, collide: Collide): { x: number; z: number } {
+  step(server: { x: number; z: number }, leadSec: number, intent: WalkIntent, dt: number, collide: Collide, limit?: StepLimit): { x: number; z: number } {
     const len = Math.hypot(intent.dx, intent.dz);
     // Same normalisation as rules/boarding.ts stepBoarder: direction length ≤ 1 scales the speed.
     const s = len > 1e-6 ? intent.speed / Math.max(1, len) : 0;
@@ -40,6 +42,7 @@ export class OwnWalkPredictor {
     }
     const k = 1 - Math.exp(-dt * WALK_PREDICT.correctRate);
     let x = this.x + vx * dt, z = this.z + vz * dt;
+    if (limit) { const l = limit(this.x, this.z, x, z); x = l.x; z = l.z; }
     x += (tx - x) * k; z += (tz - z) * k;
     // Never run further ahead of the server than the lead explains: if the server holds you (a blocker or a root this
     // client does not simulate) the figure stays within a hand's breadth of the lead instead of walking on alone.

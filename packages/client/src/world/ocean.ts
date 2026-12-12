@@ -2,6 +2,7 @@
 // Fresnel sky reflection and broken crest foam. No render targets or texture downloads.
 import * as THREE from 'three';
 import { FOG_FAR, PALETTE, SUN_DIR } from './palette';
+import { acquireDetailTexture, releaseDetailTexture, seaDetail } from './ocean-textures';
 import { SHOAL, SHOAL_CELL, WAVES, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter, waveScaleUniform } from './waves';
 
 const HALF = FOG_FAR * 2.2;
@@ -52,6 +53,7 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vH;
 varying float vFade;
+varying float vShoal;
 #include <fog_pars_vertex>
 ${WAVE_GLSL}
 // Analytic tangents of the same four waves that drive displacement and ship buoyancy.
@@ -76,6 +78,7 @@ void main() {
   // uWaveScale (weather) multiplies every amplitude exactly like the CPU sampler in waves.ts.
   // Outside the baked rect the clamped edge texel is 1 (open water), so no branch is needed.
   float shoal = texture2D(uShoal, (wp.xz - uShoalRect.xy) * uShoalRect.zw).r;
+  vShoal = shoal;
   vec3 d = waveDisplace(wp.xz, uTime) * fade * uWaveScale * shoal;
   vNormal = waveNormal(wp.xz, uTime, fade * uWaveScale * shoal);
   wp.xyz += d;
@@ -104,6 +107,10 @@ uniform float uRain;
 uniform float uFoamBoost;
 uniform float uChop;
 uniform float uGlint;
+uniform sampler2D uDetailMap; // ocean-textures.ts: RG slope, B ridge network, A blobs (tileable)
+uniform float uNormStrength;
+uniform float uGlintPower;
+varying float vShoal;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vH;
@@ -156,7 +163,15 @@ void main() {
     ripples += rr * 0.55 * near;
   }
 #endif
-  n = normalize(n + vec3(-ripples.x, 0.0, -ripples.y) * rippleFade * vFade);
+  n = normalize(n + vec3(-ripples.x, 0.0, -ripples.y) * 0.6 * rippleFade * vFade);
+  // Multi-scale texture normals: swell-scale, chop and fine ripples scroll in different directions. Mip filtering
+  // removes the far ones by itself; the distance fades just keep them calm near the horizon.
+  vec4 d1 = texture2D(uDetailMap, p * 0.021 + uTime * vec2(0.010, 0.004));
+  vec4 d2 = texture2D(uDetailMap, p * 0.083 + uTime * vec2(-0.022, 0.016) + 0.37);
+  vec4 d3 = texture2D(uDetailMap, p * 0.31 + uTime * vec2(0.041, -0.057) + 0.71);
+  vec2 ds = (d1.xy * 2.0 - 1.0) * 0.55 + (d2.xy * 2.0 - 1.0) * 0.4 * (1.0 - smoothstep(120.0, 420.0, camDist))
+          + (d3.xy * 2.0 - 1.0) * 0.28 * (1.0 - smoothstep(40.0, 170.0, camDist));
+  n = normalize(n + vec3(-ds.x, 0.0, -ds.y) * uNormStrength * 0.45 * vFade);
 #endif
   vec3 v = normalize(cameraPosition - vWorld);
   float ndv = max(dot(n, v), 0.0);
@@ -165,15 +180,37 @@ void main() {
   float crest = clamp(vH * 0.5 + 0.5, 0.0, 1.0);
   float diff = max(dot(n, uSunDir), 0.0);
   vec3 water = mix(uDeep, uShallow, crest * 0.45 + diff * 0.18);
+  // Troughs sink to deep navy.
+  water *= mix(vec3(0.72, 0.82, 1.0), vec3(1.0), smoothstep(0.1, 0.55, crest));
+  // Depth colour: vShoal is 0 on the waterline and 1 from ~6 m down. Shallows turn turquoise over pale sand.
+  float shal = 1.0 - vShoal;
+  shal = shal * shal * (3.0 - 2.0 * shal);
+  float lum = clamp(dot(uSunColor, vec3(0.3, 0.55, 0.15)), 0.0, 1.0);
+  water = mix(water, vec3(0.16, 0.62, 0.6) * (0.45 + 0.55 * lum), shal * 0.75);
 
   vec3 r = reflect(-v, n);
   vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(r.y * 1.6, 0.0, 1.0));
-  vec3 col = mix(water * (0.85 + 0.25 * diff), sky, fres * 0.88);
+  // Shallows are see-through: fade the sky reflection a little so the sand/seabed tint shows.
+  vec3 col = mix(water * (0.85 + 0.25 * diff), sky, fres * 0.88 * (1.0 - 0.45 * shal));
+#ifdef OCEAN_DETAIL
+  // Seabed seen through the shallows: sand tone with a drifting caustic net.
+  float cn = texture2D(uDetailMap, p * 0.17 + uTime * vec2(0.021, 0.013)).b * texture2D(uDetailMap, p * 0.11 - uTime * vec2(0.017, -0.02)).b;
+  vec3 sand = vec3(0.78, 0.7, 0.5) * (0.35 + 0.65 * lum) * (0.8 + 1.1 * cn);
+  col = mix(col, mix(col, sand, 0.55), shal * shal * (1.0 - fres) * 0.8);
+  // Backlit, thin crests glow turquoise/emerald (cheap subsurface scatter).
+  float sss = pow(clamp(dot(v, -normalize(uSunDir + n * 0.35)), 0.0, 1.0), 3.0) * smoothstep(0.35, 0.95, crest) * lum;
+  col += vec3(0.04, 0.5, 0.42) * sss * 0.55;
+#endif
 
 #ifdef OCEAN_DETAIL
   vec3 h = normalize(uSunDir + v);
   float nh = max(dot(n, h), 0.0);
-  float spec = pow(nh, 150.0) * 0.65 + pow(nh, 28.0) * 0.10;
+  // Glitter streaks stretch toward the sun: squash the slope along the sun's horizontal direction.
+  vec2 sh = normalize(uSunDir.xz + 1e-4);
+  float along = dot(n.xz, sh);
+  vec3 ng = normalize(vec3(n.x, n.y * 1.0, n.z) - vec3(sh.x, 0.0, sh.y) * along * 0.55);
+  float nhg = max(dot(ng, h), 0.0);
+  float spec = pow(nh, uGlintPower * 0.7) * 0.5 + pow(nhg, uGlintPower * 1.6) * 0.45 + pow(nh, 28.0) * 0.10;
   col += uSunColor * spec * uGlint;
 
   // Crest foam: only the highest crests, broken up by smooth drifting bands. The original product of two
@@ -199,7 +236,18 @@ void main() {
   // Medium: the original foam (storm waves still raise vH, so whitecaps grow with the sea).
   float foam = smoothstep(0.62, 0.9, vH + nse * 0.12) * smoothstep(-0.3, 0.65, nse) * vFade;
 #endif
+  // Foam texture breaks the white into lace: ridge network + blobs, drifting with the wind.
+  vec4 ft = texture2D(uDetailMap, p * 0.09 + uTime * vec2(0.012, -0.008));
+  vec4 ft2 = texture2D(uDetailMap, p * 0.37 - uTime * vec2(0.02, 0.01));
+  float lacy = clamp(ft.a * 0.8 + ft2.b * 0.6 + ft.b * 0.3, 0.0, 1.0);
+  foam *= smoothstep(0.2, 0.7, lacy + foam * 0.5);
+  // Shoreline: surf lines that creep up the beach plus a thin foam fringe at the waterline.
+  float surf = sin((1.0 - vShoal) * 38.0 - uTime * 0.9 + ft.a * 3.0) * 0.5 + 0.5;
+  float fringe = smoothstep(0.12, 0.0, vShoal) * (0.55 + 0.45 * ft2.b) + smoothstep(0.55, 0.0, vShoal) * smoothstep(0.55, 0.9, surf) * 0.45 * lacy;
+  foam = max(foam, fringe * smoothstep(0.0, 0.03, 1.0 - vShoal));
   col = mix(col, uFoam, foam * 0.65);
+  // Wet sand sheen at the water's edge: the thinnest water goes slightly glossy/dark.
+  col *= 1.0 - 0.12 * smoothstep(0.08, 0.0, vShoal);
 #else
   col = mix(col, uFoam, smoothstep(0.75, 1.0, vH) * vFade * 0.35);
 #endif
@@ -226,6 +274,9 @@ export class Ocean {
   private material: THREE.ShaderMaterial;
   private segments = 150;
   private snap = snapFor(150);
+  private detail = acquireDetailTexture();
+  private disposed = false;
+  private exposed: Record<string, THREE.IUniform> | null = null;
 
   constructor(scene: THREE.Scene) {
     this.material = new THREE.ShaderMaterial({
@@ -251,6 +302,9 @@ export class Ocean {
           uFoamBoost: { value: 0 },
           uChop: { value: 1 },
           uGlint: { value: 1 },
+          uDetailMap: { value: this.detail },
+          uNormStrength: { value: 0.55 },
+          uGlintPower: { value: 220 },
         },
       ]),
     });
@@ -272,7 +326,27 @@ export class Ocean {
   }
 
   /** Shader uniforms the atmosphere drives (colors, sun direction, rain, foam, chop, glint). */
-  get uniforms(): Record<string, THREE.IUniform> { return this.material.uniforms; }
+  get uniforms(): Record<string, THREE.IUniform> {
+    // The detail texture (and the roughness uniforms derived here) stay private: the atmosphere snapshots / restores
+    // every uniform it can see, and a cloned texture would not re-upload.
+    if (!this.exposed) {
+      const o: Record<string, THREE.IUniform> = {};
+      for (const [k, u] of Object.entries(this.material.uniforms)) if (k !== 'uDetailMap' && k !== 'uNormStrength' && k !== 'uGlintPower') o[k] = u;
+      this.exposed = o;
+    }
+    return this.exposed;
+  }
+
+  /** Free the grid, material and textures. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    releaseDetailTexture();
+    (this.material.uniforms.uShoal.value as THREE.Texture).dispose();
+  }
 
   /** Quality level: grid density (rebuilds the geometry) and the glint/foam shading toggle (recompiles once). */
   setQuality(segments: number, detail: boolean): void {
@@ -295,7 +369,12 @@ export class Ocean {
     const x = Math.round(focusX / this.snap) * this.snap;
     const z = Math.round(focusZ / this.snap) * this.snap;
     this.mesh.position.set(x, 0, z);
-    this.material.uniforms.uTime.value = t;
+    const u = this.material.uniforms;
+    u.uTime.value = t;
+    // Sea state from the weather values the atmosphere writes (no allocation: three scalars).
+    const sd = seaDetail(u.uChop.value as number, u.uFoamBoost.value as number, u.uRain.value as number);
+    u.uNormStrength.value = sd.normalStrength;
+    u.uGlintPower.value = sd.glintPower;
     (this.material.uniforms.uCenter.value as THREE.Vector2).set(x, z);
     setWaveCenter(x, z);
   }

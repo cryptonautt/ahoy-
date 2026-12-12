@@ -12,6 +12,7 @@ import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
 import { referenceDims, referenceSpec } from './reference-cast';
+import { accelLean, footPitchFor, groundLean, planFeet, slopeAngle, smoothK, steepness, turnBank, type Locomotion } from './locomotion';
 
 const BLEND_SEC = 0.32;
 /** Combat clips blend in quickly: a slash's wind-up is only ~0.25 s. */
@@ -179,6 +180,10 @@ export class CharacterFigure implements Character {
   /** Hem sample offsets from each skirt pivot (bind pose); empty = no skirt panels. */
   private hemL: THREE.Vector3[] = [];
   private hemR: THREE.Vector3[] = [];
+  /** Terrain-walking input (setLocomotion) and its smoothed state (feet, pelvis, leans). */
+  private loco: Locomotion | null = null;
+  private g = { init: false, yL: 0, yR: 0, pelvis: 0, pitch: 0, roll: 0, slope: 0, steep: 0, accel: 0, bank: 0, speed: 0, lean: 0, yaw: 0 };
+  private readonly gaitCtx = { phase: 0, stride: 1, speed: 0 };
 
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
@@ -230,6 +235,15 @@ export class CharacterFigure implements Character {
   setWeapon(weapon: CombatProp): void { this.ctx.weapon = weapon; }
 
   /**
+   * Walking on terrain: distance-driven gait phase, ground-planted feet, slope / acceleration / turn leans. Applies to
+   * the idle, walk and run poses (and only while no one-shot clip plays); null = the old in-place animation.
+   */
+  setLocomotion(l: Locomotion | null): void {
+    if (!l && this.loco) this.g.init = false;
+    this.loco = l;
+  }
+
+  /**
    * Weapon management for the local fighter. With a carried weapon the figure owns its visibility: the weapon rides in
    * its sheath/holster (SHEATH) whatever the pose, and is drawn into the hand while `drawn` (or during a combat clip).
    * Without it (null) the pose's own props apply unchanged (deck crew, NPCs).
@@ -278,8 +292,16 @@ export class CharacterFigure implements Character {
       else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
       else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
     }
+    const loco = this.loco && !shot && !far && (this.pose === 'walk' || this.pose === 'run' || this.pose === 'idle') ? this.loco : null;
+    if (loco && this.pose !== 'idle') {
+      const gc = this.gaitCtx;
+      gc.phase = loco.phase; gc.stride = loco.stride; gc.speed = loco.speed;
+      c.gait = gc;
+    } else c.gait = undefined;
     POSES[this.pose](this.P, c);
+    if (loco) this.applyGround(loco, dt);
     if (this.carry) this.applyCarry(dt);
+    if (loco) this.swayProp(loco);
     this.solve();
     const bones = this.bones;
     if (this.blend < 1 && this.started) {
@@ -294,6 +316,63 @@ export class CharacterFigure implements Character {
     }
     this.started = true;
     this.placeProps();
+  }
+
+  /**
+   * Terrain contact on the solved pose: each ankle target follows the ground under its foot (sinking a little in soft
+   * ground), the pelvis settles toward the lower foot, soles pitch to the slope, and the body leans into hills, into
+   * acceleration and into turns. Everything is smoothed, so a step or a pier edge never pops.
+   */
+  private applyGround(L: Locomotion, dt: number): void {
+    const P = this.P, G = this.g;
+    const f = smoothK(16, dt), first = !G.init;
+    let dyL = 0, dyR = 0, slope = 0, side = 0;
+    if (L.groundAt) {
+      const gl = P.legL.target, gr = P.legR.target;
+      dyL = L.groundAt(gl.x, gl.z); dyR = L.groundAt(gr.x, gr.z);
+      slope = slopeAngle(L.groundAt(0, 0.45), L.groundAt(0, -0.45), 0.45);
+      side = Math.atan2(L.groundAt(-0.3, 0) - L.groundAt(0.3, 0), 0.6);   // + = higher on the character's left (+X)
+      side = -side;
+    }
+    const liftL = P.legL.target.y - 0.1, liftR = P.legR.target.y - 0.1;
+    const plan = planFeet(dyL, dyR, liftL, liftR, L.sink);
+    const lean = groundLean(slope, side);
+    // Acceleration from the speed change (low-passed: the speed itself is already eased by the caller).
+    const accel = dt > 1e-4 && !first ? (L.speed - G.speed) / dt : 0;
+    G.speed = L.speed;
+    const st = steepness(Math.tan(slope));
+    if (first) { G.init = true; G.yL = plan.yL; G.yR = plan.yR; G.pelvis = plan.pelvis; G.pitch = lean.pitch; G.roll = lean.roll; G.slope = slope; G.steep = st; G.accel = 0; G.bank = 0; G.lean = 0; G.yaw = 0; }
+    G.yL += (plan.yL - G.yL) * f; G.yR += (plan.yR - G.yR) * f; G.pelvis += (plan.pelvis - G.pelvis) * f;
+    G.pitch += (lean.pitch - G.pitch) * smoothK(8, dt); G.roll += (lean.roll - G.roll) * smoothK(8, dt);
+    G.slope += (slope - G.slope) * f; G.steep += (st - G.steep) * smoothK(4, dt);
+    G.accel += (accel - G.accel) * smoothK(5, dt);
+    G.lean += (accelLean(G.accel) - G.lean) * smoothK(7, dt);
+    G.bank += (turnBank(L.yawRate, L.speed) - G.bank) * smoothK(6, dt);
+    G.yaw += (Math.max(-0.35, Math.min(0.35, L.yawRate * 0.12)) - G.yaw) * smoothK(7, dt);
+    const moving = Math.min(1, L.speed / 1.5);
+    P.legL.target.y += G.yL; P.legR.target.y += G.yR;
+    if (P.legL.pitch !== null) P.legL.pitch += footPitchFor(G.slope, liftL);
+    if (P.legR.pitch !== null) P.legR.pitch += footPitchFor(G.slope, liftR);
+    P.hipsPos.y += G.pelvis;
+    // Lean: slope + acceleration (+ a cautious forward stoop when climbing steeply); the head keeps the eyes level.
+    const pitch = G.pitch * (0.6 + 0.4 * moving) + G.lean * moving + 0.16 * G.steep * Math.max(0, Math.sign(G.slope));
+    P.hips.x += pitch; P.hips.z += G.roll + G.bank * moving;
+    P.head.x -= 0.65 * pitch; P.head.y += G.yaw; P.head.z -= 0.5 * (G.roll + G.bank * moving);
+    // Steep ground: hands come out for balance (a careful gait: the slope already slowed the walker).
+    if (G.steep > 0.01) {
+      for (const [a, s] of P.arms) {
+        if (a.ik) { a.target.x += s * 0.16 * G.steep; a.target.y += 0.1 * G.steep; a.target.z += 0.08 * G.steep; }
+        else { a.upper.x -= 0.28 * G.steep; a.upper.z += s * 0.4 * G.steep; a.elbow -= 0.12 * G.steep; }
+      }
+    }
+  }
+
+  /** A carried / held prop rocks gently with the stride (after applyCarry has put it in the hand). */
+  private swayProp(L: Locomotion): void {
+    const P = this.P;
+    if (!P.propR || L.speed < 0.5) return;
+    P.propDir.y += Math.sin(L.phase * Math.PI * 4) * 0.035 * Math.min(1, L.speed / 1.5);
+    P.propDir.normalize();
   }
 
   private local(i: number, q: THREE.Quaternion, out: THREE.Matrix4): THREE.Matrix4 {
