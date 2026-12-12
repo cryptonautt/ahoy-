@@ -7,6 +7,6 @@ const ASH = new THREE.Color('#6d7474');
 /** Desaturate, darken and chill a terrain colour in place. */
 export function ashen(c: THREE.Color): THREE.Color {
   c.getHSL(_hsl);
-  c.setHSL(_hsl.h, _hsl.s * 0.4, _hsl.l * 0.82);
-  return c.lerp(ASH, 0.16);
+  c.setHSL(_hsl.h, _hsl.s * 0.28, _hsl.l * 0.74);
+  return c.lerp(ASH, 0.24);
 }

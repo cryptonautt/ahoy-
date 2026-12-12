@@ -12,6 +12,7 @@ import { hashStr } from './mesher';
 import { glowTexture } from './settlements';
 import { buildDeadWood, type DeadWood } from './haunted-trees';
 import { HAUNTED_ISLAND } from './ruined-landing';
+import { buildSpirits } from './haunted-spirits';
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -143,6 +144,10 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
     group.add(wisps);
   }
 
+  // ── Shrouded figures, green grave-lights and a dark cloud canopy (medium and up). ──
+  const spirits = buildSpirits(def, quality, haunts, glow);
+  group.add(spirits.group);
+
   // ── Crows: perched on dead trees, and a few circling the peak. ──
   const perchSpots = wood.perches;
   const perchedSpots: typeof perchSpots = [];
@@ -231,7 +236,8 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
       if (show !== visibleNow) { visibleNow = show; for (const ch of group.children) if (ch !== wood.group) ch.visible = show; }
       if (!show) return;
       const t = c.t;
-      mistMat.opacity = 0.13 + 0.2 * night + 0.05 * c.rain;
+      spirits.update(t, night, c.cam, def.x, def.z, c.rain);
+      mistMat.opacity = 0.2 + 0.24 * night + 0.06 * c.rain;
       mistMat.color.set(c.daylight > 0.4 ? '#aebcc0' : '#5f7090');
       for (const m of mist) m.s.position.set(m.base.x + Math.sin(t * 0.05 + m.ph) * m.amp, m.base.y + Math.sin(t * 0.11 + m.ph * 2) * 0.25, m.base.z + Math.cos(t * 0.043 + m.ph) * m.amp);
 
@@ -286,7 +292,7 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
       }
     },
     dispose(): void {
-      wood.dispose();
+      wood.dispose(); spirits.dispose();
       for (const o of owned) o.dispose();
       perchedMesh?.dispose(); flyMesh?.dispose();
       group.removeFromParent();
