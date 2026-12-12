@@ -15,6 +15,7 @@ import {
   type DynamicReferenceId, type ReferenceId, type StaticReferenceId,
 } from './reference-cast';
 import { MOVE_STYLES, type MoveStyle, type MovementProfile } from './movement-profile';
+import { hasOutfits, outfitFor, type NpcOutfit } from './npc-outfits';
 
 export const ARCHETYPE_IDS = [
   'captain', 'deckhand', 'boarder', 'gunner', 'marauder', 'saboteur', 'smuggler', 'merchant', 'quartermaster', 'shipwright',
@@ -176,9 +177,22 @@ export interface VariantSpec {
   scar: boolean;
   /** 0..1 stubble / beard weight hint exposed for UIs and tests (the hair builders own the actual beard per model). */
   weather: number;
+  /** Wardrobe outfit (npc-outfits.ts) for every archetype except the four faction crews, which keep their model's clothing and colours. */
+  outfit?: NpcOutfit;
 }
 
 const FACE_BY_AGE: Record<Age, string> = { young: 'fisher', adult: '', old: 'merchant' };
+
+const FACES_BY: Record<Age, readonly string[]> = {
+  young: ['fisher', 'saboteur', 'guide'], adult: ['guide', 'quartermaster', 'fisher', 'shipwright', 'survivor', 'raider'], old: ['merchant', 'survivor', 'shipwright', 'gunner'],
+};
+const FACES_F = ['fisher', 'quartermaster', 'saboteur', 'guide'] as const;
+/** Face parameter set of an outfit variant: varied per slot so neighbours do not share a face. */
+function outfitFace(archetype: string, slot: number, female: boolean, age: Age): string {
+  const h = hashSeed(`face:${archetype}:${slot}`);
+  const list: readonly string[] = female ? FACES_F : FACES_BY[age];
+  return list[h % list.length];
+}
 
 /** The look spec of one archetype variant. Pure and stable: the same (archetype, slot) always yields the same spec. */
 export function variantSpec(archetype: ArchetypeId, slot: number): VariantSpec {
@@ -203,9 +217,11 @@ export function variantSpec(archetype: ArchetypeId, slot: number): VariantSpec {
   const baseSpec = referenceSpec(base);
   const coat = d.coats ? mixHex(pick(d.coats), '#8a8274', d.wear * 0.18 * r()) : baseSpec.coat;       // salt-bleached, never recoloured away from a faction
   const accent = d.accents ? pick(d.accents) : baseSpec.accent;
+  const faceKind = FACE_BY_AGE[d.age] || (d.weather > 0.6 ? 'survivor' : baseSpec.kind), scar = r() < d.scar;
+  const outfit = hasOutfits(archetype) ? outfitFor(archetype, s, { female, age: d.age, coat, accent, hair, skin, build }) : undefined;
   return {
     id: `npc:${archetype}:${s}`, archetype, slot: s, name: `${d.name} ${s + 1}`, base, build, female, skin, hair, coat, accent,
-    faceKind: FACE_BY_AGE[d.age] || (d.weather > 0.6 ? 'survivor' : baseSpec.kind), scar: r() < d.scar, weather: d.weather,
+    faceKind: outfit ? outfitFace(archetype, s, female, d.age) : faceKind, scar, weather: d.weather, outfit,
   };
 }
 
@@ -215,8 +231,8 @@ export function variantReferenceId(archetype: ArchetypeId, slot: number): Refere
   const b = referenceSpec(v.base);
   return registerReferenceSpec({
     id: v.id, baseId: v.base, name: v.name, role: archetypeDef(archetype).role, owner: b.owner, build: v.build,
-    skin: v.skin, hair: v.hair, coat: v.coat, accent: v.accent, kind: b.kind, female: v.female, location: 'village',
-    faceKind: v.faceKind, scar: v.scar,
+    skin: v.skin, hair: v.hair, coat: v.coat, accent: v.accent, kind: v.outfit ? 'npc' : b.kind, female: v.female, location: 'village',
+    faceKind: v.faceKind, scar: v.scar, outfit: v.outfit,
   });
 }
 

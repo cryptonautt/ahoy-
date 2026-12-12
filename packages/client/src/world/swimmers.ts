@@ -51,8 +51,12 @@ export class SwimmerFigure {
   /** Height above the root of the label anchor. */
   labelY = CHARACTER_HEIGHT + 0.55;
 
-  constructor(faction: FactionId, readonly look: number, readonly quality: Quality) {
-    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true });
+  /**
+   * `ownModel`: the local player's own on-foot figure wears the 'player-captain' model (the weathered sea captain, the same
+   * one he has at the helm) instead of his faction's crew model; remote players keep their faction look.
+   */
+  constructor(faction: FactionId, readonly look: number, readonly quality: Quality, readonly ownModel = false) {
+    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, ...(ownModel ? { referenceId: 'player-captain' as const, own: true } : {}) });
     this.root.add(this.char.root);
   }
 
@@ -215,9 +219,11 @@ export class SwimmerLayer {
       let e = this.entries.get(s.playerId);
       const look = swimmerLook(s);
       const quality = c.quality ?? 'medium';
-      if (e && (e.faction !== s.faction || e.fig.look !== look || e.fig.quality !== quality)) { this.remove(s.playerId); e = undefined; }
+      const ownModel = s.playerId === c.myPlayerId;
+      // Rebuilt when who it is changes: the own figure wears the captain model, so it must be rebuilt if `own` flips.
+      if (e && (e.faction !== s.faction || e.fig.look !== look || e.fig.quality !== quality || e.fig.ownModel !== ownModel)) { this.remove(s.playerId); e = undefined; }
       if (!e) {
-        const fig = new SwimmerFigure(s.faction, look, quality);
+        const fig = new SwimmerFigure(s.faction, look, quality, ownModel);
         fig.root.userData.keepInCave = true; // still drawn while the island is hidden inside a cave (caves.ts)
         this.scene.add(fig.root);
         const cell = { x: s.x, z: s.z, f: 0, y: 0 };

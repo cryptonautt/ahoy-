@@ -15,6 +15,7 @@ import { FAR_TICK, FigureLod } from './lod';
 import { baseReferenceId, referenceDims, referenceSpec } from './reference-cast';
 import { movementFor } from './archetypes';
 import { headTrack, idleOverlay, makeOverlay, talkOverlay, walkOverlay, type MovementProfile } from './movement-profile';
+import { CLOTH_PIECES, ClothMotion, captainGait, captainIdle, characterWind, makeClothInput } from './captain-motion';
 import { accelLean, footPitchFor, groundLean, planFeet, slopeAngle, smoothK, steepness, turnBank, type Locomotion } from './locomotion';
 
 const BLEND_SEC = 0.32;
@@ -73,6 +74,10 @@ const _skW = new THREE.Quaternion();
 const _skTry = new THREE.Quaternion();
 const _pivot = new THREE.Vector3();
 const _sx = new THREE.Vector3();
+const _eSw = new THREE.Euler();
+const _qSw = new THREE.Quaternion();
+/** Bone of each CLOTH_PIECES entry (the skirts are handled separately). */
+const SECONDARY_BONE: readonly number[] = [B.skL, B.skR, B.feather, B.tailL, B.tailR, B.beads, B.pouch];
 /**
  * Hem sample points per skirt bone, as bind-pose offsets from that bone's pivot: the lowest vertex overall, the lowest
  * toward the front and the lowest toward the back (coat panels flare, so a swing that lifts one edge can drop the other).
@@ -194,6 +199,12 @@ export class CharacterFigure implements Character {
   private readonly look = { tyaw: 0, tpitch: 0, yaw: 0, pitch: 0, on: false };
   private readonly lookTmp = { yaw: 0, pitch: 0 };
   private talking = false;
+  /** The video captain ('player-captain'): extra gait / idle refinements and cloth secondary motion (captain-motion.ts). */
+  private readonly captain: boolean;
+  private readonly cloth: ClothMotion | null;
+  private readonly clothIn = makeClothInput();
+  /** Low-passed ground speed and its previous value (for the acceleration the cloth lags), and the clock of the last cloth step. */
+  private cSpeed = 0;
 
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
@@ -224,6 +235,8 @@ export class CharacterFigure implements Character {
     this.phase = (seed % 10007) / 10007 * 97;
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
     this.profile = movementFor(ref);
+    this.captain = ref === 'player-captain';
+    this.cloth = this.captain ? new ClothMotion() : null;
     this.seedN = seed;
     this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle };
     this.update(0, 0);
@@ -319,6 +332,7 @@ export class CharacterFigure implements Character {
     if (loco) this.applyGround(loco, dt);
     if (this.carry) this.applyCarry(dt);
     if (loco) this.swayProp(loco);
+    if (this.cloth && !far) this.stepCloth(dt, t, loco);
     this.solve();
     const bones = this.bones;
     if (this.blend < 1 && this.started) {
@@ -356,10 +370,17 @@ export class CharacterFigure implements Character {
     if (pose === 'walk' || pose === 'run') {
       const phase = loco ? loco.phase : (this.ctx.T / POSE_LOOP[pose]) % 1;
       walkOverlay(pr, phase, 1, pose === 'run' ? 1 : 0, this.seedN % 97, t, o); on = true;
+      if (this.captain) captainGait(o, phase, 1, pose === 'run' ? 1 : 0, loco ? loco.speed : pose === 'run' ? 4.2 : 1.5, t);
     } else if (pose === 'idle') {
-      if (loco && loco.speed > 0.3) walkOverlay(pr, loco.phase, Math.min(1, loco.speed / 1.5), loco.speed > 3 ? 1 : 0, this.seedN % 97, t, o);
-      else if (this.talking) talkOverlay(t, this.seedN, o);
-      else idleOverlay(pr, t, this.seedN, o);
+      if (loco && loco.speed > 0.3) {
+        const m = Math.min(1, loco.speed / 1.5), run = loco.speed > 3 ? 1 : 0;
+        walkOverlay(pr, loco.phase, m, run, this.seedN % 97, t, o);
+        if (this.captain) captainGait(o, loco.phase, m, run, loco.speed, t);
+      } else if (this.talking) talkOverlay(t, this.seedN, o);
+      else {
+        idleOverlay(pr, t, this.seedN, o);
+        if (this.captain) captainIdle(o, t, this.seedN, this.carry !== null && this.draw > 0.5);
+      }
       on = true;
     }
     const k = this.look;
@@ -433,6 +454,40 @@ export class CharacterFigure implements Character {
     }
   }
 
+  /**
+   * Cloth secondary motion (captain only): the springs of captain-motion.ts, driven by the walking speed (own locomotion or
+   * the pose's nominal speed), its rate of change, the turn rate and the shared wind rotated into the figure's frame.
+   */
+  private stepCloth(dt: number, t: number, loco: Locomotion | null): void {
+    const c = this.cloth!, I = this.clothIn;
+    const nominal = this.shot ? 0 : this.pose === 'run' ? 4.2 : this.pose === 'walk' ? 1.5 : 0;
+    const speed = loco ? loco.speed : nominal;
+    const h = Math.max(1e-3, Math.min(dt, 0.1));
+    const prev = this.cSpeed;
+    this.cSpeed += (speed - this.cSpeed) * smoothK(9, h);
+    I.fwd = this.cSpeed; I.accFwd = (this.cSpeed - prev) / h;
+    I.yawRate = loco ? loco.yawRate : 0; I.accLat = this.cSpeed * I.yawRate;
+    // Wind: the world direction (rad from +Z toward +X) rotated into the figure's frame via its world yaw.
+    const e = this.root.matrixWorld.elements, yaw = Math.atan2(e[8], e[10]);
+    const wx = Math.sin(characterWind.dir) * characterWind.speed, wz = Math.cos(characterWind.dir) * characterWind.speed;
+    I.windZ = wx * Math.sin(yaw) + wz * Math.cos(yaw); I.windX = wx * Math.cos(yaw) - wz * Math.sin(yaw);
+    I.t = t; I.phase = loco ? loco.phase : (this.ctx.T / POSE_LOOP[this.pose === 'run' ? 'run' : 'walk']) % 1;
+    c.step(h, I);
+  }
+
+  /** Write the cloth springs into the target pose: skirts turn about their pivots, the secondary bones take their angles. */
+  private applyCloth(q: THREE.Quaternion[]): void {
+    const a = this.cloth!.angles;
+    for (let i = 0; i < CLOTH_PIECES.length; i++) {
+      // Pieces that point up (the feather) swing the opposite way to hanging ones for the same drive.
+      const k = CLOTH_PIECES[i] === 'feather' ? -1 : 1;
+      _eSw.set(a[i][0] * k, 0, a[i][1] * k, 'XYZ'); _qSw.setFromEuler(_eSw);
+      if (i === 0) q[B.skL].premultiply(_qSw);
+      else if (i === 1) q[B.skR].premultiply(_qSw);
+      else q[SECONDARY_BONE[i]].copy(_qSw);
+    }
+  }
+
   /** A carried / held prop rocks gently with the stride (after applyCarry has put it in the hand). */
   private swayProp(L: Locomotion): void {
     const P = this.P;
@@ -486,6 +541,7 @@ export class CharacterFigure implements Character {
         q[ft].multiplyQuaternions(_q, _q2);
       }
     }
+    if (this.cloth) this.applyCloth(q);
   }
 
   /**
@@ -643,6 +699,13 @@ export class CharacterFigure implements Character {
       P.propR = w; P.propDir.set(-0.12, -0.4, 0.91).normalize(); P.propUp.set(0, 0.91, 0.4);
       if (!P.armR.ik) P.armR.elbow = Math.min(P.armR.elbow, -0.5);
     }
+    if (this.draw > 0 && !P.armR.ik && (this.pose === 'walk' || this.pose === 'run') && !inCombatPose) {
+      // Weapon drawn on the move: the sword arm holds its low-ready carry (blade forward) instead of pumping with the
+      // gait; the left arm and the legs keep the retargeted walk / run (gait-retarget.ts).
+      const k = ss(this.draw);
+      P.armR.upper.x += (-0.5 - P.armR.upper.x) * k; P.armR.upper.z += (-0.16 - P.armR.upper.z) * k;
+      P.armR.elbow += (-0.9 - P.armR.elbow) * k;
+    }
   }
 
   /** Root-space transform of the carried weapon in its sheath/holster (hips-local SHEATH slot). */
@@ -660,7 +723,7 @@ export class CharacterFigure implements Character {
   private prop(key: string, id: PropId): THREE.Mesh {
     let m = this.props.get(key);
     if (!m) {
-      m = new THREE.Mesh(propGeometry(id, this.quality), this.currentMaterial());
+      m = new THREE.Mesh(propGeometry(id, this.quality, this.captain ? 'captain' : 'default'), this.currentMaterial());
       this.props.set(key, m);
       this.root.add(m);
     }

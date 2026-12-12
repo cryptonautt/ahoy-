@@ -9,9 +9,15 @@ export const B = {
   thL: 11, shL: 12, ftL: 13, thR: 14, shR: 15, ftR: 16,
   /** Coat-skirt panels: children of the hips that follow the thighs part-way. */
   skL: 17, skR: 18,
+  /**
+   * Secondary-motion bones (appended; captain-motion.ts drives them with damped springs, only the 'player-captain'
+   * model weights vertices to them, every other figure leaves them at identity): hat feather, two bandana tails (head),
+   * the necklace bundle (chest) and the baldric pouch (hips).
+   */
+  feather: 19, tailL: 20, tailR: 21, beads: 22, pouch: 23,
 } as const;
-export const BONE_COUNT = 19;
-export const PARENT: readonly number[] = [-1, 0, 1, 2, 3, 3, 5, 6, 3, 8, 9, 1, 11, 12, 1, 14, 15, 1, 1];
+export const BONE_COUNT = 24;
+export const PARENT: readonly number[] = [-1, 0, 1, 2, 3, 3, 5, 6, 3, 8, 9, 1, 11, 12, 1, 14, 15, 1, 1, 4, 4, 4, 3, 1];
 
 /** Vertical landmarks (m). Head top ≈ CHARACTER_HEIGHT. Chunky stylized proportions (~5 heads tall). */
 // Authored for CHARACTER_HEIGHT = HUMAN_HEIGHT * READABILITY_SCALE = 2.1 m (index.ts; not imported to avoid a cycle).
@@ -59,10 +65,12 @@ export const BUILD_DIMS: readonly BuildDims[] = [
   { sh: 0.33, tw: 0.27, td: 0.19, ww: 0.3, wd: 0.22, belly: 0.09, hw: 0.135, arm: 0.084, leg: 0.1 },
   // 6 wiry: narrow-shouldered, thin limbs (elders, hermits, castaways)
   { sh: 0.28, tw: 0.205, td: 0.13, ww: 0.18, wd: 0.12, belly: 0.005, hw: 0.105, arm: 0.062, leg: 0.074 },
+  // 7 lean and upright: the weathered sea captain (a ~1.80 m man of fifty): square shoulders, lean waist, long slim limbs
+  { sh: 0.30, tw: 0.235, td: 0.142, ww: 0.185, wd: 0.128, belly: 0.006, hw: 0.108, arm: 0.064, leg: 0.077 },
 ].map((d) => ({ sh: d.sh * k, tw: d.tw * k, td: d.td * k, ww: d.ww * k, wd: d.wd * k, belly: d.belly * k, hw: d.hw * k, arm: d.arm * k, leg: d.leg * k }));
 
 /** Number of builds; Appearance packs only 0..2, archetypes use the appended ones. */
-export const BUILD_COUNT = 7;
+export const BUILD_COUNT = 8;
 
 /** Model-space (rest pose) joint positions for a build. */
 export function restJoints(d: BuildDims): THREE.Vector3[] {
@@ -74,6 +82,8 @@ export function restJoints(d: BuildDims): THREE.Vector3[] {
     v(d.hw, Y.hipJoint), v(d.hw, Y.knee), v(d.hw, Y.ankle),
     v(-d.hw, Y.hipJoint), v(-d.hw, Y.knee), v(-d.hw, Y.ankle),
     v(d.hw, Y.hips + 0.04), v(-d.hw, Y.hips + 0.04),
+    // Secondary bones: feather root on the hat, bandana tails at the nape, necklace hang point at the throat, pouch on the left hip.
+    v(0.075, 1.985), v(0.035, 1.79), v(-0.035, 1.79), v(0, 1.585), v(d.ww + 0.055, Y.hips + 0.02),
   ];
 }
 

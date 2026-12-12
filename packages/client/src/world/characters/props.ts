@@ -6,8 +6,8 @@ import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 import { surfaceColor } from './materials';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -24,7 +24,7 @@ export const RAMMER_HEAD = 1.15;
 export interface PropGrip { readonly axis: THREE.Vector3; readonly sign: 0 | 1; readonly body?: THREE.Vector3 }
 const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1), NEG_Y = new THREE.Vector3(0, -1, 0);
 export const PROP_GRIP: Readonly<Partial<Record<PropId, PropGrip>>> = {
-  cutlass: { axis: AZ, sign: 1 }, dagger: { axis: AZ, sign: 1 }, hammer: { axis: AZ, sign: 1 }, rod: { axis: AZ, sign: 1 },
+  cutlass: { axis: AZ, sign: 1 }, rapier: { axis: AZ, sign: 1 }, dagger: { axis: AZ, sign: 1 }, hammer: { axis: AZ, sign: 1 }, rod: { axis: AZ, sign: 1 },
   rammer: { axis: AZ, sign: 0 }, harpoon: { axis: AZ, sign: 0 }, rope: { axis: AZ, sign: 0 },
   tankard: { axis: AY, sign: 0, body: AZ },
   // Heavy sidearm: the handle runs along Y, the slide and barrel are the bulk beyond the curled fingers (+Z).
@@ -39,9 +39,14 @@ export const LEDGER_EDGE = 0.05;
 
 const cache = new Map<string, THREE.BufferGeometry>();
 
-export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry {
+/** 'captain': the sea captain's own weapons (broad curved cutlass, flintlock pistol); everything else is shared. */
+export type PropStyle = 'default' | 'captain';
+const CAPTAIN_PROPS: ReadonlySet<PropId> = new Set<PropId>(['cutlass', 'pistol']);
+
+export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'default'): THREE.BufferGeometry {
   const lo = quality === 'low';
-  const key = `${id}|${lo ? 'lo' : 'hi'}`;
+  const st: PropStyle = style === 'captain' && CAPTAIN_PROPS.has(id) ? 'captain' : 'default';
+  const key = `${id}|${lo ? 'lo' : 'hi'}|${st}`;
   let g = cache.get(key);
   if (g) return g;
   const m = new MeshBuilder();
@@ -90,6 +95,7 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       break;
     }
     case 'cutlass':
+      if (st === 'captain') { captainCutlass(m, lo); break; }
       m.paint(leather).between(0, 0, -0.07, 0, 0, 0.06, 0.035, 0.035);
       m.paint(brass).box(0.12, 0.03, 0.03, 0, 0, 0.07);
       if (!lo) m.paint(brass).between(0, 0.05, -0.06, 0, 0.05, 0.07, 0.015, 0.015);
@@ -103,6 +109,7 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
       m.paint(steel).between(0, 0, 0.24, 0, 0, 0.34, 0.008, 0.02);
       break;
     case 'pistol':
+      if (st === 'captain') { flintlock(m, lo); break; }
       // Desert Eagle silhouette: raked grip, heavy slide, brass band, short barrel. Origin at the grip, barrel toward +Z.
       m.paint(leather).box(0.045, 0.14, 0.055, 0, -0.005, -0.005, -0.12, 0, 0);
       m.paint(metal).box(0.05, 0.05, 0.2, 0, 0.085, 0.07);
@@ -114,6 +121,9 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
         m.paint(metal).box(0.014, 0.02, 0.016, 0, 0.16, 0.26);
         m.paint(metal).box(0.03, 0.03, 0.03, 0, 0.14, -0.02);
       }
+      break;
+    case 'rapier':
+      rapier(m, lo);
       break;
     case 'harpoon':
       m.paint(col('#6b4a2a')).between(0, 0, -0.95, 0, 0, 1.25, 0.04, 0.04);
@@ -144,4 +154,89 @@ export function propGeometry(id: PropId, quality: Quality): THREE.BufferGeometry
   g = m.build(false);
   cache.set(key, g);
   return g;
+}
+
+
+// ───────── the sea captain's weapons (grip at the origin, blade / barrel along +Z, spine / lock side +Y) ─────────
+
+/** Broad curved cutlass: a worn horn grip wrapped in cord, brass shell guard and knuckle bow, a blade that curves up toward
+ *  the tip with a fuller and a polished false edge on the spine's last third. Overall ~0.9 m. */
+function captainCutlass(m: MeshBuilder, lo: boolean): void {
+  const steel = col('#aeb4ba'), dark = col('#6f767c'), polish = col('#d4d9dd'), brass = col('#a9863c'), horn = col('#3a2c22'), cord = col('#6b5a44');
+  for (const c of [steel, dark, polish, brass]) surfaceColor(c, 'metal');
+  surfaceColor(horn, 'leather'); surfaceColor(cord, 'leather');
+  // Grip with cord wrapping, pommel cap.
+  m.paint(horn).between(0, 0, -0.085, 0, 0, 0.065, 0.034, 0.036);
+  if (!lo) for (let i = 0; i < 6; i++) m.paint(cord).between(0, 0, -0.075 + i * 0.022, 0, 0, -0.066 + i * 0.022, 0.039, 0.041);
+  m.paint(brass).between(0, 0, -0.108, 0, 0, -0.082, 0.042, 0.044);
+  if (!lo) m.paint(brass).ball(0.021, 0, 0, 0, -0.112, 1, 1, 0.8);
+  // Shell guard (disc across the blade root), quillon and knuckle bow on the spine side.
+  m.paint(brass).cyl(0.052, 0.046, 0.012, lo ? 6 : 10, 0, 0, 0.074, { rx: Math.PI / 2, flatFront: false, sx: 1, sz: 0.85 });
+  m.paint(brass).box(0.15, 0.016, 0.016, 0, 0, 0.08);
+  if (!lo) { m.paint(brass).between(0, 0.012, -0.098, 0, 0.062, -0.05, 0.014, 0.014); m.paint(brass).between(0, 0.062, -0.05, 0, 0.064, 0.02, 0.014, 0.014); m.paint(brass).between(0, 0.064, 0.02, 0, 0.012, 0.074, 0.014, 0.014); }
+  // Blade: centre line curves up (+Y) toward the tip; width (Y extent) tapers; the edge is the convex underside.
+  const z0 = 0.085, len = 0.74, n = lo ? 4 : 8, drop = 0.085;
+  const at = (t: number) => ({ z: z0 + len * t, y: drop * t * t });
+  const wid = (t: number) => 0.062 - 0.018 * t * t - (t > 0.9 ? 0.03 * (t - 0.9) / 0.1 : 0);
+  for (let i = 0; i < n; i++) {
+    const a = at(i / n), b = at((i + 1) / n), w0 = wid(i / n), w1 = wid((i + 1) / n);
+    m.paint(steel).between(0, a.y, a.z, 0, b.y, b.z, 0.011, (w0 + w1) / 2);
+    if (!lo) {
+      m.paint(dark).between(0, a.y + (w0) * 0.16, a.z, 0, b.y + w1 * 0.16, b.z, 0.0125, 0.01);           // fuller
+      if (i / n > 0.62) m.paint(polish).between(0, a.y + w0 / 2 - 0.006, a.z, 0, b.y + w1 / 2 - 0.006, b.z, 0.0115, 0.012);  // false edge
+    }
+  }
+  // Clipped point.
+  const tp = at(1);
+  m.paint(steel).between(0, tp.y, tp.z, 0, tp.y + 0.012, tp.z + 0.03, 0.008, 0.012);
+}
+
+/** Straight rapier: wire-bound grip, ring-and-quillon swept hilt, long thin diamond blade (~1.05 m). */
+function rapier(m: MeshBuilder, lo: boolean): void {
+  const steel = col('#c0c6cc'), brass = col('#a9863c'), wire = col('#8a7a52'), leather = col('#2f241d');
+  for (const c of [steel, brass, wire]) surfaceColor(c, 'metal');
+  surfaceColor(leather, 'leather');
+  m.paint(leather).between(0, 0, -0.075, 0, 0, 0.06, 0.026, 0.026);
+  if (!lo) for (let i = 0; i < 6; i++) m.paint(wire).between(0, 0, -0.07 + i * 0.021, 0, 0, -0.064 + i * 0.021, 0.03, 0.03);
+  m.paint(brass).ball(0.02, lo ? 0 : 1, 0, 0, -0.095);
+  // Quillons and side rings, a ring guard in front of the fingers.
+  m.paint(brass).between(-0.095, 0, 0.074, 0.095, 0, 0.074, 0.011, 0.011);
+  m.paint(brass).cyl(0.026, 0.026, 0.008, lo ? 6 : 10, -0.05, 0.0, 0.06, { rx: 0, flatFront: false });
+  m.paint(brass).cyl(0.026, 0.026, 0.008, lo ? 6 : 10, 0.05, 0.0, 0.06, { rx: 0, flatFront: false });
+  m.paint(brass).between(0, 0.055, -0.07, 0, 0.055, 0.074, 0.011, 0.011);
+  m.paint(brass).between(0, 0.055, 0.074, 0, 0, 0.082, 0.011, 0.011);
+  m.paint(steel).between(0, 0, 0.082, 0, 0, 0.12, 0.02, 0.03);      // ricasso
+  m.paint(steel).between(0, 0, 0.12, 0, 0, 1.0, 0.012, 0.026);
+  m.paint(steel).between(0, 0, 1.0, 0, 0, 1.12, 0.007, 0.012);
+}
+
+/** Flintlock pistol: curved walnut grip with a brass butt cap, octagonal barrel, lock plate with cock, frizzen and pan, a
+ *  trigger guard and a ramrod pipe. Grip along Y (origin at the grip), barrel along +Z. */
+function flintlock(m: MeshBuilder, lo: boolean): void {
+  const wood = col('#4a2c1a'), woodLight = col('#6a4328'), iron = col('#3c3f43'), steel = col('#9aa0a6'), brass = col('#a9863c');
+  for (const c of [iron, steel, brass]) surfaceColor(c, 'metal');
+  for (const c of [wood, woodLight]) surfaceColor(c, 'wood');
+  // Raked grip with a swelling butt, brass cap and a small side plate.
+  m.paint(wood).between(0, -0.07, -0.05, 0, 0.065, -0.005, 0.034, 0.05);
+  m.paint(wood).box(0.036, 0.05, 0.06, 0, -0.075, -0.052, -0.35, 0, 0);
+  m.paint(brass).box(0.04, 0.012, 0.062, 0, -0.103, -0.062, -0.35, 0, 0);
+  // Fore-end and barrel.
+  m.paint(woodLight).between(0, 0.082, -0.005, 0, 0.086, 0.2, 0.038, 0.034);
+  m.paint(iron).cyl(0.017, 0.014, 0.29, lo ? 6 : 8, 0, 0.108, 0.17, { rx: Math.PI / 2, flatFront: false });
+  m.paint(brass).cyl(0.019, 0.019, 0.012, lo ? 6 : 8, 0, 0.108, 0.3, { rx: Math.PI / 2, flatFront: false });
+  m.paint(iron).cyl(0.019, 0.019, 0.03, lo ? 6 : 8, 0, 0.108, 0.04, { rx: Math.PI / 2, flatFront: false });
+  // Lock plate on the right side with cock (hammer), frizzen and pan.
+  m.paint(steel).box(0.008, 0.038, 0.11, 0.024, 0.098, 0.018);
+  if (!lo) {
+    m.paint(iron).between(0.03, 0.115, 0.0, 0.03, 0.15, -0.012, 0.01, 0.012);
+    m.paint(iron).between(0.03, 0.15, -0.012, 0.03, 0.158, 0.03, 0.008, 0.014);
+    m.paint(iron).box(0.01, 0.05, 0.012, 0.03, 0.14, 0.06, -0.3, 0, 0);
+    m.paint(brass).box(0.016, 0.01, 0.03, 0.026, 0.118, 0.052);
+    m.paint(iron).cyl(0.007, 0.007, 0.2, 6, 0, 0.073, 0.12, { rx: Math.PI / 2, flatFront: false });         // ramrod pipe
+    // Trigger guard (brass bow) and trigger.
+    m.paint(brass).between(0, 0.052, 0.012, 0, 0.026, 0.05, 0.008, 0.01);
+    m.paint(brass).between(0, 0.026, 0.05, 0, 0.026, 0.1, 0.008, 0.01);
+    m.paint(brass).between(0, 0.026, 0.1, 0, 0.06, 0.088, 0.008, 0.01);
+    m.paint(iron).between(0, 0.05, 0.035, 0, 0.034, 0.03, 0.006, 0.008);
+  }
 }
