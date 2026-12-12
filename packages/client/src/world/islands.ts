@@ -192,6 +192,9 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
   return g;
 }
 
+/** Metres off an island's shore beyond which its forest switches to the low-detail tree models. */
+export const FOREST_FAR = 320;
+
 /** Ground cover channels kept per terrain vertex (GroundMasks order: sand, dry, lush, soil, mud, rocky, gravel). */
 export const GROUND_CHANNELS = 7;
 
@@ -527,7 +530,11 @@ export class IslandLayer {
       const k = 1 + 0.012 * Math.sin(t * 0.9 + v.def.seed);
       v.foam.scale.set(k, 1, k);
       const close = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < v.def.radius * 3.2;
-      v.litter.setVisible(Math.hypot(v.def.x - cam.x, v.def.z - cam.z) < v.def.radius * 1.3 + 120);
+      const camDist = Math.hypot(v.def.x - cam.x, v.def.z - cam.z);
+      v.litter.setVisible(camDist < v.def.radius * 1.3 + 120);
+      // Islands seen from well off their shore draw the low-detail tree models (hysteresis so it never flickers).
+      const off = camDist - v.def.radius * 1.15;
+      if (off > FOREST_FAR + 30) v.forest.setFar(true); else if (off < FOREST_FAR - 30) v.forest.setFar(false);
       const w = v.fx.update(t, dt, focus, sky, flash, close);
       const wv = windVector(w.windDirection);
       v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });
