@@ -8,7 +8,8 @@
 import type * as THREE from 'three';
 import type { Quality } from '../state/store';
 
-export type SurfaceKind = 'ground' | 'rock';
+/** `cave`: the rock look without thin crack lines (they read as contour lines on big smooth cave walls). */
+export type SurfaceKind = 'ground' | 'rock' | 'cave';
 
 /** Camera distance (m) at which the detail has faded out completely, by quality. */
 export const DETAIL_FAR: Record<Quality, number> = { low: 45, medium: 90, high: 140 };
@@ -84,7 +85,7 @@ export function applySurfaceDetail(mat: THREE.MeshStandardMaterial, kind: Surfac
       // they fade out sooner than the grain.
       float sdCn = sdNoise(vSdW * vec3(2.4, 5.2, 2.4)) - 0.5;
       float sdW = max(0.012, fwidth(sdCn) * 1.2);
-      float crack = (1.0 - smoothstep(0.0, sdW, abs(sdCn))) * (1.0 - smoothstep(uSdFar * 0.15, uSdFar * 0.4, distance(cameraPosition, vSdW)));
+      float crack = ${kind === 'cave' ? '0.0' : '1.0'} * (1.0 - smoothstep(0.0, sdW, abs(sdCn))) * (1.0 - smoothstep(uSdFar * 0.15, uSdFar * 0.4, distance(cameraPosition, vSdW)));
       diffuseColor.rgb *= mix(1.0, (0.8 + 0.38 * r1) * (0.93 + 0.14 * r2) * (1.0 - crack * 0.14), sdFade);
       sdH = r1 * 0.08 + r2 * 0.015 - crack * 0.015;
     }

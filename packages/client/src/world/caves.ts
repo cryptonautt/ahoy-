@@ -49,7 +49,7 @@ export class CaveLayer {
   current: CaveDef | null = null;
   private interiors = new Map<string, Interior>();
   private tex = glowTexture();
-  private ambient = new THREE.AmbientLight(0x56586a, 0.55);
+  private ambient = new THREE.AmbientLight(0x6a6c80, 0.9);
   private torch = new THREE.PointLight(TORCH_COLOR, 11, 18, 1.7);
   private mouth = new THREE.PointLight(0xd8ecff, 12, 18, 1.8);
   private lantern = [new THREE.PointLight(0xffa24a, 7, 11, 1.8), new THREE.PointLight(0xffa24a, 7, 11, 1.8)];
@@ -77,9 +77,9 @@ export class CaveLayer {
   // ───────── Entrances (on the islands) ─────────
 
   /** Rock material for everything of the caves: the island rock's look (vertex colours + the procedural rock texture). */
-  private rockMaterial(side: THREE.Side = THREE.FrontSide): THREE.MeshStandardMaterial {
+  private rockMaterial(side: THREE.Side = THREE.FrontSide, kind: 'rock' | 'cave' = 'rock'): THREE.MeshStandardMaterial {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side });
-    applySurfaceDetail(m, 'rock', this.quality());
+    applySurfaceDetail(m, kind, this.quality());
     return m;
   }
 
@@ -221,7 +221,7 @@ export class CaveLayer {
     // corners where wall meets floor and roof, daylight tint at the mouth.
     const nor = geo.getAttribute('normal') as THREE.BufferAttribute, col = new Float32Array(N * 2 * 3);
     const mouth = c.nodes[0]!, t = new THREE.Color(), warm = new THREE.Color('#c4b48e'), STREAK = new THREE.Color('#b3a584'), ALGAE = new THREE.Color('#3f5a3a'), SILT = new THREE.Color('#463d33');
-    const floorBase = new THREE.Color('#6e675b'), wallBase = new THREE.Color('#7b7566'), roofBase = new THREE.Color('#5d5a54');
+    const floorBase = new THREE.Color('#857d6e'), wallBase = new THREE.Color('#948c7a'), roofBase = new THREE.Color('#726e66');
     for (let L = 0; L < 2; L++) for (let k = 0; k < N; k++) {
       const v = L * N + k, x = pos[v * 3]!, y = pos[v * 3 + 1]!, z = pos[v * 3 + 2]!, d = dep[k]!;
       const wallness = 1 - sm(0.2, 1.5, d) * (L === 0 ? 1 : 0.75);          // on the walls (both layers reach them)
@@ -241,12 +241,12 @@ export class CaveLayer {
         }
       }
       // Occlusion: darker where the wall meets floor/roof, deeper into the narrow reaches.
-      t.multiplyScalar(THREE.MathUtils.lerp(0.5, 1, sm(-0.9, 1.7, d)) * (0.9 + 0.1 * ny));
+      t.multiplyScalar(THREE.MathUtils.lerp(0.62, 1, sm(-0.9, 1.7, d)) * (0.9 + 0.1 * ny));
       t.lerp(warm, Math.exp(-Math.hypot(x - mouth.x, z - mouth.z) / 7) * (L === 0 ? 0.3 : 0.2));
       col[v * 3] = t.r; col[v * 3 + 1] = t.g; col[v * 3 + 2] = t.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const mesh = new THREE.Mesh(geo, this.rockMaterial(THREE.DoubleSide));
+    const mesh = new THREE.Mesh(geo, this.rockMaterial(THREE.DoubleSide, 'cave'));
     mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
     it.group.add(mesh);
     // Pool: a glassy teal sheet just under the lip of its basin, with a rim of wet stones.
@@ -277,7 +277,7 @@ export class CaveLayer {
       const gap = caveRoofY(c, x, z) - caveFloorY(c, x, z);
       if (d < 0.1) { if (roll < 0.34 && !near) spots.wall.push([x, z, r]); continue; }           // right at the wall: boulders half sunk in it
       if (roll < 0.4) spots.tite.push([x, z, r]);
-      else if (roll < 0.5 && d > 0.95 && d < 1.7 && gap < 5.2 && gap > 1.8 && !near && spots.col.length < 14) spots.col.push([x, z, r]);   // wall-hugging columns
+      else if (roll < 0.5 && d > 0.95 && d < 1.7 && gap < 5.2 && gap > 1.8 && !near && spots.col.length < 8) spots.col.push([x, z, r]);   // wall-hugging columns
       else if (roll < 0.62 && d > 1.15 && d < 3.6 && !near) spots.mite.push([x, z, r]);           // along the sides, clear of the path's centre
       else if (roll < 0.92 && !near) spots.rock.push([x, z, r]);
     }
@@ -305,7 +305,7 @@ export class CaveLayer {
       mites[Math.floor(r * 5.1) % 3]!.push(m4.clone().compose(ps, qn, sc));
     }
     for (const [x, z, r] of spots.col) {
-      const fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z), w = 0.55 + r * 0.45;
+      const fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z), w = 0.4 + r * 0.3;
       ps.set(x, fy - 0.2, z); sc.set(w, ry - fy + 0.45, w); qn.setFromAxisAngle(up, r * 20);
       cols.push(m4.clone().compose(ps, qn, sc));
     }
