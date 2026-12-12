@@ -52,7 +52,7 @@ const TEMPLATES: Record<string, Template> = {
   },
   // Hushwater's cave behind the waterfall: two great halls, a side gallery and a deep hall at the back (depth ≤ 70 m: caveAt()).
   cavern: {
-    nodes: [{ u: 0, v: 0, r: 5.4 }, { u: 0, v: 9, r: 6.5 }, { u: -3, v: 21, r: 10.5 }, { u: 5, v: 32, r: 5 }, { u: 12, v: 43, r: 9.5 }, { u: 2, v: 52, r: 5 }, { u: -8, v: 57, r: 6 }, { u: -17, v: 27, r: 5 }],
+    nodes: [{ u: 0, v: 0, r: 8 }, { u: 0, v: 10, r: 9 }, { u: -3, v: 21, r: 10.5 }, { u: 5, v: 32, r: 5 }, { u: 12, v: 43, r: 9.5 }, { u: 2, v: 52, r: 5 }, { u: -8, v: 57, r: 6 }, { u: -17, v: 27, r: 5 }],
     edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [2, 7]], pool: 4, treasure: [2, 6], wild: [2, 4, 7],
   },
   crevice: {

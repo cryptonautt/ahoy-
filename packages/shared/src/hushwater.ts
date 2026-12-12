@@ -122,7 +122,9 @@ function trailNearest(t: Trail, x: number, z: number): { d: number; y: number } 
 // ───────── Waterfall ─────────
 
 /** The cave mouth the waterfall hides, sized for a big, spacious cave (caves.ts builds the entrance from these). */
-export const FALLS_MOUTH = { halfW: 6.4, height: 10.8, depth: 11.5, thick: 3.2, exp: 2.4 } as const;
+export const FALLS_MOUTH = { halfW: 9, height: 14, depth: 12.5, thick: 3.6, exp: 2.4 } as const;
+/** Where the pool's centre lies in front of the mouth plane (m) and its radius. */
+export const FALLS_POOL = { w: 14.5, r: 14 } as const;
 
 export interface Falls {
   /** The cave this waterfall covers (caves.ts id). */
@@ -165,7 +167,7 @@ function geo(def: IslandDef): Geo {
   const P = polarDeg(def, mouthDeg, mouthDist);
   const yaw = Math.atan2(def.x - P.x, def.z - P.z);     // the mouth faces the island centre
   const back = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
-  const fm: Peak = { name: 'Falls Mountain', x: P.x + back.x * 78, z: P.z + back.z * 78, h: 72, r: 100 };
+  const fm: Peak = { name: 'Falls Mountain', x: P.x + back.x * 82, z: P.z + back.z * 82, h: 108, r: 118 };
   const peaks: Peak[] = [hush, fm, { name: 'Gravewatch', ...polarDeg(def, 168, 118), h: 52, r: 70 }, { name: 'Mournridge', ...polarDeg(def, 346, 128), h: 50, r: 72 }];
   const g = { peaks };
   const dome = (x: number, z: number): number => { const rel = Math.hypot(x - def.x, z - def.z) / shoreRadius(def, Math.atan2(z - def.z, x - def.x)); return HUSHWATER_DOME * Math.pow(Math.max(0, 1 - rel * rel), 1.25); };
@@ -178,19 +180,19 @@ function geo(def: IslandDef): Geo {
   // The cliff top: the mountain's own height 22 m behind the back wall of the porch (and a little above the pad).
   const lipV = mouth.depth + 11;
   const lipPt = frame.toWorld(0, -lipV);
-  const lipY = Math.max(padY + 24, surf(lipPt.x, lipPt.z) * 0.96);
-  const pool = { ...frame.toWorld(0, 10.5), r: 10.5, y: padY - 0.16 };
+  const lipY = Math.max(padY + 36, surf(lipPt.x, lipPt.z) * 0.96);
+  const pool = { ...frame.toWorld(0, FALLS_POOL.w), r: FALLS_POOL.r, y: padY - 0.16 };
   const stream: { x: number; z: number; y: number }[] = [];
   // The stream: a gently winding course from 60 m behind the lip to the lip, riding the mountain's smooth surface.
   for (let i = 0; i <= 14; i++) {
-    const v = lipV + 60 - i * (60 / 14);
+    const v = lipV + 70 - i * (70 / 14);
     const u = Math.sin(i * 0.7 + 1) * 5 * (1 - i / 14);
     const p = frame.toWorld(u, -v);
     stream.push({ x: p.x, z: p.z, y: 0 });
   }
   const falls: Falls = {
     cave: `${def.id}.echo_hollow`, x: P.x, z: P.z, yaw, padY, lipY, lipV,
-    shelfY: padY + mouth.height + 1.4, lipHalfW: 4.2, curtainHalfW: mouth.halfW + 1.6, pool, stream,
+    shelfY: padY + mouth.height + 1.4, lipHalfW: 7, curtainHalfW: mouth.halfW + 2, pool, stream,
   };
   const trail = buildTrail(def, peaks, hush);
   const out: Geo = { peaks, trail, falls };
@@ -263,21 +265,21 @@ function fallsShape(def: IslandDef, f: Falls, x: number, z: number, h: number, f
   // Alcove width follows the cliff: a half-circle of rock round the porch that opens out toward the pool.
   const wallHalf = m.halfW + 11 + Math.max(0, v - m.depth) * 0.35;
   const mu = 1 - smooth(wallHalf, wallHalf + 20, au);                 // across
-  const mFront = smooth(-34, -8, v);                                  // toward the pool: the plain takes over
+  const mFront = smooth(-48, -22, v);                                  // toward the pool: the plain takes over
   const mBack = 1 - smooth(m.depth + 42, m.depth + 74, v);           // above the cliff: the mountain takes over
   const mask = mu * mFront * mBack;
   if (mask <= 0) return h;
   // Shaped ground: the porch level in front and under the mouth, the cliff behind the back wall, a stream notch above it.
   const backWall = m.depth + 1.6;
-  const cliff = smooth(backWall, backWall + 8.5, v);
+  const cliff = smooth(backWall, backWall + 11, v);
   // The mountain's own height above the lip (what the cliff top blends into).
   const top = Math.max(f.lipY, h * 0.5 + f.lipY * 0.5);
   let shaped = f.padY + (top - f.padY) * Math.pow(cliff, 0.9);
   // The pool: a basin in front of the porch.
-  const pd = Math.hypot(u - 0, w - 10.5);
-  shaped -= 0.62 * (1 - smooth(f.pool.r * 0.55, f.pool.r * 0.98, pd));
+  const pd = Math.hypot(u, w - FALLS_POOL.w);
+  shaped -= 0.7 * (1 - smooth(f.pool.r * 0.55, f.pool.r * 0.98, pd));
   // The stream notch: a groove above the lip that ends in the sheer drop.
-  const stream = (1 - smooth(1.4, 4.4, au)) * smooth(backWall + 8, backWall + 16, v) * 1.5;
+  const stream = (1 - smooth(2.2, 6, au)) * smooth(backWall + 10, backWall + 19, v) * 1.8;
   shaped -= stream;
   const out = h + (shaped - h) * mask * Math.max(fade, 0.8);
   void def;

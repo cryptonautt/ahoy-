@@ -5,7 +5,8 @@
 // time/daylight given to update(). The water is ONE shader (streaks scrolling down the sheet, edge foam, fresnel, night dimming)
 // on two meshes (the cascade and the curtain); the pool and the spray have their own small shaders.
 import * as THREE from 'three';
-import { FALLS_MOUTH, groundY, hash, waterfallOf, type Falls, type IslandDef } from '@ahoy/shared';
+import { FALLS_MOUTH, FALLS_POOL, groundY, hash, waterfallOf, type Falls, type IslandDef } from '@ahoy/shared';
+const FALLS_POOL_W = FALLS_POOL.w;
 import type { Quality } from '../state/store';
 import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
 
@@ -401,7 +402,7 @@ export function buildWaterfall(def: IslandDef, quality: Quality): WaterfallView 
   const rim = low ? 12 : 26;
   for (let i = 0; i < rim; i++) {
     const a = (i / rim) * Math.PI * 2 + hash(i, 13, 9) * 0.2, rr = f.pool.r * (0.98 + hash(i, 14, 9) * 0.22);
-    const u = Math.cos(a) * rr, w = 10.5 + Math.sin(a) * rr;
+    const u = Math.cos(a) * rr, w = FALLS_POOL_W + Math.sin(a) * rr;
     if (w < 3.2 && Math.abs(u) < f.curtainHalfW + 1) continue;       // keep the landing line clear
     if (hash(i, 15, 9) < 0.28) continue;                            // gaps where the shore is open
     const wp = fr.world(u, w);
@@ -441,7 +442,7 @@ export function buildWaterfall(def: IslandDef, quality: Quality): WaterfallView 
     let cnt = 0;
     for (let i = 0; i < nF; i++) {
       const a = hash(i, 20, 9) * Math.PI * 2, rr = f.pool.r * (0.86 + hash(i, 21, 9) * 0.3);
-      const u = Math.cos(a) * rr, w = 10.5 + Math.sin(a) * rr;
+      const u = Math.cos(a) * rr, w = FALLS_POOL_W + Math.sin(a) * rr;
       if (w < 3.4 && Math.abs(u) < f.curtainHalfW + 1.5) continue;
       const wp = fr.world(u, w), l = fr.local(u, w), g = groundY(wp.x, wp.z);
       if (g < f.pool.y - 0.05) continue;
@@ -463,7 +464,7 @@ export function buildWaterfall(def: IslandDef, quality: Quality): WaterfallView 
   const poolGeo = own(new THREE.BufferGeometry());
   {
     const R = low ? 3 : 6, A = low ? 20 : 40, pp: number[] = [], pl: number[] = [], pr: number[] = [], pi: number[] = [];
-    const cw = 10.5 + 0;
+    const cw = FALLS_POOL_W;
     pp.push(...(() => { const l = fr.local(0, cw); return [l.x, f.pool.y, l.z]; })()); pl.push(0, cw); pr.push(0);
     for (let r = 1; r <= R; r++) for (let a = 0; a < A; a++) {
       const rr = (r / R) * f.pool.r * 1.04, th = (a / A) * Math.PI * 2, u = Math.cos(th) * rr, w = cw + Math.sin(th) * rr, l = fr.local(u, w);

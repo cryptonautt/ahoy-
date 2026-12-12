@@ -2,7 +2,7 @@
 // waterfall that hides a cave, Whisper Steps is a desolate haunted rock, and every island without a village keeps only a landing.
 import { describe, expect, it } from 'vitest';
 import {
-  FALLS_MOUTH, ISLANDS, caveEntrancePadY, cavesOf, groundY, hasVillage, hushwaterPeaks, hushwaterTrail, islandById, islandLayout, landAt,
+  FALLS_MOUTH, FALLS_POOL, ISLANDS, caveEntrancePadY, cavesOf, groundY, hasVillage, hushwaterPeaks, hushwaterTrail, islandById, islandLayout, landAt,
   pushOutOfStructures, villageOf, waterfallOf, type Building,
 } from './index.js';
 
@@ -126,9 +126,9 @@ describe('Hushwater: mountains, a trail round the mountainside, a waterfall over
     expect(caveEntrancePadY(f.x, f.z - 0)).not.toBeNull();
     // the cliff behind it is sheer and high; the lip is where the water leaves
     expect(at(0, -(FALLS_MOUTH.depth + 14))).toBeGreaterThan(f.padY + 18);
-    expect(f.lipY - f.padY).toBeGreaterThan(20);
+    expect(f.lipY - f.padY).toBeGreaterThan(40);
     // the pool in front is a dip
-    expect(at(0, 10.5)).toBeLessThan(f.padY - 0.3);
+    expect(at(0, FALLS_POOL.w)).toBeLessThan(f.padY - 0.3);
     // the plain the pool opens onto is reachable on foot: gentle ground out in front
     expect(Math.abs(at(0, 30) - f.padY)).toBeLessThan(4);
     expect(landAt(f.x, f.z)?.id).toBe(d.id);
