@@ -25,7 +25,7 @@ export const FOUND_WEAPONS = ['old_rusty_sword'] as const;
 export type FoundWeaponId = typeof FOUND_WEAPONS[number];
 export const isFoundWeapon = (id: string): id is FoundWeaponId => (FOUND_WEAPONS as readonly string[]).includes(id);
 /** Equipment slot family: the forgeable families plus 'sword' (the Old Rusty Sword). */
-export type WeaponSlotFamily = WeaponFamily | 'sword';
+export type WeaponSlotFamily = WeaponFamily | 'sword' | 'fists';
 
 export const ENEMY_ARCHETYPES = ['scavenger', 'raider', 'stalker', 'ranged', 'brute', 'sentinel', 'beast', 'elite', 'snake', 'boar'] as const;
 

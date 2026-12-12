@@ -23,8 +23,8 @@ export interface AttackTiming {
 export function weaponTiming(w: Pick<WeaponDef, 'kind' | 'family' | 'attackInterval' | 'recoverySec' | 'comboLength'>, comboIndex: number): AttackTiming {
   if (w.kind === 'ranged') { const clipSec = Math.max(0.35, w.attackInterval + w.recoverySec * 0.5); return { pose: 'shoot', clipSec, impactSec: 0, delaySec: 0 }; }
   const finisher = w.comboLength > 1 && comboIndex >= w.comboLength - 1;
-  const pose: ClipPose = w.family === 'dagger' ? (finisher ? 'lunge' : 'stab') : 'slash';
-  const clipSec = w.family === 'dagger' ? Math.max(0.22, w.attackInterval * (finisher ? 1.6 : 1.1)) : Math.max(0.3, w.attackInterval * (finisher ? 1.25 : 1));
+  const pose: ClipPose = w.family === 'dagger' ? (finisher ? 'lunge' : 'stab') : w.family === 'fists' ? 'stab' : 'slash';
+  const clipSec = w.family === 'dagger' || w.family === 'fists' ? Math.max(0.22, w.attackInterval * (finisher ? 1.6 : 1.1)) : Math.max(0.3, w.attackInterval * (finisher ? 1.25 : 1));
   return { pose, clipSec, impactSec: clipSec * IMPACT_U[pose], delaySec: 0 };
 }
 

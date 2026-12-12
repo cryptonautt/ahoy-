@@ -11,7 +11,7 @@ import { SALTBORN_NPCS } from '../saltborn/npcs.js';
 import { WEAPONS } from './weapons.js';
 
 /** Equipment slot order and labels (one slot per weapon family the game supports). */
-export const SLOT_LABEL: Record<WeaponSlotFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol', sword: 'Sword' };
+export const SLOT_LABEL: Record<WeaponSlotFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol', sword: 'Sword', fists: 'Fists' };
 
 /** Best tier of a family the player owns: the recorded tier, or the best `${family}_t${n}` item held. 0 = none. */
 export function ownedTier(p: Pick<LandProgress, 'weaponTiers' | 'items'>, family: WeaponFamily): number {

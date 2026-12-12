@@ -3,10 +3,10 @@
 //   onEnemies(views) for each EnemyView snapshot in interest      update(dt, t)  every frame
 // and mounts `enemies.group` in the scene and `hud.el` over the canvas (if a `project` function is given).
 // On-foot input reaches `controller` through handleCombatKey / handleCombatPointer (ahoy-eb's setCombatHandler).
-import { WEAPONS, type WeaponId, type CombatEvent, type SwingEvent, type CombatIntent, type CombatResult, type EnemyView, type WeaponFamily } from '@ahoy/shared';
+import { weaponDef, type WeaponId, type CombatEvent, type SwingEvent, type CombatIntent, type CombatResult, type EnemyView, type WeaponFamily } from '@ahoy/shared';
 import type { Character } from './characters';
 import type { Quality } from '../state/store';
-import { addHitFeedback, attackClip, newFx, propFor, reactionClip, stepFx, timeScale } from './combat-anim';
+import { addHitFeedback, attackClip, newFx, propOf, reactionClip, stepFx, timeScale } from './combat-anim';
 import { CombatController, SHEATHE_AFTER_SEC, installCombat } from './combat-input';
 import { CombatHud, hudItems, type Project } from './combat-hud';
 import { EnemyViews } from './enemies-view';
@@ -50,7 +50,7 @@ export class CombatClient {
       playClip: (c) => o.local()?.play(c.pose, c.sec, c.hold),
       stopClip: () => o.local()?.stopPlay(),
       setStance: (s) => { const l = o.local(); if (!l) return; if (s) l.play(s, 3600, true); else l.stopPlay(); },
-      setWeaponProp: (w) => { const l = o.local(); if (l) { l.setWeapon(propFor(w)); l.setCarry(propFor(w)); } },
+      setWeaponProp: (w) => { const l = o.local(); if (l) { const pr = propOf(w); if (pr) l.setWeapon(pr); l.setCarry(pr); } },
       clearWeaponProp: () => o.local()?.setCarry(null),
       setDrawn: (d) => o.local()?.setDrawn(d),
       denied: (r) => o.onDenied?.(r),
@@ -76,8 +76,8 @@ export class CombatClient {
   private onSwing(ev: SwingEvent): void {
     const me = typeof this.o.localId === 'function' ? this.o.localId() : this.o.localId;
     if (ev.playerId === me) return;
-    const def = WEAPONS[ev.weapon]; const ch = this.remoteChar?.(ev.playerId); if (!def || !ch) return;
-    ch.setCarry(propFor(def)); ch.setDrawn(true);
+    const def = weaponDef(ev.weapon); const ch = this.remoteChar?.(ev.playerId); if (!def || !ch) return;
+    ch.setCarry(propOf(def)); ch.setDrawn(true);
     const clip = attackClip(def, ev.comboIndex);
     ch.play(clip.pose, clip.sec, clip.hold);
     this.remoteDrawn.set(ev.playerId, SHEATHE_AFTER_SEC);
@@ -95,7 +95,7 @@ export class CombatClient {
     this.controller.sync();
     // The figure can appear (or be rebuilt) after the weapon was chosen: keep its carried weapon in step every frame.
     const l = this.o.local(), wid = this.controller.weapon;
-    if (l) { const def = wid ? WEAPONS[wid] : null; l.setCarry(def && this.o.active() ? propFor(def) : null); }
+    if (l) { const def = wid ? weaponDef(wid) : null; l.setCarry(def && this.o.active() ? propOf(def) : null); }
     const scaled = dt * timeScale(this.fx);
     this.controller.step(dt);
     this.enemies.update(scaled, t);

@@ -19,12 +19,13 @@ import {
   type AtmosphereState, type LightningState, type Weather,
 } from '@ahoy/shared';
 import type { Quality, Store } from '../state/store';
-import { gradeWeather, lookAt, newLook, overcastOf, type AtmoFrame } from './atmosphere-look';
+import { applyNightFloor, gradeWeather, lookAt, newLook, overcastOf, type AtmoFrame } from './atmosphere-look';
 import { Backdrop } from './backdrop';
 import { Birds } from './birds';
 import { Clouds } from './clouds';
 import type { Ocean } from './ocean';
 import type { Sky } from './sky';
+import { cloudLayers, moonAmbientBoost, moonIllumination, moonKeyScale, moonPhaseAt, moonPhaseLight, moonShare, type CloudLayers } from './sky-params';
 import { setWaveScale } from './waves';
 import { LightningBolt, Rain } from './weatherfx';
 
@@ -171,6 +172,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
     bolt.enabled = plan.bolt;
     backdrop.enabled = plan.backdrop;
     sky?.setDetail(plan.deck);
+    sky?.setCloudQuality(q);
     ocean?.setWeatherDetail(plan.oceanWeather);
     envDue = true;
   };
@@ -181,7 +183,10 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
   const keyColor = new THREE.Color(), ambient = new THREE.Color(), fogColor = new THREE.Color(), tmpC = new THREE.Color();
   const focus = new THREE.Vector3(), fwd = new THREE.Vector3();
   const flashDir = new THREE.Vector3();
-  const moonCol = new THREE.Color('#c9d6f5');
+  const moonCol = new THREE.Color('#dce6ff');
+  const cloudDir = new THREE.Vector3(), cloudLight = new THREE.Color();
+  const layers: CloudLayers = cloudLayers({ cloudCover: 0, rain: 0, storm: 0 });
+  const moonInfo = { phase: 0.5, illumination: 1, keyScale: 0, share: 0 };
   const foamBase = new THREE.Color('#f4efe6');
   const harborCentres: { x: number; z: number }[] = [];
   let harborSig = '';
@@ -223,6 +228,8 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
     get state() { return lastState; },
     get lightning() { return lastLightning; },
     get quality() { return quality; },
+    /** Moon state for debugging/effects: phase 0..1, illuminated fraction, key-light weight and its share of the sky lighting. */
+    get moon() { return { ...moonInfo }; },
     get stats() { return { ...stats }; },
     resetStats() { Object.assign(stats, { frames: 0, updateMsAvg: 0, updateMsMax: 0, envRefreshes: 0, envMsLast: 0, envMsMax: 0 }); },
   };
@@ -273,16 +280,27 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       const lightning = lightningAt(ms, typeof override.weather === 'number' ? st.storm : undefined);
       lastState = st; lastLightning = lightning;
       lookAt(st.timeOfDay, look);
+      const starsClear = look.stars;
       gradeWeather(look, st);
+      applyNightFloor(look, st.daylight);
       const o = overcastOf(st);
       const flash = lightning.flash;
 
       // ── sun / moon / key light ──
       sunDir.set(st.sunDirection.x, st.sunDirection.y, st.sunDirection.z);
       moonDir.set(st.moonDirection.x, st.moonDirection.y, st.moonDirection.z);
-      const sunUp = sunDir.y > -0.03;
-      keyDir.copy(sunUp ? sunDir : moonDir);
-      const keyScale = sunUp ? smoothstep(-0.03, 0.06, sunDir.y) : smoothstep(-0.03, -0.1, sunDir.y) * smoothstep(-0.05, 0.12, moonDir.y);
+      // The moon is a real second sun: the key light crossfades from sun to moon through twilight (no pop, no dip), the
+      // shadow camera follows whichever dominates, and a set moon still leaves skyglow (sky-params.ts).
+      const phase = moonPhaseAt(ms);
+      const sunK = smoothstep(-0.03, 0.06, sunDir.y);
+      const moonK = moonKeyScale(sunDir.y, moonDir.y) * moonPhaseLight(phase);
+      const keyScale = Math.min(1, sunK + moonK);
+      keyDir.set(0, 0, 0).addScaledVector(sunDir, sunK).addScaledVector(moonDir, moonK * (1 - sunK));
+      if (keyDir.lengthSq() < 1e-6) keyDir.copy(moonDir); else keyDir.normalize();
+      const ambBoost = moonAmbientBoost(sunDir.y, moonDir.y);
+      const hemiI = look.hemiI * ambBoost;
+      moonInfo.phase = phase; moonInfo.illumination = moonIllumination(phase); moonInfo.keyScale = moonK;
+      moonInfo.share = moonShare(sunDir.y, moonDir.y, phase);
       // Shadows/lighting never come from below ~9°: keeps shading readable and the shadow camera sane at the horizon.
       lightDir.copy(keyDir);
       if (lightDir.y < 0.16) { lightDir.y = 0.16; }
@@ -294,8 +312,8 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       keyColor.copy(look.light).multiplyScalar(look.lightI * keyScale);
       sky.hemi.color.copy(look.hemiSky);
       sky.hemi.groundColor.copy(look.hemiGround);
-      sky.hemi.intensity = look.hemiI + flash * 2.2;
-      ambient.copy(look.hemiSky).multiplyScalar(look.hemiI + flash * 2.2);
+      sky.hemi.intensity = hemiI + flash * 2.2;
+      ambient.copy(look.hemiSky).multiplyScalar(hemiI + flash * 2.2);
       sky.fill.color.copy(look.fill);
       sky.fill.intensity = look.fillI;
 
@@ -306,16 +324,33 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       (su.uHorizon.value as THREE.Color).copy(look.horizon);
       (su.uSun.value as THREE.Color).copy(look.sun);
       (su.uSunDir.value as THREE.Vector3).copy(sunDir);
-      const sunVis = smoothstep(-0.1, 0.03, sunDir.y) * (1 - smoothstep(0.55, 0.97, st.cloudCover));
+      // The clouds themselves hide the sun now (the dome composites them over the disk); only the very thickest deck dims it.
+      const sunVis = smoothstep(-0.1, 0.03, sunDir.y) * (1 - 0.5 * smoothstep(0.9, 1, st.cloudCover));
       su.uSunVis.value = sunVis;
       (su.uMoonDir.value as THREE.Vector3).copy(moonDir);
       (su.uMoonCol.value as THREE.Color).copy(moonCol);
-      su.uStars.value = look.stars * (1 - smoothstep(0.5, 0.95, st.cloudCover));
+      su.uStars.value = look.stars;
+      const dayMoon = 0.3 * st.daylight * smoothstep(0.03, 0.2, moonDir.y);
+      su.uMoonVis.value = Math.max(starsClear, dayMoon) * (1 - 0.35 * st.storm);
+      su.uMoonGlow.value = 1 - 0.6 * o;
+      su.uMoonPhase.value = phase;
+      cloudLayers(st, layers);
+      (su.uLayers.value as THREE.Vector4).set(layers.cirrus, layers.cirrocu, layers.altocu, layers.stratus);
+      (su.uCu.value as THREE.Vector4).set(layers.cumulus, layers.cb, layers.dark, 0);
+      // Cloud light: sun by day, moon by night, cross-faded through twilight.
+      const wSun = smoothstep(-0.1, 0.05, sunDir.y), wMoon = moonInfo.share;
+      cloudDir.set(0, 0, 0).addScaledVector(sunDir, wSun).addScaledVector(moonDir, wMoon * (1 - wSun));
+      if (cloudDir.lengthSq() < 1e-6) cloudDir.copy(moonDir); else cloudDir.normalize();
+      (su.uCloudLightDir.value as THREE.Vector3).copy(cloudDir);
+      cloudLight.copy(look.sun).multiplyScalar(wSun).add(tmpC.copy(moonCol).multiplyScalar(wMoon * (1 - wSun) * 0.5));
+      (su.uCloudLight.value as THREE.Color).copy(cloudLight);
+      su.uWarm.value = (1 - smoothstep(0, 0.35, Math.abs(sunDir.y + 0.02))) * (1 - 0.6 * o);
+      (su.uWindDir.value as THREE.Vector2).set(Math.cos(st.windDirection), Math.sin(st.windDirection));
       su.uHaze.value = Math.min(0.92, Math.max(0, (1500 - st.visibility) / 1100));
       su.uFlash.value = flash * 0.9;
       flashDir.set(Math.cos(lightning.azimuth), 0.18, Math.sin(lightning.azimuth)).normalize();
       (su.uFlashDir.value as THREE.Vector3).copy(flashDir);
-      su.uBand.value = plan.deck ? 0.25 + 0.25 * o : 0.4 + 0.4 * o;
+      su.uBand.value = sky.cloudSteps > 0 ? 0 : plan.deck ? 0.25 + 0.25 * o : 0.4 + 0.4 * o;
       su.uBandCover.value = st.cloudCover;
       su.uDeck.value = plan.deck ? st.cloudCover * 0.95 : 0;
       (su.uDeckLit.value as THREE.Color).copy(look.cloudLit);
@@ -342,15 +377,16 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       (ou.uShallow.value as THREE.Color).copy(look.shallow);
       (ou.uSkyHorizon.value as THREE.Color).copy(look.horizon).addScalar(flash * 0.35);
       (ou.uSkyTop.value as THREE.Color).copy(look.mid).addScalar(flash * 0.35);
-      if (sunUp) (ou.uSunColor.value as THREE.Color).copy(look.sun);
-      else (ou.uSunColor.value as THREE.Color).copy(moonCol).multiplyScalar(0.55);
+      const seaSun = smoothstep(-0.03, 0.03, sunDir.y);
+      (ou.uSunColor.value as THREE.Color).copy(moonCol).multiplyScalar(0.85).lerp(look.sun, seaSun);
       (ou.uSunDir.value as THREE.Vector3).copy(keyDir.y > 0.02 ? keyDir : lightDir);
       // Glints: dimmed under cloud, softer with a high sun (the regular ripple pattern reads as stripes from above),
       // and a modest moon path at night.
-      ou.uGlint.value = (1 - 0.85 * o) * (sunUp ? Math.max(0.15, keyScale) * (1 - 0.55 * smoothstep(0.35, 0.85, sunDir.y)) : 0.25 * keyScale);
+      const dayGlint = Math.max(0.15, keyScale) * (1 - 0.55 * smoothstep(0.35, 0.85, sunDir.y));
+      ou.uGlint.value = (1 - 0.85 * o) * (seaSun * dayGlint + (1 - seaSun) * 0.55 * moonK);
       // Foam takes the scene's light: full white by day, a dim moonlit blue-grey at night, greyer under cloud.
       const night = 1 - st.daylight;
-      const foamLight = Math.min(1, (0.3 + 0.7 * st.daylight) * (1 - 0.3 * o) + flash * 0.5);
+      const foamLight = Math.min(1, (0.3 + 0.7 * st.daylight + 0.32 * moonK * night) * (1 - 0.3 * o) + flash * 0.5);
       (ou.uFoam.value as THREE.Color).copy(foamBase).lerp(look.hemiSky, 0.45 * night).multiplyScalar(foamLight);
       ou.uRain.value = st.rain;
       ou.uFoamBoost.value = smoothstep(1.4, 3, st.severity);
@@ -362,7 +398,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       setWaveScale(wave);
 
       // ── environment reflections: dimmer at night/overcast, refreshed when the sky changed enough ──
-      scene.environmentIntensity = 0.45 * (0.45 + 0.55 * st.daylight) * (1 - 0.25 * o);
+      scene.environmentIntensity = 0.45 * (0.45 + 0.55 * Math.max(st.daylight, 0.75 * moonInfo.share)) * (1 - 0.25 * o);
       envSigNow.copy(look.horizon).add(tmpC.copy(look.zenith)).add(tmpC.copy(look.mid));
       const delta = Math.abs(envSigNow.r - envSig.r) + Math.abs(envSigNow.g - envSig.g) + Math.abs(envSigNow.b - envSig.b);
       if (envDue || (delta > 0.05 && elapsed - envAt >= plan.envEvery)) {
@@ -385,6 +421,7 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
       updateHarbors();
       rain.update(frame);
       bolt.update(frame, lightning);
+      clouds.strength = sky.cloudSteps > 0 ? 0.3 : 1;
       clouds.update(frame, sunDir, sunVis);
       birds.update(frame, harborCentres);
       backdrop.update(frame);

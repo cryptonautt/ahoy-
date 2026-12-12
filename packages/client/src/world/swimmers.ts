@@ -52,7 +52,7 @@ export class SwimmerFigure {
   labelY = CHARACTER_HEIGHT + 0.55;
 
   constructor(faction: FactionId, readonly look: number, readonly quality: Quality) {
-    this.char = createCharacter({ look, role: 'crew', owner: faction, quality });
+    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true });
     this.root.add(this.char.root);
   }
 

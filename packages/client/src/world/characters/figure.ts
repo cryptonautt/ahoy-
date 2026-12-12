@@ -6,6 +6,7 @@ import { hashSeed } from '@ahoy/shared';
 import type { Character, CharacterOptions, CombatProp, Pose } from './index';
 import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
+import { setCharacterDetailQuality } from './surface-detail';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
 import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
@@ -197,6 +198,7 @@ export class CharacterFigure implements Character {
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
     this.quality = opts.quality;
+    setCharacterDetailQuality(opts.quality); // shared uniform: skin/cloth detail tier, no recompile
     const style = resolveStyle(opts.look, opts.role);
     const ref = opts.referenceId === 'custom' ? undefined : opts.referenceId;
     if (ref) style.dims = referenceDims(ref);
@@ -223,7 +225,7 @@ export class CharacterFigure implements Character {
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
     this.profile = movementFor(ref);
     this.seedN = seed;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle };
     this.update(0, 0);
   }
 
