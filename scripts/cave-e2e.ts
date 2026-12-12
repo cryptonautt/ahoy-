@@ -1,5 +1,5 @@
 /** Island caves in the real game: headless Chrome (software GL) + real server + Vite.
- * Run: npx tsx scripts/cave-e2e.ts [outDir] [--caves=id,id] [--all]
+ * Run: npx tsx scripts/cave-e2e.ts [outDir] [--caves=id,id] [--all] [--size=WxH]
  *
  * The --fixture-server child imports the normal server entry and, ONLY in this process, exposes a tiny control port that
  *  - puts the player ashore at a point (the same swimmer record a real disembark makes),
@@ -167,7 +167,8 @@ async function main() {
     const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json() as { id: string; webSocketDebuggerUrl: string }[];
     const page = new CDP(targets.find(t => t.id === target.targetId)!.webSocketDebuggerUrl, 'page'); await page.ready();
     await page.call('Runtime.enable'); await page.call('Network.enable'); await page.call('Page.enable');
-    await page.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 350, deviceScaleFactor: 1, mobile: false });
+    const [vw, vh] = opt('size', '560x350').split('x').map(Number) as [number, number];
+    await page.call('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: false });
     await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ahoyNoAutoQuality=true;localStorage.setItem('ahoy.name','Spelunker');localStorage.setItem('ahoy.settings',JSON.stringify({quality:'low',muted:true,tutorialPromptDismissed:true}));` });
     await page.call('Page.navigate', { url: `http://127.0.0.1:${VITE_PORT}/?server=ws://localhost:${GAME_PORT}&autoquality=0` });
     await page.click('Pledge', 0); await page.click('Join ');
