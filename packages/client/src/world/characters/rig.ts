@@ -51,7 +51,18 @@ export const BUILD_DIMS: readonly BuildDims[] = [
   { sh: 0.31, tw: 0.24, td: 0.15, ww: 0.21, wd: 0.145, belly: 0.015, hw: 0.12, arm: 0.078, leg: 0.09 },
   // broad
   { sh: 0.36, tw: 0.29, td: 0.18, ww: 0.27, wd: 0.19, belly: 0.05, hw: 0.14, arm: 0.094, leg: 0.105 },
+  // Appended builds (archetypes.ts; indices 0..2 above never change). 3 slight: youths, assistants, small adults
+  { sh: 0.25, tw: 0.185, td: 0.12, ww: 0.155, wd: 0.11, belly: 0, hw: 0.098, arm: 0.06, leg: 0.072 },
+  // 4 stocky: short-waisted labourers and smiths
+  { sh: 0.33, tw: 0.27, td: 0.17, ww: 0.25, wd: 0.17, belly: 0.03, hw: 0.13, arm: 0.088, leg: 0.098 },
+  // 5 heavy: big belly (tavern keepers, well-fed merchants)
+  { sh: 0.33, tw: 0.27, td: 0.19, ww: 0.3, wd: 0.22, belly: 0.09, hw: 0.135, arm: 0.084, leg: 0.1 },
+  // 6 wiry: narrow-shouldered, thin limbs (elders, hermits, castaways)
+  { sh: 0.28, tw: 0.205, td: 0.13, ww: 0.18, wd: 0.12, belly: 0.005, hw: 0.105, arm: 0.062, leg: 0.074 },
 ].map((d) => ({ sh: d.sh * k, tw: d.tw * k, td: d.td * k, ww: d.ww * k, wd: d.wd * k, belly: d.belly * k, hw: d.hw * k, arm: d.arm * k, leg: d.leg * k }));
+
+/** Number of builds; Appearance packs only 0..2, archetypes use the appended ones. */
+export const BUILD_COUNT = 7;
 
 /** Model-space (rest pose) joint positions for a build. */
 export function restJoints(d: BuildDims): THREE.Vector3[] {

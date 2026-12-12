@@ -18,7 +18,11 @@ import { getQuestWorld } from './quest-world';
 import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
 import { applySurfaceDetail } from './surface-detail';
 import { buildMouthShell, columnGeometry, fernGeometry, speleothemGeometry, vineGeometry } from './cave-geometry';
-import { ArenaDressing, readDaylight } from './cave-arena';
+import { ArenaDressing } from './cave-arena';
+import { TORCH_CAPS, TorchSet, interiorFloor, planEntranceTorches, planInteriorTorches, torchLit } from './cave-torches';
+import { ExitOpening, exitLight } from './cave-exit';
+import { CaveDetail } from './cave-detail';
+import { readSky, sm as smooth01 } from './cave-fx';
 import type { Quality } from '../state/store';
 import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
@@ -40,6 +44,8 @@ interface Interior {
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
   /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
   arena?: ArenaDressing;
+  /** Burning torches on the walls (cave-torches.ts), the daylight opening of the exit (cave-exit.ts) and the extra detail (cave-detail.ts). */
+  torches?: TorchSet; exit?: ExitOpening; detail?: CaveDetail;
 }
 
 export interface CaveFrame { t: number; dt: number; camera: THREE.PerspectiveCamera; own: { x: number; y: number; z: number } | null }
@@ -56,7 +62,10 @@ export class CaveLayer {
   private ambient = new THREE.AmbientLight(0x6a6c80, 0.9);
   private torch = new THREE.PointLight(TORCH_COLOR, 11, 18, 1.7);
   private mouth = new THREE.PointLight(0xd8ecff, 12, 18, 1.8);
-  private lantern = [new THREE.PointLight(0xffa24a, 7, 11, 1.8), new THREE.PointLight(0xffa24a, 7, 11, 1.8)];
+  // The pooled real lights: the nearest lanterns, braziers and torches light themselves (2 on low, up to 4 on high).
+  private lantern = [0, 1, 2, 3].map(() => new THREE.PointLight(0xffa24a, 7, 11, 1.8));
+  /** Outside: the torches of every entrance (lit from dusk to dawn). */
+  private outerTorches: TorchSet | null = null;
   private hidden = new Map<THREE.Object3D, boolean>();
   private fade = document.createElement('div');
   private fadeStart = -1e9;
@@ -69,6 +78,7 @@ export class CaveLayer {
     this.quality = quality;
     this.outer.name = 'caves-outer'; this.inner.name = 'caves-inner'; this.inner.visible = false;
     this.buildEntrances();
+    this.buildEntranceTorches();
     for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) { l.visible = false; this.inner.add(l); }
     scene.add(this.outer, this.inner);
     Object.assign(this.fade.style, { position: 'fixed', inset: '0', background: '#000', opacity: '0', pointerEvents: 'none', zIndex: '5', transition: 'none' } satisfies Partial<CSSStyleDeclaration>);
@@ -132,6 +142,14 @@ export class CaveLayer {
     this.buildLip(caves);
   }
 
+  /** Two posts and one wall torch at every entrance, burning from dusk to dawn (no real lights: glow, pools and flames only). */
+  private buildEntranceTorches(): void {
+    const sites = allCaves().flatMap(c => planEntranceTorches(c));
+    if (!sites.length) return;
+    this.outerTorches = new TorchSet(sites, this.quality(), (x, z) => groundY(x, z), 'cave-entrance-torches');
+    this.outer.add(this.outerTorches.group);
+  }
+
   /** Roof height (above the pad) of a mouth at local (u, w): the arch of the opening, lowered toward the back. */
   private roofAt(c: CaveDef, u: number, w: number): number {
     const m = c.mouth, a = Math.min(0.999, Math.abs(u) / m.halfW), f = Math.min(1, Math.max(0, -w / m.depth));
@@ -185,6 +203,7 @@ export class CaveLayer {
     this.buildShell(it);
     this.buildFormations(it);
     this.buildDecor(it);
+    this.buildDressing(it);
     this.buildArena(it);
     this.buildContainers(it);
     this.buildCreatures(it);
@@ -394,6 +413,15 @@ export class CaveLayer {
     }
   }
 
+  /** Torches along the walls, the daylight opening of the exit and the extra detail of the cave. */
+  private buildDressing(it: Interior): void {
+    const q = this.quality(), c = it.cave;
+    it.torches = new TorchSet(planInteriorTorches(c, q), q, interiorFloor(c), 'cave-torches');
+    it.group.add(it.torches.group); it.lanterns.push(...it.torches.flames);
+    it.exit = new ExitOpening(c, q); it.group.add(it.exit.group);
+    it.detail = new CaveDetail(c, q); it.group.add(it.detail.group);
+  }
+
   private buildArena(it: Interior): void {
     if (!it.cave.arena) return;
     const a = new ArenaDressing(it.cave, this.quality(), this.tex);
@@ -456,6 +484,15 @@ export class CaveLayer {
     }
   }
 
+  /** Free everything the layer built (interior dressing, entrance torches, lights, the fade overlay). */
+  dispose(): void {
+    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.arena?.dispose?.(); it.group.removeFromParent(); }
+    this.interiors.clear(); this.outerTorches?.dispose(); this.outerTorches = null;
+    this.tex.dispose(); this.fade.remove();
+    for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.removeFromParent();
+    this.outer.removeFromParent(); this.inner.removeFromParent();
+  }
+
   // ───────── Per frame ─────────
 
   /** Keep the camera inside the open space of the cave (never inside the rock, where the island would show through). */
@@ -477,7 +514,7 @@ export class CaveLayer {
     const c = f.own ? caveAt(f.own.x, f.own.z) : null;
     this.current = c;
     { const k = Math.max(0, 1 - (performance.now() - this.fadeStart) / 650); this.fade.style.opacity = k > 0 ? String(k * k) : '0'; }   // real time: independent of the frame rate
-    if (!c) { if (this.wasIn) this.leave(); return false; }
+    if (!c) { if (this.wasIn) this.leave(); this.outerTorches?.update(f.t, f.camera, torchLit(false, readSky().daylight)); return false; }
     if (!this.wasIn) { this.wasIn = true; this.savedEnv = this.scene.environmentIntensity; }
     const it = this.interior(c);
     for (const i of this.interiors.values()) i.group.visible = i === it;
@@ -516,18 +553,33 @@ export class CaveLayer {
     const own = f.own!;
     this.torch.position.set(own.x, own.y + 1.9, own.z);
     const m = c.nodes[0]!;
-    this.mouth.position.set(m.x, caveFloorY(c, m.x, m.z) + 1.6, m.z + 1.2);
-    // The two nearest lanterns light themselves.
+    // Daylight pours in at the exit: warm and strong by day, a pale blue glow at night (the opening itself is cave-exit.ts).
+    const sky = readSky(), xp = it.exit?.plan, xl = exitLight(sky);
+    if (xp) this.mouth.position.set(xp.x - xp.out.x * 1.2, xp.y + xp.height * 0.4, xp.z - xp.out.z * 1.2); else this.mouth.position.set(m.x, caveFloorY(c, m.x, m.z) + 1.6, m.z + 1.2);
+    this.mouth.color.copy(xl.color); this.mouth.intensity = xl.intensity;
+    // The nearest lanterns, braziers and torches light themselves (a few flicker-pooled real lights, by quality).
+    const nLights = Math.max(2, Math.min(this.lantern.length, TORCH_CAPS[this.quality()].lights));
     const near = [...it.lanterns].sort((a, b) => Math.hypot(a.x - own.x, a.z - own.z) - Math.hypot(b.x - own.x, b.z - own.z));
-    this.lantern.forEach((l, i) => { const p = near[i]; l.visible = !!p; if (p) l.position.copy(p); });
+    this.lantern.forEach((l, i) => { const p = i < nLights ? near[i] : undefined; l.visible = !!p; if (p) { l.position.copy(p); l.intensity = 7 * (1 + Math.sin(f.t * 9 + i * 2.1) * 0.05 + Math.sin(f.t * 23 + i) * 0.03); } });
+    // A darkness vignette: the further from any light (torch, lantern, the exit by day), the closer the fog draws in.
+    if (sc.fog) {
+      let dn = near[0] ? Math.hypot(near[0].x - own.x, near[0].z - own.z) : 99;
+      if (xp) dn = Math.min(dn, Math.hypot(xp.x - own.x, xp.z - own.z) * (1.6 - 0.6 * sky.daylight));
+      const k = 1 - smooth01(4, 20, dn), fog = sc.fog as THREE.Fog;
+      fog.near = 5 + 4 * k; fog.far = 40 + 22 * k;
+    }
     this.torch.intensity = 11 * (1 + Math.sin(f.t * 7.3) * 0.03 + Math.sin(f.t * 3.1) * 0.03);
   }
 
   private animate(f: CaveFrame, it: Interior): void {
-    it.arena?.update(f.t, f.dt, f.own, f.camera, readDaylight());
+    const sky = readSky();
+    it.arena?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.torches?.update(f.t, f.camera, 1);
+    it.exit?.update(f.t, f.camera, sky, torchLit(false, sky.daylight));
+    it.detail?.update(f.t, f.camera);
     const own = f.own!, claimed = getQuestWorld()?.progress.claimedRewards ?? [];
     if (it.water) { (it.water.material as THREE.MeshPhongMaterial).opacity = 0.7 + Math.sin(f.t * 1.3) * 0.04; it.water.position.y = it.cave.pool!.waterY + Math.sin(f.t * 0.9) * 0.012; }
-    it.glows.forEach((g, i) => { (g.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.8 : 0.7) + Math.sin(f.t * 5 + i * 2) * 0.05; });
+    it.glows.forEach((g, i) => { (g.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.25 + 0.55 * sky.daylight : 0.7) + Math.sin(f.t * 5 + i * 2) * 0.05; });
     for (const ch of it.chests) {
       const open = claimed.includes(`container:${ch.c.id}`);
       if (ch.sword) ch.root.visible = !open;

@@ -1,5 +1,5 @@
 // WebSocket connection to the authoritative server. Owner: lead. CONTRACT for world/ and ui/.
-import { DEFAULT_SERVER_PORT, PROTOCOL_VERSION, encode, type ClientMessage, type ServerMessage } from '@ahoy/shared';
+import { PROTOCOL_VERSION, encode, type ClientMessage, type ServerMessage } from '@ahoy/shared';
 import type { Store } from '../state/store';
 
 const TOKEN_KEY = 'ahoy.token';
@@ -12,8 +12,9 @@ export function serverUrl(): string {
   const q = new URLSearchParams(location.search).get('server');
   if (q) return q;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  // Dev (Vite on :5173): game server runs separately on DEFAULT_SERVER_PORT.
-  if (import.meta.env.DEV) return `${proto}://${location.hostname}:${DEFAULT_SERVER_PORT}`;
+  // Dev (Vite on :5173): the game server runs separately on DEFAULT_SERVER_PORT; vite.config.ts proxies /ws to it, so the
+  // page's own origin works on localhost, over the network and behind Codespaces' per-port URLs alike.
+  if (import.meta.env.DEV) return `${proto}://${location.host}/ws`;
   // Split hosting (static client on e.g. Vercel, game server on e.g. Railway): set VITE_SERVER_URL
   // at build time to the server's WebSocket URL, e.g. wss://ahoy-server.up.railway.app/ws.
   const configured = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();

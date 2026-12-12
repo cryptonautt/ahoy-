@@ -11,7 +11,9 @@ import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './pose
 import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
-import { referenceDims, referenceSpec } from './reference-cast';
+import { baseReferenceId, referenceDims, referenceSpec } from './reference-cast';
+import { movementFor } from './archetypes';
+import { headTrack, idleOverlay, makeOverlay, talkOverlay, walkOverlay, type MovementProfile } from './movement-profile';
 import { accelLean, footPitchFor, groundLean, planFeet, slopeAngle, smoothK, steepness, turnBank, type Locomotion } from './locomotion';
 
 const BLEND_SEC = 0.32;
@@ -184,6 +186,13 @@ export class CharacterFigure implements Character {
   private loco: Locomotion | null = null;
   private g = { init: false, yL: 0, yR: 0, pelvis: 0, pitch: 0, roll: 0, slope: 0, steep: 0, accel: 0, bank: 0, speed: 0, lean: 0, yaw: 0 };
   private readonly gaitCtx = { phase: 0, stride: 1, speed: 0 };
+  /** Movement profile (archetype / model style, movement-profile.ts), overlay scratch, head-tracking and talking state. */
+  private readonly profile: MovementProfile;
+  private readonly ovl = makeOverlay();
+  private readonly seedN: number;
+  private readonly look = { tyaw: 0, tpitch: 0, yaw: 0, pitch: 0, on: false };
+  private readonly lookTmp = { yaw: 0, pitch: 0 };
+  private talking = false;
 
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
@@ -212,7 +221,9 @@ export class CharacterFigure implements Character {
     const seed = (hashSeed(`${opts.look}:${opts.role}:${opts.owner}`) ^ Math.imul(++instanceCounter, 0x9e3779b1)) >>> 0;
     this.phase = (seed % 10007) / 10007 * 97;
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref, rate: this.rate };
+    this.profile = movementFor(ref);
+    this.seedN = seed;
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate };
     this.update(0, 0);
   }
 
@@ -283,13 +294,16 @@ export class CharacterFigure implements Character {
     if (this.started && !swapped && this.acc < (far ? FAR_TICK : TICK[this.quality] ?? 0)) return;
     dt = this.acc; this.acc = 0;
     const c = this.ctx;
-    c.T = t * this.rate + this.phase;
+    const inPlaceGait = (this.pose === 'walk' || this.pose === 'run') && !this.loco;
+    const cad = inPlaceGait ? this.profile.cadence : 1;
+    c.rate = this.rate * cad;
+    c.T = t * this.rate * cad + this.phase;
     const shot = this.shot;
     if (shot) {
       shot.t += dt;
       const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
       if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
-      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
+      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate * cad + this.phase; }
       else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
     }
     const loco = this.loco && !shot && !far && (this.pose === 'walk' || this.pose === 'run' || this.pose === 'idle') ? this.loco : null;
@@ -299,6 +313,7 @@ export class CharacterFigure implements Character {
       c.gait = gc;
     } else c.gait = undefined;
     POSES[this.pose](this.P, c);
+    if (!shot) this.applyProfile(dt, t, loco, far);
     if (loco) this.applyGround(loco, dt);
     if (this.carry) this.applyCarry(dt);
     if (loco) this.swayProp(loco);
@@ -316,6 +331,55 @@ export class CharacterFigure implements Character {
     }
     this.started = true;
     this.placeProps();
+  }
+
+  /** Where to look: yaw / pitch relative to the body (rad) and the distance (m); null = neutral. Clamped (HEAD_TRACK). */
+  setLookTarget(relYaw: number | null, relPitch = 0, distance = 0): void {
+    if (relYaw === null) { this.look.tyaw = 0; this.look.tpitch = 0; this.look.on = false; return; }
+    headTrack(relYaw, relPitch, distance, this.lookTmp);
+    this.look.tyaw = this.lookTmp.yaw; this.look.tpitch = this.lookTmp.pitch; this.look.on = true;
+  }
+  /** Talking: adds hand gestures and head nods to the idle pose. */
+  setTalking(on: boolean): void { this.talking = on; }
+
+  /**
+   * Archetype movement on top of the solved pose (additive, bounded by MOVE_LIMITS): walk / run sway, twist, bob,
+   * posture, limp and foot drag; the occupation's idle gesture and weight shift when standing; talking gestures; head
+   * tracking. Far figures skip it (not visible at that range).
+   */
+  private applyProfile(dt: number, t: number, loco: Locomotion | null, far: boolean): void {
+    if (far) return;
+    const P = this.P, o = this.ovl, pr = this.profile, pose = this.pose;
+    let on = false;
+    if (pose === 'walk' || pose === 'run') {
+      const phase = loco ? loco.phase : (this.ctx.T / POSE_LOOP[pose]) % 1;
+      walkOverlay(pr, phase, 1, pose === 'run' ? 1 : 0, this.seedN % 97, t, o); on = true;
+    } else if (pose === 'idle') {
+      if (loco && loco.speed > 0.3) walkOverlay(pr, loco.phase, Math.min(1, loco.speed / 1.5), loco.speed > 3 ? 1 : 0, this.seedN % 97, t, o);
+      else if (this.talking) talkOverlay(t, this.seedN, o);
+      else idleOverlay(pr, t, this.seedN, o);
+      on = true;
+    }
+    const k = this.look;
+    if (k.on || Math.abs(k.yaw) + Math.abs(k.pitch) > 1e-3) {
+      const f = smoothK(6, dt);
+      k.yaw += (k.tyaw - k.yaw) * f; k.pitch += (k.tpitch - k.pitch) * f;
+      P.head.y += k.yaw * 0.8; P.chest.y += k.yaw * 0.2; P.head.x += k.pitch;
+    }
+    if (!on) return;
+    P.hipsPos.x += o.hipsX; P.hipsPos.y += o.hipsY;
+    P.hips.x += o.hipsRx; P.hips.y += o.hipsRy; P.hips.z += o.hipsRz;
+    P.chest.x += o.chestRx; P.chest.y += o.chestRy; P.chest.z += o.chestRz;
+    P.head.x += o.headRx; P.head.y += o.headRy; P.head.z += o.headRz;
+    for (const [a, side] of P.arms) {
+      const i = side > 0 ? 1 : 0;
+      if (a.ik) { a.target.x += o.armDx[i]; a.target.y += o.armDy[i]; a.target.z += o.armDz[i]; }
+      else { a.upper.x = a.upper.x * o.armScale + o.armUpperX[i]; a.elbow += o.armElbow[i]; }
+    }
+    for (const [l, side] of P.legs) {
+      const drag = side > 0 ? o.dragL : o.dragR;
+      if (drag > 0 && l.ik && l.target.y > 0.1) l.target.y = 0.1 + (l.target.y - 0.1) * (1 - 0.5 * drag);
+    }
   }
 
   /**

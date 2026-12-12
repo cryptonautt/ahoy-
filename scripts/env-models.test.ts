@@ -11,7 +11,7 @@ import type { Quality } from '../packages/client/src/state/store';
 import { TERRAIN_STEP, applyIslandModel, buildTerrain, islandModelFits, islandModelUrls } from '../packages/client/src/world/islands';
 import { MODEL_PALM_LEAN, buildForest, forestPlan, treeTier, treeVariant } from '../packages/client/src/world/forest';
 import {
-  DETAIL, buildBuilding, buildIslandBuildings, buildingModelKey, hasChimney, modelScale, newBuildOut, pickBuildingModel, slotTint,
+  DETAIL, buildBuilding, buildIslandBuildings, buildingModelKey, hasChimney, modelScale, newBuildOut, pickBuildingModel, slotTint, CODE_DETAILED,
 } from '../packages/client/src/world/settlements';
 import { parseBuildingModels, parsePartName, parseTreeModels, type BuildingModels, type TreeModels } from '../packages/client/src/world/env-models';
 import { Mesher } from '../packages/client/src/world/mesher';
@@ -266,7 +266,10 @@ describe('building models', () => {
       const proc = buildIslandBuildings(def, q);
       const mod = buildIslandBuildings(def, q, m);
       expect(proc.modelled).toBe(0);
-      expect(mod.modelled).toBe(def.id === 'rumour_rock' ? 0 : mod.buildings);   // Whisper Steps' landing is always the ruined code-built one
+      // Whisper Steps' landing is always the ruined code-built one; house, tavern, longhouse, storehouse, boat shed, hut and well
+      // are always drawn from the detailed code recipes (CODE_DETAILED), so only the other kinds come from the model file.
+      const fromModel = def.id === 'rumour_rock' ? 0 : islandLayout(def).settlements.flatMap(s => s.buildings).filter(b => !CODE_DETAILED.has(b.kind) && pickBuildingModel(m, b)).length;
+      expect(mod.modelled).toBe(fromModel);
       expect(mod.buildings).toBe(proc.buildings);
       expect(mod.fires).toEqual(proc.fires);
       expect(mod.smokes).toEqual(proc.smokes);
@@ -295,8 +298,10 @@ describe('building models', () => {
       buildBuilding(b, def, 2, out, m);
       buildBuilding(b, def, 2, pad, new Map());     // no model for the kind: the code-built house
       expect(pad.solid.triangles).toBeGreaterThan(0);
-      const padOnly = out.solid.triangles - expectTris;
-      expect(padOnly === 0 || padOnly === 12).toBe(true);   // the foundation pad box, when the ground slopes
+      // Houses are in CODE_DETAILED: the detailed code recipe wins over the model file, so both runs build the same house.
+      expect(CODE_DETAILED.has(b.kind)).toBe(true);
+      expect(out.solid.triangles).toBe(pad.solid.triangles);
+      expect(expectTris).toBeGreaterThan(0);
     }
     expect(hasChimney({ id: 'x', kind: 'tavern' })).toBe(true);
     expect(hasChimney({ id: 'x', kind: 'dock' })).toBe(false);
@@ -313,7 +318,7 @@ describe('building models', () => {
     const mod = buildIslandBuildings(def, 'high', partial);
     const houses = islandLayout(def).settlements.flatMap(s => s.buildings).filter(b => b.kind === 'house').length;
     expect(houses).toBeGreaterThan(0);
-    expect(mod.modelled).toBe(mod.buildings - houses);
+    expect(mod.modelled).toBe(islandLayout(def).settlements.flatMap(s => s.buildings).filter(b => !CODE_DETAILED.has(b.kind) && pickBuildingModel(partial, b)).length);   // houses are code-detailed either way
     expect(buildIslandBuildings(def, 'high', null).modelled).toBe(0);
     expect(parseBuildingModels(new THREE.Group()).size).toBe(0);
   });

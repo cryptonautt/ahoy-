@@ -20,7 +20,8 @@ import * as THREE from 'three';
 import { SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHeight, type CharacterRole, type FactionId, type ShipPublic } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character, type Pose } from './characters';
-import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
+import { useReferenceCast, type ReferenceId } from './characters/reference-cast';
+import { referenceForNpc } from './characters/archetypes';
 import { bodyCached, warmReferenceBodies } from './characters/body';
 import { WALK_SPEED } from './characters/layout';
 import type { AnchorStation, DeckLayout, DeckSpot } from './deck';
@@ -582,7 +583,7 @@ export class DeckCrew {
     const own = isOwnFigure(f.spec);
     const key = `${f.spec.look}|${f.spec.role}|${f.spec.owner}|${quality}|${own ? 1 : 0}`;
     if (f.char && f.charKey === key) return true;
-    const referenceId: ReferenceId | 'custom' = useReferenceCast() ? referenceFor(f.spec.role, f.spec.owner, f.spec.look, own) : 'custom';
+    const referenceId: ReferenceId | 'custom' = useReferenceCast() ? referenceForNpc(f.spec.role, f.spec.owner, f.spec.look, f.spec.id, own) : 'custom';
     const ref = referenceId === 'custom' ? undefined : referenceId;
     if (!bodyCached(f.spec.look, f.spec.role, f.spec.owner, quality, ref)) {
       if (buildsThisFrame >= MAX_BODY_BUILDS_PER_FRAME) return !!f.char; // keep the old body (if any) one more frame
