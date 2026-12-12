@@ -9,7 +9,7 @@ import { surfaceMaps, surfaceUVs, woodMaterial } from '../textures';
 /** In-app review scene. Uses the exact meshes and animation code used on the ships. */
 export function createCastViewer() {
   // Scripted review (scripts/cast-closeups.ts): ?cast=1&id=<cast id>&pose=<pose>&view=front|side|back|hero|threeq
-  //   &focus=full|head|hands|handL|handR|torso|feet&q=low|medium|high&t=<seconds, freezes the clip>&ui=0 (stage only)
+  //   &focus=full|head|hands|handL|handR|torso|feet|cane&q=low|medium|high&t=<seconds, freezes the clip>&ui=0 (stage only)
   const params=new URLSearchParams(location.search);
   // &npcs=cook:0,fisher:2 shows archetype variants ('npc:<archetype>:<slot>') instead of the ten reference models.
   const npcList=(params.get('npcs')??'').split(',').filter(Boolean);
@@ -103,7 +103,7 @@ export function createCastViewer() {
   const FOCUS:Record<string,{bones:string[],offset:[number,number,number],dist:number}>={
     head:{bones:['ahoy_head'],offset:[0,.23,.03],dist:.78},hands:{bones:['ahoy_hdL','ahoy_hdR'],offset:[0,-.07,.01],dist:1.3},
     handL:{bones:['ahoy_hdL'],offset:[0,-.07,.01],dist:.5},handR:{bones:['ahoy_hdR'],offset:[0,-.07,.01],dist:.5},
-    torso:{bones:['ahoy_chest'],offset:[0,.02,0],dist:1.75},feet:{bones:['ahoy_ftL','ahoy_ftR'],offset:[0,-.04,.06],dist:1.25},
+    torso:{bones:['ahoy_chest'],offset:[0,.02,0],dist:1.75},cane:{bones:['ahoy_hdR'],offset:[0,-.42,.06],dist:1.5},feet:{bones:['ahoy_ftL','ahoy_ftR'],offset:[0,-.04,.06],dist:1.25},
   };
   const focus=FOCUS[focusName],focusTarget=new T.Vector3(),_fp=new T.Vector3();
   const viewAngle=(which:string)=>which==='side'?Math.PI/2:which==='back'?Math.PI:which==='hero'?.38:which==='threeq'?.75:0;

@@ -9,11 +9,11 @@ import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './ma
 import { setCharacterDetailQuality } from './surface-detail';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
-import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
+import { CANE_TIP, PROP_GRIP, ROD_TIP, STAFF_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
 import { baseReferenceId, referenceDims, referenceSpec } from './reference-cast';
-import { movementFor } from './archetypes';
+import { movementFor, usesGenericIdle, type HeldKind } from './archetypes';
 import { headTrack, idleOverlay, makeOverlay, talkOverlay, walkOverlay, type MovementProfile } from './movement-profile';
 import { CLOTH_PIECES, ClothMotion, captainGait, captainIdle, characterWind, makeClothInput } from './captain-motion';
 import { accelLean, footPitchFor, groundLean, planFeet, slopeAngle, smoothK, steepness, turnBank, type Locomotion } from './locomotion';
@@ -172,6 +172,8 @@ export class CharacterFigure implements Character {
   /** One-shot combat clip: the pose to resume afterwards, elapsed/duration, and whether it freezes at HOLD_U. */
   private shot: { pose: Pose; base: Pose; t: number; dur: number; hold: boolean } | null = null;
   private carry: CombatProp | null = null;
+  /** Something the NPC holds while standing or walking (cane, staff, mug, clasped hands); not a weapon, never in WEAPON_PROPS. */
+  private held: HeldKind | null = null;
   private drawn = false;
   /** 0 = in the sheath, 1 = in the hand; eased toward the wanted state over DRAW_SEC. */
   private draw = 0;
@@ -238,7 +240,7 @@ export class CharacterFigure implements Character {
     this.captain = ref === 'player-captain';
     this.cloth = this.captain ? new ClothMotion() : null;
     this.seedN = seed;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle || usesGenericIdle(ref) };
     this.update(0, 0);
   }
 
@@ -281,6 +283,8 @@ export class CharacterFigure implements Character {
     if (!weapon) this.draw = 0;
   }
   setDrawn(drawn: boolean): void { this.drawn = drawn; }
+  /** NPC accessory held in the idle / walk poses (archetypes.ts heldFor). Combat clips and other poses ignore it. */
+  setHeld(kind: HeldKind | null): void { this.held = kind; }
   isDrawn(): boolean { return this.carry !== null && this.draw > 0.5; }
 
   play(pose: Pose, durationSec: number, hold = false): void {
@@ -331,6 +335,7 @@ export class CharacterFigure implements Character {
     if (!shot) this.applyProfile(dt, t, loco, far);
     if (loco) this.applyGround(loco, dt);
     if (this.carry) this.applyCarry(dt);
+    else if (this.held && !shot && !far) this.applyHeld(t, !!loco && loco.speed > 0.3);
     if (loco) this.swayProp(loco);
     if (this.cloth && !far) this.stepCloth(dt, t, loco);
     this.solve();
@@ -708,6 +713,36 @@ export class CharacterFigure implements Character {
     }
   }
 
+  /**
+   * Held accessory of an NPC (cane / staff planted at the side, a mug polished in front of the belly, hands clasped), applied
+   * to the solved idle / walk pose. The arms are set in FK, so the walk's arm swing and the idle's weight shift stay out of it.
+   */
+  private applyHeld(t: number, moving: boolean): void {
+    const P = this.P, h = this.held!;
+    if (this.pose !== 'idle' && this.pose !== 'walk') return;
+    const walking = moving || this.pose === 'walk';
+    if (h === 'cane' || h === 'staff') {
+      // Right hand on the stick, planted just ahead of the foot; it tilts a little with the walk (swayProp).
+      P.propR = h; P.propL = null; P.twoHand = false;
+      P.armR.ik = false; P.armR.upper.set(-0.26, 0, -0.1); P.armR.elbow = h === 'staff' ? -0.75 : -0.62; P.armR.hand.set(0.1, 0, 0);
+      P.propDir.set(-0.03, -1, h === 'staff' ? 0.06 : 0.16).normalize(); P.propUp.set(0, 0, 1);
+    } else if (h === 'mug') {
+      P.propR = 'tankard'; P.propL = null; P.twoHand = false;
+      P.armR.ik = false; P.propDir.set(0.32, 0.02, 0.95).normalize(); P.propUp.set(0, 1, 0);
+      if (walking) { P.armR.upper.set(-0.42, 0, -0.14); P.armR.elbow = -1.15; P.armR.hand.set(0, 0, 0); return; }
+      // Standing: mug at the belt in the right hand, the left hand rubbing it with a cloth.
+      const w = t * 3.4;
+      P.armR.upper.set(-0.55, 0, 0.3); P.armR.elbow = -1.5; P.armR.hand.set(0, 0, 0);
+      P.armL.ik = false; P.armL.upper.set(-0.85 + 0.04 * Math.sin(w), 0, -0.2); P.armL.elbow = -1.55 + 0.1 * Math.sin(w + 1); P.armL.hand.set(0, 0, 0);
+    } else if (h === 'clasp') {
+      P.propR = null; P.propL = null; P.twoHand = false;
+      // Both hands meet in front of the belt, the right over the left (IK targets like the quartermaster's clipboard hold).
+      const z = this.ctx.d.td + 0.16, br = 0.004 * Math.sin(t * 1.5);
+      P.armL.ik = true; P.armL.target.set(0.045, 1.1 + br, z); P.armL.pole.set(1, -0.8, -0.2); P.armL.hand.set(0.25, 0.1, 0.1);
+      P.armR.ik = true; P.armR.target.set(-0.045, 1.13 + br, z + 0.03); P.armR.pole.set(-1, -0.8, -0.2); P.armR.hand.set(0.25, -0.1, -0.1);
+    }
+  }
+
   /** Root-space transform of the carried weapon in its sheath/holster (hips-local SHEATH slot). */
   private sheathPose(m: THREE.Mesh, id: CombatProp): void {
     const sl = SHEATH[id], d = this.ctx.d;
@@ -757,6 +792,11 @@ export class CharacterFigure implements Character {
       } else {
         m.position.copy(gripR);
         orient(m.quaternion, P.propDir, P.propUp);
+        // A held cane / staff is planted on the ground whatever the arm does: stretch its shaft so the ferrule reaches y = 0.
+        if (P.propR === 'cane' || P.propR === 'staff') {
+          const reach = P.propR === 'cane' ? CANE_TIP : STAFF_TIP, down = Math.max(0.4, -P.propDir.y);
+          m.scale.set(1, 1, Math.max(0.8, Math.min(1.25, gripR.y / (reach * down))));
+        } else if (m.scale.z !== 1) m.scale.set(1, 1, 1);
         if (carry && P.propR === carry && this.draw < 1) {
           // Draw / sheathe transition: travel between the sheath and the hand.
           const k = ss(this.draw);

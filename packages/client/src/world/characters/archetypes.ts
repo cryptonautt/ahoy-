@@ -20,12 +20,27 @@ import { hasOutfits, outfitFor, type NpcOutfit } from './npc-outfits';
 export const ARCHETYPE_IDS = [
   'captain', 'deckhand', 'boarder', 'gunner', 'marauder', 'saboteur', 'smuggler', 'merchant', 'quartermaster', 'shipwright',
   'fisher', 'informant', 'villager_man', 'villager_woman', 'elder', 'child', 'guard', 'blacksmith', 'farmer', 'healer',
-  'castaway', 'hermit', 'assistant',
+  'castaway', 'hermit', 'assistant', 'tavern_keeper', 'priest',
 ] as const;
 export type ArchetypeId = typeof ARCHETYPE_IDS[number];
 
 /** Variants per archetype (more = more variety, more cached bodies). */
 export const ARCHETYPE_SLOTS = 6;
+
+/** What an archetype variant holds in its hands while it stands or walks (figure.ts setHeld): a cane or staff planted on the
+ *  ground, a mug being wiped, hands clasped. Deterministic per (archetype, slot); null = nothing (the pose's own hands). */
+export type HeldKind = 'cane' | 'staff' | 'mug' | 'clasp';
+export function heldFor(archetype: ArchetypeId, slot: number): HeldKind | null {
+  switch (archetype) {
+    case 'elder': return 'cane';
+    case 'healer': return slot % 2 === 1 ? 'cane' : null;
+    case 'hermit': return 'staff';
+    case 'castaway': return slot % 2 === 0 ? 'staff' : null;
+    case 'tavern_keeper': return 'mug';
+    case 'priest': return 'clasp';
+    default: return null;
+  }
+}
 
 type Age = 'young' | 'adult' | 'old';
 type Combat = 'cutlass' | 'dagger' | 'pistol';
@@ -117,8 +132,8 @@ const DEFS: readonly ArchetypeDef[] = [
   { id: 'elder', name: 'Elder', base: 'merchant-captain', femaleBase: 'harbor-quartermaster', female: 0.4, builds: [6, 1, 3], age: 'old', skins: sk(1, 7), weather: 0.4, scar: 0,
     hairs: HAIR_GREY, coats: ['#8a8a7a', '#6a6a5c', '#7a6a58', '#5a5048', '#9a9484'], accents: ['#7a5d3f', '#6a4a3a', '#8a7a4a'],
     wear: 0.35, props: [], carry: null, pose: 'wave', move: 'elder', role: 'npc_sailor', owner: 'npc' },
-  { id: 'child', name: 'Child', base: 'fisher-deckhand', femaleBase: 'fisher-deckhand', female: 0.5, builds: [3], age: 'young', skins: sk(0, 7), weather: 0.2, scar: 0,
-    hairs: [...HAIR_DARK, ...HAIR_BROWN, ...HAIR_LIGHT], coats: ['#d4c4a2', '#a9b8c4', '#c98a6a', '#8aa68a', '#d8c070'], accents: ['#865143', '#4a6a73', '#a08a3a'],
+  { id: 'child', name: 'Child', base: 'fisher-deckhand', femaleBase: 'fisher-deckhand', female: 0.5, builds: [3], age: 'young', skins: sk(1, 6), weather: 0.2, scar: 0,
+    hairs: [...HAIR_DARK, ...HAIR_BROWN, ...HAIR_LIGHT], coats: ['#d4c4a2', '#a9b8c4', '#6f8fb0', '#8aa68a', '#d8c070', '#8f5a5a'], accents: ['#865143', '#4a6a73', '#a08a3a'],
     wear: 0.25, props: [], carry: null, pose: 'cheer', move: 'child', role: 'npc_sailor', owner: 'npc' },
   { id: 'guard', name: 'Village Guard', base: 'harbor-quartermaster', femaleBase: 'harbor-quartermaster', female: 0.25, builds: [2, 4, 1], age: 'adult', skins: sk(1, 7), weather: 0.35, scar: 0.3,
     hairs: [...HAIR_DARK, ...HAIR_BROWN], coats: ['#2c3a4a', '#34303a', '#3a3f34', '#40372f'], accents: ['#b69343', '#9d3336', '#a8a8a0'],
@@ -141,6 +156,12 @@ const DEFS: readonly ArchetypeDef[] = [
   { id: 'assistant', name: "Merchant's Assistant", base: 'tavern-guide', femaleBase: 'fisher-deckhand', female: 0.45, builds: [3, 0, 6], age: 'young', skins: sk(0, 7), weather: 0.15, scar: 0,
     hairs: [...HAIR_DARK, ...HAIR_BROWN, ...HAIR_LIGHT], coats: ['#5a6a8c', '#6a8a6e', '#a05a6a', '#c9b992', '#7a5d8a'], accents: ['#b38432', '#8e2f30', '#4a6a73'],
     wear: 0.15, props: ['ledger'], carry: null, pose: 'trade', move: 'brisk', role: 'npc_sailor', owner: 'npc' },
+  { id: 'tavern_keeper', name: 'Tavern Keeper', base: 'tavern-guide', femaleBase: 'fisher-deckhand', female: 0.25, builds: [5, 5, 4, 2, 5], age: 'adult', skins: sk(0, 4), weather: 0.55, scar: 0.05,
+    hairs: [...HAIR_DARK, ...HAIR_BROWN, ...HAIR_LIGHT, ...HAIR_GREY], coats: ['#67383b', '#4f3a52', '#3d4a3a', '#57402f', '#5a2f2f', '#4a4a3a'], accents: ['#8e2f30', '#b38432', '#6a8a6e'],
+    wear: 0.3, props: ['tankard'], carry: null, pose: 'trade', move: 'barkeep', role: 'npc_sailor', owner: 'npc' },
+  { id: 'priest', name: 'Priest', base: 'merchant-captain', femaleBase: 'harbor-quartermaster', female: 0.25, builds: [1, 0, 6, 3, 2], age: 'adult', skins: sk(0, 5), weather: 0.15, scar: 0,
+    hairs: [...HAIR_GREY, ...HAIR_DARK, ...HAIR_BROWN], coats: ['#2c2a2b', '#34302e', '#3a3532', '#2a2e33', '#413a35'], accents: ['#7a5d3f', '#6a4a3a', '#8a7a4a'],
+    wear: 0.12, props: [], carry: null, pose: 'idle', move: 'priest', role: 'npc_sailor', owner: 'npc' },
 ];
 
 const BY_ID = new Map<ArchetypeId, ArchetypeDef>(DEFS.map(d => [d.id, d]));
@@ -211,8 +232,11 @@ export function variantSpec(archetype: ArchetypeId, slot: number): VariantSpec {
   const depth = 1 - rgb(skin)[0] / 255;                                     // darker skin burns visibly less
   skin = mixHex(skin, '#b8583c', d.weather * (0.28 - 0.18 * depth) * (0.5 + r()));
   skin = mixHex(skin, '#2a1810', 0.04 * r());
+  // Children and wardrobe NPCs read pale and flat in flat light: lift the warmth a touch (a blush of the ruddy tone, more for the
+  // young), so bare arms, legs, scalp and face share one warm, slightly varied tone.
+  if (hasOutfits(archetype)) skin = mixHex(skin, '#d98a66', (d.age === 'young' ? 0.1 : 0.04) + 0.03 * (hashSeed(`warm:${archetype}:${s}`) % 100) / 100);
   let hair = pick(d.hairs);
-  if (d.age === 'old') hair = mixHex(hair, '#cfcbc3', 0.55 + 0.4 * r());
+  if (d.age === 'old') hair = archetype === 'merchant' ? mixHex(hair, '#cfcbc3', 0.5 * r()) : mixHex(hair, '#cfcbc3', 0.55 + 0.4 * r());     // merchants keep their own colour, greying a little
   else if (r() < d.weather * 0.12) hair = mixHex(hair, '#bdb8ae', 0.5);       // the odd early grey
   const baseSpec = referenceSpec(base);
   const coat = d.coats ? mixHex(pick(d.coats), '#8a8274', d.wear * 0.18 * r()) : baseSpec.coat;       // salt-bleached, never recoloured away from a faction
@@ -253,14 +277,21 @@ export function archetypeFor(role: CharacterRole, owner: FactionId | 'npc' | 'me
   const h = hashSeed(`role|${npcId}`);
   if (role === 'captain') return 'captain';
   if (role === 'crew') return 'deckhand';
-  const harbor: ArchetypeId[] = ['fisher', 'shipwright', 'quartermaster', 'deckhand', 'informant', 'fisher'];
+  const harbor: ArchetypeId[] = ['fisher', 'shipwright', 'quartermaster', 'deckhand', 'tavern_keeper', 'fisher'];
   return harbor[h % harbor.length];
 }
 
 export type VillagerKind = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder';
 /** Archetype of an island villager (shared VillagerRole) by id. */
-export function archetypeForVillager(kind: VillagerKind, npcId: string): ArchetypeId {
+export type VillagerPost = 'tavern' | 'hall';
+/**
+ * `post` (optional) is where the villager's household spot is: staff standing at the tavern are tavern keepers (most of them), the
+ * hall's resident is a priest. Without it the plain villager pool still contains both, so every village shows one now and then.
+ */
+export function archetypeForVillager(kind: VillagerKind, npcId: string, post?: VillagerPost): ArchetypeId {
   const h = hashSeed(`vil|${npcId}`);
+  if (kind === 'villager' && post === 'tavern' && h % 4 !== 0) return 'tavern_keeper';
+  if (kind === 'villager' && post === 'hall' && h % 4 !== 0) return 'priest';
   switch (kind) {
     case 'merchant': return h % 5 === 0 ? 'assistant' : 'merchant';
     case 'fisher': return 'fisher';
@@ -268,7 +299,7 @@ export function archetypeForVillager(kind: VillagerKind, npcId: string): Archety
     case 'child': return 'child';
     case 'elder': return h % 3 === 0 ? 'healer' : 'elder';
     default: {
-      const pool: ArchetypeId[] = ['villager_man', 'villager_woman', 'farmer', 'villager_woman', 'villager_man', 'blacksmith', 'informant', 'healer', 'farmer', 'assistant'];
+      const pool: ArchetypeId[] = ['villager_man', 'villager_woman', 'farmer', 'villager_woman', 'villager_man', 'blacksmith', 'tavern_keeper', 'healer', 'farmer', 'priest'];
       return pool[h % pool.length];
     }
   }
@@ -284,7 +315,9 @@ export function archetypeForQuestNpc(npc: { id: string; title?: string; services
   if (/harbor ?master|quartermaster/.test(t)) return 'quartermaster';
   if (/smith/.test(t)) return 'blacksmith';
   if (/merchant|trader|shop/.test(t) || npc.services?.includes('merchant')) return 'merchant';
-  if (/tavern|keeper|inn/.test(t)) return 'informant';
+  if (/priest|preacher|chaplain|pastor|monk|friar|\bsexton\b|chapel|shrine|temple/.test(t)) return 'priest';
+  if (/tavern|keeper|inn(?!er)|innkeeper|barkeep|publican|landlord|gullet/.test(t)) return 'tavern_keeper';
+  if (/healer|herbal|apothecar|physician|medic|midwife/.test(t)) return 'healer';
   if (/ship ?wright|carpenter/.test(t)) return 'shipwright';
   return archetypeForVillager('villager', npc.id);
 }
@@ -311,6 +344,17 @@ const STATIC_STYLE: Partial<Record<StaticReferenceId, MoveStyle>> = {
   'stormcaller-saboteur': 'furtive', 'merchant-captain': 'merchant', 'harbor-quartermaster': 'soldier', 'shipwright-repair-master': 'laborer',
   'fisher-deckhand': 'sailor', 'tavern-guide': 'brisk', 'smuggler-runner': 'furtive',
 };
+
+/**
+ * Each static model has a signature idle (the quartermaster reads her ledger, the tavern guide raises a tankard, the fisher
+ * keeps a hand on a rope coil ...). Archetypes that borrow such a model only for its face / hands would inherit that gesture
+ * (guards reading a ledger, every villager toasting), so they stand in the generic idle instead (PoseCtx.unarmedIdle).
+ */
+const GENERIC_IDLE: ReadonlySet<ArchetypeId> = new Set<ArchetypeId>(['guard', 'healer', 'priest', 'elder', 'child', 'villager_man', 'villager_woman', 'farmer', 'assistant', 'tavern_keeper']);
+export function usesGenericIdle(id: string | undefined): boolean {
+  const a = id ? archetypeOfReference(id) : undefined;
+  return !!a && GENERIC_IDLE.has(a);
+}
 
 /** Archetype encoded in a variant id ('npc:<archetype>:<slot>'), else undefined. */
 export function archetypeOfReference(id: string): ArchetypeId | undefined {

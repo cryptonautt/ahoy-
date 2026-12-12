@@ -6,8 +6,8 @@ import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 import { surfaceColor } from './materials';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier' | 'cane' | 'staff';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier', 'cane', 'staff'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -26,6 +26,8 @@ const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new
 export const PROP_GRIP: Readonly<Partial<Record<PropId, PropGrip>>> = {
   cutlass: { axis: AZ, sign: 1 }, rapier: { axis: AZ, sign: 1 }, dagger: { axis: AZ, sign: 1 }, hammer: { axis: AZ, sign: 1 }, rod: { axis: AZ, sign: 1 },
   rammer: { axis: AZ, sign: 0 }, harpoon: { axis: AZ, sign: 0 }, rope: { axis: AZ, sign: 0 },
+  // Walking stick and staff: the fist closes round the shaft (crook / head is toward -Z, the ferrule toward +Z).
+  cane: { axis: AZ, sign: 0 }, staff: { axis: AZ, sign: 0 },
   tankard: { axis: AY, sign: 0, body: AZ },
   // Heavy sidearm: the handle runs along Y, the slide and barrel are the bulk beyond the curled fingers (+Z).
   pistol: { axis: AY, sign: 0, body: AZ },
@@ -124,6 +126,12 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
       break;
     case 'rapier':
       rapier(m, lo);
+      break;
+    case 'cane':
+      cane(m, lo);
+      break;
+    case 'staff':
+      staff(m, lo);
       break;
     case 'harpoon':
       m.paint(col('#6b4a2a')).between(0, 0, -0.95, 0, 0, 1.25, 0.04, 0.04);
@@ -238,5 +246,48 @@ function flintlock(m: MeshBuilder, lo: boolean): void {
     m.paint(brass).between(0, 0.026, 0.05, 0, 0.026, 0.1, 0.008, 0.01);
     m.paint(brass).between(0, 0.026, 0.1, 0, 0.06, 0.088, 0.008, 0.01);
     m.paint(iron).between(0, 0.05, 0.035, 0, 0.034, 0.03, 0.006, 0.008);
+  }
+}
+
+/**
+ * Walking stick: a straight wooden shaft with a J-shaped crook handle, a brass collar under the crook and an iron ferrule.
+ * Grip at the origin; the shaft runs toward +Z (the ground when held planted), the crook is at the -Z end and hooks toward +Y
+ * (forward when the figure holds it). Overall ~1.0 m: crook top at z = -0.17, ferrule tip at z = CANE_TIP.
+ */
+export const CANE_TIP = 0.84;
+function cane(m: MeshBuilder, lo: boolean): void {
+  const wood = col('#7a5530'), woodDark = col('#5a3c22'), brass = col('#b08a3a'), iron = col('#3c3f43');
+  surfaceColor(wood, 'wood'); surfaceColor(woodDark, 'wood'); surfaceColor(brass, 'metal'); surfaceColor(iron, 'metal');
+  const top = -0.115, R = 0.05, n = lo ? 4 : 7;
+  // Shaft, slightly thicker toward the grip.
+  m.paint(wood).between(0, 0, top, 0, 0, 0.5, 0.027, 0.027);
+  m.paint(wood).between(0, 0, 0.5, 0, 0, CANE_TIP - 0.03, 0.022, 0.022);
+  if (!lo) m.paint(woodDark).between(0, 0, 0.18, 0, 0, 0.3, 0.0295, 0.0295);          // a darker, hand-worn band
+  // Crook: a half circle in the Y-Z plane, rising from the shaft top and hooking back down toward +Z.
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI, a1 = ((i + 1) / n) * Math.PI;
+    const p = (a: number): [number, number] => [R * (1 - Math.cos(a)), top - R * Math.sin(a)];
+    const [y0, z0] = p(a0), [y1, z1] = p(a1);
+    m.paint(wood).between(0, y0, z0, 0, y1, z1, 0.027 - 0.003 * (i / n), 0.027 - 0.003 * (i / n));
+  }
+  m.paint(woodDark).ball(0.016, lo ? 0 : 1, 0, 2 * R - 0.004, top + 0.004);                 // knob at the hooked end
+  m.paint(brass).between(0, 0, top + 0.012, 0, 0, top + 0.03, 0.036, 0.036);                // collar under the crook
+  m.paint(iron).between(0, 0, CANE_TIP - 0.05, 0, 0, CANE_TIP, 0.03, 0.03);                 // ferrule
+}
+
+/** Castaway's staff: a tall rough driftwood pole with a forked, lashed top and a worn foot (grip at the origin). */
+export const STAFF_TIP = 0.95;
+function staff(m: MeshBuilder, lo: boolean): void {
+  const wood = col('#8a7050'), woodDark = col('#5e4a32'), cord = col('#c2a26a');
+  surfaceColor(wood, 'wood'); surfaceColor(woodDark, 'wood'); surfaceColor(cord, 'leather');
+  m.paint(wood).between(0, 0, -0.62, 0, 0.004, 0.45, 0.04, 0.04);
+  m.paint(wood).between(0, 0.004, 0.45, 0, 0, STAFF_TIP, 0.034, 0.034);
+  // Fork at the top: two short branches.
+  m.paint(woodDark).between(0, 0, -0.6, 0.045, 0.035, -0.72, 0.026, 0.026);
+  m.paint(woodDark).between(0, 0, -0.6, -0.035, -0.02, -0.74, 0.024, 0.024);
+  if (!lo) {
+    m.paint(cord).between(0, 0, -0.56, 0, 0, -0.5, 0.05, 0.05);                              // lashing
+    m.paint(cord).between(0, 0, -0.5, 0, 0, -0.46, 0.048, 0.048);
+    m.paint(woodDark).ball(0.026, 0, 0.012, 0.01, 0.2);                                       // a knot
   }
 }

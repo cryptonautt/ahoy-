@@ -111,9 +111,9 @@ const SPECS: Partial<Record<string, Spec>> = {
       { kit: 'silk-vest-trader', top: 'shirt', topColour: 'cream', coat: 'waistcoat', coatColour: 'teal', coatLength: .8, coatButtons: 7, sleeves: 'long', legs: 'trousers', legColour: 'brown', feet: 'boots', extras: ['sash', 'ledger-strap'], extraColour: 'madder' },
     ],
     looks: [
-      { hat: 'flat-hat', hatColour: 'black', hair: 'short', beard: 'full' },
+      { hat: 'flat-hat', hatColour: 'black', hatBand: 'acc', hair: 'short', beard: 'full' },
       { hat: 'turban', hatColour: 'ochre', hair: 'bald', beard: 'goatee', earring: true, f: { beard: 'none', hat: 'turban', hatColour: 'madder', hair: 'bun' } },
-      { hat: 'tall-hat', hatColour: '#2a2523', hair: 'long', beard: 'moustache', f: { beard: 'none', hat: 'bonnet', hair: 'braid' } },
+      { hat: 'tall-hat', hatColour: 'wine', hatBand: 'ochre', hair: 'long', beard: 'moustache', f: { beard: 'none', hat: 'bonnet', hatColour: 'cream', hair: 'braid' } },
     ],
   },
   quartermaster: { // fitted short jackets, wide belt with keys, headscarf
@@ -281,6 +281,28 @@ const SPECS: Partial<Record<string, Spec>> = {
       { hat: 'cap', hatColour: 'slate', hair: 'topknot', beard: 'stubble', f: { hat: 'none', hair: 'bob', beard: 'none' } },
     ],
   },
+  tavern_keeper: { // ruddy, stout, shirtsleeves, leather vest or apron, a bar towel over the shoulder; the mug is in hand (figure.ts 'mug')
+    recipes: [
+      { kit: 'barkeep-vest', top: 'shirt', topColour: 'linen', sleeves: 'rolled', coat: 'jerkin', coatColour: 'leather', coatLength: .84, coatButtons: 0, apron: 'half', apronColour: 'cream', legs: 'trousers', legColour: 'brown', feet: 'shoes', extras: ['towel', 'keys'], f: { legs: 'skirt', hem: .4 } },
+      { kit: 'cellarman', top: 'shirt', topColour: 'undyed', sleeves: 'rolled', coat: 'waistcoat', coatColour: 'main', coatLength: .86, coatButtons: 6, apron: 'cook', apronColour: 'cream', legs: 'trousers', legColour: 'slate', feet: 'boots', extras: ['towel', 'pouches'] },
+      { kit: 'innkeeper-sleeves', top: 'shirt', topColour: 'cream', sleeves: 'long', apron: 'work', apronColour: 'bark', legs: 'breeches', legColour: 'sand', feet: 'shoes', extras: ['towel', 'braces'], extraColour: 'wine', f: { legs: 'skirt', hem: .36 } },
+    ],
+    looks: [
+      { hat: 'none', hair: 'bald', beard: 'mutton', f: { beard: 'none', hair: 'bun' } },
+      { hat: 'cap', hatColour: 'canvas', hair: 'curly', beard: 'full', f: { beard: 'none', hat: 'kerchief', hatColour: 'madder', hair: 'braid' } },
+    ],
+  },
+  priest: { // plain dark robe, rope belt, a wooden symbol on a cord, tonsured or grey hair; hands clasped (figure.ts 'clasp')
+    recipes: [
+      { kit: 'plain-dark-robe', top: 'robe', topColour: '#2c2a2b', sleeves: 'long', hem: .1, flare: .1, legs: 'robe', legColour: '#2c2a2b', feet: 'shoes', footColour: 'black', belt: 'rope', extras: ['symbol'] },
+      { kit: 'brown-habit-mantle', top: 'robe', topColour: 'brown', sleeves: 'long', hem: .12, flare: .08, legs: 'robe', legColour: 'brown', feet: 'sandals', belt: 'rope', cloak: 'mantle', cloakColour: '#3a3532', extras: ['symbol'] },
+      { kit: 'cassock-surplice', top: 'robe', topColour: '#242326', sleeves: 'long', hem: .08, flare: .06, legs: 'robe', legColour: '#242326', feet: 'shoes', footColour: 'black', belt: '#1f1d1e', apron: 'tabard', apronColour: 'cream', extras: ['symbol'] },
+    ],
+    looks: [
+      { hat: 'none', hair: 'bald', beard: 'none', f: { hat: 'coif', hatColour: 'cream', hair: 'bun' } },
+      { hat: 'none', hair: 'wispy', beard: 'moustache', f: { beard: 'none', hat: 'kerchief', hatColour: 'ash', hair: 'bun' } },
+    ],
+  },
 };
 
 export const OUTFIT_ARCHETYPES: readonly string[] = Object.keys(SPECS);
@@ -301,12 +323,14 @@ export function outfitFor(archetype: string, slot: number, who: WearerInfo): Npc
   const sp = SPECS[archetype];
   if (!sp) return undefined;
   const R = sp.recipes.length, V = sp.looks.length, s = ((Math.floor(slot) % (R * V)) + R * V) % (R * V);
-  const rec = sp.recipes[s % R], look = sp.looks[Math.floor(s / R) % V];
+  // Slot s wears recipe s % R; its look steps along a rotated diagonal ((s / R) + recipe) so that, even when there are more looks
+  // than the six slots can pair with one recipe each (merchants: 3 x 3), every look shows up and no two slots share a pair.
+  const rec = sp.recipes[s % R], look = sp.looks[(Math.floor(s / R) + (s % R)) % V];
   const pick = (r: Rec & { f?: Rec }): Rec => (who.female && r.f ? { ...r, ...r.f } : r);
   const m: Rec = { ...BASE, ...pick(rec), ...pick(look) };
   // A woman keeps the recipe's clothes but a feminine look (so a look's hat / hair / beard come from its own f overrides).
   if (who.female && !look.f) m.beard = 'none';
-  if (who.age === 'old' && m.hair !== 'bald' && m.hair !== 'shaved') m.hair = m.hair === 'long' || m.hair === 'braid' || m.hair === 'bun' ? m.hair : 'wispy';
+  if (who.age === 'old' && archetype !== 'merchant' && m.hair !== 'bald' && m.hair !== 'shaved') m.hair = m.hair === 'long' || m.hair === 'braid' || m.hair === 'bun' ? m.hair : 'wispy';
   const top = resolveColour(m.topColour, who, DYES.linen);
   const hat = (m.hat ?? 'none') as HatKind;
   const rnd = hashSeed(`outfit:${archetype}:${s}`);

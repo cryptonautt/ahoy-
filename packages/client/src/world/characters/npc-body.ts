@@ -52,7 +52,7 @@ export function sculptNpc(r: RefCtx): Sculpt {
   const coated = o.coat === 'jacket' || o.coat === 'justaucorps';
   if (hasSkirt) {
     bodice(s, d, { colour: o.topColour, light: o.topLight, cinch: o.top === 'dress' ? .06 : 0, ragged: o.ragged });
-    skirtHalves(s, d, { colour: o.topColour, trim: o.top === 'robe' || o.top === 'dress' ? o.topLight : undefined, hem: o.hem, flare: o.flare, ragged: o.ragged, seed });
+    skirtHalves(s, d, { colour: o.topColour, trim: o.top === 'robe' || o.top === 'dress' ? o.topLight : undefined, hem: o.hem, flare: o.flare, ragged: o.ragged, seed, gap: o.hem < .3 && o.legs === 'robe' ? .035 : undefined });
     if (o.belt) plainBelt(s, d, { colour: o.belt, buckle: o.beltBuckle, rope });
   } else {
     shirt(s, d, { colour: o.topColour, skin, open: o.top === 'blouse' ? .24 : coated || o.coat === 'waistcoat' ? .5 : .36 });

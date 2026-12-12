@@ -23,12 +23,23 @@ export function npcHair(r: RefCtx): void {
   facialHair(k, r, o.beard, hair, light);
 }
 
+/** Recolour a just-added skin part by height: `crown` (warm, slightly lifted skin) above y1 grading to `edge` (stubble shadow) at y0. */
+function gradeScalp(g: T.BufferGeometry, skin: string, edge: string, y0: number, y1: number): void {
+  const pos = g.getAttribute('position'), col = g.getAttribute('color');
+  const crown = new T.Color(skin).lerp(new T.Color('#e9a982'), .01), lo = new T.Color(edge), c = new T.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const f = ss(y0, y1, pos.getY(i)), n = .975 + .025 * Math.sin(pos.getX(i) * 211 + pos.getZ(i) * 167 + pos.getY(i) * 97);
+    c.copy(lo).lerp(crown, f).multiplyScalar(n);
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+}
+
 function hairStyle(k: Kit, r: RefCtx, style: HairKind, hair: string, light: string, dark: string, o: NpcOutfit): void {
   const { e, P, put, lock, hairline } = k;
   const capRes = { nu: P(10, 18, 26), nv: P(4, 5, 7) };
   const edge = hairline(EDGE);
   const cap = (thick: (az: number, pol: number) => number, ed = edge, col = hair) => put(capGeo(e, { ...capRes, edge: ed, thick }), col);
-  const skinTone = mixc(r.c.skin, hair, .5);
   switch (style) {
     case 'bald': {
       // A thin fringe round the back and sides, none on top.
@@ -36,7 +47,14 @@ function hairStyle(k: Kit, r: RefCtx, style: HairKind, hair: string, light: stri
       put(patch(e, { a0: 1.3, a1: 2 * PI - 1.3, top: table([[1.3, 1.9], [1.8, 1.92], [PI, 1.93]]), bot, thick: () => .011, nu: P(8, 14, 20), nv: P(3, 4, 5) }), hair);
       return;
     }
-    case 'shaved': put(capGeo(e, { ...capRes, edge: hairline([[0, 1.935], [.6, 1.93], [1.2, 1.89], [1.5, 1.88], [2.1, 1.8], [PI, 1.74]]), thick: () => .0035 }), skinTone, 'skin' as never); return;
+    case 'shaved': {
+      // A shaved scalp is the face's own warm skin with a faint blue-grey stubble shadow toward the hairline, not a flat patch:
+      // the colour grades from the crown (skin, a touch warmer) to the edge (skin pulled toward the hair) and varies a little.
+      // Finer around the rim than the hair caps (the edge is a long visible line on a bare scalp) and the rim itself takes the face's own tone.
+      put(capGeo(e, { nu: P(14, 30, 44), nv: P(4, 6, 8), edge: hairline([[0, 1.935], [.6, 1.93], [1.2, 1.89], [1.5, 1.88], [2.1, 1.8], [PI, 1.74]]), thick: () => .0065 }), r.c.skin, 'skin');
+      gradeScalp(r.s.parts[r.s.parts.length - 1], r.c.skin, mixc(r.c.skin, hair, .07), 1.88, 1.97);
+      return;
+    }
     case 'cropped': cap(() => .009, hairline([[0, 1.95], [.6, 1.94], [1.2, 1.9], [1.5, 1.884], [2.1, 1.8], [PI, 1.74]])); return;
     case 'short': {
       cap((az, pol) => .013 + .004 * Math.sin(az * 7) * Math.sin(pol * 5));
@@ -68,7 +86,7 @@ function hairStyle(k: Kit, r: RefCtx, style: HairKind, hair: string, light: stri
     }
     case 'topknot': {
       cap(() => .008, hairline([[0, 1.94], [.7, 1.935], [1.2, 1.905], [1.5, 1.888], [2.1, 1.8], [PI, 1.74]]));
-      const c: V3 = [0, 2.062, -.012];
+      const c: V3 = [0, 2.082, -.012];
       put(curlBall(c, .05, P(6, 8, 10), P(4, 5, 7), 3), hair);
       r.s.paint(r.c.accent, H, 'cloth').ring(c[0], c[1] - .042, c[2], .037, .0055, 1, 1, PI / 2);
       return;

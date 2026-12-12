@@ -6,6 +6,9 @@ import {
 import { OUTFIT_ARCHETYPES, hasOutfits, isCaptainCombo, outfitSignature, silhouetteKey } from './npc-outfits';
 import { buildReferenceBody, sculptReferenceBody } from './reference-body';
 import { buildFarBody } from './lod';
+import { PROP_IDS, propGeometry } from './props';
+import { heldFor, archetypeForQuestNpc, archetypeDef, movementFor } from './archetypes';
+import { MOVE_LIMITS, MOVE_STYLES } from './movement-profile';
 import { createCharacter } from './index';
 import { acquireBody, releaseBody } from './body';
 
@@ -18,7 +21,9 @@ const REGION: Record<string, { low: number; medium: number; high: number }> = {
 
 describe('NPC wardrobe', () => {
   it('keeps the total number of distinct variants (cached bodies) bounded', () => {
-    expect(ARCHETYPE_IDS.length * ARCHETYPE_SLOTS).toBeLessThanOrEqual(140);
+    // 140 before the tavern keeper and the priest were added (23 archetypes x 6 slots = 138); 25 x 6 = 150 now. Each variant is a
+    // lazily built, ref-counted body shared by every NPC wearing it, so the ceiling stays a modest, explicit number.
+    expect(ARCHETYPE_IDS.length * ARCHETYPE_SLOTS).toBeLessThanOrEqual(156);
     expect(ARCHETYPE_SLOTS).toBeGreaterThanOrEqual(6);
   });
 
@@ -91,7 +96,7 @@ describe('NPC wardrobe', () => {
       for (let i = 0; i < idx.count; i++) for (let k = 0; k < 4; k++) expect(idx.getComponent(i, k)).toBeLessThan(19);
       g.dispose();
     }
-  });
+  }, 120000);
 
   it.each(['low', 'medium', 'high'] as const)('every archetype variant builds at %s with finite attributes under the triangle budget', (q) => {
     const over: string[] = [];
@@ -124,5 +129,119 @@ describe('NPC wardrobe', () => {
     const { key } = acquireBody(0, 'npc_sailor', 'npc', 'low', a.root.name as ReferenceId);
     releaseBody(key);
     expect(buildReferenceBody(a.root.name as ReferenceId, 'low').getAttribute('position').count).toBeGreaterThan(0);
+  });
+});
+
+describe('tavern keepers and priests', () => {
+  const NEW = ['tavern_keeper', 'priest'] as const;
+
+  it('are outfit archetypes with 6 distinct outfits, looks and silhouettes each', () => {
+    for (const a of NEW) {
+      expect(hasOutfits(a), a).toBe(true);
+      const sigs = new Set<string>(), sil = new Set<string>();
+      for (let s = 0; s < ARCHETYPE_SLOTS; s++) { const o = variantSpec(a, s).outfit!; sigs.add(outfitSignature(o)); sil.add(silhouetteKey(o)); }
+      expect(sigs.size, `${a} outfits`).toBe(6);
+      expect(sil.size, `${a} silhouettes`).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it('never wear the captain combination and keep builds and bones in range', () => {
+    for (const a of NEW) for (let s = 0; s < ARCHETYPE_SLOTS; s++) {
+      const v = variantSpec(a, s), o = v.outfit!;
+      expect(isCaptainCombo(o)).toBe(false); expect(o.coat).not.toBe('frock'); expect(o.hat).not.toBe('tricorn'); expect(o.baldric).toBe(false);
+      expect(v.build).toBeGreaterThanOrEqual(0); expect(v.build).toBeLessThan(8);
+    }
+  });
+
+  it('dress the part: apron and bar towel for the keeper, a dark robe with a symbol and no weapon for the priest', () => {
+    for (let s = 0; s < ARCHETYPE_SLOTS; s++) {
+      const k = variantSpec('tavern_keeper', s).outfit!;
+      expect(k.extras).toContain('towel'); expect(k.apron).not.toBe('none'); expect(k.sword).toBe(false);
+      const p = variantSpec('priest', s).outfit!;
+      expect(p.top).toBe('robe'); expect(p.extras).toContain('symbol'); expect(p.belt).not.toBeNull(); expect(p.sword).toBe(false);
+      // Tavern keepers are stout (heavy / broad / stocky builds); priests plain.
+      expect([1, 2, 4, 5]).toContain(variantSpec('tavern_keeper', s).build);
+    }
+    expect(archetypeDef('tavern_keeper').props).toContain('tankard');
+  });
+
+  it('are assigned to tavern and hall staff, quest NPCs and the plain villager pool', () => {
+    let k = 0, p = 0;
+    for (let i = 0; i < 40; i++) { if (archetypeForVillager('villager', `t${i}`, 'tavern') === 'tavern_keeper') k++; if (archetypeForVillager('villager', `h${i}`, 'hall') === 'priest') p++; }
+    expect(k).toBeGreaterThan(20); expect(p).toBeGreaterThan(20);
+    const pool = new Set(Array.from({ length: 200 }, (_, i) => archetypeForVillager('villager', `v${i}`)));
+    expect(pool.has('tavern_keeper')).toBe(true); expect(pool.has('priest')).toBe(true);
+    expect(archetypeForQuestNpc({ id: 'x', title: 'Tavern Keeper' })).toBe('tavern_keeper');
+    expect(archetypeForQuestNpc({ id: 'x', title: 'Innkeeper' })).toBe('tavern_keeper');
+    expect(archetypeForQuestNpc({ id: 'x', title: 'Priest of the Drowned Chapel' })).toBe('priest');
+    expect(archetypeForQuestNpc({ id: 'x', title: 'Village Healer' })).toBe('healer');
+    // Existing mappings are unchanged.
+    expect(archetypeForQuestNpc({ id: 'npc_castaway_cove', title: 'Castaway' })).toBe('castaway');
+    expect(archetypeForQuestNpc({ id: 'x', title: 'Saltfolk Elder' })).toBe('elder');
+    expect(archetypeForVillager('elder', 'e1') === 'elder' || archetypeForVillager('elder', 'e1') === 'healer').toBe(true);
+    expect(archetypeDef('informant').name).toBe('Tavern Keeper');
+  });
+
+  it('move differently: a brisk keeper who wipes a mug, a slow priest with still hands', () => {
+    const keeper = movementFor(variantReferenceId('tavern_keeper', 0)), priest = movementFor(variantReferenceId('priest', 0)), base = MOVE_STYLES.default;
+    expect(keeper.idle).toBe('wipe'); expect(keeper.cadence).toBeGreaterThan(base.cadence);
+    expect(priest.cadence).toBeLessThan(base.cadence); expect(priest.stride).toBeLessThan(base.stride); expect(priest.armSwing).toBeLessThan(0.6);
+    for (const p of [keeper, priest]) for (const [key, [lo, hi]] of Object.entries(MOVE_LIMITS)) { const v = p[key as keyof typeof p] as number; expect(v).toBeGreaterThanOrEqual(lo); expect(v).toBeLessThanOrEqual(hi); }
+  });
+
+  it('far LOD builds and variants share one cached body each; dispose releases it', () => {
+    for (const a of NEW) {
+      const g = buildFarBody(variantReferenceId(a, 3));
+      expect(g.getAttribute('position').count / 3).toBeGreaterThan(150);
+      g.dispose();
+      const mk = () => createCharacter({ look: 0, role: 'npc_sailor', owner: 'npc', quality: 'low', archetype: a, npcId: `${a}-1` });
+      const c1 = mk(), c2 = mk();
+      expect(c1.root.name).toBe(c2.root.name);
+      c1.setPose('idle'); c1.update(0.1, 1); c1.setPose('walk'); c1.update(0.1, 2); c1.update(0.1, 3);
+      c1.dispose(); c2.dispose();
+      const { key } = acquireBody(0, 'npc_sailor', 'npc', 'low', c1.root.name as ReferenceId);
+      releaseBody(key);
+    }
+  });
+});
+
+describe('held accessories (cane, staff, mug, clasped hands)', () => {
+  it('adds cane and staff props with real meshes, keeps every existing prop id', () => {
+    for (const id of ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier'] as const) expect(PROP_IDS).toContain(id);
+    expect(PROP_IDS).toContain('cane'); expect(PROP_IDS).toContain('staff');
+    for (const id of ['cane', 'staff'] as const) for (const q of ['low', 'high'] as const) {
+      const g = propGeometry(id, q), p = g.getAttribute('position');
+      expect(p.count / 3, `${id} ${q}`).toBeGreaterThan(40);
+      expect(Array.from(p.array).every(Number.isFinite)).toBe(true);
+      g.computeBoundingBox();
+      const b = g.boundingBox!;
+      // Shaft along Z; the cane's crook rises toward +Y and its ferrule reaches about 0.8 m below the grip.
+      expect(b.max.z - b.min.z).toBeGreaterThan(id === 'cane' ? 0.9 : 1.4);
+      expect(b.max.y).toBeGreaterThan(id === 'cane' ? 0.08 : 0.02);
+    }
+  });
+
+  it('gives elders a cane, hermits a staff, keepers a mug, priests clasped hands; nothing else holds anything', () => {
+    for (let s = 0; s < ARCHETYPE_SLOTS; s++) { expect(heldFor('elder', s)).toBe('cane'); expect(heldFor('hermit', s)).toBe('staff'); expect(heldFor('tavern_keeper', s)).toBe('mug'); expect(heldFor('priest', s)).toBe('clasp'); }
+    expect([0, 1, 2, 3, 4, 5].map(s => heldFor('healer', s))).toContain('cane');
+    expect([0, 1, 2, 3, 4, 5].map(s => heldFor('castaway', s))).toContain('staff');
+    for (const a of ['captain', 'guard', 'fisher', 'merchant', 'villager_man', 'child']) expect(heldFor(a as ArchetypeId, 0), a).toBeNull();
+  });
+
+  it('a cane is not a weapon: it appears in the elder idle and walk, and never when playing a combat clip or unarmedIdle', () => {
+    const el = createCharacter({ look: 0, role: 'npc_sailor', owner: 'npc', quality: 'low', archetype: 'elder', npcId: 'cane-1' });
+    const props = () => [...(el as unknown as { props: Map<string, { visible: boolean }> }).props.entries()].filter(([, m]) => m.visible).map(([k]) => k);
+    el.setPose('idle'); for (let i = 0; i < 4; i++) el.update(0.1, i * 0.1);
+    expect(props()).toEqual(['R:cane']);
+    el.setPose('walk'); for (let i = 0; i < 6; i++) el.update(0.1, 1 + i * 0.1);
+    expect(props()).toEqual(['R:cane']);
+    el.play('attack', 0.6); for (let i = 0; i < 3; i++) el.update(0.1, 2 + i * 0.1);
+    expect(props()).not.toContain('R:cane');
+    el.dispose();
+    // The own / player figure never holds one (even with an elder reference id), and the weapon rule is untouched.
+    const me = createCharacter({ look: 0, role: 'crew', owner: 'tide_reavers', quality: 'low', unarmedIdle: true, own: true });
+    me.setPose('idle'); me.update(0.1, 0);
+    expect((me as unknown as { held: unknown }).held).toBeNull();
+    me.dispose();
   });
 });

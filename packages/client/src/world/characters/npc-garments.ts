@@ -49,7 +49,7 @@ export function arms(s: Sculpt, d: BuildDims, o: ArmOpts): void {
     }
     if (o.kind === 'wide') {
       // Long hanging bell sleeve: opens from the elbow to well past the wrist.
-      const bell = (y: number) => R * (1 + .75 * smooth(ELBOW + .02, WRIST - .02, y));
+      const bell = (y: number) => R * (1 + .36 * smooth(ELBOW + .02, WRIST - .02, y));
       const ys = zoneYs(ELBOW + .05, WRIST - .06, n + 2);
       s.paint(cl, fa, 'cloth').add(foldLathe(ys.map(y => ({ x, y, r: bell(y), rz: bell(y) * .92 })), lseg, { fold: (t, y) => L.detail ? Math.sin(4 * t + y * 20) * .006 * smooth(ELBOW, WRIST, y) : 0, thick: L.hi ? .005 : undefined }), 0, 0, 0);
       s.paint(o.light, fa, 'cloth').add(foldLathe([{ x, y: WRIST - .035, r: bell(WRIST - .035) * 1.01, rz: bell(WRIST - .035) * .93 }, { x, y: WRIST - .065, r: bell(WRIST - .065), rz: bell(WRIST - .065) * .92 }], lseg, { thick: .006 }), 0, 0, 0);
@@ -85,10 +85,10 @@ export function bodice(s: Sculpt, d: BuildDims, o: { colour: string; light: stri
  * Skirt, dress tail or robe hem in two halves on the skirt bones (B.skL / B.skR follow the thighs part-way), from the waist to
  * `hem`, flaring by `flare`, with pleat-like folds, an optional trim band and a torn hem when `ragged`.
  */
-export function skirtHalves(s: Sculpt, d: BuildDims, o: { colour: string; trim?: string; hem: number; flare: number; ragged?: boolean; top?: number; seed?: number; fold?: number }): void {
+export function skirtHalves(s: Sculpt, d: BuildDims, o: { colour: string; trim?: string; hem: number; flare: number; ragged?: boolean; top?: number; seed?: number; fold?: number; gap?: number }): void {
   const L = lod(s), nu = pick(s, 5, 8, 12), nv = pick(s, 3, 4, 6), y0 = o.top ?? 1.02, thick = L.hi ? .005 : 0;
   const hipX = Math.max(d.ww * 1.1, d.hw + d.leg * 1.15) + .02, hipZ = Math.max(d.wd * 1.14, d.leg * 1.5) + .012;
-  const gap = .1;
+  const gap = o.gap ?? .1;      // half-angle of the front opening (rad): long robes close it almost completely
   for (const side of [-1, 1] as const) {
     const bone = side > 0 ? B.skL : B.skR;
     const surf = (u: number, v: number, lift = 0): V3 => {

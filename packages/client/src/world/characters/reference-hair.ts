@@ -615,7 +615,9 @@ export function softGoatee(k: Kit, c: { base: string; streak: string; dark: stri
     const end = 1.618 + (1.708 - 1.618) * Math.pow(aa, 1.7);                      // U-shaped lower edge, lowest in the middle
     const y = lerp(yTop, end, Math.pow(v, .9));
     const tuck = 1 - sm(clamp((aa - .78) / .22));                                 // edges sink into the skin
-    const th = (-.003 + (.007 + .013 * ss(0, .5, v) * (1 - .35 * aa)) * (v === 0 ? 0 : 1)) * (.2 + .8 * tuck) + extra;
+    // The top rows ease from slightly sunk (-3 mm) to the full shell over the first quarter, so the upper edge feathers into the
+    // skin along a smooth line instead of stepping out at the first row (which read as a jagged lip).
+    const th = (-.003 * (1 - ss(0, .26, v)) + (.007 + .013 * ss(0, .5, v) * (1 - .35 * aa)) * ss(0, .3, v)) * (.2 + .8 * tuck) + extra;
     const yy = Math.max(y, yBot), base = faceR(e, a, yy);
     return [Math.sin(a) * (base + th), y, Math.cos(a) * (base + th) + .006 * v * (1 - aa)];
   };

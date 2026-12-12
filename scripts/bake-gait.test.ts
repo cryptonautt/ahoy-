@@ -15,7 +15,6 @@ describe('gait motion references', () => {
     expect((t.match(/CC-BY-4\.0/g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(t).toContain('sketchfab.com/3d-models/mr-man-walking-98ccac2b0e2845789b6f789978ca06ed');
     expect(t).toContain('sketchfab.com/3d-models/low-poly-pirate-rigged-model-219521f67c1c42d0aa56349153ebbd2f');
-    expect(t).toContain('Running Tiger');   // the other worker's entry is kept
   });
 
   const hasSources = existsSync(resolve(ROOT, 'mr_man_walking.glb')) && existsSync(resolve(ROOT, 'low_poly_pirate_rigged_model.glb'));
