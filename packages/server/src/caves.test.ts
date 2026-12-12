@@ -45,9 +45,9 @@ function setup() {
   return { game, send, pid, msgs, goAshore, last, tick, walkTo, sw: () => game.world.swimmers.get(pid)! };
 }
 
-/** Node path from the mouth to a node (breadth first over the cave graph). */
-function pathTo(c: CaveDef, target: number): number[] {
-  const prev = new Map<number, number>([[0, -1]]), q = [0];
+/** Node path from a node (default: the mouth) to another node (breadth first over the cave graph). */
+function pathTo(c: CaveDef, target: number, from = 0): number[] {
+  const prev = new Map<number, number>([[from, -1]]), q = [from];
   while (q.length) { const n = q.shift()!; for (const [a, b] of c.edges) for (const [u, v] of [[a, b], [b, a]] as const) if (u === n && !prev.has(v)) { prev.set(v, n); q.push(v); } }
   const out: number[] = []; for (let n = target; n !== -1; n = prev.get(n)!) out.unshift(n);
   return out;
@@ -95,16 +95,18 @@ describe('walking into caves on the real server', () => {
     it(`${cave.id}: walk in, reach every chamber, come back out`, () => {
       const t = setup();
       const ox = Math.sin(cave.yaw), oz = Math.cos(cave.yaw);
-      // Start in front of the mouth and just walk at it (the recess is solid on both sides, so the way in is the only way).
+      // Start in front of the mouth and just walk at it (the recess is solid on both sides, so the way in is the only way). The recess is a
+      // long, roomy tunnel now (about 20 m), so the walk in has a 40 s budget (it was 25 s for the old 10 m recess).
       t.goAshore(cave.x + ox * 9, cave.z + oz * 9);
       for (let i = 0; i < TICK_RATE; i++) t.tick();
       expect(t.sw().state.x).toBeCloseTo(cave.x + ox * 9, 0);
-      expect(t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
+      expect(t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       expect(t.sw().ashore).toBe(true);
-      // Visit every node: the walls hold, nothing is unreachable.
-      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n).filter(k => k !== 0)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3, 70), `${cave.id} node ${k}`).toBe(true);
+      // Visit every node: the walls hold, nothing is unreachable. The caves are long and branch, so each leg follows the passages
+      // from wherever you stand (node to node through the graph), never a straight line through the rock to a far node.
+      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n, nodeNear(cave, t.sw().state)).slice(1)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3, 70), `${cave.id} node ${k}`).toBe(true);
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       // Back out through the mouth.
       for (const k of [...pathTo(cave, nodeNear(cave, t.sw().state))].reverse().filter(k => k !== 0)) t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3);
@@ -118,7 +120,7 @@ describe('walking into caves on the real server', () => {
   it('walls hold: pushing straight into the rock does not leave the cave', () => {
     const t = setup(), cave = caveById(SWORD_CAVE_ID)!;
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
-    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z));
+    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
     for (const dir of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: -1 }]) {
       for (let i = 0; i < 4 * TICK_RATE; i++) { t.sw().dir = dir; t.tick(); }
@@ -140,7 +142,7 @@ describe('walking into caves on the real server', () => {
 describe('treasure, the sword and the trainer', () => {
   const inside = (t: ReturnType<typeof setup>, cave: CaveDef) => {
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
-    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z));
+    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
   };
   it('finding the sword: search it deep in Tidewatch Hollow, it lands in the inventory once', () => {

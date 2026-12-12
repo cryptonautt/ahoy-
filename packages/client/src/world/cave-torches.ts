@@ -9,7 +9,7 @@
 //                                          (core + outer, noise flicker), glow, wall / floor light pools, soot, rising embers and smoke.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { caveDepth, caveFloorY, groundY, hash, mouthHalfWidthAt, type CaveDef } from '@ahoy/shared';
+import { caveDepth, caveFloorY, entrancePostSpots, hash, mouthHalfWidthAt, type CaveDef } from '@ahoy/shared';
 import { arenaAnchors } from './cave-arena';
 import { planExit } from './cave-exit';
 import { GLSL_NOISE, instancedQuad, planeMatrix, pointScale, sm, TAU, wallMount } from './cave-fx';
@@ -42,7 +42,7 @@ export function torchLit(inside: boolean, daylight: number): number {
 
 const MIN_GAP = 5;
 
-/** Torch sites inside a cave (see the file header). Sorted: exit pair, gate pair, then along the way. */
+/** Torch sites inside a cave (see the file header). Sorted: exit pair, gate pair, the torches along the way on, then side passages and halls. */
 export function planInteriorTorches(c: CaveDef, quality: Quality): TorchSite[] {
   const cap = TORCH_CAPS[quality].inside, sd = c.seed + 1301, out: TorchSite[] = [], extra: TorchSite[] = [];
   const arena = c.arena ?? null;
@@ -69,18 +69,25 @@ export function planInteriorTorches(c: CaveDef, quality: Quality): TorchSite[] {
       if (n) break;
     }
   }
-  // 3. Along the tunnels: every 12-18 m, alternating sides.
+  // 3. Along the way on (the main route, in order): a torch every 12-16 m, alternating sides, so the lit torches lead you through the cave.
   let side = 1;
-  c.edges.forEach(([a, b], ei) => {
+  const mainEdges = c.main.slice(0, -1).map((a, i) => [a, c.main[i + 1]!] as [number, number]);
+  const alongEdge = (a: number, b: number, ei: number, list: TorchSite[], kind: TorchKind, first: number, gap: number): void => {
     const A = c.nodes[a]!, B = c.nodes[b]!, L = Math.hypot(B.x - A.x, B.z - A.z), tx = (B.x - A.x) / (L || 1), tz = (B.z - A.z) / (L || 1);
-    let s = 4 + hash(ei, 1, sd) * 6, i = 0;
+    let s = first + hash(ei, 1, sd) * 4, i = 0;
     while (s < L - 2) {
       const x = A.x + tx * s, z = A.z + tz * s;
       if (open(x, z, 0.6) && !inArena(x, z)) {
-        for (const sg of [side, -side]) if (add(extra, wallMount(c, x, z, -tz * sg, tx * sg, 0.9, 14), 'tunnel')) { side = -sg; break; }
+        for (const sg of [side, -side]) if (add(list, wallMount(c, x, z, -tz * sg, tx * sg, 0.9, 16), kind)) { side = -sg; break; }
       }
-      s += 12 + hash(ei, 2 + i++, sd) * 6;
+      s += gap + hash(ei, 2 + i++, sd) * 4;
     }
+  };
+  mainEdges.forEach(([a, b], k) => alongEdge(a, b, 100 + k, out, 'tunnel', 3, 11));
+  // 3b. The side passages: sparser, further apart (they are not the way on).
+  c.edges.forEach(([a, b], ei) => {
+    if (mainEdges.some(([p, q]) => (p === a && q === b) || (p === b && q === a))) return;
+    alongEdge(a, b, ei, extra, 'tunnel', 6, 16);
   });
   // 4. Round the halls: a ring of torches on the walls of the big chambers.
   c.nodes.forEach((n, ni) => {
@@ -104,17 +111,8 @@ export function planInteriorTorches(c: CaveDef, quality: Quality): TorchSite[] {
 export function planEntranceTorches(c: CaveDef): TorchSite[] {
   const m = c.mouth, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), out: TorchSite[] = [];
   const at = (u: number, w: number): [number, number] => [c.x + u * cy + w * sy, c.z - u * sy + w * cy];
-  const solid = m.rocks.filter(r => r.kind !== 'pebble' && r.lift <= 1.5 && r.r >= 0.5);
-  for (const side of [-1, 1]) {
-    let best: { u: number; w: number; s: number } | null = null;
-    for (let u = m.halfW + 0.15; u <= m.halfW + 3.2; u += 0.3) for (let w = 0.6; w <= 5; w += 0.35) {
-      if (solid.some(r => Math.hypot(side * u - r.u, w - r.w) < r.r * 0.85 + 0.45)) continue;
-      const s = Math.abs(u - (m.halfW + 0.9)) + Math.abs(w - 1.8) * 0.7;
-      if (!best || s < best.s) best = { u: side * u, w, s };
-    }
-    const b = best ?? { u: side * (m.halfW + 0.9), w: 2.4, s: 0 }, [x, z] = at(b.u, b.w), gy = Math.max(groundY(x, z), c.padY - 0.6);
-    out.push({ x, y: gy + 1.65, z, nx: sy, nz: cy, mount: 'post', inside: false, kind: 'entrance', baseY: gy - 0.05 });
-  }
+  // The two posts stand where the shared plan put them (clear of the face's rocks): they are solid for walkers too.
+  for (const p of entrancePostSpots(c)) out.push({ x: p.x, y: p.groundY + 1.65, z: p.z, nx: sy, nz: cy, mount: 'post', inside: false, kind: 'entrance', baseY: p.groundY - 0.05 });
   const side = hash(1, 9, c.seed) > 0.5 ? 1 : -1, w = -3.2, u = side * Math.max(0.8, mouthHalfWidthAt(m, 1.8) - 0.75), [x, z] = at(u, w);
   out.push({ x, y: c.padY + 1.1, z, nx: -side * cy, nz: side * sy, mount: 'wall', inside: false, kind: 'recess' });
   return out;

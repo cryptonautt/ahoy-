@@ -697,6 +697,13 @@ export const FENCE_HALF = 0.3;
 const SOLID: ReadonlySet<BuildingKind> = new Set(['house', 'longhouse', 'tavern', 'storehouse', 'market_stall', 'watchtower', 'lighthouse', 'boat_shed', 'hut']);
 
 /**
+ * Where the level floor of a cave entrance's recess is (set by caves.ts, which depends on this file): trees, rocks and ruins of the
+ * island's scatter that happen to stand under the hill there are hidden inside the rock and never stop a walker in the recess.
+ */
+let recessProbe: ((x: number, z: number) => boolean) | null = null;
+export function setRecessProbe(fn: ((x: number, z: number) => boolean) | null): void { recessProbe = fn; }
+
+/**
  * Push a walker of the given body radius out of any building footprint or tree trunk. Returns the corrected position and
  * whether anything was in the way. Buildings are oriented rectangles; trees are circles.
  */
@@ -706,6 +713,7 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
     for (const def of ISLANDS) {
       if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
       const lay = islandLayout(def);
+      const hollow = !!recessProbe && recessProbe(x, z);
       for (const s of lay.settlements) {
         if (Math.hypot(x - s.x, z - s.z) > s.radius + 14) continue;
         // The palisade: a wall of logs 0.35 m thick; its gates are the gaps between runs.
@@ -740,14 +748,14 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
           if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }
         }
       }
-      for (const k of lay.rocks) {
+      for (const k of hollow ? [] : lay.rocks) {
         if (!k.solid) continue;
         const dx = x - k.x, dz = z - k.z;
         if (Math.abs(dx) > k.r + radius + 0.5 || Math.abs(dz) > k.r + radius + 0.5) continue;
         const r = rockSolidR(k) + radius, d = Math.hypot(dx, dz);
         if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = k.x + ux * r; z = k.z + uz * r; }
       }
-      for (const t of lay.trees) {
+      for (const t of hollow ? [] : lay.trees) {
         const dx = x - t.x, dz = z - t.z;
         if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
         const r = t.r + radius, d = Math.hypot(dx, dz);

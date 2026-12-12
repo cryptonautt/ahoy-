@@ -1,7 +1,7 @@
 // Shared helpers of the cave dressing (torches, exit opening, detail): the sky read, a Node-safe soft glow texture, wall probes
 // that find where a torch / crystal / web can sit on the rock, and a few GLSL snippets. Pure and deterministic, no DOM needed.
 import * as THREE from 'three';
-import { caveDepth, caveFloorY, caveRoofY, type CaveDef } from '@ahoy/shared';
+import { caveDepth, caveElev, caveFloorY, caveRoofY, type CaveDef } from '@ahoy/shared';
 
 export const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -69,7 +69,7 @@ export function wallMount(c: CaveDef, sx: number, sz: number, dx: number, dz: nu
     const x = sx + dx * s, z = sz + dz * s, d = caveDepth(c, x, z).d;
     if (d < -1.15) return null;
     const fy = caveFloorY(c, x, z);
-    if (fy - c.baseY >= rise) {
+    if (fy - c.baseY - caveElev(c, x, z) >= rise) {
       const ry = caveRoofY(c, x, z);
       if (ry - fy < minGap) return null;
       const g = depthGrad(c, x, z);

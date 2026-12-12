@@ -4,6 +4,7 @@
 import { HUNGER } from './balance.js';
 import { LAND, WALK_SLOPE } from './land.js';
 import { groundY } from './islands.js';
+import { caveEntrancePadY } from './caves.js';
 
 /** Every tuning number for running, in one place. */
 export const STAMINA = {
@@ -186,5 +187,7 @@ export function walkGrade(x: number, z: number, dx: number, dz: number): number 
   const len = Math.hypot(dx, dz);
   if (len < 1e-6) return 0;
   const P = WALK_SLOPE.probe;
+  // On the level floor of a cave entrance's recess there is no slope, whatever the hill outside does.
+  if (caveEntrancePadY(x, z) !== null && caveEntrancePadY(x + dx / len * P, z + dz / len * P) !== null) return 0;
   return (groundY(x + dx / len * P, z + dz / len * P) - groundY(x, z)) / P;
 }

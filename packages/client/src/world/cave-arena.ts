@@ -8,7 +8,7 @@
 //  * `ArenaDressing`             builds the meshes (instanced, merged), animates them while the player is within reach.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { caveDepth, caveFloorY, caveRoofY, hash, type CaveDef } from '@ahoy/shared';
+import { ARENA_RING_PILLARS, arenaCanon, arenaGate, caveDepth, caveFloorY, caveRoofY, hash, type ArenaPillar, type CaveDef, type CaveFns } from '@ahoy/shared';
 import { columnGeometry, speleothemGeometry } from './cave-geometry';
 import type { Quality } from '../state/store';
 
@@ -66,25 +66,9 @@ function arenaNode(cave: CaveDef): number {
   return best;
 }
 
-/** Where the tunnel runs into the arena: the first point (walking out from the centre toward the previous node) where the open span narrows to tunnel width. */
-function findGate(cave: CaveDef): { x: number; z: number; ang: number; half: number; yaw: number } {
-  const a = cave.arena!, ni = arenaNode(cave), prev = cave.nodes[Math.max(0, ni - 1)]!;
-  const ang = Math.atan2(prev.z - a.z, prev.x - a.x), dx = Math.cos(ang), dz = Math.sin(ang), px = -dz, pz = dx;
-  const openAt = (x: number, z: number): boolean => caveDepth(cave, x, z).d > 1.2;
-  let found: { s: number; l: number; rr: number } | null = null;
-  for (let s = a.r * 0.6; s <= a.r + 12; s += 0.5) {
-    const x = a.x + dx * s, z = a.z + dz * s;
-    if (!openAt(x, z)) continue;
-    let l = 0, rr = 0;
-    while (l < 26 && openAt(x - px * (l + 0.5), z - pz * (l + 0.5))) l += 0.5;
-    while (rr < 26 && openAt(x + px * (rr + 0.5), z + pz * (rr + 0.5))) rr += 0.5;
-    if (l + rr <= 16) { found = { s, l, rr }; break; }
-  }
-  const f = found ?? { s: a.r * 0.92, l: 8, rr: 8 };
-  const off = (f.rr - f.l) / 2;
-  const x = a.x + dx * f.s + px * off, z = a.z + dz * f.s + pz * off;
-  return { x, z, ang, half: Math.max(3.5, (f.l + f.rr) / 2 - 1.4), yaw: Math.atan2(a.x - x, a.z - z) };
-}
+const fnsOf = (c: CaveDef): CaveFns => ({ depth: (x, z) => caveDepth(c, x, z), floorY: (x, z) => caveFloorY(c, x, z), roofY: (x, z) => caveRoofY(c, x, z) });
+/** Where the tunnel runs into the arena (shared: the server's colliders are built round the same gate). */
+function findGate(cave: CaveDef): { x: number; z: number; ang: number; half: number; yaw: number } { return arenaGate(cave, fnsOf(cave)); }
 
 export function arenaAnchors(cave: CaveDef): ArenaAnchors | null {
   if (!cave.arena) return null;
@@ -116,40 +100,33 @@ export function planArena(cave: CaveDef, quality: Quality): ArenaPlan | null {
   const free = (x: number, z: number, r: number, gap = 1.2): boolean => solids.every(s => Math.hypot(s.x - x, s.z - z) > s.r + r + gap);
   const roofH = caveRoofY(cave, a.x + Math.cos(throneAng) * (a.r - 3), a.z + Math.sin(throneAng) * (a.r - 3)) - caveFloorY(cave, a.x, a.z);
 
-  // Gate: two jambs, the braziers just inside.
+  // The solid props (gate jambs, gate braziers, throne, the ring of pillars, two ring braziers) are the shared canon: the same list
+  // on every quality tier, and the one the server collides with. Everything the higher tiers add is set against the walls, not solid.
+  const canon = arenaCanon(cave, fnsOf(cave));
   const gate: GateInfo = { x: g.x, z: g.z, yaw: g.yaw, half: g.half, height: THREE.MathUtils.clamp(caveRoofY(cave, g.x, g.z) - caveFloorY(cave, g.x, g.z) - 3, 5.5, 10) };
-  const lx = Math.cos(gate.yaw), lz = -Math.sin(gate.yaw), fx = Math.sin(gate.yaw), fz = Math.cos(gate.yaw);   // lateral and forward (into the arena) in world
-  for (const sgn of [-1, 1]) solids.push({ x: g.x + lx * g.half * sgn, z: g.z + lz * g.half * sgn, r: 1.8, tag: 'gate' });
+  for (const j of canon.jambs) solids.push({ x: j.x, z: j.z, r: j.r, tag: 'gate' });
   const braziers: ArenaPlan['braziers'] = [];
-  for (const sgn of [-1, 1]) {
-    const x = g.x + lx * (g.half - 1.2) * sgn + fx * 2.2, z = g.z + lz * (g.half - 1.2) * sgn + fz * 2.2;
-    braziers.push({ x, z, s: 1.25, gate: true }); solids.push({ x, z, r: 0.9, tag: 'gate' });
-  }
-  // Backdrop: the throne wall.
-  const [thx, thz] = at(throneAng, a.r - 2.2);
-  const throne: ThroneInfo = { x: thx, z: thz, yaw: Math.atan2(a.x - thx, a.z - thz), scale: THREE.MathUtils.clamp((roofH - 2) / 22, 0.6, 1.15) };
-  solids.push({ x: thx, z: thz, r: 7, tag: 'throne' });
-
-  // Pillars: a ring of towering columns, broken pillars, and (higher tiers) fallen ones.
+  for (const b of canon.gateBraziers) { braziers.push({ x: b.x, z: b.z, s: 1.25, gate: true }); solids.push({ x: b.x, z: b.z, r: b.r, tag: 'gate' }); }
+  const thx = canon.throne.x, thz = canon.throne.z;
+  const throne: ThroneInfo = { x: thx, z: thz, yaw: canon.throne.yaw, scale: THREE.MathUtils.clamp((roofH - 2) / 22, 0.6, 1.15) };
+  solids.push({ x: thx, z: thz, r: canon.throne.r, tag: 'throne' });
+  // Pillars: the canon ring (solid), then, on the higher tiers, broken and fallen ones standing against the wall (not solid).
   const pillars: PillarSpot[] = [], fallen: PillarSpot[] = [];
-  const P = caps.pillars;
-  for (let k = 0; k < P; k++) {
-    const ang = gateAng + ((k + 0.5) / P) * TAU + (hash(k, 11, sd) - 0.5) * 0.12, rad = a.r * (0.76 + 0.1 * hash(k, 12, sd));
-    const [x, z] = at(ang, rad);
-    const isFallen = k % 6 === 5 && fallen.length < caps.fallen, kind: PillarSpot['kind'] = isFallen ? 'fallen' : k % 2 === 0 ? 'column' : 'broken';
-    const w = kind === 'column' ? 2.4 + 1.6 * hash(k, 13, sd) : 2.2 + 1.2 * hash(k, 13, sd);
-    const r = w * 0.55 * (isFallen ? 2.4 : 1);
-    if (inWedge(x, z) || caveDepth(cave, x, z).d < 1.2 + r * 0.5 || !free(x, z, r)) continue;
-    const gap = caveRoofY(cave, x, z) - caveFloorY(cave, x, z);
-    const spot: PillarSpot = { x, z, kind, w, h: kind === 'column' ? gap + 0.6 : kind === 'broken' ? 6 + 6 * hash(k, 14, sd) : 9 + 3 * hash(k, 14, sd), yaw: ang + Math.PI / 2 + (hash(k, 15, sd) - 0.5) * 0.5, seed: sd % 97 + k };
-    (isFallen ? fallen : pillars).push(spot); solids.push({ x, z, r, tag: 'rim' });
+  for (const p of canon.pillars) { pillars.push({ ...p }); solids.push({ x: p.x, z: p.z, r: p.w * 0.55, tag: 'rim' }); }
+  for (let k = 0, tries = 0; pillars.length + fallen.length < caps.pillars && tries < 60; k++, tries++) {
+    const ang = gateAng + hash(k, 41, sd) * TAU, [x, z] = at(ang, a.r * 0.92), d = caveDepth(cave, x, z).d;
+    if (inWedge(x, z) || d < 0.8 || d > 3.5) continue;
+    const isFallen = fallen.length < caps.fallen && k % 3 === 2, kind: PillarSpot['kind'] = isFallen ? 'fallen' : k % 2 === 0 ? 'column' : 'broken';
+    const w = 2.2 + 1.2 * hash(k, 13, sd), gap = caveRoofY(cave, x, z) - caveFloorY(cave, x, z);
+    const spot: PillarSpot = { x, z, kind, w, h: kind === 'column' ? gap + 0.6 : kind === 'broken' ? 6 + 6 * hash(k, 14, sd) : 9 + 3 * hash(k, 14, sd), yaw: ang + Math.PI / 2, seed: sd % 97 + 40 + k };
+    (isFallen ? fallen : pillars).push(spot);
   }
   // Giant stalagmites between the pillars, colossal stalactites overhead (not solid: their tips stay > 6 m up).
   const mites: TiteSpot[] = [], tites: TiteSpot[] = [];
   for (let k = 0, tries = 0; mites.length < caps.mites && tries < 80; k++, tries++) {
-    const ang = hash(k, 21, sd) * TAU, rad = a.r * (0.74 + 0.16 * hash(k, 22, sd)), [x, z] = at(ang, rad), w = 1.6 + 1.6 * hash(k, 23, sd), r = w * 0.5;
-    if (inWedge(x, z) || caveDepth(cave, x, z).d < 1.5 + r || !free(x, z, r, 0.8)) continue;
-    mites.push({ x, z, w, h: 3 + 5 * hash(k, 24, sd), yaw: hash(k, 25, sd) * TAU }); solids.push({ x, z, r, tag: 'rim' });
+    const ang = hash(k, 21, sd) * TAU, [x, z] = at(ang, a.r * (0.88 + 0.08 * hash(k, 22, sd))), w = 1.6 + 1.6 * hash(k, 23, sd), d = caveDepth(cave, x, z).d;
+    if (inWedge(x, z) || d < 0.6 || d > 2.6) continue;
+    mites.push({ x, z, w, h: 3 + 5 * hash(k, 24, sd), yaw: hash(k, 25, sd) * TAU });
   }
   for (let k = 0, tries = 0; tites.length < caps.tites && tries < 120; k++, tries++) {
     const ang = hash(k, 31, sd) * TAU, rad = a.r * (0.5 + 0.42 * hash(k, 32, sd)), [x, z] = at(ang, rad);
@@ -158,12 +135,12 @@ export function planArena(cave: CaveDef, quality: Quality): ArenaPlan | null {
     if (h < 3) continue;
     tites.push({ x, z, w: 2.4 + 2.6 * hash(k, 34, sd), h, yaw: hash(k, 35, sd) * TAU });
   }
-  // Braziers around the ring.
-  const around = Math.max(0, caps.braziers - braziers.length);
-  for (let k = 0; k < around && braziers.length < caps.braziers; k++) {
-    const ang = gateAng + ((k + 0.5) / around) * TAU, [x, z] = at(ang, a.r * 0.73);
-    if (inWedge(x, z, 0.5, 0.2) || caveDepth(cave, x, z).d < 3 || !free(x, z, 0.9, 1.5)) continue;
-    braziers.push({ x, z, s: 1, gate: false }); solids.push({ x, z, r: 0.9, tag: 'rim' });
+  // Braziers: the canon's two on the ring, the rest against the wall (not solid).
+  for (const b of canon.ringBraziers) { braziers.push({ x: b.x, z: b.z, s: 1, gate: false }); solids.push({ x: b.x, z: b.z, r: b.r, tag: 'rim' }); }
+  for (let k = 0, tries = 0; braziers.length < caps.braziers && tries < 40; k++, tries++) {
+    const ang = gateAng + hash(k, 45, sd) * TAU, [x, z] = at(ang, a.r * 0.9), d = caveDepth(cave, x, z).d;
+    if (inWedge(x, z, 0.5, 0.2) || d < 1.2 || d > 3.2 || !free(x, z, 0.9, 1.5)) continue;
+    braziers.push({ x, z, s: 1, gate: false });
   }
   // Statues set into the wall, facing in.
   const statues: ArenaPlan['statues'] = [];
@@ -171,7 +148,7 @@ export function planArena(cave: CaveDef, quality: Quality): ArenaPlan | null {
   for (const k of statueSlots.slice(0, caps.statues)) {
     const ang = gateAng + (k / 8) * TAU, [x, z] = at(ang, a.r - 1.6);
     if (caveDepth(cave, x, z).d < 0.2 || caveDepth(cave, x, z).d > 4) continue;
-    statues.push({ x, z, yaw: Math.atan2(a.x - x, a.z - z), s: 1.3 + 0.35 * hash(k, 41, sd) }); solids.push({ x, z, r: 2.2, tag: 'rim' });
+    statues.push({ x, z, yaw: Math.atan2(a.x - x, a.z - z), s: 1.3 + 0.35 * hash(k, 41, sd) });   // set into the wall: not a solid of its own
   }
   // Hoard side: gold, bones, skulls, rusted blades, a wrecked ship's ribs and planks.
   const gold: ArenaPlan['gold'] = [], bones: ArenaPlan['bones'] = [], ribs: ArenaPlan['ribs'] = [], planks: ArenaPlan['planks'] = [];
@@ -188,9 +165,9 @@ export function planArena(cave: CaveDef, quality: Quality): ArenaPlan | null {
     for (let j = 0; j < 5; j++) bones.push({ x: x + (hash(k, 64 + j, sd) - 0.5) * 2.4, z: z + (hash(k, 70 + j, sd) - 0.5) * 2.4, yaw: hash(k, 80 + j, sd) * TAU, kind: KINDS[j]! });
   }
   for (let k = 0; k < caps.ribs; k++) {
-    const ang = hoardAng + (k - (caps.ribs - 1) / 2) * 0.085, rad = a.r * 0.83 + Math.sin(k * 1.3) * 0.8, [x, z] = at(ang, rad);
-    if (caveDepth(cave, x, z).d < 2.4) continue;
-    ribs.push({ x, z, yaw: ang, s: 0.8 + 0.3 * Math.sin(k * 0.9 + 0.6) }); solids.push({ x, z, r: 2.3, tag: 'rim' });
+    const ang = hoardAng + (k - (caps.ribs - 1) / 2) * 0.085, rad = a.r * 0.9 + Math.sin(k * 1.3) * 0.5, [x, z] = at(ang, rad);
+    if (caveDepth(cave, x, z).d < 1.2) continue;
+    ribs.push({ x, z, yaw: ang, s: 0.8 + 0.3 * Math.sin(k * 0.9 + 0.6) });   // along the wall: not solid
   }
   if (caps.ribs) for (let k = 0; k < 9; k++) {
     const ang = hoardAng + (hash(k, 91, sd) - 0.5) * 0.7, [x, z] = at(ang, a.r * (0.72 + 0.22 * hash(k, 92, sd)));
