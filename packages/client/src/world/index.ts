@@ -276,6 +276,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const shadowConfigured = new WeakSet<THREE.Object3D>();
   let nextShadowScan = 0;
 
+  const walkerAt = new THREE.Vector3();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000;
@@ -404,7 +405,11 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     underwater.clampCamera(camera, diving);
 
     ocean.update(t, rig.focus.x, rig.focus.z);
-    islands.update(t, rig.focus);
+    {
+      // Grass thins with distance from the camera and parts around your figure while you walk ashore.
+      const me = ownSwim?.ashore ? entities.ownSwimmerPose() : null;
+      islands.update(t, rig.focus, camera.position, me ? walkerAt.set(me.x, me.y, me.z) : null);
+    }
     {
       // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
       const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
