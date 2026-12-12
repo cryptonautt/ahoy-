@@ -12,7 +12,7 @@ import { capNpcAssignments, freeStation, humanRoom, npcAssigned, type ServerShip
 import {
   acceptDeckPos, applyClaim, checkClaim, ensurePresence, holderOf, holdsSpot, leavePost, quickTravel, startLoading, stopLoading,
 } from './world/deck.js';
-import { climb, disembark, jumpOverboard, reboard, setSprint, removeSwimmer, returnToShip, setBoardAction, setDive, setSwim } from './world/swimmers.js';
+import { climb, disembark, jumpOverboard, reboard, setSprint, removeSwimmer, returnToShip, cancelReturn, setBoardAction, setDive, setSwim } from './world/swimmers.js';
 import { startHeist, stopHeist } from './world/heist.js';
 import { isSeizing } from './world/seize.js';
 import { GAMEPLAY } from './world/tuning.js';
@@ -21,7 +21,7 @@ import { forgetBorrowed } from './world/crew-gunnery.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
-  'assign_npc', 'jump_overboard', 'swim', 'dive', 'dock', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
+  'assign_npc', 'jump_overboard', 'swim', 'dive', 'dock', 'climb', 'board_action', 'return_to_ship', 'cancel_return', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
   'repair_hull', 'sell_prize', 'disembark', 'reboard', 'sprint',
 ]);
@@ -177,6 +177,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'climb': fail(climb(w, player.id)); return true;
     case 'board_action': fail(setBoardAction(w, player.id, (msg.action ?? null) as BoardingAction | null)); return true;
     case 'return_to_ship': fail(returnToShip(w, player.id)); return true;
+    case 'cancel_return': cancelReturn(w, player.id); return true;
     case 'heist_start': fail(startHeist(w, player.id)); return true;
     case 'heist_stop': fail(stopHeist(w, player.id, msg.elapsedMs)); return true;
     case 'trade':

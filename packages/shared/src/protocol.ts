@@ -79,6 +79,8 @@ export type ClientMessage =
   | { t: 'board_action'; action: BoardingAction | null }
   /** While swimming or boarding: head back to your home ship (or any allied ship you reach). */
   | { t: 'return_to_ship' }
+  /** Stop the automatic walk/swim back to the ship started by return_to_ship. */
+  | { t: 'cancel_return' }
   /** Spec §3: while swimming within reach of an eligible enemy hull, start the SABOTAGE timing mini-game. */
   | { t: 'heist_start' }
   /** Spec §3: stop the SABOTAGE pointer. `elapsedMs` is the client's time since the attempt began (as shown); the

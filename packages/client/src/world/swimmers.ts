@@ -248,7 +248,7 @@ export class SwimmerLayer {
         const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; }, limitClimb);
         x = q.x; z = q.z;
         const len = Math.hypot(walk.dx, walk.dz);
-        const v = len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
+        const v = walk.sprint !== undefined ? this.predict.speed : len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
         e.speed += (v - e.speed) * (1 - Math.exp(-c.dt * 12));
         if (len > 1e-6) e.facing += wrap(Math.atan2(walk.dx, walk.dz) - e.facing) * (1 - Math.exp(-c.dt * OWN_TURN_RATE));
       } else if (s.playerId === c.myPlayerId) this.predict.reset();
