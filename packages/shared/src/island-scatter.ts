@@ -70,8 +70,8 @@ function free(c: Ctx, x: number, z: number, r: number, opts: { solid: boolean; a
   const y = groundY(x, z);
   if (y < (opts.minY ?? 0.5)) return false;
   for (const s of c.settlements) {
-    if (Math.hypot(x - s.x, z - s.z) > s.radius + 6 + r) continue;
     if (Math.hypot(x - s.x, z - s.z) < s.radius * (opts.solid ? 1.0 : 0.7)) return false;
+    // Every building, also those outside the settlement circle (the pier, boat shed and lighthouse on the beach).
     for (const b of s.buildings) if (Math.hypot(x - b.x, z - b.z) < Math.max(b.w, b.d) * 0.7 + 1.5 + r) return false;
   }
   for (const p of c.paths) if (distToPath(x, z, p) < p.width / 2 + 0.8 + r) return false;

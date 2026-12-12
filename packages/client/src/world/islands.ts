@@ -107,6 +107,14 @@ function rockGeometry(g: THREE.BufferGeometry, seed: number): THREE.BufferGeomet
   return src;
 }
 
+/** True if (x, z) is closer, in shorelines, to `def` than to any other island (so its terrain mesh draws it). */
+export function ownedBy(def: IslandDef, x: number, z: number): boolean {
+  const r = islandRel(def, x, z);
+  if (r < 1) return true;
+  for (const o of ISLANDS) if (o !== def && islandRel(o, x, z) < r) return false;
+  return true;
+}
+
 /** Heightfield geometry around an island, in island-local coordinates (origin = island centre). */
 export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry {
   const gravel = gravelField(islandLayout(def).rocks);
@@ -121,7 +129,9 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
     for (let ix = 0; ix <= n; ix++) {
       const i = iz * (n + 1) + ix;
       const lx = -half + ix * size, lz = -half + iz * size;
-      const y = groundY(def.x + lx, def.z + lz);
+      // Since the islands grew, a grid can reach a neighbour: ground nearer (in shorelines) to another island belongs
+      // to that island's mesh, so here it is sunk below the floor (and dropped) instead of drawn twice.
+      const y = ownedBy(def, def.x + lx, def.z + lz) ? groundY(def.x + lx, def.z + lz) : FLOOR - 1;
       heights[i] = y;
       pos[i * 3] = lx; pos[i * 3 + 1] = Math.max(FLOOR, y); pos[i * 3 + 2] = lz;
     }
@@ -237,7 +247,9 @@ export function islandModelFits(def: IslandDef, scene: THREE.Object3D): boolean 
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i += 7) {
     v.fromBufferAttribute(pos, i).applyMatrix4(terrain.matrixWorld);
-    if (Math.abs(v.y - Math.max(FLOOR, groundY(def.x + v.x, def.z + v.z))) > MODEL_GROUND_TOLERANCE) return false;
+    const wx = def.x + v.x, wz = def.z + v.z;
+    if (!ownedBy(def, wx, wz)) continue; // a neighbour's ground: not this model's to match
+    if (Math.abs(v.y - Math.max(FLOOR, groundY(wx, wz))) > MODEL_GROUND_TOLERANCE) return false;
   }
   return true;
 }

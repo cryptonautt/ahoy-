@@ -181,9 +181,15 @@ function buildVillage(def: IslandDef, site: { x: number; z: number }, R: number,
     const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
     add('storehouse', x, z, faceTo(x, z, cx, cz), 6.5, 5, 3, 'plank');
   }
-  const wa = shoreAngle - 1.3;
-  const wp = { x: cx + Math.cos(wa) * R * 1.05, z: cz + Math.sin(wa) * R * 1.05 };
-  add('watchtower', wp.x, wp.z, faceTo(wp.x, wp.z, cx, cz), 3.4, 3.4, 9, 'plank');
+  // Watchtower at the edge: the first of a few nearby spots that is dry and clear of the other buildings.
+  let wp = { x: cx, z: cz };
+  for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.05]) {
+    const wa = shoreAngle - 1.3 + da;
+    wp = { x: cx + Math.cos(wa) * R * 1.05, z: cz + Math.sin(wa) * R * 1.05 };
+    const before = b.length;
+    add('watchtower', wp.x, wp.z, faceTo(wp.x, wp.z, cx, cz), 3.4, 3.4, 9, 'plank');
+    if (b.length > before) break;
+  }
 
   // Villagers: stall keepers, a guard at the tower, an elder at the well, residents about the square.
   const villagers: Villager[] = [{ x: cx + 1.8, z: cz + 0.6, role: 'elder', yaw: 1 }, { x: wp.x + 2.5, z: wp.z, role: 'guard', yaw: wp.x }];
@@ -243,12 +249,16 @@ function buildHamlet(def: IslandDef, index: number, site: { x: number; z: number
   return { id: `${def.id}.hamlet${index}`, islandId: def.id, name: names[index] ?? `${def.name} Camp ${index + 1}`, kind: 'hamlet', x: cx, z: cz, radius: R, buildings: b, villagers };
 }
 
+/** A shoreline fraction tuned on the 1.4× islands, at the same distance (m) from the beach on today's islands: the
+ *  pier, boat shed and lighthouse belong to the beach, not to a fixed fraction of an ever larger island. */
+const nearShore = (rel14: number): number => 1 - (1 - rel14) * 1.4 / ISLAND_SCALE;
+
 function dockAndLighthouse(def: IslandDef, village: Settlement, shoreAngle: number): Building[] {
   const out: Building[] = [];
   // Pier: from the dry shore straight out to sea.
   const sa = shoreAngle + 0.18;
   const shore = polar(def, sa, 1);
-  const inland = polar(def, sa, 0.93);
+  const inland = polar(def, sa, nearShore(0.93));
   const yaw = Math.atan2(shore.x - inland.x, shore.z - inland.z); // pointing out to sea
   const len = 18;
   const mid = { x: inland.x + Math.sin(yaw) * (len / 2 + 1), z: inland.z + Math.cos(yaw) * (len / 2 + 1) };
@@ -256,14 +266,14 @@ function dockAndLighthouse(def: IslandDef, village: Settlement, shoreAngle: numb
   // The boat shed stands on dry ground a little way up the beach from the pier, to either side.
   let shed: { x: number; z: number } | null = null;
   for (const side of [-1, 1]) for (const rel of [0.86, 0.8, 0.74]) {
-    const p = polar(def, sa + side * 0.1, rel);
+    const p = polar(def, sa + side * 0.1 * 1.4 / ISLAND_SCALE, nearShore(rel));
     if (!shed && groundY(p.x, p.z) > 1.2) shed = p;
   }
   if (shed) out.push(mk(def, 'v', 90, 'boat_shed', shed.x, shed.z, yaw + Math.PI / 2, 7.5, 4.2, 2.6, 'plank'));
   // Lighthouse on the shore a little way round the coast, on the highest nearby ground that is still dry.
-  let best = polar(def, shoreAngle - 0.55, 0.9), by = -Infinity;
+  let best = polar(def, shoreAngle - 0.55 * 1.4 / ISLAND_SCALE, nearShore(0.9)), by = -Infinity;
   for (let k = 0; k < 12; k++) {
-    const p = polar(def, shoreAngle - 0.4 - k * 0.07, 0.86 + 0.06 * (k % 3));
+    const p = polar(def, shoreAngle - (0.4 + k * 0.07) * 1.4 / ISLAND_SCALE, nearShore(0.86 + 0.06 * (k % 3)));
     const g = groundY(p.x, p.z);
     if (g > 1 && g > by) { by = g; best = p; }
   }

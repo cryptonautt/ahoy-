@@ -33,8 +33,19 @@ const meshes = (root: THREE.Object3D): THREE.Mesh[] => { const out: THREE.Mesh[]
 
 // ───────── Islands ─────────
 
+// Since the landscape overhaul (Update 04) the islands are drawn by the game's own terrain (grass, ground detail and
+// shading live there); island models are optional. Any model that IS published must still match the game ground.
+const PUBLISHED = ISLANDS.flatMap(d => Q.map(q => [d.id, q, d] as const)).filter(([, q, d]) => existsSync(resolve(PUB, islandModelUrls(d.id, q)[0].slice(1))));
+
 describe('island models', () => {
-  it.each(ISLANDS.flatMap(d => Q.map(q => [d.id, q, d] as const)))('%s %s: the model ground is the game ground', async (_id, q, def) => {
+  it('islands without a published model use the procedural terrain built from groundY()', () => {
+    for (const def of ISLANDS) {
+      const g = buildTerrain(def, TERRAIN_STEP.low);
+      expect(g.getAttribute('position').count, def.id).toBeGreaterThan(100);
+      g.dispose();
+    }
+  });
+  it.skipIf(PUBLISHED.length === 0).each(PUBLISHED.length ? PUBLISHED : [['none', 'low', ISLANDS[0]] as const])('%s %s: the model ground is the game ground', async (_id, q, def) => {
     const url = islandModelUrls(def.id, q)[0];
     expect(existsSync(resolve(PUB, url.slice(1)))).toBe(true);
     const scene = await load(url);
@@ -69,7 +80,7 @@ describe('island models', () => {
     proc.dispose();
   });
 
-  it('takes the island materials (wetness) and hides the procedural terrain and boulders', async () => {
+  it.skipIf(PUBLISHED.length === 0)('takes the island materials (wetness) and hides the procedural terrain and boulders', async () => {
     const scene = await load(islandModelUrls('saltborn_cay', 'medium')[0]);
     const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true }), decorMat = new THREE.MeshStandardMaterial({ vertexColors: true });
     const view = { terrain: new THREE.Mesh(), extras: [new THREE.Object3D()], group: new THREE.Group(), terrainMat, decorMat, model: undefined as THREE.Object3D | undefined };
