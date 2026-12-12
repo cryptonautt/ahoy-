@@ -17,7 +17,7 @@ import { PALETTE } from './palette';
 import type { ShipVisual } from './ships';
 import { waveHeight } from './waves';
 import { OwnWalkPredictor, type WalkIntent } from './walk-predict';
-import { limitClimb, pushOutOfStructures } from '@ahoy/shared';
+import { cavePush, limitClimb, pushOutOfStructures } from '@ahoy/shared';
 
 const SNAP_DIST = 40;
 /** Climb: feet height below the waterline at the start, and below the deck at the end (hands reach the gunwale). */
@@ -245,7 +245,7 @@ export class SwimmerLayer {
       if (walk) {
         // Your own walker ashore: predicted locally, reconciled to the server (walk-predict.ts).
         const lead = c.ownLeadSec ?? Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
-        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5); return { x: r.x, z: r.z }; }, limitClimb);
+        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5), k = cavePush(r.x, r.z, 0.5); return { x: k.x, z: k.z }; }, limitClimb);
         x = q.x; z = q.z;
         const len = Math.hypot(walk.dx, walk.dz);
         const v = walk.sprint !== undefined ? this.predict.speed : len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
