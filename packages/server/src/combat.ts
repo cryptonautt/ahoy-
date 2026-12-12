@@ -3,7 +3,7 @@
 // stepSwimmers) is the only place that touches swimmers/LandStore. Runs from the same tick as stepSwimmers, after it.
 // Nothing here is persisted except what the host writes back (equipped weapon, spent ammo).
 import {
-  ENEMIES, WEAPONS, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
+  ENEMIES, WEAPONS, weaponDef, FISTS_ID, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
   parryStagger, resolveHit, setGuard, weaponTiming, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
@@ -122,7 +122,7 @@ export class CombatSystem {
     }
     return p;
   }
-  private unlocked(id: string, w: WeaponDef): boolean { return isFoundWeapon(w.id) ? !!this.host.ownsFound?.(id, w.id) : this.host.unlockedTier(id, w.family) >= w.tier; }
+  private unlocked(id: string, w: WeaponDef): boolean { if (w.id === FISTS_ID) return true; return isFoundWeapon(w.id) ? !!this.host.ownsFound?.(id, w.id) : this.host.unlockedTier(id, w.family) >= w.tier; }
   /** Position + stance of a player for event interest and enemy views (deck players are not swimmers). */
   where(id: string): CombatantView | null { return this.host.getCombatant(id); }
   /** Mirror authoritative hp/pos into the Defender before resolving anything against the player. */
@@ -146,10 +146,10 @@ export class CombatSystem {
 
     switch (intent.t) {
       case 'combat_switch': {
-        const w = WEAPONS[intent.weapon]; if (!w) return deny(intent.seq, 'unknown_weapon');
+        const w = weaponDef(intent.weapon); if (!w) return deny(intent.seq, 'unknown_weapon');
         if (!this.unlocked(id, w)) return deny(intent.seq, 'locked');
         if (p.ws.reloadLeft > 0) return deny(intent.seq, 'reloading');
-        if (w.id !== p.weapon.id) { p.states.set(p.weapon.id, p.ws); p.weapon = w; p.ws = p.states.get(w.id) ?? freshState(w); p.magKind = 'standard'; setGuard(p.def, false); this.host.setEquipped(id, w.id); }
+        if (w.id !== p.weapon.id) { p.states.set(p.weapon.id, p.ws); p.weapon = w; p.ws = p.states.get(w.id) ?? freshState(w); p.magKind = 'standard'; setGuard(p.def, false); if (w.id !== FISTS_ID) this.host.setEquipped(id, w.id); }
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
       }
       case 'combat_guard': {
@@ -172,7 +172,7 @@ export class CombatSystem {
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
       }
       case 'combat_attack': {
-        if (intent.weapon !== p.weapon.id) return deny(intent.seq, WEAPONS[intent.weapon] ? 'locked' : 'unknown_weapon');
+        if (intent.weapon !== p.weapon.id) return deny(intent.seq, weaponDef(intent.weapon) ? 'locked' : 'unknown_weapon');
         // The fallback starter weapon is only usable if it is really owned (a new player with an empty loadout is unarmed).
         if (!this.unlocked(id, p.weapon)) return deny(intent.seq, 'locked');
         const w = p.weapon;

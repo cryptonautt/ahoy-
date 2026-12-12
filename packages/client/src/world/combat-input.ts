@@ -2,7 +2,7 @@
 // reconciles with the server's results. Pure of DOM/THREE: the on-foot owner (onfoot.ts) forwards input here only while
 // the player is on foot with no modal open, via handleCombatKey / handleCombatPointer. The server stays authoritative:
 // the local cooldown/combo mirror only decides *when to animate*, never whether a hit lands.
-import { WEAPONS, WEAPON_FAMILIES, weaponId, type CombatIntent, type CombatResult, type WeaponDef, type WeaponId, type WeaponFamily } from '@ahoy/shared';
+import { WEAPONS, WEAPON_FAMILIES, FISTS, FISTS_ID, weaponDef, weaponId, type CombatIntent, type CombatResult, type WeaponDef, type WeaponId, type WeaponFamily } from '@ahoy/shared';
 import { attackClip, reloadClip, stancePose, type Clip } from './combat-anim';
 
 export interface CombatPorts {
@@ -70,7 +70,11 @@ export class CombatController {
     for (const id of this.ports.found?.() ?? []) if (WEAPONS[id]) out.push(id);
     return out;
   }
-  private def(): WeaponDef | null { return this.weapon ? WEAPONS[this.weapon] ?? null : null; }
+  /** Bare-handed mode: only entered by the FIGHT button while nothing is owned (fists are never in the owned list). */
+  private fists = false;
+  private def(): WeaponDef | null { return this.weapon ? weaponDef(this.weapon) ?? null : this.fists ? FISTS : null; }
+  /** Weapon id in use for display: an owned weapon, FISTS_ID when bare-handed, or null. */
+  get activeWeapon(): WeaponId | null { return this.weapon ?? (this.fists ? FISTS_ID : null); }
   private nextSeq(): number { this.seq = (this.seq + 1) % 2 ** 30; return this.seq; }
   private submit(i: CombatIntent): void { this.pending.set(i.seq, i); if (this.pending.size > 32) this.pending.delete(this.pending.keys().next().value as number); this.ports.send(i); }
 
@@ -78,10 +82,12 @@ export class CombatController {
   sync(): void {
     const own = this.owned();
     if (own.length === 0) { if (this.weapon) this.ports.clearWeaponProp?.(); this.weapon = null; this.drawLeft = 0; this.ports.setDrawn?.(false); return; }
+    this.fists = false;
     if (!this.weapon || !own.includes(this.weapon)) {
-      const fam = this.weapon ? (WEAPONS[this.weapon]?.family) : undefined;
+      const bare = !this.weapon || this.weapon === FISTS_ID;
+      const fam = bare ? undefined : (WEAPONS[this.weapon!]?.family);
       // First choice: the loadout the server saved (survives reconnect / restart), then the same family, then the first owned.
-      const saved = this.weapon ? undefined : this.ports.equipped?.();
+      const saved = bare ? this.ports.equipped?.() : undefined;
       this.weapon = own.find((w) => w === saved) ?? own.find((w) => WEAPONS[w].family === fam) ?? own[0];
       this.ports.setWeaponProp(WEAPONS[this.weapon]);
       this.submit({ t: 'combat_switch', seq: this.nextSeq(), weapon: this.weapon });
@@ -100,6 +106,18 @@ export class CombatController {
     else this.ready();
   }
   get drawn(): boolean { return this.drawLeft > 0; }
+  /** FIGHT button: with fists it punches; with a sheathed weapon it only DRAWS it; with the weapon out it attacks / fires. */
+  fightDown(): void {
+    if (!this.weapon && this.owned().length === 0 && !this.fists) {
+      // First press with empty hands: switch to the built-in fists (the server must know before it accepts a punch).
+      this.fists = true; this.combo = 0; this.comboLeft = 0; this.ports.clearWeaponProp?.();
+      this.submit({ t: 'combat_switch', seq: this.nextSeq(), weapon: FISTS_ID });
+    }
+    const w = this.def(); if (!w) return;
+    if (w.id !== FISTS_ID && this.drawLeft <= 0) { this.ready(); return; }
+    this.attackDown();
+  }
+  fightUp(): void { this.attackUp(); }
   /** Sheathe now (menus, leaving land, weapon swap). */
   sheathe(): void { if (this.drawLeft > 0) { this.drawLeft = 0; this.ports.setDrawn?.(false); } }
 

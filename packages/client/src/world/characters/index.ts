@@ -52,6 +52,8 @@ export interface CharacterOptions {
    */
   archetype?: ArchetypeId;
   npcId?: string;
+  /** Players (own and remote): never hold a weapon in the idle stance; blades come out only when drawn / fighting. */
+  unarmedIdle?: boolean;
 }
 
 export interface Character {

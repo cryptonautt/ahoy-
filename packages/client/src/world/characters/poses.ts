@@ -59,6 +59,9 @@ export interface PoseCtx {
   gait?: { phase: number; stride: number; speed: number };
   /** Weapon held by the combat poses (default cutlass). */
   weapon?: PropId;
+  /** A player's figure: the reference idle stances that hold weapons (twin cutlasses, daggers, harpoon, saber) are skipped,
+   *  so a standing player never has a blade in hand. Weapons appear only through the draw / combat poses. */
+  unarmedIdle?: boolean;
 }
 
 // ───────── helpers ─────────
@@ -186,7 +189,7 @@ function idle(P: PoseState, c: PoseCtx): void {
   // Feet planted; the unweighted knee relaxes (its hip drops), pole slightly inward.
   P.legL.target.set(d.hw + 0.03, Y.ankle, 0.04); P.legL.pole.set(0.15 - 0.1 * Math.max(0, -ws), 0, 1);
   P.legR.target.set(-d.hw - 0.03, Y.ankle, -0.03); P.legR.pole.set(-0.15 + 0.1 * Math.max(0, ws), 0, 1);
-  if (c.ref && referenceIdle(P, c, w, b)) return;
+  if (c.ref && !c.unarmedIdle && referenceIdle(P, c, w, b)) return;
   const v = c.role === 'captain' ? 1 + (c.variant % 2) : c.variant % 3;
   if (v === 1) handsOnHips(P, d);
   else if (v === 2) {
@@ -871,7 +874,7 @@ function cheer(P: PoseState, c: PoseCtx): void {
   P.armL.ik = true; P.armL.target.set(0.4 + 0.05 * lpump, 1.8 + 0.24 * lpump + hop, 0.14); P.armL.pole.set(1, -0.3, -0.4);
   P.armL.hand.set(-0.2, 0, 0);
   const wpn = weaponOf(c.ref);
-  if (c.ref && c.ref !== 'merchant-captain' && c.ref !== 'harbor-quartermaster' && c.ref !== 'tavern-guide' && c.ref !== 'fisher-deckhand' && c.ref !== 'shipwright-repair-master') {
+  if (c.ref && !c.unarmedIdle && c.ref !== 'merchant-captain' && c.ref !== 'harbor-quartermaster' && c.ref !== 'tavern-guide' && c.ref !== 'fisher-deckhand' && c.ref !== 'shipwright-repair-master') {
     // Fighters brandish their weapon overhead.
     P.propR = wpn.main;
     P.propDir.set(-0.15, 1, 0.25 - 0.2 * pump).normalize(); P.propUp.set(0, 0, -1);
