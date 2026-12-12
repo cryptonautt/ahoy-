@@ -49,7 +49,7 @@ describe('movement profiles', () => {
       for (const kind of kinds) { const p: MovementProfile = { ...p0, idle: kind }; check(idleOverlay(p, t, i, o), `idle ${name}/${kind}`); }
       check(talkOverlay(t, i, o), 'talk');
     }
-  });
+  }, 60000);    // ~15 styles x 80 samples x 11 idle kinds of expect() calls: close to vitest's 5 s default on a busy machine
 
   it('walk sway is periodic in the gait phase and idle gestures are deterministic', () => {
     const a = walkOverlay(MOVE_STYLES.sailor, 0.2, 1, 0, 3, 0, makeOverlay()), b = walkOverlay(MOVE_STYLES.sailor, 2.2, 1, 0, 3, 0, makeOverlay());

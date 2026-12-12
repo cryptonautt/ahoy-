@@ -130,8 +130,8 @@ export function body(mb: MeshBuilder, ctl: St[], c: BuildCtx, color: Shader, o: 
 /** Turn a mesh builder into final geometry: smooth welded normals, flattened to plain triangles, bounds computed. */
 export function finish(mb: MeshBuilder): THREE.BufferGeometry {
   const g = mb.build();
-  const flat = g.toNonIndexed();
-  g.dispose();
+  const flat = g.index ? g.toNonIndexed() : g;
+  if (flat !== g) g.dispose();
   flat.deleteAttribute('aFlex');
   flat.computeBoundingBox(); flat.computeBoundingSphere();
   return flat;

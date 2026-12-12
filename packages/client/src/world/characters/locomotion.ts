@@ -2,8 +2,9 @@
 // The gait phase advances with DISTANCE travelled (not wall-clock time), so planted feet match the ground speed and
 // never skate; the foot planner turns sampled ground heights into foot / pelvis offsets; the lean helpers turn slopes,
 // acceleration and turning into capped body tilts.
+import { runWeight, strideFor } from './gait-retarget';
 
-/** Gait kinds: the walk cycle (duty 0.62) and the run cycle (duty 0.33). */
+/** Gait kinds: the walk cycle (stance ~0.62 of the cycle) and the run cycle (~0.33), both retargeted from motion references (gait-data.ts). */
 export type GaitKind = 'walk' | 'run';
 
 /** Walk → run above this ground speed (m/s), run → walk below the lower one (hysteresis). */
@@ -11,6 +12,7 @@ export const RUN_ENTER = 3.1;
 export const RUN_EXIT = 2.4;
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const ss = (x: number) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); };
 const sstep = (e0: number, e1: number, x: number) => ss((x - e0) / (e1 - e0));
 
@@ -18,13 +20,18 @@ export function gaitKind(speed: number, prev: GaitKind): GaitKind {
   return prev === 'run' ? (speed < RUN_EXIT ? 'walk' : 'run') : speed > RUN_ENTER ? 'run' : 'walk';
 }
 
+/** Leg length (hip joint to ankle, m) the stride model is stated for: rig.ts Y.hipJoint - Y.ankle (checked in gait-retarget.test.ts). */
+export const REF_LEG = 0.83;
+
 /**
- * Ground distance covered by one full cycle (two steps) at `speed`. Short at a stroll, longer as the speed rises, capped
- * by what the leg can reach (the stance foot sweeps duty·D). Cadence is speed / strideLength.
+ * Ground distance covered by one full cycle (two steps) at `speed`: the motion-reference strides of gait-retarget.ts
+ * (walk: Mr Man Walking, run: Low Poly Pirate), stretched with speed^0.55..0.6 within fixed limits, and cross-faded from
+ * the walk stride to the run stride over the same speed band as the pose tables (`runWeight`), so it is CONTINUOUS in
+ * speed (no jump when the gait kind flips). Cadence is speed / strideLength. `kind` only exists for API compatibility.
  */
-export function strideLength(speed: number, kind: GaitKind): number {
-  const v = Math.max(0, speed);
-  return kind === 'walk' ? clamp(0.55 + 0.4 * v, 0.7, 1.15) : clamp(1.0 + 0.4 * v, 1.6, 2.5);
+export function strideLength(speed: number, _kind?: GaitKind): number {
+  const v = Math.max(0, speed), w = runWeight(v, RUN_EXIT, RUN_ENTER);
+  return lerp(strideFor('walk', v, REF_LEG), strideFor('run', v, REF_LEG), w);
 }
 
 /** Idle / walk / run weights for a ground speed; always sum to 1. Used to scale gait-only effects. */
