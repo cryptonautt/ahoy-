@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ISLANDS, groundY, islandLayout, islandRel, landDetail, pushOutOfStructures, rockSolidR, standable, type IslandDef } from './index';
+import { ISLANDS, groundY, islandLayout, islandRel, landDetail, landHills, pushOutOfStructures, rockSolidR, standable, type IslandDef } from './index';
 
 const land = (d: IslandDef, step: number, fn: (x: number, z: number, y: number) => void): void => {
   for (let x = d.x - d.radius; x <= d.x + d.radius; x += step) for (let z = d.z - d.radius; z <= d.z + d.radius; z += step) {
@@ -33,6 +33,31 @@ describe('uneven terrain', () => {
   });
 });
 
+describe('rolling hills (landscape overhaul)', () => {
+  it('leave the coast alone, stay walkable, and give every island real relief', () => {
+    for (const d of ISLANDS) {
+      let maxSlope = 0, hi = -Infinity, lo = Infinity;
+      for (let x = d.x - d.radius * 1.3; x < d.x + d.radius * 1.3; x += 6) for (let z = d.z - d.radius * 1.3; z < d.z + d.radius * 1.3; z += 6) {
+        const r = islandRel(d, x, z), h = landHills(d, x, z, r);
+        if (r >= 0.9) { expect(h, d.id).toBe(0); continue; }
+        hi = Math.max(hi, h); lo = Math.min(lo, h);
+        const g = Math.hypot(landHills(d, x + 1, z, islandRel(d, x + 1, z)) - landHills(d, x - 1, z, islandRel(d, x - 1, z)),
+          landHills(d, x, z + 1, islandRel(d, x, z + 1)) - landHills(d, x, z - 1, islandRel(d, x, z - 1))) / 2;
+        maxSlope = Math.max(maxSlope, g);
+      }
+      expect(maxSlope, `${d.id} slope`).toBeLessThan(0.3);
+      expect(hi - lo, `${d.id} relief`).toBeGreaterThan(d.peak * 0.15);
+    }
+  });
+  it('never turn dry land below the beach line inland', () => {
+    for (const d of ISLANDS) for (let k = 0; k < 400; k++) {
+      const a = k * 2.4, rel = 0.05 + (k % 17) / 17 * 0.8;
+      const x = d.x + Math.cos(a) * d.radius * rel * 0.8, z = d.z + Math.sin(a) * d.radius * rel * 0.8;
+      if (islandRel(d, x, z) < 0.8) expect(groundY(x, z), d.id).toBeGreaterThan(1);
+    }
+  });
+});
+
 describe('rocks', () => {
   it('are deterministic, on dry land, and kept off the buildings and trails', () => {
     for (const d of ISLANDS) {
@@ -51,6 +76,25 @@ describe('rocks', () => {
       for (const cls of ['pebble', 'stone', 'rock', 'boulder'] as const) expect(rocks.filter(r => r.cls === cls).length, `${d.id} ${cls}`).toBeGreaterThan(3);
       expect(rocks.filter(r => r.cls === 'pebble' && r.solid)).toHaveLength(0);
       expect(rocks.filter(r => r.solid).length).toBeLessThan(rocks.length * 0.4);   // small decorative stones never obstruct
+    }
+  });
+  it('stand as crags (small rocky mountains) on the high ground, well clear of villages, trails and sites', () => {
+    for (const d of ISLANDS) {
+      const lay = islandLayout(d);
+      const crags = lay.rocks.filter(r => r.cls === 'crag');
+      expect(crags.length, d.id).toBeGreaterThanOrEqual(2);
+      for (const c of crags) {
+        expect(c.solid).toBe(true);
+        expect(c.h, `${d.id} crag height`).toBeGreaterThan(6);
+        expect(c.h).toBeGreaterThan(c.r * 1.2);
+        expect(c.y).toBeGreaterThan(d.peak * 0.45);
+        for (const s of lay.settlements) expect(Math.hypot(c.x - s.x, c.z - s.z), `${d.id} crag vs ${s.id}`).toBeGreaterThan(s.radius + c.r);
+        for (const p of lay.paths) for (const q of p.points) expect(Math.hypot(c.x - q.x, c.z - q.z), `${d.id} crag vs trail`).toBeGreaterThan(c.r + 2);
+        for (const p of lay.pois) if (p.kind !== 'cave' && p.kind !== 'cliff') expect(Math.hypot(c.x - p.x, c.z - p.z), `${d.id} crag vs ${p.id}`).toBeGreaterThan(p.radius);
+        for (const o of crags) if (o !== c) expect(Math.hypot(c.x - o.x, c.z - o.z)).toBeGreaterThan(55);
+        // Fallen boulders round its foot.
+        expect(lay.rocks.filter(r => r !== c && Math.hypot(r.x - c.x, r.z - c.z) < c.r * 2.2).length, `${d.id} crag skirt`).toBeGreaterThanOrEqual(3);
+      }
     }
   });
   it('gather round cave mouths and cliffs but leave the front open', () => {

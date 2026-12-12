@@ -99,6 +99,9 @@ const SPECS: Record<string, Spec[]> = {
 const TAU = Math.PI * 2;
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 
+/** How much higher the inland ground is since the landscape overhaul (peaks ×1.6 and rolling hills). */
+const POI_HEIGHT_GROWTH = 1.6;
+
 function roughness(x: number, z: number, r: number): { dev: number; min: number } {
   const y0 = groundY(x, z);
   let dev = 0, min = y0;
@@ -260,7 +263,9 @@ export function placePois(def: IslandDef, settlements: Settlement[]): Poi[] {
       const sr = shoreRadius(def, a) * rel;
       const x = def.x + Math.cos(a) * sr, z = def.z + Math.sin(a) * sr;
       const g = groundY(x, z);
-      const [ymin, ymax] = sp.y ?? [1.6, def.peak];
+      // Height bands were tuned on the 1.4× islands; the overhaul raised peaks ~1.6× and added hills, so the upper
+      // bound grows with them (the lower bound is about the beach, which did not change).
+      const [ymin, ymax] = sp.y ? [sp.y[0], sp.y[1] * POI_HEIGHT_GROWTH] : [1.6, def.peak];
       if (g < ymin || g > ymax) continue;
       if (inSettlement(x, z, settlements, sp.radius + 8)) continue;
       if (pier && dist(pier, { x, z }) < sp.radius + 18) continue;

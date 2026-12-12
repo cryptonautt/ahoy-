@@ -18,10 +18,11 @@ function setup() {
   send({ t: 'choose_faction', faction: 'tide_reavers' });
   const pid = msgs.find(m => m.t === 'welcome').playerId;
   send({ t: 'launch', shipClass: 'light_skiff' });
-  const tick = () => { now += 1000 / TICK_RATE; game.step(); };
+  // A cave walk takes minutes of game time: keep NPC raiders away from the parked ship (this test is about the caves).
+  const tick = () => { now += 1000 / TICK_RATE; game.step(); for (const s of [...game.world.ships.values()]) if (s.isNpc) game.world.ships.delete(s.id); };
   const goAshore = (x: number, z: number) => {
     const ship = [...game.world.ships.values()].find(s => s.captainId === pid)!;
-    ship.x = x; ship.z = z; ship.speed = 0;
+    ship.x = x; ship.z = z; ship.speed = 0; ship.sail = 0; // parked: an unattended ship under sail would keep running aground
     send({ t: 'jump_overboard' });
     const sw = game.world.swimmers.get(pid)!;
     sw.state.x = x; sw.state.z = z; sw.ashore = true;

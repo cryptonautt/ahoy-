@@ -85,6 +85,11 @@ export interface ForestView {
   readonly usesModels: boolean;
   /** Triangles drawn for this forest right now. */
   readonly triangles: number;
+  /**
+   * Distance detail: `true` draws the low-detail tree models (built on first use) in place of the quality's own tier,
+   * for an island seen from afar. No effect on low quality (already the low tier) or with the code-built shapes.
+   */
+  setFar(far: boolean): void;
   dispose(): void;
 }
 
@@ -126,14 +131,27 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   };
 
   let current: { dispose(): void; triangles: number } | null = null;
-  let usesModels = false, disposed = false;
+  let farSet: { dispose(): void; triangles: number } | null = null;
+  let loaded: TreeModels | null = null;
+  let usesModels = false, disposed = false, far = false;
+  const near = new THREE.Group(), distant = new THREE.Group();
+  near.name = 'forest:near'; distant.name = 'forest:far'; distant.visible = false;
+  group.add(near, distant);
+  const tier = treeTier(quality);
   const show = (m: TreeModels | null): void => {
-    current?.dispose();
-    const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[treeTier(quality)][k].length > 0);
+    current?.dispose(); farSet?.dispose(); farSet = null;
+    const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[tier][k].length > 0);
     // Model leaves carry shading in their vertex colours; the code-built shapes have no colour attribute.
     for (const k of Object.keys(fm.leaves) as TreeKind[]) { fm.leaves[k].vertexColors = useModels; fm.leaves[k].needsUpdate = true; }
-    current = useModels ? populateModels(group, def, trees, quality, fm, m!) : populateShapes(group, def, trees, quality, fm);
-    usesModels = useModels;
+    current = useModels ? populateModels(near, def, trees, tier, fm, m!) : populateShapes(near, def, trees, quality, fm);
+    usesModels = useModels; loaded = useModels ? m : null;
+    apply();
+  };
+  const farUsable = () => !!loaded && tier !== 'low' && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || loaded!.low[k].length > 0);
+  const apply = (): void => {
+    const useFar = far && farUsable();
+    if (useFar && !farSet) farSet = populateModels(distant, def, trees, 'low', fm, loaded!);
+    near.visible = !useFar; distant.visible = useFar;
   };
   show(models ?? null);
   // Models still loading (or never asked for): keep the shapes on screen and swap when the file arrives.
@@ -142,8 +160,9 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   return {
     group, counts, instances: trees.length, materials: mats,
     get usesModels() { return usesModels; },
-    get triangles() { return current?.triangles ?? 0; },
-    dispose() { disposed = true; current?.dispose(); current = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
+    get triangles() { return (distant.visible ? farSet?.triangles : current?.triangles) ?? 0; },
+    setFar(v: boolean) { if (v === far) return; far = v; apply(); },
+    dispose() { disposed = true; current?.dispose(); current = null; farSet?.dispose(); farSet = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
   };
 }
 
@@ -170,14 +189,17 @@ const finish = (group: THREE.Group, made: THREE.InstancedMesh[], geos: THREE.Buf
   for (const o of made) {
     o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true;
     triangles += geoTriangles(o.geometry) * o.count;
+    // Cull a whole kind/variant when none of its trees can be on screen (bounds padded for the wind sway).
+    o.computeBoundingSphere();
+    if (o.boundingSphere) { o.boundingSphere.radius += 4; o.frustumCulled = true; }
   }
   return { triangles, dispose() { for (const o of made) { group.remove(o); o.dispose(); } for (const g of geos) g.dispose(); } };
 };
 
 /** The Blender models: one InstancedMesh pair (trunk + leaves) per kind and variant, each tree scaled to its height. */
-function populateModels(group: THREE.Group, def: IslandDef, trees: readonly Tree[], quality: Quality, fm: ForestMaterials, models: TreeModels): { dispose(): void; triangles: number } {
+function populateModels(group: THREE.Group, def: IslandDef, trees: readonly Tree[], tier: TreeTier, fm: ForestMaterials, models: TreeModels): { dispose(): void; triangles: number } {
   const made: THREE.InstancedMesh[] = [];
-  const set = models[treeTier(quality)];
+  const set = models[tier];
   for (const kind of Object.keys(set) as TreeKind[]) {
     const variants: TreeModel[] = set[kind];
     if (!variants.length) continue;
