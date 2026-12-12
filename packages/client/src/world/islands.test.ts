@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ISLANDS, groundY } from '@ahoy/shared';
-import { buildTerrain, terrainColor, TERRAIN_STEP } from './islands';
+import { buildTerrain, ownedBy, terrainColor, TERRAIN_STEP } from './islands';
 
 describe('island terrain', () => {
   it('colours by height and slope: seabed, wet sand, sand, grass, rock', () => {
@@ -21,6 +21,8 @@ describe('island terrain', () => {
     expect(col.count).toBe(pos.count);
     let land = 0;
     for (let i = 0; i < pos.count; i += 37) {
+      // Ground nearer to a neighbouring island is that island's to draw: sunk to the floor here.
+      if (!ownedBy(def, def.x + pos.getX(i), def.z + pos.getZ(i))) { expect(pos.getY(i)).toBe(-3.5); continue; }
       const y = Math.max(-3.5, groundY(def.x + pos.getX(i), def.z + pos.getZ(i)));
       expect(pos.getY(i)).toBeCloseTo(y, 4);
     }
@@ -30,7 +32,7 @@ describe('island terrain', () => {
     let top = -Infinity;
     for (let i = 0; i < pos.count; i++) top = Math.max(top, pos.getY(i));
     expect(top).toBeGreaterThan(def.peak * 0.6);
-    expect(top).toBeLessThanOrEqual(def.peak * 1.2);
+    expect(top).toBeLessThanOrEqual(def.peak * 1.5); // rolling hills (landHills) add up to ~20 % on the dome
   });
 
   it('drops triangles that are wholly deep underwater, and every index is valid', () => {

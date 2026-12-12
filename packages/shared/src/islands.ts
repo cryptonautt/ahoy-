@@ -12,7 +12,7 @@ export interface IslandDef {
   z: number;
   /** Mean shoreline radius (m). The real shoreline wobbles ±22% with the angle. */
   radius: number;
-  /** Highest point above the sea (m). */
+  /** Height of the island's dome above the sea (m); rolling hills (landHills) rise up to ~20 % higher. */
   peak: number;
   /** Seeds the shape, the dunes and the palm positions. */
   seed: number;
@@ -20,22 +20,22 @@ export interface IslandDef {
 }
 
 export const ISLANDS: readonly IslandDef[] = [
-  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -380, z: -120, radius: 182, peak: 19, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
-  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -430, z: 470, radius: 161, peak: 16, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
-  { id: 'lone_palm', name: 'Lone Palm', x: 560, z: 420, radius: 126, peak: 14, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
-  { id: 'rumour_rock', name: 'Rumour Rock', x: 50, z: 710, radius: 147, peak: 32, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
-  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 168, peak: 15, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
+  { id: 'saltborn_cay', name: 'Saltborn Cay', x: -360, z: -190, radius: 260, peak: 30, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
+  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -530, z: 510, radius: 230, peak: 26, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
+  { id: 'lone_palm', name: 'Lone Palm', x: 590, z: 400, radius: 180, peak: 22, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
+  { id: 'rumour_rock', name: 'Rumour Rock', x: 100, z: 760, radius: 210, peak: 50, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
+  { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 240, peak: 24, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
 ];
 
 /**
  * How much bigger every island is than in the first release (the shoreline shape is unchanged, only scaled). The village,
  * pier and hamlets keep their original distance from the beach; the extra interior is the new exploration ground
- * (island-pois.ts).
+ * (island-pois.ts). 1.4 in the first expansion (Update 02), 2.0 since the landscape overhaul (Update 04): islands were
+ * also moved apart (≤ 110 m) so every pair keeps a 150 m channel between their shores.
  */
-export const ISLAND_SCALE = 1.4;
+export const ISLAND_SCALE = 2.0;
 /** A relative-to-shoreline position that sat at `rel` on the original island, expressed on the enlarged one at the same distance (m) from the beach. */
 export const keepShoreDistance = (rel: number): number => 1 - (1 - rel) / ISLAND_SCALE;
-
 export function islandById(id: string): IslandDef | undefined { return ISLANDS.find(i => i.id === id); }
 
 /** Height above this counts as dry land you can stand on. */
@@ -58,7 +58,9 @@ export function noise2(x: number, z: number, seed: number): number {
 
 /** The shoreline radius of an island in the direction of `angle` (radians). */
 export function shoreRadius(def: IslandDef, angle: number): number {
-  return def.radius * (1 + 0.44 * (noise2(Math.cos(angle) * 2.2 + 5, Math.sin(angle) * 2.2 + 5, def.seed) - 0.5));
+  const c = Math.cos(angle), s = Math.sin(angle);
+  // The broad shape (±22 %), plus coves and headlands a few dozen metres across (±4 %) so the coast is never a smooth oval.
+  return def.radius * (1 + 0.44 * (noise2(c * 2.2 + 5, s * 2.2 + 5, def.seed) - 0.5) + 0.08 * (noise2(c * 7.5 + 17, s * 7.5 + 17, def.seed + 5) - 0.5));
 }
 
 /** Distance from the island centre as a fraction of its shoreline: <1 land, 1 the waterline, >1 sea. */
@@ -82,6 +84,9 @@ export const SHORE = {
   /** ...and goes back to SWIMMING only when it is deeper than this: the gap is hysteresis against flicker. */
   wadeExit: 1.0,
 } as const;
+
+/** The seabed shelf and beach ramp keep the width (m) they had at ISLAND_SCALE 1.4, as a fraction of today's radius. */
+const SEA_SCALE = 1.4 / 2.0;
 
 /** Open-sea depth (m) away from every island. */
 export const OPEN_DEPTH = 34;
@@ -122,18 +127,45 @@ export function landDetail(def: IslandDef, x: number, z: number, r: number): num
   return h * w;
 }
 
+/** Rolling hills fade out between these shoreline fractions: the beach and the shallows keep their gentle slope. */
+const HILLS_FADE = [0.62, 0.9] as const;
+
+/**
+ * Landscape-scale relief on top of the dome (m): broad rolling hills and the valleys between them, a long ridge on
+ * some islands, a wide lowland meadow on others. Scales with the island's height (relief ≈ 0.2 × peak), gentle enough
+ * to walk anywhere (steepest ~0.3), and zero from HILLS_FADE[1] outward so the coast is untouched. Pure and
+ * deterministic, like landDetail.
+ */
+export function landHills(def: IslandDef, x: number, z: number, r: number): number {
+  const w = 1 - smooth(HILLS_FADE[0], HILLS_FADE[1], r);
+  if (w <= 0) return 0;
+  const s = def.seed, relief = Math.min(def.peak * 0.2, def.radius * 0.025);
+  // Two octaves of rolling ground: crests 80–120 m apart, and smaller swells on their flanks.
+  let h = (noise2(x / 70, z / 70, s + 141) - 0.5) * 1.5 + (noise2(x / 33, z / 33, s + 142) - 0.5) * 0.4;
+  // A long ridge line across part of the island (ridged noise with a rounded crest, so it is a hill, not a blade).
+  const n = 2 * noise2(x / 120 + 3, z / 120 - 7, s + 143) - 1;
+  const ridge = 1 - Math.sqrt(n * n + 0.04);
+  h += Math.pow(Math.max(0, ridge), 3) * 0.8;
+  // Lowland basins: wide, flat meadows where the noise is low (pressed down and flattened, never below the beach).
+  const basin = smooth(0.42, 0.22, noise2(x / 150, z / 150, s + 144));
+  h = h * (1 - 0.6 * basin) - basin * 0.3;
+  return h * relief * w;
+}
+
 function groundNear(def: IslandDef, x: number, z: number): number {
   const r = islandRel(def, x, z);
   if (r < 1) {
     const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
-    const base = def.peak * Math.pow(1 - r * r, 1.25) * dunes;
+    const base = def.peak * Math.pow(1 - r * r, 1.25) * dunes + (r < HILLS_FADE[1] ? landHills(def, x, z, r) : 0);
     return r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
   }
   // Seabed: a shallow shelf (reef) near the shore that drops away into open water. The first SHORE.beachRamp
   // shorelines are a continuous beach slope from the waterline (0) down to the shelf, so there is no ledge at the
   // waterline: wading in, the ground sinks away gradually instead of stepping 1.2 m down.
-  const shelf = smooth(0, 1, (r - 1) / 1.8);
-  const ramp = smooth(0, 1, (r - 1) / SHORE.beachRamp);
+  // Both are sized to the island as it was before the landscape overhaul (SEA_SCALE): growing the land did not widen
+  // the reefs, so the open sea, the shark water and the sea life keep their size in metres.
+  const shelf = smooth(0, 1, (r - 1) / (1.8 * SEA_SCALE));
+  const ramp = smooth(0, 1, (r - 1) / (SHORE.beachRamp * SEA_SCALE));
   const ripple = (noise2(x / 14, z / 14, def.seed + 3) - 0.5) * 1.2 * shelf;
   return -(1.2 * ramp + (OPEN_DEPTH - 1.2) * shelf) + ripple;
 }
@@ -253,9 +285,9 @@ export const DIVE = {
 /** A treasure chest on the seabed (taken by diving close to it). */
 export interface SeabedChest { id: string; x: number; z: number; label: string; gold: number }
 export const SEABED_CHESTS: readonly SeabedChest[] = [
-  { id: 'first_bearer', x: -256, z: 329, label: 'The first bearer\'s keepsake', gold: 150 },
-  { id: 'lone_palm_pearl', x: 560, z: 241, label: 'A pearl as big as a fist', gold: 120 },
-  { id: 'bay_cache', x: 390, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
+  { id: 'first_bearer', x: -304, z: 327, label: 'The first bearer\'s keepsake', gold: 150 },
+  { id: 'lone_palm_pearl', x: 590, z: 169, label: 'A pearl as big as a fist', gold: 120 },
+  { id: 'bay_cache', x: 320, z: -260, label: 'A smuggler\'s sunken cache', gold: 140 },
 ];
 
 // ───────── Sea life ─────────

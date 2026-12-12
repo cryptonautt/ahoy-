@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ISLANDS, groundY, islandLayout, islandRel, landDetail, pushOutOfStructures, rockSolidR, standable, type IslandDef } from './index';
+import { ISLANDS, groundY, islandLayout, islandRel, landDetail, landHills, pushOutOfStructures, rockSolidR, standable, type IslandDef } from './index';
 
 const land = (d: IslandDef, step: number, fn: (x: number, z: number, y: number) => void): void => {
   for (let x = d.x - d.radius; x <= d.x + d.radius; x += step) for (let z = d.z - d.radius; z <= d.z + d.radius; z += step) {
@@ -29,6 +29,31 @@ describe('uneven terrain', () => {
       expect(maxBump, d.id).toBeGreaterThan(0.8);
       expect(minBump, d.id).toBeLessThan(-0.2);
       expect(maxBump, d.id).toBeLessThan(3.2);
+    }
+  });
+});
+
+describe('rolling hills (landscape overhaul)', () => {
+  it('leave the coast alone, stay walkable, and give every island real relief', () => {
+    for (const d of ISLANDS) {
+      let maxSlope = 0, hi = -Infinity, lo = Infinity;
+      for (let x = d.x - d.radius * 1.3; x < d.x + d.radius * 1.3; x += 6) for (let z = d.z - d.radius * 1.3; z < d.z + d.radius * 1.3; z += 6) {
+        const r = islandRel(d, x, z), h = landHills(d, x, z, r);
+        if (r >= 0.9) { expect(h, d.id).toBe(0); continue; }
+        hi = Math.max(hi, h); lo = Math.min(lo, h);
+        const g = Math.hypot(landHills(d, x + 1, z, islandRel(d, x + 1, z)) - landHills(d, x - 1, z, islandRel(d, x - 1, z)),
+          landHills(d, x, z + 1, islandRel(d, x, z + 1)) - landHills(d, x, z - 1, islandRel(d, x, z - 1))) / 2;
+        maxSlope = Math.max(maxSlope, g);
+      }
+      expect(maxSlope, `${d.id} slope`).toBeLessThan(0.3);
+      expect(hi - lo, `${d.id} relief`).toBeGreaterThan(d.peak * 0.15);
+    }
+  });
+  it('never turn dry land below the beach line inland', () => {
+    for (const d of ISLANDS) for (let k = 0; k < 400; k++) {
+      const a = k * 2.4, rel = 0.05 + (k % 17) / 17 * 0.8;
+      const x = d.x + Math.cos(a) * d.radius * rel * 0.8, z = d.z + Math.sin(a) * d.radius * rel * 0.8;
+      if (islandRel(d, x, z) < 0.8) expect(groundY(x, z), d.id).toBeGreaterThan(1);
     }
   });
 });

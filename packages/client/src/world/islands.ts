@@ -17,6 +17,8 @@ import { currentSky, currentFlash, lampLevel } from './islandlife';
 import { LightPool, NightLife, type PooledSpot } from './nightlife';
 import { windVector } from './islandlife';
 import { envModelsEnabled } from './env-models';
+import { GrassField } from './grass';
+import { LitterView } from './litter';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 /** Terrain grid spacing (m). Same on every level (fairness): a coarser grid smoothed away cliffs, coves and paths. */
@@ -45,15 +47,24 @@ const _t = new THREE.Color();
 /** Where the ground is more than a smooth dome: the terrain bulge (m, landDetail) and the rock scatter's gravel (0..1). */
 export interface GroundExtra { detail: number; gravel: number; x: number; z: number; seed: number }
 
+/**
+ * How much of each ground cover a terrain point has (0..1 each), as terrainColor() painted it: the grass layer
+ * (world/grass.ts) reads the same masks, so blades grow where the ground is green and leave the sand, stone, bare soil
+ * and mud the colouring shows.
+ */
+export interface GroundMasks { sand: number; dry: number; lush: number; soil: number; mud: number; rocky: number; gravel: number }
+export const emptyMasks = (): GroundMasks => ({ sand: 1, dry: 0, lush: 0, soil: 0, mud: 0, rocky: 0, gravel: 0 });
+
 const sm = (a: number, b: number, v: number): number => { const t = THREE.MathUtils.clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /**
  * Colour of a terrain point from its height above the sea (m), the island's peak and the surface slope (0 = flat,
  * 1 = vertical). `ex` (optional) adds the natural patchwork: dry-grass and lush stretches, bare soil, mud in hollows,
  * gravel round rocks and bare stone on mounds, every one blended in with smooth masks so there is no hard boundary.
- * Pure, so it can be unit-tested. Writes into `out` and returns it.
+ * `masks` (optional) receives the cover weights it used. Pure, so it can be unit-tested. Writes into `out` and returns it.
  */
-export function terrainColor(y: number, peak: number, slope: number, noise: number, out = new THREE.Color(), ex?: GroundExtra): THREE.Color {
+export function terrainColor(y: number, peak: number, slope: number, noise: number, out = new THREE.Color(), ex?: GroundExtra, masks?: GroundMasks): THREE.Color {
+  if (masks) Object.assign(masks, emptyMasks());
   if (y < 0) return out.copy(SEABED).lerp(SAND_WET, THREE.MathUtils.clamp(1 + y / 2.5, 0, 1));
   if (!ex) {
     if (slope > 0.62 || y > peak * 0.78) return out.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6);
@@ -66,25 +77,31 @@ export function terrainColor(y: number, peak: number, slope: number, noise: numb
   const mid = noise2(x / 13, z / 13, seed + 201), big = noise2(x / 41, z / 41, seed + 202), fine = noise2(x / 5, z / 5, seed + 203);
   // Beach: wet sand, dry sand, and a band where sand and scrub interleave.
   const grassLine = 1.0 + mid * 0.9;
+  let sand = 1, dry = 0, lush = 0, soil = 0, mud = 0;
   if (y < 0.55) out.copy(SAND_WET).lerp(SAND, THREE.MathUtils.clamp(y / 0.55, 0, 1));
-  else if (y < grassLine + 0.7) out.copy(SAND).lerp(GRASS_LOW, sm(grassLine, grassLine + 0.7, y + (fine - 0.5) * 0.5));
+  else if (y < grassLine + 0.7) { const k = sm(grassLine, grassLine + 0.7, y + (fine - 0.5) * 0.5); sand = 1 - k; out.copy(SAND).lerp(GRASS_LOW, k); }
   else {
+    sand = 0;
     // Vegetation: lush where it is high and sheltered, dry and yellowed in the open patches.
     out.copy(GRASS_LOW).lerp(GRASS_HIGH, THREE.MathUtils.clamp(y / (peak * 0.7), 0, 1));
-    out.lerp(GRASS_LUSH, sm(0.5, 0.85, big) * 0.65);
-    out.lerp(DRY_GRASS, sm(0.58, 0.8, mid + (fine - 0.5) * 0.25) * (1 - sm(0.3, 0.6, slope)) * 0.85);
+    lush = sm(0.5, 0.85, big);
+    out.lerp(GRASS_LUSH, lush * 0.65);
+    dry = sm(0.58, 0.8, mid + (fine - 0.5) * 0.25) * (1 - sm(0.3, 0.6, slope));
+    out.lerp(DRY_GRASS, dry * 0.85);
     // Bare earth: patches on gentle ground, and mud in the hollows (landDetail < 0).
-    const soil = sm(0.68, 0.84, noise2(x / 9.5, z / 9.5, seed + 204) + (fine - 0.5) * 0.2) * (1 - sm(0.3, 0.55, slope));
+    soil = sm(0.68, 0.84, noise2(x / 9.5, z / 9.5, seed + 204) + (fine - 0.5) * 0.2) * (1 - sm(0.3, 0.55, slope));
     out.lerp(_t.copy(SOIL).lerp(SOIL_DARK, fine), soil * 0.75);
-    const mud = sm(-0.12, -0.45, detail) * (1 - sm(4, 8, y));
+    mud = sm(-0.12, -0.45, detail) * (1 - sm(4, 8, y));
     out.lerp(MUD, mud * 0.9);
   }
-  // Stone: steep faces, the summit, bare tops of mounds, and gravel round the rocks.
+  // Stone: steep faces, bare outcrops on the high ground (patchy, not a grey cap), bare tops of mounds, gravel round rocks.
   const mound = sm(1.0, 1.7, detail) * (0.55 + fine * 0.45);
-  const rocky = Math.max(sm(0.5, 0.7, slope), sm(peak * 0.74, peak * 0.9, y), mound * 0.8);
+  const summit = sm(peak * 0.9, peak * 1.1, y + (mid - 0.5) * peak * 0.35) * (0.2 + 0.8 * sm(0.45, 0.7, big));
+  const rocky = Math.max(sm(0.5, 0.7, slope), summit, mound * 0.8);
   if (rocky > 0) out.lerp(_t.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6), rocky);
   if (gravel > 0) out.lerp(y < 1.4 ? _t.copy(GRAVEL).lerp(SAND, 0.35) : GRAVEL, Math.min(0.85, gravel));
   if (y >= 0.55) out.multiplyScalar(0.93 + noise * 0.12);
+  if (masks) { masks.sand = sand; masks.dry = dry; masks.lush = lush; masks.soil = soil; masks.mud = mud; masks.rocky = rocky; masks.gravel = Math.min(1, gravel); }
   return out;
 }
 
@@ -107,6 +124,14 @@ function rockGeometry(g: THREE.BufferGeometry, seed: number): THREE.BufferGeomet
   return src;
 }
 
+/** True if (x, z) is closer, in shorelines, to `def` than to any other island (so its terrain mesh draws it). */
+export function ownedBy(def: IslandDef, x: number, z: number): boolean {
+  const r = islandRel(def, x, z);
+  if (r < 1) return true;
+  for (const o of ISLANDS) if (o !== def && islandRel(o, x, z) < r) return false;
+  return true;
+}
+
 /** Heightfield geometry around an island, in island-local coordinates (origin = island centre). */
 export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry {
   const gravel = gravelField(islandLayout(def).rocks);
@@ -121,12 +146,17 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
     for (let ix = 0; ix <= n; ix++) {
       const i = iz * (n + 1) + ix;
       const lx = -half + ix * size, lz = -half + iz * size;
-      const y = groundY(def.x + lx, def.z + lz);
+      // Since the islands grew, a grid can reach a neighbour: ground nearer (in shorelines) to another island belongs
+      // to that island's mesh, so here it is sunk below the floor (and dropped) instead of drawn twice.
+      const y = ownedBy(def, def.x + lx, def.z + lz) ? groundY(def.x + lx, def.z + lz) : FLOOR - 1;
       heights[i] = y;
       pos[i * 3] = lx; pos[i * 3 + 1] = Math.max(FLOOR, y); pos[i * 3 + 2] = lz;
     }
   }
   const c = new THREE.Color();
+  const mk = emptyMasks();
+  const cover = new Uint8Array(verts * GROUND_CHANNELS);
+  const slopes = new Uint8Array(verts);
   for (let iz = 0; iz <= n; iz++) {
     for (let ix = 0; ix <= n; ix++) {
       const i = iz * (n + 1) + ix;
@@ -135,8 +165,12 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
       const slope = Math.min(1, Math.hypot(r - l, d - u) / (2 * size) / 1.4);
       const wx = def.x + pos[i * 3], wz = def.z + pos[i * 3 + 2];
       terrainColor(heights[i], def.peak, slope, noise2(wx / 9, wz / 9, def.seed + 31), c,
-        { x: wx, z: wz, seed: def.seed, gravel: gravel(wx, wz), detail: heights[i] > 0 ? landDetail(def, wx, wz, islandRel(def, wx, wz)) : 0 });
+        { x: wx, z: wz, seed: def.seed, gravel: gravel(wx, wz), detail: heights[i] > 0 ? landDetail(def, wx, wz, islandRel(def, wx, wz)) : 0 }, mk);
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      const o = i * GROUND_CHANNELS;
+      cover[o] = mk.sand * 255; cover[o + 1] = mk.dry * 255; cover[o + 2] = mk.lush * 255; cover[o + 3] = mk.soil * 255;
+      cover[o + 4] = mk.mud * 255; cover[o + 5] = mk.rocky * 255; cover[o + 6] = mk.gravel * 255;
+      slopes[i] = slope * 255;
     }
   }
   const idx: number[] = [];
@@ -153,7 +187,55 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
   g.setIndex(idx);
   g.computeVertexNormals();
   g.computeBoundingSphere();
+  const grid: TerrainGrid = { ox: def.x - half, oz: def.z - half, n, size, heights, colors: col, cover, slopes };
+  g.userData.grid = grid;
   return g;
+}
+
+/** Ground cover channels kept per terrain vertex (GroundMasks order: sand, dry, lush, soil, mud, rocky, gravel). */
+export const GROUND_CHANNELS = 7;
+
+/** The terrain grid of one island as the mesh draws it (world origin of vertex 0, spacing), for surface queries. */
+export interface TerrainGrid {
+  ox: number; oz: number; n: number; size: number;
+  /** groundY per vertex (unclamped; below FLOOR where a neighbour owns the ground). */
+  heights: Float32Array;
+  /** Vertex colour (r, g, b) per vertex. */
+  colors: Float32Array;
+  /** GROUND_CHANNELS bytes per vertex (0..255). */
+  cover: Uint8Array;
+  /** Slope 0..1 (×255) per vertex. */
+  slopes: Uint8Array;
+}
+
+/**
+ * Height of the DRAWN terrain at world (x, z): the same triangle the mesh uses (alternating diagonals), so things
+ * planted on it (grass, litter) sit exactly on the surface you see, not on groundY() between grid points. NaN outside.
+ */
+export function gridHeight(g: TerrainGrid, x: number, z: number): number {
+  const gx = (x - g.ox) / g.size, gz = (z - g.oz) / g.size;
+  const ix = Math.floor(gx), iz = Math.floor(gz);
+  if (ix < 0 || iz < 0 || ix >= g.n || iz >= g.n) return NaN;
+  const fx = gx - ix, fz = gz - iz, w = g.n + 1, h = g.heights;
+  const a = Math.max(FLOOR, h[iz * w + ix]), b = Math.max(FLOOR, h[iz * w + ix + 1]);
+  const c = Math.max(FLOOR, h[(iz + 1) * w + ix]), d = Math.max(FLOOR, h[(iz + 1) * w + ix + 1]);
+  if ((ix + iz) & 1) {
+    // Diagonal b–c: triangles (a, c, b) and (b, c, d).
+    return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+  }
+  // Diagonal a–d: triangles (a, c, d) and (a, d, b).
+  return fz >= fx ? a + (d - c) * fx + (c - a) * fz : a + (b - a) * fx + (d - b) * fz;
+}
+
+/** Bilinear sample of per-vertex bytes (`stride` channels, channel `ch`) at world (x, z), 0..1. */
+export function gridSample(g: TerrainGrid, data: Uint8Array, stride: number, ch: number, x: number, z: number): number {
+  const gx = (x - g.ox) / g.size, gz = (z - g.oz) / g.size;
+  const ix = Math.floor(gx), iz = Math.floor(gz);
+  if (ix < 0 || iz < 0 || ix >= g.n || iz >= g.n) return 0;
+  const fx = gx - ix, fz = gz - iz, w = g.n + 1;
+  const v = (i: number) => data[i * stride + ch];
+  const i0 = iz * w + ix;
+  return ((v(i0) * (1 - fx) + v(i0 + 1) * fx) * (1 - fz) + (v(i0 + w) * (1 - fx) + v(i0 + w + 1) * fx) * fz) / 255;
 }
 
 /** A translucent annulus around the shoreline with per-vertex alpha: turquoise shallows, or white foam. */
@@ -195,6 +277,10 @@ interface IslandView {
   def: IslandDef;
   group: THREE.Group;
   terrain: THREE.Mesh;
+  /** Short grass in clusters around the camera (world/grass.ts). */
+  grass: GrassField;
+  /** Ferns, shrubs, branches, logs, stones, leaf litter and driftwood (world/litter.ts). */
+  litter: LitterView;
   extras: THREE.Object3D[];
   forest: ForestView;
   settle: SettlementView;
@@ -237,7 +323,9 @@ export function islandModelFits(def: IslandDef, scene: THREE.Object3D): boolean 
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i += 7) {
     v.fromBufferAttribute(pos, i).applyMatrix4(terrain.matrixWorld);
-    if (Math.abs(v.y - Math.max(FLOOR, groundY(def.x + v.x, def.z + v.z))) > MODEL_GROUND_TOLERANCE) return false;
+    const wx = def.x + v.x, wz = def.z + v.z;
+    if (!ownedBy(def, wx, wz)) continue; // a neighbour's ground: not this model's to match
+    if (Math.abs(v.y - Math.max(FLOOR, groundY(wx, wz))) > MODEL_GROUND_TOLERANCE) return false;
   }
   return true;
 }
@@ -307,6 +395,8 @@ export class IslandLayer {
     v.fx.dispose();
     v.night.dispose();
     v.pois.dispose();
+    v.grass.destroy();
+    v.litter.dispose();
     v.terrainMat.dispose();
     v.decorMat.dispose();
     v.model?.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
@@ -345,10 +435,14 @@ export class IslandLayer {
     for (const m of forest.materials) fx.addWet(m);
     for (const m of settle.wetMaterials) fx.addWet(m);
     const pois = buildPoiView(def);
-    group.add(forest.group, settle.group, pois.group, night.group, fx.group);
+    const grid = terrain.geometry.userData.grid;
+    const grass = new GrassField(def, grid, this.quality, fx.wind);
+    const litter = new LitterView(def, grid, this.quality, fx.wind);
+    fx.addWet(grass.material); fx.addWet(litter.material); fx.addWet(litter.swayMaterial);
+    group.add(forest.group, settle.group, pois.group, night.group, fx.group, grass.group, litter.group);
 
     this.scene.add(group);
-    return { def, group, terrain, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rockMat };
+    return { def, group, terrain, grass, litter, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rockMat };
   }
 
   /**
@@ -413,8 +507,12 @@ export class IslandLayer {
     }
   }
 
-  /** Animate the foam, the weather and the night life; `focus` is the camera focus (islands far beyond the fog are skipped). */
-  update(t: number, focus: THREE.Vector3): void {
+  /**
+   * Animate the foam, the weather and the night life; `focus` is the camera focus (islands far beyond the fog are
+   * skipped), `cam` the camera position (grass density by distance; defaults to the focus) and `walker` your figure's
+   * position while on foot (grass parts around it), or null.
+   */
+  update(t: number, focus: THREE.Vector3, cam: THREE.Vector3 = focus, walker: THREE.Vector3 | null = null): void {
     const dt = this.lastT ? Math.min(0.1, Math.max(0, t - this.lastT)) : 0;
     this.lastT = t;
     const sky = currentSky(), flash = currentFlash();
@@ -423,11 +521,13 @@ export class IslandLayer {
       const near = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < 2600;
       v.group.visible = near;
       if (!near) continue;
+      v.grass.update(cam, walker);
       const mat = v.foam.material as THREE.MeshBasicMaterial;
       mat.opacity = 0.55 + 0.35 * Math.sin(t * 1.3 + v.def.seed);
       const k = 1 + 0.012 * Math.sin(t * 0.9 + v.def.seed);
       v.foam.scale.set(k, 1, k);
       const close = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < v.def.radius * 3.2;
+      v.litter.setVisible(Math.hypot(v.def.x - cam.x, v.def.z - cam.z) < v.def.radius * 1.3 + 120);
       const w = v.fx.update(t, dt, focus, sky, flash, close);
       const wv = windVector(w.windDirection);
       v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });

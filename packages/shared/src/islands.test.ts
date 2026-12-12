@@ -69,9 +69,13 @@ describe('sea life', () => {
   });
   it('crowds the reefs and is sparse in the open sea', () => {
     const lone = ISLANDS.find(i => i.id === 'lone_palm')!;
-    const rx = lone.x + shoreRadius(lone, 0.5) * 1.6 * Math.cos(0.5), rz = lone.z + shoreRadius(lone, 0.5) * 1.6 * Math.sin(0.5);
+    // 80 m off the shore (the reef keeps its width in metres since the overhaul); open sea = the deepest water nearby.
+    const sr = shoreRadius(lone, 0.5) + 80;
+    const rx = lone.x + sr * Math.cos(0.5), rz = lone.z + sr * Math.sin(0.5);
     const reef = creaturesNear(rx, rz, 0, 120).length;
-    const open = creaturesNear(0, 0, 0, 120).length;
+    let ox = 0, oz = 0, deepest = -1;
+    for (let x = -1000; x <= 1000; x += 100) for (let z = -1000; z <= 1000; z += 100) { const d = seabedDepth(x, z); if (d > deepest) { deepest = d; ox = x; oz = z; } }
+    const open = creaturesNear(ox, oz, 0, 120).length;
     expect(reef).toBeGreaterThan(open);
     expect(reef).toBeGreaterThan(4);
   });

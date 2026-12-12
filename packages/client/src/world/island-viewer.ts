@@ -89,7 +89,7 @@ export function createIslandViewer(): void {
   const focus = new THREE.Vector3();
   const tick = (): void => {
     const now = performance.now();
-    layer.update((now - t0) / 1000, focus.copy(controls.target));
+    layer.update((now - t0) / 1000, focus.copy(controls.target), camera.position);
     animals.update({ t: (now - t0) / 1000, worldT: lookHome ? 0 : (now - t0) / 1000, focus: { x: controls.target.x, z: controls.target.z }, self: null, quality, atmo: sky });
     renderer.render(scene, camera);
     if (++frames % 30 === 0) { fps = 30000 / (now - last); last = now; }

@@ -8,7 +8,11 @@ import type { AtmoFrame } from './atmosphere-look';
 /** Minimum gap between the world edge and the nearest point of any backdrop island (m). */
 export const BACKDROP_MARGIN = 320;
 
-interface IslandDef { x: number; z: number; rx: number; rz: number; rot: number; h: number; seed: number }
+/**
+ * A backdrop landmass. `ridge` (0..1, optional) makes it a mountain range: sharp ridged crests, peaks, valleys and
+ * rock-and-forest colouring instead of a low green island.
+ */
+interface IslandDef { x: number; z: number; rx: number; rz: number; rot: number; h: number; seed: number; ridge?: number }
 
 function rng(seed: number): () => number {
   let s = seed >>> 0;
@@ -30,14 +34,39 @@ export function backdropIslands(): IslandDef[] {
     const d = need / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
     out.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, rx, rz, rot: a + Math.PI / 2 + (rnd() - 0.5) * 0.8, h: 45 + rnd() * 110, seed: rnd() * 1000 });
   }
+  // Mountain ranges further out, between and behind the islands: large, high, ridged landmasses that give the world a
+  // sense of scale (layered behind the nearer islands, softened by more haze). Tropical: rock and dark forest, no snow.
+  const ranges = 6;
+  for (let i = 0; i < ranges; i++) {
+    const a = ((i + 0.5) / ranges) * Math.PI * 2 + (rnd() - 0.5) * 0.35;
+    const rx = 650 + rnd() * 500, rz = 260 + rnd() * 160;
+    const reach = Math.max(rx, rz) * 1.3;
+    const need = half + BACKDROP_MARGIN + 700 + rnd() * 500 + rz * 1.3;
+    const d = Math.max(need, (half + BACKDROP_MARGIN + reach) * 0.8) / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+    out.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, rx, rz, rot: a + Math.PI / 2 + (rnd() - 0.5) * 0.5, h: 260 + rnd() * 260, seed: rnd() * 1000, ridge: 0.7 + rnd() * 0.3 });
+  }
   return out;
 }
 
+/** Ridged multi-octave value noise in 0..1 (crests where the noise crosses its middle): mountain-crest relief. */
+function ridged(u: number, v: number, seed: number): number {
+  let sum = 0, amp = 0.55, f = 2.2, norm = 0;
+  for (let o = 0; o < 4; o++) {
+    const n = Math.sin(u * f * 3.1 + seed + o * 1.7) * Math.cos(v * f * 2.3 - seed * 0.7 + o) * 0.6
+      + Math.sin((u + v) * f * 1.9 + seed * 1.3 + o * 2.9) * 0.4;
+    sum += (1 - Math.abs(n)) ** 2 * amp; norm += amp;
+    amp *= 0.5; f *= 2.05;
+  }
+  return sum / norm;
+}
+
 export function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; lights: number[] } {
-  const RINGS = 9, SEGS = 40;
   const pos: number[] = [], col: number[] = [], idx: number[] = [], lights: number[] = [];
   const sand = new THREE.Color('#8f8a6c'), green = new THREE.Color('#3d5b38'), rock = new THREE.Color('#6d6a62'), c = new THREE.Color();
+  const forest = new THREE.Color('#2f4a2f'), slope = new THREE.Color('#5c6650'), cliff = new THREE.Color('#77726a'), crest = new THREE.Color('#8f8a82');
   for (const d of defs) {
+    const mountain = d.ridge ?? 0;
+    const RINGS = mountain ? 22 : 9, SEGS = mountain ? 96 : 40;
     const rnd = rng(Math.floor(d.seed * 1000) + 7);
     const k1 = 2 + Math.floor(rnd() * 3), k2 = 5 + Math.floor(rnd() * 4), p1 = rnd() * 6.28, p2 = rnd() * 6.28;
     const peak = { u: (rnd() - 0.5) * 0.5, v: (rnd() - 0.5) * 0.4 };
@@ -50,14 +79,24 @@ export function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; 
       let h = 0;
       for (const pk of peaks) { const du = u - pk.u, dv = v - pk.v; h = Math.max(h, pk.h * Math.exp(-(du * du + dv * dv) / (pk.w * pk.w))); }
       // Low rolling shoulders + a little crinkle so the skyline is never smooth.
-      return h * 0.85 + 0.12 + 0.05 * Math.sin(u * 23 + p1) * Math.sin(v * 17 + p2);
+      const base = h * 0.85 + 0.12 + 0.05 * Math.sin(u * 23 + p1) * Math.sin(v * 17 + p2);
+      if (!mountain) return base;
+      // Mountains: sharp ridged crests carved into the massif, deeper valleys between the summits.
+      const rg = ridged(u, v, d.seed);
+      return Math.max(0.04, base * (0.55 + 0.45 * mountain) + mountain * (rg - 0.35) * 0.55 * (0.35 + base));
     };
     const base = pos.length / 3;
     const cr = Math.cos(d.rot), sr = Math.sin(d.rot);
     // Centre vertex then rings outward.
     const vert = (u: number, v: number, y: number, hf: number) => {
       pos.push(d.x + (u * d.rx) * cr - (v * d.rz) * sr, y, d.z + (u * d.rx) * sr + (v * d.rz) * cr);
-      if (hf < 0.12) c.copy(sand); else if (hf < 0.7) c.copy(green).lerp(rock, (hf - 0.12) * 0.4); else c.copy(rock);
+      if (mountain) {
+        // Forested foothills, scrubby slopes, bare cliffs and pale crests.
+        if (hf < 0.06) c.copy(sand).lerp(forest, hf / 0.06);
+        else if (hf < 0.4) c.copy(forest).lerp(slope, (hf - 0.06) / 0.34);
+        else if (hf < 0.75) c.copy(slope).lerp(cliff, (hf - 0.4) / 0.35);
+        else c.copy(cliff).lerp(crest, Math.min(1, (hf - 0.75) / 0.25));
+      } else if (hf < 0.12) c.copy(sand); else if (hf < 0.7) c.copy(green).lerp(rock, (hf - 0.12) * 0.4); else c.copy(rock);
       col.push(c.r, c.g, c.b);
     };
     vert(peak.u, peak.v, d.h * relief(peak.u, peak.v), 1);
@@ -80,7 +119,7 @@ export function islandGeometry(defs: IslandDef[]): { geo: THREE.BufferGeometry; 
       }
     }
     // Village lights along the shore (night).
-    const nl = 2 + Math.floor(rnd() * 4);
+    const nl = mountain ? 1 + Math.floor(rnd() * 2) : 2 + Math.floor(rnd() * 4);
     for (let i = 0; i < nl; i++) {
       const th = rnd() * Math.PI * 2, rr = 0.8 + rnd() * 0.12;
       const u = Math.cos(th) * rr, v = Math.sin(th) * rr;
@@ -125,6 +164,10 @@ void main() {
   float d = distance(cameraPosition.xz, vWorld.xz);
   float haze = max(1.0 - exp(-d * uHazeK), 0.3);
   haze = mix(haze, 1.0, (1.0 - smoothstep(-6.0, 45.0, vWorld.y)) * 0.35);
+  // Atmospheric perspective on the mountains: the base sinks into the haze, the high crests stand out of it a little,
+  // and a soft bluish tint takes the colour out of the far slopes.
+  haze *= 1.0 - smoothstep(80.0, 420.0, vWorld.y) * 0.22;
+  col = mix(col, col * vec3(0.82, 0.9, 1.08), smoothstep(2500.0, 4200.0, d) * 0.6);
   gl_FragColor = vec4(col + uFlash * 0.12, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ISLANDS, LAND_MIN, SHORE, groundY, landAt, seabedDepth, shoalFactor, shoreRadius, walksAt } from './index.js';
+import { ISLANDS, LAND_MIN, SHORE, groundY, islandRel, landAt, seabedDepth, shoalFactor, shoreRadius, walksAt } from './index.js';
 
-/** Walk a ray from the island centre out to 2 shorelines in 0.25 m steps. */
+/** Walk a ray from the island centre out to 2 shorelines in 0.25 m steps, stopping where another island's shore
+ *  zone begins (since the landscape overhaul some neighbours are within two shorelines of each other). */
 function* ray(i: (typeof ISLANDS)[number], angle: number) {
   const sr = shoreRadius(i, angle);
-  for (let d = 0; d <= sr * 2; d += 0.25) yield { d, x: i.x + Math.cos(angle) * d, z: i.z + Math.sin(angle) * d };
+  for (let d = 0; d <= sr * 2; d += 0.25) {
+    const x = i.x + Math.cos(angle) * d, z = i.z + Math.sin(angle) * d;
+    if (ISLANDS.some(o => o !== i && islandRel(o, x, z) < 1.4)) return;
+    yield { d, x, z };
+  }
 }
 
 describe('shoreline model', () => {
