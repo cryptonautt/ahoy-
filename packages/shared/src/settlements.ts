@@ -291,7 +291,7 @@ function buildLanding(def: IslandDef, site: { x: number; z: number }, shoreAngle
   b.unshift(shed);
   const door = doorOf(shed), c = Math.cos(shed.yaw), sn = Math.sin(shed.yaw);
   const villagers: Villager[] = [{ x: door.x + c * 1.6 + sn * 0.8, z: door.z - sn * 1.6 + c * 0.8, role: 'merchant', yaw: shed.yaw, home: door }];
-  return { id: `${def.id}.village`, islandId: def.id, name: `${def.name} Landing`, kind: 'landing', x: cx, z: cz, radius: 12, buildings: b, villagers };
+  return { id: `${def.id}.village`, islandId: def.id, name: VILLAGE_NAMES[def.id] ?? `${def.name} Landing`, kind: 'landing', x: cx, z: cz, radius: 12, buildings: b, villagers };
 }
 
 /**
