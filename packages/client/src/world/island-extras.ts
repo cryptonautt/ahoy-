@@ -1,5 +1,5 @@
 // Per-island scenery that belongs to one island's theme rather than to every island: the village palisade (Saltwick,
-// Palmrest), Hushwater's mountain trail and waterfall, and the haunting of Whisper Steps. Each builder returns null for the
+// Palmrest), Hushwater's mountain trail and waterfall, the haunting of Whisper Steps, and the roaming tigers (every island but Whisper Steps). Each builder returns null for the
 // islands it does not dress, so adding a theme is one file plus one line here. The group is a child of the island's own group
 // (local coordinates: origin = the island centre, like the forest and the settlement).
 import * as THREE from 'three';
@@ -8,6 +8,7 @@ import type { Quality } from '../state/store';
 import { buildVillageFence } from './village-fence';
 import { buildHushwaterView } from './hushwater-view';
 import { buildHauntedView } from './haunted-view';
+import { buildTigerView } from './tigers';
 
 /** What every extra is told each frame. */
 export interface IslandExtraCtx {
@@ -18,6 +19,8 @@ export interface IslandExtraCtx {
   daylight: number;
   /** Rain 0..1 and wind strength. */
   rain: number; wind: number;
+  /** Wind heading (rad, world xz: the direction it blows toward = (cos, sin)); optional, absent in older callers/tests. */
+  windDir?: number;
   /** True when the camera is within a few shorelines of the island. */
   close: boolean;
 }
@@ -33,7 +36,7 @@ export interface IslandExtra {
 
 export function buildIslandExtras(def: IslandDef, quality: Quality): IslandExtra[] {
   const out: IslandExtra[] = [];
-  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView]) {
+  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildTigerView]) {
     const x = b(def, quality);
     if (x) out.push(x);
   }
