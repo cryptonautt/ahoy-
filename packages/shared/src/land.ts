@@ -5,7 +5,7 @@
 // small transient overlay (disembarking / reboarding pending, dialogue / merchant modal flags) in `LandOverlay`, each
 // pending phase with a timeout so nothing can stick (spec §6.3 "stuck interaction states").
 import { SHIP_CLASSES } from './balance.js';
-import { SHALLOWS_DEPTH, inIslandShallows, islandNear, landAt, seabedDepth, type IslandDef } from './islands.js';
+import { SHALLOWS_DEPTH, groundY, inIslandShallows, islandNear, landAt, seabedDepth, type IslandDef } from './islands.js';
 import { pushOutOfStructures } from './settlements.js';
 import { onPier } from './docking.js';
 import { pointInHull } from './rules/index.js';
@@ -189,4 +189,58 @@ export class LandOverlay {
   get modalOpen(): boolean { return this.modals.size > 0; }
   /** Movement input is accepted only on foot / in water with no modal open and no transition pending. */
   inputAllowed(state: FootState): boolean { return !this.modalOpen && !this.pending && state !== 'dead'; }
+}
+
+// ───────── Slopes: walking uphill ─────────
+// Server and client run the same pure rule on every on-foot step, so the figure you see never walks somewhere the server
+// will refuse. Shallow slopes cost nothing, steeper ones slow you (a plod up a hill), and a face steeper than `max` cannot
+// be climbed at all: you slide along it instead of up it. Going downhill is never limited.
+export const WALK_SLOPE = {
+  /** Rise over run (0.75 ≈ 37°) beyond which a slope cannot be climbed. */
+  max: 0.75,
+  /** Rise over run where climbing starts to slow you. */
+  easy: 0.3,
+  /** Speed multiplier at the steepest climbable slope. */
+  slowest: 0.45,
+  /** How far ahead (m) the slope in the direction of travel is measured. */
+  probe: 1.0,
+} as const;
+
+/** Speed multiplier (0.45..1) for climbing a slope of this grade (rise/run, negative = downhill). */
+export function climbSpeedFactor(grade: number): number {
+  if (grade <= WALK_SLOPE.easy) return 1;
+  const t = Math.min(1, (grade - WALK_SLOPE.easy) / (WALK_SLOPE.max - WALK_SLOPE.easy));
+  return 1 - t * (1 - WALK_SLOPE.slowest);
+}
+
+/**
+ * Limit a walker's step from (px,pz) to (nx,nz) by the ground's slope. Uphill grade in the direction of travel slows the
+ * step; beyond WALK_SLOPE.max the uphill part of the step is removed and the walker slides along the contour (or stays).
+ * Only applies on dry land (both ends above the waterline), so wading and beaches are unaffected.
+ */
+export function limitClimb(px: number, pz: number, nx: number, nz: number): { x: number; z: number; blocked: boolean } {
+  const dx = nx - px, dz = nz - pz, len = Math.hypot(dx, dz);
+  if (len < 1e-6) return { x: nx, z: nz, blocked: false };
+  const h0 = groundY(px, pz);
+  if (h0 < 0.4 && groundY(nx, nz) < 0.4) return { x: nx, z: nz, blocked: false };
+  const ux = dx / len, uz = dz / len, P = WALK_SLOPE.probe;
+  const grade = (groundY(px + ux * P, pz + uz * P) - h0) / P;
+  if (grade <= WALK_SLOPE.easy) return { x: nx, z: nz, blocked: false };
+  if (grade <= WALK_SLOPE.max) { const f = climbSpeedFactor(grade); return { x: px + dx * f, z: pz + dz * f, blocked: false }; }
+  // Too steep: take only the part of the step along the contour (perpendicular to the uphill direction).
+  const e = 0.6;
+  const gx = (groundY(px + e, pz) - groundY(px - e, pz)) / (2 * e), gz = (groundY(px, pz + e) - groundY(px, pz - e)) / (2 * e);
+  const gl = Math.hypot(gx, gz);
+  if (gl < 1e-6) return { x: px, z: pz, blocked: true };
+  const hx = gx / gl, hz = gz / gl;                                  // uphill direction
+  const along = dx * hx + dz * hz;
+  const sx = dx - Math.max(0, along) * hx, sz = dz - Math.max(0, along) * hz;
+  const sl = Math.hypot(sx, sz);
+  if (sl < 1e-6) return { x: px, z: pz, blocked: true };
+  // The slid step must itself be climbable; otherwise hold still.
+  const tx = sx / sl, tz = sz / sl;
+  const g2 = (groundY(px + tx * P, pz + tz * P) - h0) / P;
+  if (g2 > WALK_SLOPE.max) return { x: px, z: pz, blocked: true };
+  const f2 = climbSpeedFactor(g2);
+  return { x: px + sx * f2, z: pz + sz * f2, blocked: true };
 }

@@ -54,6 +54,9 @@ export interface PoseCtx {
   /** This figure's animation rate (T advances `rate`× wall time). Gaits shorten their stride by it so planted feet
    *  match a root moving at the nominal WALK_SPEED / RUN_SPEED. Default 1. */
   rate?: number;
+  /** Distance-driven gait (locomotion.ts): cycle phase (0..1, left foot strikes at 0), ground distance per cycle and
+   *  speed. When set, walk / run use it instead of the clock, so planted feet match a root moving at `speed`. */
+  gait?: { phase: number; stride: number; speed: number };
   /** Weapon held by the combat poses (default cutlass). */
   weapon?: PropId;
 }
@@ -664,8 +667,11 @@ function gaitFoot(l: LegSpec, x: number, u: number, D: number, g: Gait): void {
 function walk(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const D = (4 * WALK.amp) / (c.rate ?? 1);
-  const uL = frac(T / WALK.period), w = TAU * uL;
+  const g = c.gait;
+  const D = g ? g.stride : (4 * WALK.amp) / (c.rate ?? 1);
+  const uL = g ? frac(g.phase) : frac(T / WALK.period), w = TAU * uL;
+  const sp = g ? ss(g.speed / 2.4) : 0.6;
+  const swing = g ? 0.55 + 0.6 * sp : 1;         // arm swing grows with speed
   for (const [l, side] of P.legs) {
     gaitFoot(l, side * (d.hw + 0.005), side > 0 ? uL : frac(uL + 0.5), D, WALK_GAIT);
     l.pole.set(side * 0.08, 0, 1);
@@ -687,8 +693,8 @@ function walk(P: PoseState, c: PoseCtx): void {
     const fwd = -Math.cos(ph - 0.25);           // +1 = this arm fully forward
     const fwdLag = -Math.cos(ph - 0.25 - 0.55);
     a.ik = false;
-    a.upper.set(-0.37 * fwd + 0.02, 0, side * (0.12 + 0.025 * Math.max(0, fwd)));
-    a.elbow = -0.24 - 0.2 * (0.5 + 0.5 * fwdLag);
+    a.upper.set(-0.37 * swing * fwd + 0.02, 0, side * (0.12 + 0.025 * Math.max(0, fwd)));
+    a.elbow = -0.24 - 0.2 * (0.5 + 0.5 * fwdLag) - (g ? 0.2 * sp : 0);   // elbows bend more as the pace rises
     a.hand.set(0.1 + 0.08 * fwdLag, side * 0.12, 0);
   }
 }
@@ -696,8 +702,10 @@ function walk(P: PoseState, c: PoseCtx): void {
 function run(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  const D = (4 * RUN.amp) / (c.rate ?? 1);
-  const uL = frac(T / RUN.period), w = TAU * uL;
+  const g = c.gait;
+  const D = g ? g.stride : (4 * RUN.amp) / (c.rate ?? 1);
+  const uL = g ? frac(g.phase) : frac(T / RUN.period), w = TAU * uL;
+  const pump = g ? 0.6 + 0.5 * ss((g.speed - 2.4) / 5) : 1;   // arm pump grows with speed
   for (const [l, side] of P.legs) {
     gaitFoot(l, side * (d.hw - 0.005), side > 0 ? uL : frac(uL + 0.5), D, RUN_GAIT);
     l.pole.set(side * 0.06, 0, 1);
@@ -715,7 +723,7 @@ function run(P: PoseState, c: PoseCtx): void {
   // the elbow staying back and down (IK keeps the hand path tidy whatever the torso twist).
   for (const [a, side] of P.arms) {
     const ph = side > 0 ? w : w + Math.PI;
-    const fwd = -Math.cos(ph - 0.2), f = 0.5 + 0.5 * fwd, arc = 1 - fwd * fwd;
+    const fwd = -Math.cos(ph - 0.2) * pump, f = 0.5 + 0.5 * fwd, arc = 1 - fwd * fwd;
     a.ik = true;
     a.target.set(side * lerp(d.sh + 0.02, 0.17, f), lerp(Y.hips + 0.02, Y.chest + 0.02, f) + 0.05 * arc - 0.075, lerp(-0.16, 0.3, f) + 0.03);
     a.pole.set(side * 0.35, -0.45, -1);

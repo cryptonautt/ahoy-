@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import type { Quality } from '../../state/store';
 import { CharacterFigure } from './figure';
+import type { Locomotion } from './locomotion';
 import { referenceFor, useReferenceCast, type ReferenceId } from './reference-cast';
 
 /** Real-world human height (m). */
@@ -69,6 +70,11 @@ export interface Character {
   stopPlay(): void;
   /** The one-shot clip currently playing, or null. */
   playing(): Pose | null;
+  /**
+   * Optional: walking on terrain (locomotion.ts): distance-driven gait, ground-planted feet, slope/turn leans. Applies to
+   * the idle / walk / run poses only; null restores the in-place animation.
+   */
+  setLocomotion?(loco: Locomotion | null): void;
   /** Advance animation. `dt` seconds since last frame, `t` absolute seconds (for phase offsets). */
   update(dt: number, t: number): void;
   /** Gold highlight for the local player's own character. */

@@ -11,3 +11,18 @@ export function standY(x: number, z: number): number {
   const deck = pierOf(isl)?.y ?? 0.7;
   return Math.max(g, deck);
 }
+
+/** How far a planted foot presses into the surface at (x, z) (m): a little in sand and shallows, none on piers/rock. */
+export function footSink(x: number, z: number, y: number): number {
+  if (onPier(x, z)) return 0;
+  if (y > 1.5 || y < -0.9) return 0;
+  const edge = y < 0 ? Math.min(1, (y + 0.9) / 0.4) : Math.min(1, (1.5 - y) / 0.5);
+  return 0.028 * Math.max(0, edge);
+}
+
+/** Unit ground normal at (x, z) from height differences of the walking surface (`step` m apart). Writes into `out`. */
+export function standNormal(x: number, z: number, out: { x: number; y: number; z: number }, step = 0.5): void {
+  const dx = standY(x + step, z) - standY(x - step, z), dz = standY(x, z + step) - standY(x, z - step);
+  const k = 1 / Math.hypot(dx / (2 * step), 1, dz / (2 * step));
+  out.x = -dx / (2 * step) * k; out.y = k; out.z = -dz / (2 * step) * k;
+}
