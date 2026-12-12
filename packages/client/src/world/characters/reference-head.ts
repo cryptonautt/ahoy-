@@ -75,8 +75,9 @@ export function faceShapeFor(kind: string, F: boolean, lod: 0 | 1 | 2): FaceShap
 export function buildHead(r: RefCtx): void {
   const {s,c,is,quality}=r;
   const F=c.female, H=B.head, lod=quality==='high'?2:quality==='medium'?1:0, hi=lod===2;
-  const face=FACES[r.k]??FACES.guide;
-  const shape=faceShapeFor(r.k,F,lod);
+  const fk=c.faceKind??r.k;
+  const face=FACES[fk]??FACES.guide;
+  const shape=faceShapeFor(fk,F,lod);
   const surf=new HeadSurface(shape);
   const skin=c.skin;
   // Neck (chest-weighted, the skinning pass blends it into the head) with an Adam's apple on the men.
@@ -147,7 +148,7 @@ export function buildHead(r: RefCtx): void {
     }
     for(const y of hi?[1.93,1.947,1.962]:[1.935,1.955])stroke([[-.052,y-.003],[-.02,y+.001],[.02,y+.001],[.052,y-.003]],.00075,hi?8:5);
   }
-  if(is('gunner')&&lod>0) {
+  if((is('gunner')||c.scar)&&lod>0) {
     const sc=mix(skin,'#e8b0a4',.4);
     s.paint(sc,H,'skin').add(surfacePatch(surf,5,1,(t,v)=>[.034+.022*t+(2*v-1)*.0016,1.975-.07*t],()=>.0007),0,0,0);
   }

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CASTAWAY_NPCS, castawayPosition, groundY, islandById, islandLayout, npcLook } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character } from './characters';
+import { archetypeForQuestNpc } from './characters/archetypes';
 
 const SHOW_DIST = 240;     // m beyond an island's shore before its castaway is built / shown
 const NPC_DIST = 110;      // a figure animates only when the focus is this close
@@ -30,7 +31,7 @@ export class CastawayLayer {
     for (const f of this.figs) {
       const near = Math.hypot(focus.x - f.cx, focus.z - f.cz) < f.r + SHOW_DIST;
       if (near && !f.ch) {
-        const ch = createCharacter({ look: npcLook(f.npc.id, 'npc_sailor'), role: 'npc_sailor', owner: 'npc', quality });
+        const ch = createCharacter({ look: npcLook(f.npc.id, 'npc_sailor'), role: 'npc_sailor', owner: 'npc', quality, archetype: archetypeForQuestNpc(f.npc), npcId: f.npc.id });
         const fire = islandLayout(islandById(f.npc.island)!).settlements[0]!;
         ch.root.position.set(f.x, groundY(f.x, f.z), f.z);
         ch.root.rotation.y = Math.atan2(fire.x - f.x, fire.z - f.z);   // facing the fire

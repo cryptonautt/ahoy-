@@ -1,7 +1,9 @@
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import { BUILD_DIMS } from './rig';
 
-type ReferenceShape = { id: string; name: string; role: CharacterRole; owner: FactionId | 'npc' | 'merchant'; build: number; skin: string; hair: string; coat: string; accent: string; kind: string; female: boolean; location: string };
+type ReferenceShape = { id: string; name: string; role: CharacterRole; owner: FactionId | 'npc' | 'merchant'; build: number; skin: string; hair: string; coat: string; accent: string; kind: string; female: boolean; location: string;
+  /** Archetype variants only: face parameter set (age lines, brow, nose...) when it differs from the clothing kind. */
+  faceKind?: string; /** Archetype variants only: forehead scar. */ scar?: boolean };
 
 /** The ten models built from the user's reference sheets (the viewer, GLB export and verify script iterate exactly these). */
 export const REFERENCE_CAST = [
@@ -21,12 +23,28 @@ export const REFERENCE_VARIANTS = [
   // Smuggler sloop hands: the boarder silhouette in charcoal and black with a muted bottle-green sash.
   { id: 'smuggler-runner', name: 'Smuggler Runner', role: 'smuggler', owner: 'npc', build: 0, skin: '#a8754f', hair: '#16120f', coat: '#222124', accent: '#3c5a44', kind: 'raider', female: false, location: 'Smuggler sloops · contraband' },
 ] as const satisfies readonly ReferenceShape[];
-export type ReferenceSpec = typeof REFERENCE_CAST[number] | typeof REFERENCE_VARIANTS[number];
-export type ReferenceId = ReferenceSpec['id'];
+type StaticSpec = typeof REFERENCE_CAST[number] | typeof REFERENCE_VARIANTS[number];
+export type StaticReferenceId = StaticSpec['id'];
+/** Runtime archetype variant ('npc:<archetype>:<slot>', see archetypes.ts): a recolour / rebuild of a static model. */
+export type DynamicReferenceId = `npc:${string}`;
+export type DynamicReferenceSpec = ReferenceShape & { id: DynamicReferenceId; baseId: StaticReferenceId };
+export type ReferenceSpec = (StaticSpec & { readonly faceKind?: string; readonly scar?: boolean }) | DynamicReferenceSpec;
+export type ReferenceId = StaticReferenceId | DynamicReferenceId;
 const ALL_REFERENCES: readonly ReferenceSpec[] = [...REFERENCE_CAST, ...REFERENCE_VARIANTS];
 /** Every model id (cast + variants), e.g. for warming the geometry cache. */
 export const REFERENCE_IDS: readonly ReferenceId[] = ALL_REFERENCES.map(c => c.id);
-export function referenceSpec(id: ReferenceId): ReferenceSpec { return ALL_REFERENCES.find(c => c.id === id)!; }
+const DYNAMIC = new Map<string, DynamicReferenceSpec>();
+/** Register (idempotently) an archetype variant so referenceSpec / the body builders can resolve its id. */
+export function registerReferenceSpec(spec: DynamicReferenceSpec): DynamicReferenceId {
+  if (!DYNAMIC.has(spec.id)) DYNAMIC.set(spec.id, spec);
+  return spec.id;
+}
+export function referenceSpec(id: ReferenceId): ReferenceSpec { return ALL_REFERENCES.find(c => c.id === id) ?? DYNAMIC.get(id)!; }
+/** The static model a (possibly dynamic) id derives from; poses key their signature stances on static ids. */
+export function baseReferenceId(id: ReferenceId): StaticReferenceId {
+  const sp = referenceSpec(id);
+  return 'baseId' in sp ? sp.baseId : (sp.id as StaticReferenceId);
+}
 export function referenceDims(id: ReferenceId) { return BUILD_DIMS[referenceSpec(id).build]; }
 export function useReferenceCast(): boolean {
   try { return typeof localStorage === 'undefined' || localStorage.getItem('ahoy-character-style') !== 'custom'; }
