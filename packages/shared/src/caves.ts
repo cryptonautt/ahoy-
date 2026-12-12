@@ -50,10 +50,16 @@ const TEMPLATES: Record<string, Template> = {
     nodes: [{ u: 0, v: 0, r: 2 }, { u: 2, v: 8, r: 2.4 }, { u: 0, v: 20, r: 8.5 }, { u: -9, v: 30, r: 2.4 }, { u: -14, v: 38, r: 3.6 }, { u: 10, v: 28, r: 2.2 }, { u: 15, v: 35, r: 3.2 }],
     edges: [[0, 1], [1, 2], [2, 3], [3, 4], [2, 5], [5, 6]], pool: 2, treasure: [4, 6], wild: [2, 3, 5],
   },
-  // Hushwater's cave behind the waterfall: two great halls, a side gallery and a deep hall at the back (depth ≤ 70 m: caveAt()).
+  // Hushwater's cave behind the waterfall (about 150 m deep): the great entrance hall, a pool hall, a winding gallery with a side
+  // vault and an east alcove, a long tunnel, and at the very back a huge circular boss arena (node 8, r 34, see `CaveDef.arena`).
   cavern: {
-    nodes: [{ u: 0, v: 0, r: 8 }, { u: 0, v: 10, r: 9 }, { u: -3, v: 21, r: 10.5 }, { u: 5, v: 32, r: 5 }, { u: 12, v: 43, r: 9.5 }, { u: 2, v: 52, r: 5 }, { u: -8, v: 57, r: 6 }, { u: -17, v: 27, r: 5 }],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [2, 7]], pool: 4, treasure: [2, 6], wild: [2, 4, 7],
+    nodes: [
+      { u: 0, v: 0, r: 8.6 }, { u: 0, v: 12, r: 10 }, { u: -4, v: 27, r: 14 },            // 0-2: mouth, antechamber, pool hall
+      { u: 6, v: 44, r: 6 }, { u: 15, v: 54, r: 8.5 }, { u: 26, v: 68, r: 12 },             // 3-5: winding gallery
+      { u: 15, v: 84, r: 6.5 }, { u: 2, v: 96, r: 7.5 }, { u: 0, v: 124, r: 34 },           // 6-8: long tunnel, boss arena
+      { u: -24, v: 33, r: 7 }, { u: -33, v: 49, r: 9 }, { u: 44, v: 76, r: 8 },             // 9-11: side vault, east alcove
+    ],
+    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [2, 9], [9, 10], [5, 11]], pool: 2, treasure: [10, 11], wild: [2, 5, 3],
   },
   crevice: {
     nodes: [{ u: 0, v: 0, r: 1.6 }, { u: 3, v: 7, r: 1.7 }, { u: -1, v: 14, r: 1.8 }, { u: -5, v: 22, r: 2.6 }, { u: -2, v: 30, r: 4 }, { u: 5, v: 36, r: 1.9 }, { u: 9, v: 44, r: 4.2 }],
@@ -111,6 +117,8 @@ const SPECS: Record<string, CaveSpec[]> = {
 /** Stable slot of every cave (island order, then spec order): decides where its interior sits. */
 const SLOTS: string[] = ISLANDS.flatMap(i => (SPECS[i.id] ?? []).map(s => `${i.id}.${s.key}`));
 const SLOT_X0 = -1000, SLOT_DX = 220, SLOT_Z = -1128;
+/** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep. */
+const INTERIOR_REACH = 170;
 
 // ───────── Public types ─────────
 
@@ -153,6 +161,8 @@ export interface CaveDef {
   solids: { x: number; z: number; r: number }[];
   /** Decor sites (world coords, interior): lanterns, bones, crates, glow moss. */
   decor: { kind: 'lantern' | 'bones' | 'crate' | 'barrel' | 'moss' | 'skull'; x: number; z: number; yaw: number }[];
+  /** A big open circular chamber reserved for a set-piece fight (Hushwater's boss arena); absent in ordinary caves. */
+  arena?: { x: number; z: number; r: number };
   /** Bounding box of the interior (world). */
   bounds: { x0: number; z0: number; x1: number; z1: number };
   seed: number;
@@ -199,7 +209,7 @@ export function caveFloorY(c: CaveDef, x: number, z: number): number {
 }
 function caveRoofHeight(c: CaveDef, x: number, z: number, r: number): number {
   // (halls wider than 9 m, such as Hushwater's, get proper vaults; every older cave is narrower, so none of them changes)
-  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72) + Math.min(5.5, Math.max(0, r - 9) * 1.1);
+  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72) + Math.min(5.5, Math.max(0, r - 9) * 1.1) + Math.min(9, Math.max(0, r - 16) * 0.5);
 }
 export function caveRoofY(c: CaveDef, x: number, z: number): number {
   const { d, r } = caveDepth(c, x, z);
@@ -519,6 +529,13 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
     const p = wallSpot(ni, 80 + i);
     cave.decor.push({ kind: i % 3 === 0 ? 'bones' : i % 3 === 1 ? 'moss' : 'barrel', x: p.x, z: p.z, yaw: hash(i, 3, seed) * TAU });
   });
+  if (spec.template === 'cavern') {
+    // The deep cave: lanterns hung along the way in, then a ring of them round the arena, which is kept clear of creatures and clutter.
+    const ar = nodes[8]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r };
+    for (const ni of [3, 4, 5, 6, 7]) { const nd = nodes[ni]!; cave.decor.push({ kind: 'lantern', x: nd.x + nd.r * 0.45, z: nd.z, yaw: 0 }); }
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; cave.decor.push({ kind: 'lantern', x: ar.x + Math.cos(a) * ar.r * 0.86, z: ar.z + Math.sin(a) * ar.r * 0.86, yaw: a }); }
+    for (let k = 0; k < 6; k++) { const a = hash(k, 91, seed) * TAU, rr = ar.r * (0.55 + 0.3 * hash(k, 92, seed)); cave.decor.push({ kind: k % 2 ? 'skull' : 'bones', x: ar.x + Math.cos(a) * rr, z: ar.z + Math.sin(a) * rr, yaw: hash(k, 93, seed) * TAU }); }
+  }
   if (cave.pool) cave.decor.push({ kind: 'moss', x: cave.pool.x + cave.pool.r + 0.8, z: cave.pool.z, yaw: 0 });
   return { cave, parts: [], solids: ent.solids };
 }
@@ -582,7 +599,7 @@ export const caveSnakes = (): { id: string; cave: string; x: number; z: number }
 
 /** Which cave interior contains this world point (interiors lie in their own strip of the sea, so position alone says it). */
 export function caveAt(x: number, z: number): CaveDef | null {
-  if (z > SLOT_Z + 70 || z < SLOT_Z - 8) return null;
+  if (z > SLOT_Z + INTERIOR_REACH || z < SLOT_Z - 8) return null;
   for (const c of allCaves()) if (x >= c.bounds.x0 && x <= c.bounds.x1 && z >= c.bounds.z0 && z <= c.bounds.z1) return c;
   return null;
 }
