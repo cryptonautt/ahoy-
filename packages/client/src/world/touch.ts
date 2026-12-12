@@ -84,6 +84,7 @@ const CSS = `
 .ahoy-touch .btn.sail { width: 48px; height: 48px; border-radius: 12px; font-size: 22px; }
 .ahoy-touch .btn.ctx { width: 62px; height: 52px; border-radius: 14px; background: radial-gradient(circle at 40% 30%, rgba(40,120,140,.95), rgba(10,50,64,.95)); }
 .ahoy-touch .btn.ctx.ret { background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+.ahoy-touch .btn.ctx.ret.cancel { background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); }
 .ahoy-touch .btn.view { border-radius: 10px; padding: 0 3px; font-size: 10px; line-height: 1.1; letter-spacing: 0; text-align: center; overflow: hidden; }
 .ahoy-touch .btn.autofire { border-radius: 10px; font-size: 10px; }
 .ahoy-touch .btn.autofire.on { background: radial-gradient(circle at 40% 30%, rgba(60,150,80,.95), rgba(20,70,34,.95)); }
@@ -480,7 +481,11 @@ export class TouchControls {
       prim.innerHTML = primaryLabel;
       prim.classList.toggle('hidden', !(ctx.aboard || swimming) || (onboard && !tl));
       prim.classList.toggle('dim', primaryDim);
-      this.btns.get('return')!.classList.toggle('hidden', !ctx.canReturn);
+      const retBtn = this.btns.get('return')!, returning = this.input.returning;
+      retBtn.classList.toggle('hidden', !ctx.canReturn && !returning);
+      retBtn.classList.toggle('cancel', returning);
+      const retLabel = returning ? 'CANCEL<small>RETURN</small>' : 'BACK<small>TO SHIP</small>';
+      if (retBtn.dataset.label !== retLabel) { retBtn.dataset.label = retLabel; retBtn.innerHTML = retLabel; }
     }
     const af = autoFireState(this.store);
     this.autoFireBtn.classList.toggle('hidden', !ctx.aboard || af === null);

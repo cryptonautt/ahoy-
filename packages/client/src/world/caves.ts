@@ -18,7 +18,9 @@ import { getQuestWorld } from './quest-world';
 import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
 import { applySurfaceDetail } from './surface-detail';
 import { buildMouthShell, columnGeometry, fernGeometry, speleothemGeometry, vineGeometry } from './cave-geometry';
+import { ArenaDressing, readDaylight } from './cave-arena';
 import type { Quality } from '../state/store';
+import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
 const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
 const TORCH_COLOR = 0xffc98a;
@@ -34,8 +36,10 @@ function glowTexture(): THREE.CanvasTexture {
 interface Interior {
   cave: CaveDef; group: THREE.Group;
   chests: { c: CaveContainer; root: THREE.Object3D; lid?: THREE.Object3D; glint?: THREE.Sprite; sword?: boolean }[];
-  creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[] }[];
+  creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[]; rig?: CaveRig }[];
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
+  /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
+  arena?: ArenaDressing;
 }
 
 export interface CaveFrame { t: number; dt: number; camera: THREE.PerspectiveCamera; own: { x: number; y: number; z: number } | null }
@@ -181,6 +185,7 @@ export class CaveLayer {
     this.buildShell(it);
     this.buildFormations(it);
     this.buildDecor(it);
+    this.buildArena(it);
     this.buildContainers(it);
     this.buildCreatures(it);
     this.inner.add(group);
@@ -389,6 +394,12 @@ export class CaveLayer {
     }
   }
 
+  private buildArena(it: Interior): void {
+    if (!it.cave.arena) return;
+    const a = new ArenaDressing(it.cave, this.quality(), this.tex);
+    it.arena = a; it.group.add(a.group); it.lanterns.push(...a.lights);   // the braziers join the pooled lantern lights
+  }
+
   private buildContainers(it: Interior): void {
     const c = it.cave;
     for (const k of c.containers) {
@@ -437,26 +448,10 @@ export class CaveLayer {
   private buildCreatures(it: Interior): void {
     for (const cr of it.cave.creatures) {
       const root = new THREE.Group();
-      if (cr.kind === 'bat') {
-        const dark = new THREE.MeshLambertMaterial({ color: 0x2a2227, side: THREE.DoubleSide });
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), dark); body.scale.set(1, 0.9, 1.5); root.add(body);
-        const wings: THREE.Object3D[] = [];
-        for (const s of [-1, 1]) {
-          const pivot = new THREE.Group(); pivot.position.set(s * 0.05, 0.02, 0);
-          const w = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.2), dark); w.rotation.x = -Math.PI / 2; w.position.x = s * 0.17; pivot.add(w);
-          root.add(pivot); wings.push(pivot);
-        }
-        const ears = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 4), dark); ears.position.set(0, 0.08, 0.1); root.add(ears);
-        it.creatures.push({ c: cr, root, wings, flee: new THREE.Vector2() });
-      } else {
-        const shell = new THREE.MeshLambertMaterial({ color: 0xc4532c }), legMat = new THREE.MeshLambertMaterial({ color: 0x9c3e22 });
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), shell); body.scale.set(1.15, 0.5, 0.85); body.position.y = 0.12; root.add(body);
-        for (const s of [-1, 1]) { const claw = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), shell); claw.scale.set(1, 0.7, 1.3); claw.position.set(s * 0.26, 0.14, 0.2); root.add(claw); }
-        for (const s of [-1, 1]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 4, 4), new THREE.MeshBasicMaterial({ color: 0x111111 })); eye.position.set(s * 0.07, 0.24, 0.14); root.add(eye); }
-        const legs: THREE.Object3D[] = [];
-        for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.02), legMat); l.position.set(s * 0.26, 0.05, -0.08 + i * 0.08); l.rotation.z = s * 0.4; root.add(l); legs.push(l); }
-        it.creatures.push({ c: cr, root, flee: new THREE.Vector2(), legs });
-      }
+      // Sculpted models shared with the island animals (world/animal-cave.ts): a fruit bat on finger-bone wings, a jointed crab.
+      const rig = cr.kind === 'bat' ? createCaveBat(cr.phase) : createCaveCrab(cr.phase);
+      root.add(rig.node);
+      it.creatures.push({ c: cr, root, flee: new THREE.Vector2(), rig });
       it.group.add(root);
     }
   }
@@ -515,6 +510,7 @@ export class CaveLayer {
     for (const o of sc.children) if ((o as THREE.Light).isLight && !this.inner.children.includes(o)) o.visible = false;   // the sun means nothing down here
     if (sc.fog) { const fog = sc.fog as THREE.Fog; fog.color.set(0x14110f); fog.near = 6; fog.far = 46; }
     if (sc.background instanceof THREE.Color) sc.background.set(0x0b0a09); else sc.background = new THREE.Color(0x0b0a09);
+    if (sc.fog && it.arena) it.arena.applyFog(sc.fog as THREE.Fog, f.own!);
     sc.environmentIntensity = 0.12;
     this.ambient.visible = this.torch.visible = this.mouth.visible = true;
     const own = f.own!;
@@ -528,6 +524,7 @@ export class CaveLayer {
   }
 
   private animate(f: CaveFrame, it: Interior): void {
+    it.arena?.update(f.t, f.dt, f.own, f.camera, readDaylight());
     const own = f.own!, claimed = getQuestWorld()?.progress.claimedRewards ?? [];
     if (it.water) { (it.water.material as THREE.MeshPhongMaterial).opacity = 0.7 + Math.sin(f.t * 1.3) * 0.04; it.water.position.y = it.cave.pool!.waterY + Math.sin(f.t * 0.9) * 0.012; }
     it.glows.forEach((g, i) => { (g.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.8 : 0.7) + Math.sin(f.t * 5 + i * 2) * 0.05; });
@@ -552,13 +549,12 @@ export class CaveLayer {
         const lift = p.lift + (scared ? 0.5 : 0), fy = caveFloorY(it.cave, x, z), ry = caveRoofY(it.cave, x, z);
         cr.root.position.set(x, Math.min(ry - 0.35, fy + lift), z);
         cr.root.rotation.y = p.heading;
-        const flap = Math.sin(f.t * (scared ? 26 : 16) + cr.c.phase * 9) * 0.9;
-        cr.wings![0]!.rotation.z = flap; cr.wings![1]!.rotation.z = -flap;
+        cr.rig!.pose(f.t, true, scared, cr.c.phase);
       } else {
         cr.root.position.set(x, caveFloorY(it.cave, x, z) + (caveFloorY(it.cave, x, z) < y0 ? 0 : 0), z);
         cr.root.rotation.y = scared ? Math.atan2(dx, dz) : p.heading;
         const moving = p.moving || scared;
-        cr.legs!.forEach((l, i) => { l.rotation.y = moving ? Math.sin(f.t * 22 + i) * 0.5 : 0; });
+        cr.rig!.pose(f.t, moving, scared, cr.c.phase);
       }
     }
   }

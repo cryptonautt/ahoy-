@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIVE, SPECIES_IDS } from '@ahoy/shared';
-import { breathState, newSpecies, parseDiscovered } from './dive';
+import { breathState, newSpecies, parseDiscovered, staminaBarState } from './dive';
 
 describe('dive UI helpers', () => {
   it('reads saved discoveries, dropping junk', () => {
@@ -59,5 +59,15 @@ describe('campaign tracker', () => {
   it('shows spot objectives with live progress like observe', () => {
     expect(objectiveLabel({ kind: 'spot', n: 3, text: 'Find three kinds of island animals ({n})' }, 1, 3)).toBe('Find three kinds of island animals (1 / 3)');
     expect(objectiveLabel({ kind: 'observe', n: 4, text: 'Watch ({n} kinds)' }, 2, 4)).toBe('Watch (2 / 4 kinds)');
+  });
+});
+
+describe('staminaBarState', () => {
+  it('hides when full, shows when partly spent, and flags winded', () => {
+    expect(staminaBarState(1, false).visible).toBe(false);
+    expect(staminaBarState(undefined, undefined).visible).toBe(false);
+    expect(staminaBarState(0.6, false)).toMatchObject({ visible: true, level: 'ok' });
+    expect(staminaBarState(0.1, false).level).toBe('low');
+    expect(staminaBarState(0.2, true)).toMatchObject({ visible: true, level: 'winded' });
   });
 });

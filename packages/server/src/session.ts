@@ -99,7 +99,8 @@ export function validate(data: unknown): ParseResult {
     case 'jump_overboard':
     case 'climb':
     case 'heist_start':
-    case 'return_to_ship': return { ok: true, msg: { t: data.t } };
+    case 'return_to_ship':
+    case 'cancel_return': return { ok: true, msg: { t: data.t } };
     case 'heist_stop': {
       if (data.elapsedMs === null || data.elapsedMs === undefined) return { ok: true, msg: { t: 'heist_stop', elapsedMs: null } };
       const ms = num(data.elapsedMs);

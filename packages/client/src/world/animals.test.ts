@@ -27,7 +27,8 @@ describe('animal models', () => {
         box.union(g.boundingBox!.clone().translate(mesh.position));
       }
       expect(tris, sp).toBe(modelTriangles(sp));
-      expect(tris).toBeLessThan(400);
+      // Sculpted lofted bodies: a few thousand triangles per animal at full detail (far animals use a lighter level).
+      expect(tris).toBeLessThan(9000);
       const size = box.getSize(new THREE.Vector3());
       // Animals are between a crab and a pig / a gull's wingspan: well under 2 m, over 15 cm.
       expect(Math.max(size.x, size.y, size.z), sp).toBeGreaterThan(0.15);

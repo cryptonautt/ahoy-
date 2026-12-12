@@ -92,6 +92,10 @@ export interface SwimmerPublic {
   look: number;
   /** Standing on an island's dry land (walking, not swimming). Absent = false. */
   ashore?: boolean;
+  /** Running stamina 0..1 (only while ashore; see stamina.ts). Absent = not on foot. */
+  stamina?: number;
+  /** Winded: out of breath, forced to walk until stamina recovers (absent = false). */
+  winded?: boolean;
   /** Diving under the surface, and how deep (m). Absent = at the surface. */
   diving?: boolean;
   depth?: number;

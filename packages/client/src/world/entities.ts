@@ -121,7 +121,7 @@ export class EntityManager implements EffectsLookup {
   /** Locally-held sail level for the own ship while at the helm (instant W/S feedback), else null. */
   sailOverride: number | null = null;
   /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
-  ownWalk: { dx: number; dz: number; speed: number } | null = null;
+  ownWalk: { dx: number; dz: number; speed: number; sprint?: boolean; cargo?: number; hunger?: number } | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
   /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */

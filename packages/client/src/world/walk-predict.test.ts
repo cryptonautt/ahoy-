@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LAND, newWalker, stepRunner } from '@ahoy/shared';
 import { OwnWalkPredictor, WALK_PREDICT } from './walk-predict';
 
 const free = (x: number, z: number) => ({ x, z });
@@ -57,5 +58,36 @@ describe('OwnWalkPredictor', () => {
     p.step({ x: 0, z: 0 }, 0, { dx: 0, dz: 0, speed: 5 }, DT, free);
     for (let i = 0; i < 300; i++) p.step({ x: 0, z: 0 }, 10, { dx: 0, dz: 1, speed: 5 }, DT, free);
     expect(p.z).toBeLessThanOrEqual(5 * WALK_PREDICT.maxLeadSec + WALK_PREDICT.slack + 1e-9);
+  });
+});
+
+describe('OwnWalkPredictor with shared stamina and momentum', () => {
+  it('stays within 5 cm of a 20 Hz server run on the same inputs (start, sprint, stop, winded stretch)', () => {
+    const p = new OwnWalkPredictor();
+    let sw = newWalker(), sx = 0, sz = 0;
+    const script = (t: number) => (t < 0.5 ? { dz: 0, sprint: false } : t < 6.5 ? { dz: 1, sprint: true } : t < 7 ? { dz: 0, sprint: true } : { dz: 1, sprint: true });
+    let maxErr = 0;
+    p.step({ x: 0, z: 0, stamina: 1 }, 0, { dx: 0, dz: 0, speed: 5, sprint: false }, DT, free);
+    for (let i = 0; i < 60 * 8; i++) {
+      const t = i * DT, c = script(t);
+      // The server ticks every 0.05 s on the same inputs; the client frame sees its latest position (no lag here).
+      if (i % 3 === 0) { const r = stepRunner(sw, 0.05, { dx: 0, dz: c.dz, wantSprint: c.sprint }); sw = r.state; sx += r.dx; sz += r.dz; }
+      const q = p.step({ x: sx, z: sz, stamina: sw.stamina / 100, winded: sw.winded }, 0, { dx: 0, dz: c.dz, speed: 5, sprint: c.sprint }, DT, free);
+      if (t > 1) maxErr = Math.max(maxErr, Math.hypot(q.x - sx, q.z - sz));
+    }
+    expect(sw.winded || sw.stamina < 100).toBe(true);
+    expect(maxErr).toBeLessThan(0.05 + LAND.sprintSpeed * 0.05); // client leads the 20 Hz server by up to one tick
+    expect(Math.hypot(p.x - sx, p.z - sz)).toBeLessThan(0.4);
+  });
+  it('drops to walking pace once winded even with the key held', () => {
+    const p = new OwnWalkPredictor();
+    p.step({ x: 0, z: 0, stamina: 1 }, 0, { dx: 0, dz: 0, speed: 5, sprint: true }, DT, free);
+    let sawWinded = false, fastWhileWinded = false;
+    for (let i = 0; i < 60 * 7; i++) {
+      p.step({ x: 0, z: p.z, stamina: p.walker.stamina / 100, winded: p.walker.winded }, 0, { dx: 0, dz: 1, speed: 5, sprint: true }, DT, free);
+      if (p.walker.winded) { sawWinded = true; if (i > 60 * 6.2 && p.speed > LAND.walkSpeed + 0.01) fastWhileWinded = true; }
+    }
+    expect(sawWinded).toBe(true);
+    expect(fastWhileWinded).toBe(false);
   });
 });
