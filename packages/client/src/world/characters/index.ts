@@ -55,6 +55,13 @@ export interface Character {
   /** Weapon prop used by the combat poses (default cutlass; 'pistol' for the sidearm). */
   setWeapon(weapon: CombatProp): void;
   /**
+   * The weapon this fighter carries (null = unarmed / pose props apply). A carried weapon rides in its sheath or
+   * holster and is drawn into the hand while setDrawn(true) or a combat clip is playing.
+   */
+  setCarry(weapon: CombatProp | null): void;
+  setDrawn(drawn: boolean): void;
+  isDrawn(): boolean;
+  /**
    * Play a combat clip once over `durationSec` (its whole 0..1 phase), then return to the pose set with setPose.
    * `hold` freezes it at the clip's held frame (e.g. lying after 'fall') until stopPlay(). Replaces any current clip.
    */

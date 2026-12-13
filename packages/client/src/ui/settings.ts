@@ -1,7 +1,7 @@
 // Settings dialog (gear button in the lobby header and the in-game corner): quality, volume/mute, touch controls and
 // their button layout (Customize opens world/touch.ts's drag editor through store.setTouchEditing).
 // Writes go through store.updateSettings; world/ and audio/ read store.settings.
-import type { Quality, Settings, Store } from '../state/store';
+import type { Settings, Store } from '../state/store';
 import { button, h, html, setDisabled, setText, toggleClass } from './dom';
 import { ICONS } from './content';
 import { isDefaultTouch } from '../world/touch-layout';
@@ -39,7 +39,6 @@ function syncSeg<T extends string>(seg: Seg<T>, value: T): void {
 export class SettingsPanel {
   readonly el: HTMLDivElement;
   private open = false;
-  private quality: Seg<Quality>;
   private touch: Seg<Settings['touchControls']>;
   private volume: HTMLInputElement;
   private volumeVal = h('span', 'set-vol-val');
@@ -61,8 +60,6 @@ export class SettingsPanel {
   onToggle: (open: boolean) => void = () => {};
 
   constructor(private store: Store) {
-    this.quality = segmented<Quality>('Graphics quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']],
-      (v) => store.updateSettings({ quality: v }));
     this.touch = segmented<Settings['touchControls']>('Touch controls', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']],
       (v) => store.updateSettings({ touchControls: v }));
 
@@ -99,7 +96,6 @@ export class SettingsPanel {
     const card = h('div', 'settings-card ui-panel', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
       h('div', 'ui-panel-head', null, h('span', 'ui-ico', null, html(ICONS.gear)), h('span', 'ui-panel-title', null, 'Settings'), close),
       h('div', 'set-body ui-panel-body', null,
-        row('Graphics quality', 'Lower it if the sea feels choppy on this device', this.quality.el),
         row('Volume', 'Master volume for sea, wind and cannons', h('div', 'set-vol', null, this.volume, this.volumeVal), this.muteBtn),
         row('Touch controls', 'Auto shows them on touch screens', this.touch.el),
         h('div', 'set-row', null,
@@ -154,7 +150,6 @@ export class SettingsPanel {
   update(): void {
     if (!this.open) return;
     const st = this.store.settings;
-    syncSeg(this.quality, st.quality);
     syncSeg(this.touch, st.touchControls);
     const active = touchActive(st.touchControls);
     const custom = !isDefaultTouch(st.touchLayout, st.touchScale, st.touchOpacity) || !isDefaultHud(st.hudLayout);

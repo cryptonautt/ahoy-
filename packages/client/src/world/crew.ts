@@ -74,8 +74,10 @@ export interface CrewBudgetRule {
 }
 export const CREW_BUDGET: Record<Quality, CrewBudgetRule> = {
   high: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
-  medium: { maxDist: 250, perShip: 8, maxShips: Infinity },
-  low: { maxDist: 150, perShip: 4, maxShips: 3 },
+  // Same on every level (fairness): every player sees every crew figure; low/medium draw them with cheaper bodies
+  // (CREW_QUALITY below), never fewer of them.
+  medium: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
+  low: { maxDist: 600, perShip: Infinity, maxShips: Infinity },
 };
 
 export interface CrewBudgetEntry { id: string; dist: number; own: boolean }
@@ -504,6 +506,9 @@ export class DeckCrew {
     f.driven = null;
     if (f.slot) this.walkTo(f, this.spot(f.slot));
   }
+
+  /** The figure's character (combat plays attack clips on it), when built and not leaving. */
+  character(id: string): Character | null { const f = this.figs.get(id); return f && !f.leaving ? f.char : null; }
 
   /** v4: hide one figure (the own body in first person); null = none. */
   setHidden(id: string | null): void { this.hideId = id; }

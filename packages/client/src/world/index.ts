@@ -19,7 +19,10 @@ import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
 import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
+import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
+import { CastawayLayer } from './castaway-props';
+import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
 import { currentSky } from './islandlife';
 import { createAtmosphere } from './atmosphere';
@@ -52,10 +55,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   const quality = new QualityManager(store);
   let preset: QualityPreset = quality.preset;
-  const pixelRatio = () => Math.min(preset.pixelRatio, window.devicePixelRatio || 1);
+  const pixelRatio = () => Math.min(preset.pixelRatio * quality.resolutionScale, window.devicePixelRatio || 1);
 
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
-  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2 && quality.quality !== 'low', powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2, powerPreference: 'high-performance' });
   renderer.setPixelRatio(pixelRatio());
   // Shader-status queries (getShaderInfoLog/getProgramInfoLog) are synchronous GPU round trips that stall the main
   // thread on every program link; only pay for them when debugging shaders (?debugShaders).
@@ -82,9 +85,12 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
+  const caves = new CaveLayer(scene, () => quality.quality); // island cave entrances + interiors (caves.ts)
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
+  const gearProps = new GearPropsLayer(scene, getQuestWorld); // storm wall + rock barrier for the voyage-loop gear (gear-props.ts)
+  const castaways = new CastawayLayer(scene);                   // the stranded soul by the fire on each island without a village (castaway-props.ts)
   const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
@@ -97,6 +103,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   entities.setMarine(fish); // hunting sharks swim in the marine renderer's instanced shark layer
   effects = new Effects(scene, entities);
   const fx = effects;
+  store.onEvent(e => { if (e.e === 'cave_pass' && e.playerId === store.playerId) caves.flash(); });
   const rig = new CameraRig(extCam, host, () => store.mode === 'sea' && ob.view === 'external');
   const deckRig = new DeckCameraRig(host, () => store.mode === 'sea' && ob.view === 'onboard');
   const ob = new OnBoardController(store, net, entities, deckRig, () => rig.forwardXZ());
@@ -135,7 +142,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
   onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
   mountInteractPrompt(onFoot);
-  const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter() }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
+  const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter(), characterOf: (id) => entities.characterOf(id) }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
@@ -180,13 +187,14 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   window.addEventListener('resize', resize);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
 
+  quality.onResolutionChange(() => resize());
   quality.onChange((p) => {
     preset = p;
     renderer.shadowMap.enabled = p.shadowSize > 0;
     sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
     islands.setQuality(quality.quality);
-    fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
+    fish.setCount(80); // same fish on every quality level (fairness: quality never changes what is in the world)
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
     fx.emitScale = p.emitScale;
@@ -202,11 +210,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // ── post-processing hook (game-aa) ──
   // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
-  let postFx: { shardInShader: boolean } | null = null;
-  void import('./post').then(({ installPostFx }) => { postFx = installPostFx({
+  void import('./post').then(({ installPostFx }) => installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
     cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
-  }); });
+  }));
   // ── cutscenes (docs/CUTSCENES.md) ──
   // The director drives the render camera while a cutscene plays; the overlay draws bars, captions and the skip hint.
   // Try it: ?cutscene=demo, or window.__ahoyCutscene('intro-1' | 'clear-3' | 'demo') in the console (ignores the seen list).
@@ -271,6 +278,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const shadowConfigured = new WeakSet<THREE.Object3D>();
   let nextShadowScan = 0;
 
+  const walkerAt = new THREE.Vector3();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000;
@@ -293,6 +301,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      entities.ownSteer = input.atHelm ? input.sentSteer : null;
+      entities.ownWalk = input.ownWalkIntent();
       const blendBefore = blend;
       onFoot.frame(dt);
       ob.preUpdate(dt, now);
@@ -386,12 +396,6 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       camera.fov = fovNow; camera.near = nearNow; camera.far = farNow;
       camera.updateProjectionMatrix();
     }
-    // Shard look below high quality (no output shader): a CSS filter on the canvas host instead.
-    const cs = director.state();
-    const cssShard = cs.shard > 0.01 && !(postFx as { shardInShader: boolean } | null)?.shardInShader;
-    host.style.filter = cssShard
-      ? `grayscale(${(cs.shard * 0.85).toFixed(2)}) sepia(${(cs.shard * 0.7).toFixed(2)}) hue-rotate(${(-8 * cs.shard).toFixed(1)}deg) contrast(${(1 + cs.shard * 0.12).toFixed(2)}) brightness(${(1 - cs.shard * 0.1).toFixed(2)})`
-      : '';
     if (camera.fov !== scaleFov) setFxScale();
 
     // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
@@ -404,16 +408,22 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     underwater.clampCamera(camera, diving);
 
     ocean.update(t, rig.focus.x, rig.focus.z);
-    islands.update(t, rig.focus);
+    {
+      // Grass thins with distance from the camera and parts around your figure while you walk ashore.
+      const me = ownSwim?.ashore ? entities.ownSwimmerPose() : null;
+      islands.update(t, rig.focus, camera.position, me ? walkerAt.set(me.x, me.y, me.z) : null);
+    }
     {
       // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
       const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
       animals.update({
-        t, worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t,
+        t, worldT: (store.serverNow(now) ?? t * 1000) / 1000,
         focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
     questProps.update(dt, t, rig.focus, quality.quality);
+    castaways.update(dt, t, rig.focus, quality.quality);
+    gearProps.update(dt, rig.focus, quality.quality);
     combat.update(dt, t, width, height);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
@@ -432,11 +442,18 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
     atmosphere.update(dt, t, camera);
     sky.update(t, camera);
+    {
+      // Caves: after the atmosphere (which rewrites fog and lights every frame), before the render. Inside, the island is hidden.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      const inCave = caves.update({ t, dt, camera, own: own && own.phase === 'swimming' ? own : null });
+      if (inCave && own) caves.clampCamera(camera, own);
+      labels.range = inCave ? 40 : Infinity;
+    }
     // Underwater look: after the atmosphere (which rewrites fog and background every frame), before the render.
     const pose = diving ? entities.ownSwimmerPose() : null;
     underwater.update({
       diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
-      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
+      worldT: (store.serverNow(now) ?? t * 1000) / 1000, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
     });
     fx.update(now, dt);
     renderer.render(scene, camera);

@@ -207,7 +207,7 @@ export class OnFootController implements OnFootApi {
     const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
     const down = (e: KeyboardEvent) => {
       if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) this.setSprint(true);
-      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) e.preventDefault();
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setSprint(false);
@@ -218,13 +218,13 @@ export class OnFootController implements OnFootApi {
     const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
     window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);
     const blur = () => this.setSprint(false);
-    window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     // Touch: a hold-to-run button in the contextual-action slot (only with touch controls up, only on foot).
     const offRun = registerContextAction({
       id: 'land:run', label: 'Run', icon: '🏃',
       onPress: () => this.setSprint(true), onRelease: () => this.setSprint(false),
       visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls === 'on',
     });
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
   }
 }

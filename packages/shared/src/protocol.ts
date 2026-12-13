@@ -26,6 +26,9 @@ export type ClientMessage =
   | import('./combat/protocol.js').CombatIntent
   | import('./islands-mod/protocol.js').IslandsClientMsg
   | import('./islands-mod/protocol.js').IslandsGateMsg
+  | import('./islands-mod/protocol.js').IslandsFishMsg
+  | import('./islands-mod/protocol.js').IslandsBindMsg
+  | import('./islands-mod/protocol.js').IslandsRestMsg
   /** First message after connecting. `token` lets a returning player reclaim their profile. */
   | { t: 'hello'; v: number; name: string; token?: string }
   /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
@@ -128,6 +131,8 @@ export type GameEvent =
   | { e: 'sabotage_cleared'; shipId: string; effectId: string }
   | { e: 'cargo_stolen'; fromShipId: string; byPlayerId: string; kind: CargoKind; amount: number }
   | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
+  /** A walker crossed between an island and a cave interior (the client fades the screen). */
+  | { e: 'cave_pass'; playerId: string; cave: string; inside: boolean }
   | { e: 'swimmer_died'; playerId: string; x: number; z: number; cause?: 'shark' }
   /** Spec §1: a shark fin is circling this swimmer (sent once per swim when the warning starts). */
   | { e: 'shark_warning'; playerId: string; x: number; z: number }

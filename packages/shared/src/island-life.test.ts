@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ANIMALS, ANIMAL_IDS, ISLANDS, animalAt, animalMood, animalsNear, atmosphereAt, clockLabel, groundY, islandHomes, islandRoutines, islandWeather,
-  landAt, marketRates, mooringWeatherBlock, pushOutOfStructures, villageMood, villageOf, composeAtmosphere, severityOf, type AtmosphereState,
+  hasVillage, landAt, marketRates, mooringWeatherBlock, pushOutOfStructures, villageMood, villageOf, composeAtmosphere, severityOf, type AtmosphereState,
 } from './index.js';
 
 const MS = 1_800_000_000_000;
@@ -94,7 +94,7 @@ describe('animals through the day and the weather', () => {
     for (const i of ISLANDS) for (const h of islandHomes(i)) {
       for (const a of [sky(MIDNIGHT, 'clear'), sky(NOON, 'storm'), sky(DUSK, 'rain')]) {
         const x = animalAt(h, 123.4, a), y = animalAt(h, 987.6, a);
-        if (x.hidden) { expect(h.species).toBe('seagull'); continue; }
+        if (x.hidden) { expect(['seagull', 'pelican']).toContain(h.species); continue; }
         if (x.asleep || x.sheltering) {
           expect(x.state).toBe('idle');
           expect([x.x, x.z]).toEqual([y.x, y.z]);
@@ -112,7 +112,7 @@ describe('animals through the day and the weather', () => {
   it('is unchanged when no atmosphere is given', () => {
     const h = islandHomes(ISLANDS[0])[0];
     expect(animalAt(h, 50)).toEqual(animalAt(h, 50, undefined));
-    expect(ANIMAL_IDS.length).toBe(10);
+    expect(ANIMAL_IDS.length).toBe(15);
     expect(atmosphereAt(MS).time).toBe(MS);
   });
 });
@@ -121,8 +121,8 @@ describe('everyone lives a life', () => {
   const hour = (h: number): AtmosphereState => sky(h / 24, 'clear');
   const people = (i: (typeof ISLANDS)[number]) => islandRoutines(i, hour(12));
 
-  it('has a good crowd on every island, each with a home on dry land', () => {
-    for (const i of ISLANDS) {
+  it('has a good crowd on every village island, each with a home on dry land', () => {
+    for (const i of ISLANDS.filter(i => hasVillage(i.id))) {
       const all = people(i);
       expect(all.length, i.id).toBeGreaterThanOrEqual(24);
       for (const { villager: v, settlement } of all) {
@@ -134,7 +134,7 @@ describe('everyone lives a life', () => {
     }
   });
   it('wakes the village gradually, sleeps it gradually, and sleeps behind the home door', () => {
-    for (const i of ISLANDS) {
+    for (const i of ISLANDS.filter(i => hasVillage(i.id))) {
       const out = (h: number) => islandRoutines(i, hour(h)).filter(r => r.routine.present).length;
       expect(out(3)).toBeLessThan(out(9) * 0.4);
       expect(out(5.5)).toBeLessThanOrEqual(out(6.5)); expect(out(6.5)).toBeLessThan(out(9));

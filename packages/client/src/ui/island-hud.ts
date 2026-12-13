@@ -42,13 +42,13 @@ export function mountIslandHud(root: HTMLElement, store: Store, net: Connection,
     else if (r.t === 'isl_gate') { const g = gateToast(r); store.toast(g.text, g.kind); }
   });
 
-  // One interactable per gate (positions differ, priority 10: world objects). Hidden once the island-wide flag is set.
+  // One interactable per gate (positions differ, priority 10: world objects). Hidden once the island-wide flag is set (cache gates stay until you have collected yours).
   for (const g of GATES) {
     const pos = gatePos(g);
     if (!pos) continue;
     interactRegistry.register({
       id: g.id, kind: 'door', pos, range: 3.2, priority: 10, prompt: g.prompt,
-      valid: () => !world.isFlag(g.opens), activate: () => net.send({ t: 'isl_gate', gateId: g.id }),
+      valid: () => !world.isFlag(g.opens) || (!!g.reward && !world.progress.claimedRewards.includes(`gate:${g.id}`)), activate: () => net.send({ t: 'isl_gate', gateId: g.id }),
     });
   }
   return el;

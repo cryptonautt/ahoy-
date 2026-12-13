@@ -86,15 +86,13 @@ describe('which animals are drawn', () => {
     expect(out.map(a => a.id)).toEqual(['a', 'b']);
     expect(selectVisible(list, village.x, village.z, 'high', ANIMAL_RADIUS + 400).map(a => a.id)).toEqual(['a', 'b', 'far']);
   });
-  it('caps the number by quality and shows only gulls on low', () => {
+  it('shows every player the same animals whatever the graphics quality (fairness)', () => {
     const many: Animal[] = Array.from({ length: 100 }, (_, i) => mk(`d${i}`, i % 2 ? 'dog' : 'seagull', village.x + (i % 20), village.z + Math.floor(i / 20)));
-    expect(selectVisible(many, village.x, village.z, 'high')).toHaveLength(ANIMAL_CAP.high);
-    expect(selectVisible(many, village.x, village.z, 'medium')).toHaveLength(ANIMAL_CAP.medium);
-    const low = selectVisible(many, village.x, village.z, 'low');
-    expect(low.length).toBeLessThanOrEqual(ANIMAL_CAP.low);
-    expect(low.every(a => a.species === 'seagull')).toBe(true);
-    expect(ANIMAL_CAP.low).toBeLessThan(ANIMAL_CAP.medium);
-    expect(ANIMAL_CAP.medium).toBeLessThan(ANIMAL_CAP.high);
+    const ids = (q: 'low' | 'medium' | 'high') => selectVisible(many, village.x, village.z, q).map(a => a.id);
+    expect(ids('high')).toHaveLength(ANIMAL_CAP.high);
+    expect(ids('low')).toEqual(ids('high'));
+    expect(ids('medium')).toEqual(ids('high'));
+    expect(new Set(selectVisible(many, village.x, village.z, 'low').map(a => a.species))).toEqual(new Set(['dog', 'seagull']));
   });
   it('is deterministic and breaks ties by id', () => {
     const a = [mk('b', 'dog', 1, 1), mk('a', 'dog', 1, 1)];
@@ -148,19 +146,16 @@ describe('AnimalLayer', () => {
     expect(group.children.every(r => ever.has(r))).toBe(true);
   });
 
-  it('draws only gulls on low quality and switches cleanly when quality changes', () => {
-    const scene = new THREE.Scene();
-    const layer = new AnimalLayer(scene);
-    upd(layer, 0, 'low');
-    const gulls = layer.count;
-    expect(gulls).toBeLessThanOrEqual(ANIMAL_CAP.low);
-    expect(layer.visibleIds.every(id => id.includes('seagull'))).toBe(true);
-    upd(layer, 0.01, 'medium');
-    expect(layer.count).toBeGreaterThan(gulls);
-    upd(layer, 0.02, 'low');
-    expect(layer.visibleIds.every(id => id.includes('seagull'))).toBe(true);
+  it('draws the same animals on every quality and switches cleanly when quality changes (fairness)', () => {
+    const seen = (q: 'low' | 'medium' | 'high') => { const l = new AnimalLayer(new THREE.Scene()); upd(l, 0, q); return [...l.visibleIds].sort(); };
+    const high = seen('high');
+    expect(high.length).toBeGreaterThan(0);
+    expect(seen('low')).toEqual(high);
+    expect(seen('medium')).toEqual(high);
+    const layer = new AnimalLayer(new THREE.Scene());
+    upd(layer, 0, 'high'); upd(layer, 0.01, 'low'); upd(layer, 0.02, 'medium');
+    expect(layer.count).toBeGreaterThan(0);
   });
-
   it('keeps animals on the ground at their shared height and flyers above it, and lets them react to a nearby player', () => {
     const scene = new THREE.Scene();
     const layer = new AnimalLayer(scene);

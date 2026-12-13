@@ -48,6 +48,35 @@ vec3 ahoyGrade( vec3 c ) {
 }
 `;
 
+
+/** The cutscene "shard" look, shared by the high output pass and the low/medium ShardLite pass so every quality level
+ *  gets the identical picture. Needs `resolution` / `time` style inputs passed as arguments (no uniforms of its own). */
+const SHARD_GLSL = /* glsl */`
+vec2 shardRipple( vec2 uv, float ripple, vec2 res ) {
+	if ( ripple < 0.0 ) return uv;
+	// Shard transition: a ring spreads from the centre and bends the picture as it passes.
+	vec2 d = ( uv - 0.5 ) * vec2( res.x / res.y, 1.0 );
+	float r = length( d );
+	float front = ripple * 1.1;
+	float band = exp( - pow( ( r - front ) * 9.0, 2.0 ) ) * sin( ( r - front ) * 70.0 ) * ( 1.0 - ripple );
+	return uv + normalize( d + 1e-5 ) * band * 0.035 / vec2( res.x / res.y, 1.0 );
+}
+vec3 shardDuotone( vec3 col, float shard, float time ) {
+	if ( shard <= 0.0 ) return col;
+	// The key's memory: drain the colour to a teal-shadow / gold-highlight duotone, lift the blacks, add a flicker.
+	float sl = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+	float sp = pow( clamp( sl, 0.0, 1.0 ), 0.8 );
+	vec3 duo = mix( vec3( 0.05, 0.16, 0.19 ), vec3( 0.96, 0.78, 0.42 ), smoothstep( 0.04, 0.85, sp ) );
+	duo += vec3( 0.02, 0.035, 0.035 );
+	float flick = 0.96 + 0.04 * sin( floor( time * 12.0 ) * 12.9898 );
+	return mix( col, duo * flick, shard * 0.92 );
+}
+float shardVignette( float base, float shard, float edge ) {
+	return 1.0 - ( base + shard * 0.34 ) * smoothstep( 0.30 + 0.12 * ( 1.0 - shard ), 1.05, edge );
+}
+float shardGrainTime( float shard, float time ) { return shard > 0.0 ? floor( time * 12.0 ) / 12.0 : time; }
+`;
+
 const CUSTOM_STUB = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
 /** Patch three's CustomToneMapping hook (used only when renderer.toneMapping === CustomToneMapping, i.e. by us). */
 function installGradeChunk(): void {
@@ -156,6 +185,7 @@ varying vec2 vUv;
 
 #include <tonemapping_pars_fragment>
 #include <colorspace_pars_fragment>
+${SHARD_GLSL}
 
 float viewDist( vec2 uv ) {
 	// = -perspectiveDepthToViewZ (the packing chunk needs GLSL 3; this raw shader stays GLSL 1 like OutputShader).
@@ -174,15 +204,7 @@ float hash( vec2 p ) {
 }
 
 void main() {
-	vec2 suv = vUv;
-	if ( ripple >= 0.0 ) {
-		// Shard transition: a ring spreads from the centre and bends the picture as it passes.
-		vec2 d = ( vUv - 0.5 ) * vec2( resolution.x / resolution.y, 1.0 );
-		float r = length( d );
-		float front = ripple * 1.1;
-		float band = exp( - pow( ( r - front ) * 9.0, 2.0 ) ) * sin( ( r - front ) * 70.0 ) * ( 1.0 - ripple );
-		suv += normalize( d + 1e-5 ) * band * 0.035 / vec2( resolution.x / resolution.y, 1.0 );
-	}
+	vec2 suv = shardRipple( vUv, ripple, resolution );
 	vec2 centered = suv - 0.5;
 	float aspect = resolution.x / resolution.y;
 	float edge = length( centered * vec2( aspect, 1.0 ) ) / length( vec2( aspect, 1.0 ) * 0.5 ); // 0 centre .. 1 corner
@@ -217,19 +239,11 @@ void main() {
 	}
 	col += texture2D( tBloom, suv ).rgb * bloomStrength;
 	col = ahoyGrade( NeutralToneMapping( col ) );
-	if ( shard > 0.0 ) {
-		// The key's memory: drain the colour to a teal-shadow / gold-highlight duotone, lift the blacks, add a flicker.
-		float sl = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-		float sp = pow( clamp( sl, 0.0, 1.0 ), 0.8 );
-		vec3 duo = mix( vec3( 0.05, 0.16, 0.19 ), vec3( 0.96, 0.78, 0.42 ), smoothstep( 0.04, 0.85, sp ) );
-		duo += vec3( 0.02, 0.035, 0.035 );
-		float flick = 0.96 + 0.04 * sin( floor( time * 12.0 ) * 12.9898 );
-		col = mix( col, duo * flick, shard * 0.92 );
-	}
+	col = shardDuotone( col, shard, time );
 	vec4 o = sRGBTransferOETF( vec4( col, 1.0 ) );
-	o.rgb *= 1.0 - ( vignette + shard * 0.34 ) * smoothstep( 0.30 + 0.12 * ( 1.0 - shard ), 1.05, edge );
+	o.rgb *= shardVignette( vignette, shard, edge );
 	float l = dot( o.rgb, vec3( 0.299, 0.587, 0.114 ) );
-	float gt = shard > 0.0 ? floor( time * 12.0 ) / 12.0 : time; // grain held at 12 fps in a shard: a film-stock feel
+	float gt = shardGrainTime( shard, time ); // grain held at 12 fps in a shard: a film-stock feel
 	o.rgb += ( hash( gl_FragCoord.xy + fract( gt * 7.31 ) * 917.0 ) - 0.5 ) * ( grain + shard * 0.05 ) * ( 0.35 + 2.6 * l * ( 1.0 - l ) );
 	gl_FragColor = vec4( o.rgb, 1.0 );
 }`;
@@ -406,12 +420,103 @@ class HighStack {
   }
 }
 
+// ───────── Shard look for low / medium ─────────
+
+const LITE_FS = /* glsl */`
+precision highp float;
+uniform sampler2D tScene;
+uniform vec2 resolution;
+uniform float time;
+uniform float shard;
+uniform float ripple;
+uniform float graded;
+varying vec2 vUv;
+
+#include <tonemapping_pars_fragment>
+#include <colorspace_pars_fragment>
+${SHARD_GLSL}
+
+float hash( vec2 p ) {
+	vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+	p3 += dot( p3, p3.yzx + 33.33 );
+	return fract( ( p3.x + p3.y ) * p3.z );
+}
+
+void main() {
+	vec2 suv = shardRipple( vUv, ripple, resolution );
+	vec3 col = NeutralToneMapping( texture2D( tScene, suv ).rgb );
+	if ( graded > 0.5 ) col = ahoyGrade( col );
+	col = shardDuotone( col, shard, time );
+	float aspect = resolution.x / resolution.y;
+	float edge = length( ( suv - 0.5 ) * vec2( aspect, 1.0 ) ) / length( vec2( aspect, 1.0 ) * 0.5 );
+	vec4 o = sRGBTransferOETF( vec4( col, 1.0 ) );
+	o.rgb *= shardVignette( 0.0, shard, edge );
+	float l = dot( o.rgb, vec3( 0.299, 0.587, 0.114 ) );
+	float gt = shardGrainTime( shard, time );
+	o.rgb += ( hash( gl_FragCoord.xy + fract( gt * 7.31 ) * 917.0 ) - 0.5 ) * ( shard * 0.05 ) * ( 0.35 + 2.6 * l * ( 1.0 - l ) );
+	gl_FragColor = vec4( o.rgb, 1.0 );
+}`;
+
+/**
+ * Low and medium have no output pass, so the cutscene shard look and ripple transition used to be high-only (with a
+ * rough CSS filter standing in below it). While a cutscene asks for either, this draws the scene into one target and
+ * runs the same shard functions as the high output pass over it. It costs one extra full-screen pass only during a
+ * cutscene; the rest of the time low and medium render exactly as before.
+ */
+class ShardLite {
+  private rt: THREE.WebGLRenderTarget;
+  private mat: THREE.RawShaderMaterial;
+  private quad: FullScreenQuad;
+  private w = 0;
+  private h = 0;
+
+  constructor(hdr: boolean) {
+    // Scene materials skip tone mapping when rendering to a target, so keep linear HDR where float targets exist.
+    this.rt = new THREE.WebGLRenderTarget(1, 1, { type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: true, samples: 4 });
+    this.rt.texture.name = 'post.shardlite';
+    this.mat = new THREE.RawShaderMaterial({
+      name: 'AhoyShardLite', vertexShader: OUTPUT_VS, fragmentShader: LITE_FS, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      uniforms: {
+        tScene: { value: this.rt.texture }, resolution: { value: new THREE.Vector2(1, 1) }, time: { value: 0 },
+        toneMappingExposure: { value: 1 }, shard: { value: 0 }, ripple: { value: -1 }, graded: { value: 0 },
+      },
+    });
+    this.quad = new FullScreenQuad(this.mat);
+  }
+
+  render(renderer: THREE.WebGLRenderer, renderScene: () => void, frame: PostFrame, size: THREE.Vector2, graded: boolean): void {
+    if (size.x !== this.w || size.y !== this.h) {
+      this.w = size.x; this.h = size.y;
+      this.rt.setSize(size.x, size.y);
+      (this.mat.uniforms.resolution.value as THREE.Vector2).set(size.x, size.y);
+    }
+    const u = this.mat.uniforms;
+    u.time.value = frame.time;
+    u.shard.value = frame.shard;
+    u.ripple.value = frame.ripple;
+    u.graded.value = graded ? 1 : 0;
+    u.toneMappingExposure.value = renderer.toneMappingExposure;
+    renderer.setRenderTarget(this.rt);
+    try {
+      renderScene();
+    } finally {
+      renderer.setRenderTarget(null);
+    }
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    try { this.quad.render(renderer); } finally { renderer.autoClear = autoClear; }
+  }
+
+  dispose(): void { this.rt.dispose(); this.mat.dispose(); this.quad.dispose(); }
+}
+
 // ───────── Controller ─────────
 
 type Mode = 'direct' | 'graded' | 'stack';
 
 export class PostFx {
   private stack: HighStack | null = null;
+  private lite: ShardLite | null = null;
   private quality: Quality = 'low';
   private mode: Mode = 'direct';
   private size = new THREE.Vector2();
@@ -423,9 +528,6 @@ export class PostFx {
   }
 
   setQuality(q: Quality): void { this.quality = q; }
-
-  /** True when the shard look is drawn by the output shader (high quality). Otherwise the world applies a CSS filter. */
-  get shardInShader(): boolean { return this.mode === 'stack'; }
 
   private desired(): Mode {
     if ((window as unknown as { __ahoyPostOff?: boolean }).__ahoyPostOff) return 'direct';
@@ -445,7 +547,19 @@ export class PostFx {
   /** Produce the frame. `renderScene` draws the main scene with the original renderer.render into the current target. */
   render(renderScene: () => void, camera: THREE.PerspectiveCamera, frame: PostFrame): void {
     this.setMode(this.desired());
-    if (this.mode !== 'stack') { renderScene(); return; }
+    if (this.mode !== 'stack') {
+      // Low / medium: a plain render, except while a cutscene wants the shard look or the ripple transition.
+      if (frame.shard > 0.001 || frame.ripple >= 0) {
+        if (!this.lite) this.lite = new ShardLite(this.hdrOk);
+        this.renderer.getDrawingBufferSize(this.size);
+        this.lite.render(this.renderer, renderScene, frame, this.size, this.mode === 'graded');
+      } else {
+        if (this.lite) { this.lite.dispose(); this.lite = null; }
+        renderScene();
+      }
+      return;
+    }
+    if (this.lite) { this.lite.dispose(); this.lite = null; }
     // Anti-aliasing is SMAA only: MSAA ×4 on the HDR target measured ~4 ms (lobby) to ~20 ms (busy sea) extra on an
     // Intel UHD 630 at 1280×800 for little visible gain over SMAA. `window.__ahoyPostSamples = 4` re-enables it to compare.
     const forced = (window as unknown as { __ahoyPostSamples?: number }).__ahoyPostSamples;

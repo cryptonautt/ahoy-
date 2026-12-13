@@ -11,7 +11,7 @@ import { SeaLife } from './sealife';
 import { waveHeight } from './waves';
 
 /** Creatures drawn at the surface (seen from above the water) per quality. */
-export const SHALLOWS_CAP: Record<Quality, number> = { low: 0, medium: 12, high: 22 };
+export const SHALLOWS_CAP: Record<Quality, number> = { low: 22, medium: 22, high: 22 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 /** The surface creatures are shown within this distance (m) of the viewer. */
 export const SHALLOWS_RADIUS = 50;
 import { terrainColor } from './islands';

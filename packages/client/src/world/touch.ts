@@ -19,7 +19,7 @@
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
 // v4 ready rack (AMMO_RACK, when the server sends ShipPrivate.rack): fire buttons dim only when rack + magazine are
 // empty, and a thin outer ring shows the rack fill (rack / rackMax).
-import { CANNON, type FireSide } from '@ahoy/shared';
+import { CANNON, SPEED5_SAIL_LEVEL, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
@@ -93,6 +93,9 @@ const CSS = `
 .ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; flex-wrap: wrap-reverse; align-content: flex-start; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
 .ahoy-touch .ctxa .btn { position: relative; flex-direction: row; gap: 6px; padding: 0 14px; border-radius: 14px; font-size: 12px;
   background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+/* Weapon-action button: steel/crimson so it reads as combat, same reserved slot as every action (no overlap), clear pressed state. */
+.ahoy-touch .ctxa .btn.ctx-weapon { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); border: 2px solid rgba(255,220,200,.55); }
+.ahoy-touch .ctxa .btn.ctx-weapon.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(255,120,90,.8); }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
 .ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
 
@@ -488,7 +491,7 @@ export class TouchControls {
       if (this.autoFireBtn.innerHTML !== label) this.autoFireBtn.innerHTML = label;
     }
     if (!overboard) {
-      this.sailLevel.textContent = `SAIL ${this.input.localSail}`;
+      this.sailLevel.textContent = this.input.localSail >= SPEED5_SAIL_LEVEL ? 'SPEED 5' : `SAIL ${this.input.localSail}`;
       const ship = this.store.snapshot?.you?.ship;
       for (const side of ['port', 'bow', 'starboard'] as FireSide[]) {
         const rem = ship?.reload?.[side] ?? 0;
@@ -806,14 +809,14 @@ export class TouchControls {
   /** Registered contextual actions (shown only at sea with the controls up); <html data-ctx-actions> reserves the slot. */
   private renderContextActions(show: boolean): void {
     const list = show ? visibleContextActions() : [];
-    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}`).join('|');
+    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}:${a.cls ?? ''}`).join('|');
     if (key === this.ctxKey) return;
     this.ctxKey = key;
     if (list.length) document.documentElement.dataset.ctxActions = 'on';
     else delete document.documentElement.dataset.ctxActions;
     this.ctxWrap.replaceChildren(...list.map((a) => {
       const b = document.createElement('div');
-      b.className = 'tc btn ctxa-btn';
+      b.className = `tc btn ctxa-btn${a.cls ? ' ' + a.cls : ''}`;
       b.dataset.ctxAction = a.id;
       if (a.icon) {
         const ico = document.createElement('span');

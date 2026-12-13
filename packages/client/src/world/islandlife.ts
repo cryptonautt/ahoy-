@@ -79,19 +79,18 @@ export function routineFade(current: number, present: boolean, dt: number, rate 
 
 /** Rain-on-land splash particles drawn around the camera. */
 export function splashCount(rain: number, quality: Quality): number {
-  const cap: Record<Quality, number> = { low: 0, medium: 140, high: 300 };
+  const cap: Record<Quality, number> = { low: 300, medium: 300, high: 300 }; // same weather on every level
   return Math.round(cap[quality] * smooth(0.05, 0.7, rain));
 }
 
 /** Real point lights (lamps, bonfire) the scene may carry per quality. The rest of the lamps are emissive only. */
-export const LIGHT_BUDGET: Record<Quality, number> = { low: 0, medium: 2, high: 4 };
+export const LIGHT_BUDGET: Record<Quality, number> = { low: 4, medium: 4, high: 4 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 /** Fireflies per island view per quality. */
-export const FIREFLY_CAP: Record<Quality, number> = { low: 0, medium: 36, high: 90 };
+export const FIREFLY_CAP: Record<Quality, number> = { low: 90, medium: 90, high: 90 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 /** Mist sprites per island (Sleeper's Isle is the mistiest) per quality. */
 export function mistSprites(def: Pick<IslandDef, 'id'>, quality: Quality): number {
-  if (quality === 'low') return def.id === 'sleepers_isle' ? 5 : 0;
-  const base = def.id === 'sleepers_isle' ? 16 : 7;
-  return quality === 'high' ? base : Math.ceil(base * 0.6);
+  void quality; // same mist on every level (fairness: quality never changes what is in the world)
+  return def.id === 'sleepers_isle' ? 16 : 7;
 }
 
 /** A flag's cloth wave: per-vertex height offsets along the cloth (0 at the pole, 1 at the free edge). */

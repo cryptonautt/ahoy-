@@ -96,6 +96,10 @@ function start(defs: QuestDefs, p: LandProgress, id: QuestId): Step {
   s.quests[id] = 'active';
   s.objectives[id] = q.objectives.map(() => 0);
   const effects: QuestEffect[] = [{ t: 'quest_started', quest: id }];
+  for (const it of q.startItems ?? []) {
+    s.items[it.item] = itemCount(s, it.item) + it.qty;
+    effects.push({ t: 'item', item: it.item, qty: it.qty });
+  }
   // Things the player already did before accepting count (spec §15: optional discoveries in any order): items held,
   // containers searched, zones reached, encounters cleared. Repeat passes so `after` chains seed in order.
   for (let pass = 0; pass < q.objectives.length; pass++) {

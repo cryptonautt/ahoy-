@@ -3,7 +3,7 @@
 export const SALTBORN = 'saltborn_cay';
 
 export const ITEM = {
-  dagger: 'dagger_t1', cutlass: 'cutlass_t1', deagle: 'deagle_t1',      // contract weaponId(family, 1)
+  dagger: 'dagger_t1', cutlass: 'cutlass_t1', deagle: 'deagle_t1', rustySword: 'old_rusty_sword',      // contract weaponId(family, 1)
   ammoPistol: 'ammo_pistol',                                           // (reg) combat/weapons.ts
   salvage: 'salvage_scrap', driftwood: 'driftwood', crabClaw: 'crab_claw', seaSage: 'herb_sea_sage', // (reg)
   keyWatchtower: 'key_watchtower', chartNext: 'chart_saltborn_next',   // (reg, protected)
@@ -30,5 +30,5 @@ export const FLAG = {
 export const QUEST = {
   landing: 'q_saltborn_landing', wreck: 'q_saltborn_wreck', survive: 'q_saltborn_scavengers',
   village: 'q_saltborn_village', supplies: 'q_saltborn_supplies', dock: 'q_saltborn_dock',
-  ridge: 'q_saltborn_ridge', sail: 'q_saltborn_sail',
+  ridge: 'q_saltborn_ridge', sail: 'q_saltborn_sail', blade: 'q_saltborn_blade',
 } as const;

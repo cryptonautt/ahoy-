@@ -82,7 +82,7 @@ export function saltbornLayout(): SaltbornLayout {
   const netLanding = lay.settlements.find(s => s.name === 'Net Landing');
   if (!netLanding) throw new Error('saltborn: Net Landing hamlet missing from the generated layout');
   const pier = pierOf(def);
-  const keep: Pt[] = [village, ...lay.settlements.filter(s => s !== village), ...(pier ? [pier] : [])];
+  const keep: Pt[] = [village, ...lay.settlements.filter(s => s !== village), ...(pier ? [pier] : []), ...lay.pois];
 
   // Cove: far from the village on the shoreward side; ridge: high ground inland.
   const cove = findSite({ relMin: 0.62, relMax: 0.9, clear: 7, away: keep, awayMin: 55, salt: 301,

@@ -7,7 +7,7 @@ import { SPECIES, type Creature, type SpeciesId } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 
 /** Most creatures drawn at once. */
-export const CREATURE_CAP: Record<Quality, number> = { low: 22, medium: 40, high: 64 };
+export const CREATURE_CAP: Record<Quality, number> = { low: 64, medium: 64, high: 64 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 const SCHOOL = { reef_fish: 7, angelfish: 5 } as const;
 
 function hashId(id: string): number { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
