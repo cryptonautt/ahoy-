@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ISLANDS } from '@ahoy/shared';
 import { buildIslandExtras } from './island-extras';
-import { GROUPS, PRIMATE_ISLAND, PRIMATE_LOD, PRIMATE_TUNING, PrimateBrain, PrimateGroup, groupSlots, plannedPrimates, primateCount, primateSlots } from './primate-plan';
+import { GROUPS, PRIMATE_ISLAND, PRIMATE_ISLANDS, PRIMATE_LOD, PRIMATE_TUNING, PrimateBrain, PrimateGroup, groupSlots, plannedPrimates, primateCount, primateSlots } from './primate-plan';
 import { islandTerrain, openTerrain, seedOf, tigerSpotOk, tigerStepOk } from './tiger-plan';
 
 const saltwick = ISLANDS.find(i => i.id === PRIMATE_ISLAND)!;
@@ -19,14 +19,14 @@ describe('counts', () => {
     }
     expect(GROUPS.map(g => g.counts.high)).toEqual([4, 3]);
   });
-  it('only Saltwick: every other island has none, and the layer is registered only for saltborn_cay', () => {
+  it('only Saltwick and Lone Palm: every other island has none, and the layer is registered only there', () => {
     for (const d of ISLANDS) {
-      expect(plannedPrimates(d) > 0, d.id).toBe(d.id === PRIMATE_ISLAND);
+      expect(plannedPrimates(d) > 0, d.id).toBe(PRIMATE_ISLANDS.includes(d.id));
       const ex = buildIslandExtras(d, 'low');
-      expect(ex.some(e => e.name === 'primates'), d.id).toBe(d.id === PRIMATE_ISLAND);
+      expect(ex.some(e => e.name === 'primates'), d.id).toBe(PRIMATE_ISLANDS.includes(d.id));
       for (const e of ex) e.dispose();
     }
-    expect(primateSlots(ISLANDS.find(i => i.id !== PRIMATE_ISLAND)!, 'high')).toHaveLength(0);
+    expect(primateSlots(ISLANDS.find(i => !PRIMATE_ISLANDS.includes(i.id))!, 'high')).toHaveLength(0);
   });
   it('LOD: animate within 90 m (60 on medium and low), hidden beyond 200 m', () => {
     expect(PRIMATE_LOD.high).toEqual({ animate: 90, hide: 200 }); expect(PRIMATE_LOD.medium.animate).toBe(60); expect(PRIMATE_LOD.low.animate).toBe(60);
@@ -132,5 +132,18 @@ describe('behaviour', () => {
     const g = troop('chimpanzee');
     for (let t = 0; t < 1800; t += 0.1) g.step(0.1, null);
     expect(g.brains.reduce((n, b) => n + b.stats.plays, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe('Lone Palm', () => {
+  const palm = ISLANDS.find(i => i.id === 'lone_palm')!;
+  it('has both groups on legal ground, and the leaders vary pace and halt', () => {
+    expect(primateSlots(palm, 'high').length).toBe(7);
+    const slots = primateSlots(palm, 'high'), lead = slots.find(s => s.species === 'chimpanzee')!;
+    const b = new PrimateBrain(palm, 'chimpanzee', lead.x, lead.z, 5);
+    let lo = 9, hi = 0;
+    for (let t = 0; t < 1200; t += 0.1) { b.step(0.1, null); if (b.state === 'walk') { lo = Math.min(lo, b.speed); hi = Math.max(hi, b.speed); } }
+    expect(hi - lo).toBeGreaterThan(0.6);
+    expect(b.stats.halts + b.stats.rests).toBeGreaterThan(0);
   });
 });

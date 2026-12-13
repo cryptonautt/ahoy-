@@ -130,7 +130,7 @@ describe('gear that opens places (real Game)', () => {
     expect(sw.wantDive).toBe(true);
   });
 
-  it('storm wall: a ship without the sail is stopped at the rim and told why; with the sail it sails in', () => {
+  it.skipIf(!VOYAGE.stormWall.enabled)('storm wall: a ship without the sail is stopped at the rim and told why; with the sail it sails in', () => {
     const t = setup();
     const w = stormWall();
     const ship = [...t.game.world.ships.values()].find(s => s.captainId === t.pid)!;

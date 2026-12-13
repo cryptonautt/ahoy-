@@ -281,6 +281,7 @@ export class IslandMod {
    * told why (never a silent block). Cheap: a few ships, no allocation unless a ship actually hits the wall.
    */
   private stepStormWall(): void {
+    if (!VOYAGE.stormWall.enabled) return;
     const wall = stormWall();
     const sails = this.sailShips; sails.clear();
     for (const pl of this.game.players.values()) if (pl.shipId && canPassStormWall(this.game.land.progress(pl.id).items)) sails.add(pl.shipId);

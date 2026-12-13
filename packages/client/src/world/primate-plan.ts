@@ -13,7 +13,9 @@ import type { Species } from './primate-rig';
 
 export { LOAD_RANGE } from './tiger-plan';
 export const PRIMATE_ISLAND = 'saltborn_cay';
-export const isPrimateIsland = (def: Pick<IslandDef, 'id'>): boolean => def.id === PRIMATE_ISLAND;
+/** Every island with primates: Saltwick and Lone Palm (village Palmrest). */
+export const PRIMATE_ISLANDS: readonly string[] = ['saltborn_cay', 'lone_palm'];
+export const isPrimateIsland = (def: Pick<IslandDef, 'id'>): boolean => PRIMATE_ISLANDS.includes(def.id);
 
 // ───────── Counts ─────────
 
@@ -41,6 +43,9 @@ export const PRIMATE_TUNING = {
   startle: 6, look: 12,
   /** A follower keeps this far behind its leader (m). */
   followMin: 3, followMax: 8,
+  /** Pace changes while walking: the leader re-picks its speed every few seconds, from a slow amble to a brisk trot (m/s), and sometimes halts for a moment. */
+  pace: { chimpanzee: [0.35, 2.0], gorilla: [0.3, 1.7] } as Record<Species, [number, number]>,
+  paceSeconds: [3, 8], pHalt: 0.18, haltSeconds: [2, 5],
   restSeconds: [10, 24], poseSeconds: [3, 7], pRest: 0.7,
   /** Play: chance per second that a resting follower runs to a mate, and its longest run (s). */
   playPerSecond: 0.012, playSeconds: 4,
@@ -122,9 +127,10 @@ export class PrimateBrain {
   private poseTimer = 0;
   private tx = 0; private tz = 0; private hasTarget = false;
   private cruise = 0;
+  private paceTimer = 0; private halt = 0;
   private replans = 0;
   private playMate: PrimateBrain | null = null;
-  stats = { plans: 0, failedPlans: 0, startles: 0, plays: 0, blocked: 0, rests: 0, runSeconds: 0, walkSeconds: 0, restSeconds: 0 };
+  stats = { plans: 0, failedPlans: 0, startles: 0, plays: 0, blocked: 0, rests: 0, halts: 0, runSeconds: 0, walkSeconds: 0, restSeconds: 0 };
 
   constructor(terrain: TigerTerrain | IslandDef, species: Species, x: number, z: number, seed: number, silverback = false) {
     this.terrain = 'stepOk' in terrain ? terrain : islandTerrain(terrain);
@@ -221,6 +227,7 @@ export class PrimateBrain {
           const d = Math.hypot(s.x - this.x, s.z - this.z);
           if (d < 1.2 && this.leader.state === 'rest' && this.leader.speed < 0.1) this.startRest();
         } else if (!this.hasTarget || Math.hypot(this.tx - this.x, this.tz - this.z) < 1.8) this.decideLeader();
+        else this.varyPace(dt);
         break;
       }
       case 'run': {
@@ -239,6 +246,20 @@ export class PrimateBrain {
     // A follower that is resting but whose troop has moved off goes after it; far behind it hurries.
     if (this.leader && this.state === 'rest' && this.leader.state === 'walk' && this.slotDist() > T.followMin + 1.5) this.decide();
     this.steer(dt);
+  }
+  /** The leader changes its pace every few seconds (amble, walk, trot) and now and then halts to look around, then sets off again. */
+  private varyPace(dt: number): void {
+    const T = PRIMATE_TUNING;
+    if (this.halt > 0) {
+      this.halt -= dt; this.cruise = 0;
+      if (this.halt <= 0) { this.halt = 0; this.pose = 'stand'; this.cruise = this.range(T.pace[this.species]); this.paceTimer = this.range(T.paceSeconds); }
+      return;
+    }
+    this.paceTimer -= dt;
+    if (this.paceTimer > 0) return;
+    this.paceTimer = this.range(T.paceSeconds);
+    if (this.next() < T.pHalt) { this.halt = this.range(T.haltSeconds); this.cruise = 0; this.pose = this.next() < 0.5 ? 'look' : 'stand'; this.stats.halts++; }
+    else this.cruise = this.range(T.pace[this.species]);
   }
   private slotDist(): number { const s = this.slot(); return Math.hypot(s.x - this.x, s.z - this.z); }
   private decide(): void {
@@ -267,8 +288,8 @@ export class PrimateBrain {
       if (this.leader && this.state === 'walk') {
         // A follower slows to the pace it needs: hurries when far behind, strolls when close.
         const d = Math.hypot(this.tx - this.x, this.tz - this.z);
-        const pace = T.walk[this.species][1];
-        cruise = d > 16 ? T.run[this.species][0] : d > 6 ? pace * 1.5 : Math.min(pace * 1.2, 0.3 + 0.5 * d);
+        const pace = Math.max(0.5, this.leader.speed * 1.1);
+        cruise = d > 16 ? T.run[this.species][0] : d > 6 ? Math.max(pace * 1.5, 1.2) : Math.min(pace * 1.2, 0.3 + 0.5 * d);
         if (d < 0.6) cruise = 0;
       } else if (this.state === 'run') {
         const d = Math.hypot(this.tx - this.x, this.tz - this.z);
