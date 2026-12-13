@@ -13,6 +13,7 @@ import { glowTexture } from './settlements';
 import { buildDeadWood, type DeadWood } from './haunted-trees';
 import { HAUNTED_ISLAND } from './ruined-landing';
 import { buildSpirits } from './haunted-spirits';
+import { buildWraiths } from './haunted-wraiths';
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -78,6 +79,7 @@ export interface HauntedView extends IslandExtra {
   deadWood: DeadWood;
   mistSprites: THREE.Sprite[];
   wisps: THREE.Points | null;
+  wraiths: ReturnType<typeof buildWraiths>;
 }
 
 export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra | null {
@@ -147,6 +149,10 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
   // ── Shrouded figures, green grave-lights and a dark cloud canopy (medium and up). ──
   const spirits = buildSpirits(def, quality, haunts, glow);
   group.add(spirits.group);
+
+  // ── Floating wraiths: hooded reapers drifting over the whole island (visual only; all tiers). ──
+  const wraiths = buildWraiths(def, quality);
+  group.add(wraiths.group);
 
   // ── Crows: perched on dead trees, and a few circling the peak. ──
   const perchSpots = wood.perches;
@@ -228,7 +234,7 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
   let visibleNow = true;
 
   const view: HauntedView = {
-    name: 'haunted', group, stats, deadWood: wood, mistSprites: mist.map(m => m.s), wisps,
+    name: 'haunted', group, stats, deadWood: wood, mistSprites: mist.map(m => m.s), wisps, wraiths,
     update(c: IslandExtraCtx): void {
       const night = nightOf(c.daylight);
       // Beyond the island's surroundings only the dead wood stays drawn.
@@ -237,6 +243,7 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
       if (!show) return;
       const t = c.t;
       spirits.update(t, night, c.cam, def.x, def.z, c.rain);
+      wraiths.update(t, night, c.cam, def.x, def.z, c.rain, c.windDir ?? 0.6, c.wind);
       mistMat.opacity = 0.2 + 0.24 * night + 0.06 * c.rain;
       mistMat.color.set(c.daylight > 0.4 ? '#aebcc0' : '#5f7090');
       for (const m of mist) m.s.position.set(m.base.x + Math.sin(t * 0.05 + m.ph) * m.amp, m.base.y + Math.sin(t * 0.11 + m.ph * 2) * 0.25, m.base.z + Math.cos(t * 0.043 + m.ph) * m.amp);
@@ -292,7 +299,7 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
       }
     },
     dispose(): void {
-      wood.dispose(); spirits.dispose();
+      wood.dispose(); spirits.dispose(); wraiths.dispose();
       for (const o of owned) o.dispose();
       perchedMesh?.dispose(); flyMesh?.dispose();
       group.removeFromParent();

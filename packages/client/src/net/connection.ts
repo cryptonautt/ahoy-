@@ -12,7 +12,8 @@ export function serverUrl(): string {
   const q = new URLSearchParams(location.search).get('server');
   if (q) return q;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  // Dev (Vite on :5173): proxy /ws through Vite so Codespaces and other remote previews keep one origin.
+  // Dev (Vite on :5173): vite.config.ts proxies /ws to the game server, so the
+  // page's own origin works on localhost, over the network and behind Codespaces' per-port URLs alike.
   if (import.meta.env.DEV) return `${proto}://${location.host}/ws`;
   // Split hosting (static client on e.g. Vercel, game server on e.g. Railway): set VITE_SERVER_URL
   // at build time to the server's WebSocket URL, e.g. wss://ahoy-server.up.railway.app/ws.

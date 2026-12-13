@@ -586,7 +586,7 @@ export class IslandLayer {
       const wv = windVector(w.windDirection);
       v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });
       v.night.update(t, dt, close, sky.daylight, w.rain, w.wind);
-      for (const x of v.themed) x.update?.({ t, dt, focus, cam, daylight: sky.daylight, rain: w.rain, wind: w.wind, close });
+      for (const x of v.themed) x.update?.({ t, dt, focus, cam, daylight: sky.daylight, rain: w.rain, wind: w.wind, windDir: w.windDirection, close });
       if (close && v.night.lampGlow > 0.02) spots.push(...v.night.lightSpots());
     }
     this.lights?.update(spots, focus.x, focus.z, lampLevel(sky.daylight), t);

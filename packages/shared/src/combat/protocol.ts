@@ -34,7 +34,7 @@ export interface EnemyView { id: string; archetype: EnemyArchetypeId; x: number;
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const seq = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2 ** 31;
-const wid = (v: unknown): v is string => typeof v === 'string' && (/^[a-z]+_t[1-9]$/.test(v) || isFoundWeapon(v));
+const wid = (v: unknown): v is string => typeof v === 'string' && (/^[a-z]+_t[1-9]$/.test(v) || isFoundWeapon(v) || v === 'fists');
 const ammoOk = (v: unknown): v is AmmoKind | undefined => v === undefined || (typeof v === 'string' && (AMMO_KINDS as readonly string[]).includes(v));
 
 /** Strict parse of untrusted client input; returns null on anything malformed. */

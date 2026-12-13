@@ -15,8 +15,11 @@ import {
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
+import { archetypeForVillager } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
+import { applyBuildingDetail } from './building-textures';
+import { detailedBoatShed, detailedHut, detailedWell, dockExtras, stallExtras, timberBuilding } from './building-detail';
 import { HAUNTED_ISLAND, ruinedBuilding } from './ruined-landing';
 import { buildingModelsNow, loadBuildingModels, type BuildingModel, type BuildingModels, type BuildingSlot } from './env-models';
 
@@ -38,6 +41,9 @@ const TILES = ['#b4503a', '#a14733', '#bf5a3f'];
 const PLANK = '#6a4a30', PLANK_LIGHT = '#8a6a46', STONE = '#8d887e', STONE_DARK = '#6e695f', DOOR = '#4a3220', DIRT = '#7d633f';
 const AWNINGS: [string, string][] = [['#c0392b', '#f0e6d2'], ['#2e6da4', '#f0e6d2'], ['#d4a72c', '#f0e6d2'], ['#3f8a4c', '#f0e6d2']];
 const CANVAS = ['#d8c9a0', '#c7b78a', '#a9b9a0', '#b9946e'];
+
+/** Kinds whose detailed code-built recipes (building-detail.ts) are used even when buildings.glb has a model for them. Remove a kind to let its Blender model win again. */
+export const CODE_DETAILED: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['house', 'tavern', 'longhouse', 'storehouse', 'boat_shed', 'hut', 'well']);
 
 const pick = <T,>(arr: readonly T[], h: number): T => arr[Math.min(arr.length - 1, Math.floor(h * arr.length))];
 
@@ -84,59 +90,6 @@ export interface BuildOut {
   boats: number;
 }
 export const newBuildOut = (): BuildOut => ({ solid: new Mesher(), windows: new Mesher(), fires: [], smokes: [], beacons: [], boats: 0 });
-
-const barrel = (m: Mesher, x: number, z: number, d: Detail) => { m.cyl(x, 0, z, 0.4, 0.4, 0.8, d > 1 ? 8 : 6, '#7a5230', true); if (d > 1) m.cyl(x, 0.3, z, 0.43, 0.43, 0.08, 8, '#3a3a3a'); };
-const crate = (m: Mesher, x: number, y: number, z: number, s: number) => m.box(x, y, z, s, s, s, '#a07a48', '#b08a54');
-
-function houseLike(b: Building, o: BuildOut, d: Detail, opts: { porch?: boolean; sign?: boolean; ridgeX?: boolean } = {}): void {
-  const m = o.solid, win = o.windows, hv = hashStr(b.id);
-  const wall = b.kind === 'storehouse' || b.kind === 'boat_shed' ? PLANK_LIGHT : pick(WALLS, hashStr(b.id, 1));
-  const roofCol = b.roof === 'tile' ? pick(TILES, hashStr(b.id, 2)) : b.roof === 'thatch' ? pick(THATCH, hashStr(b.id, 2)) : PLANK;
-  m.box(0, 0, 0, b.w, b.h, b.d, wall, wall);
-  // A darker plinth.
-  if (d > 0) m.box(0, 0, 0, b.w + 0.12, 0.45, b.d + 0.12, STONE_DARK);
-  const rise = opts.ridgeX ? Math.max(1.3, b.d * 0.38) : Math.max(1.2, b.w * 0.34);
-  m.gable(0, b.h, 0, b.w, b.d, rise, 0.4, roofCol, wall, opts.ridgeX);
-  // Door (a little off centre) with a step.
-  const dx = opts.porch ? 0 : (hv - 0.5) * b.w * 0.35;
-  m.box(dx, 0.1, b.d / 2 + 0.03, 1.0, 1.9, 0.08, DOOR);
-  if (d > 0) m.box(dx, 0, b.d / 2 + 0.3, 1.5, 0.15, 0.6, STONE);
-  if (d > 0) {
-    const count = b.w > 9 ? 3 : 2;
-    for (let i = 0; i < count; i++) {
-      const wx = count === 2 ? (i ? 1 : -1) * Math.max(1.4, b.w * 0.28) : (i - 1) * b.w * 0.3;
-      if (Math.abs(wx - dx) < 1.0) continue;
-      win.box(wx, 1.15, b.d / 2 + 0.04, 0.7, 0.7, 0.06, '#ffffff');
-      if (d > 1) { m.box(wx, 1.05, b.d / 2 + 0.05, 0.9, 0.06, 0.08, DOOR); m.box(wx, 1.85, b.d / 2 + 0.05, 0.9, 0.06, 0.08, DOOR); }
-    }
-    if (d > 1) {
-      win.box(b.w / 2 + 0.04, 1.2, 0, 0.06, 0.7, 0.7, '#ffffff');
-      win.box(-b.w / 2 - 0.04, 1.2, 0, 0.06, 0.7, 0.7, '#ffffff');
-    }
-    // Chimney with smoke on some houses.
-    if (b.kind !== 'storehouse' && b.kind !== 'boat_shed' && hv < (b.kind === 'tavern' || b.kind === 'longhouse' ? 1 : 0.55)) {
-      const cx = opts.ridgeX ? b.w * 0.28 : b.w * 0.22, cz = opts.ridgeX ? -b.d * 0.1 : -b.d * 0.18;
-      m.box(cx, b.h + rise * 0.35, cz, 0.7, rise * 0.9 + 0.8, 0.7, STONE);
-      m.box(cx, b.h + rise * 0.35 + rise * 0.9 + 0.8, cz, 0.9, 0.12, 0.9, STONE_DARK);
-      const p = m.to(cx, b.h + rise * 0.35 + rise * 0.9 + 1.0, cz);
-      o.smokes.push({ x: p[0], y: p[1], z: p[2] });
-    }
-  }
-  if (opts.porch) {
-    m.box(0, 0, b.d / 2 + 1.4, b.w * 0.7, 0.28, 2.8, PLANK_LIGHT);
-    for (const sx of [-1, 1]) m.box(sx * b.w * 0.32, 0.28, b.d / 2 + 2.6, 0.2, 2.3, 0.2, PLANK);
-    m.lean(0, 2.55, b.d / 2 + 1.45, b.w * 0.7, 2.7, 0.55, 0.25, pick(TILES, hashStr(b.id, 5)));
-    if (d > 0) { barrel(m, -b.w / 2 - 0.9, b.d / 2 - 0.2, d); barrel(m, -b.w / 2 - 0.9, b.d / 2 + 0.7, d); crate(m, b.w / 2 + 1.0, 0, b.d / 2 + 0.3, 0.8); }
-  }
-  if (opts.sign) {
-    const sx = b.w / 2 + 0.55, sz = b.d / 2 + 1.5;
-    m.box(sx, 0, sz, 0.14, 3.1, 0.14, PLANK);
-    m.box(sx - 0.45, 2.85, sz, 0.9, 0.1, 0.1, PLANK);
-    m.box(sx - 0.55, 1.95, sz, 0.9, 0.75, 0.08, '#7a4a24', '#8a5a2e');
-    if (d > 0) m.box(sx - 0.55, 2.2, sz + 0.05, 0.4, 0.28, 0.04, '#d4a72c');
-  }
-  if (b.kind === 'storehouse' && d > 0) { crate(m, -b.w / 2 + 0.8, 0, b.d / 2 + 0.7, 0.9); crate(m, -b.w / 2 + 1.8, 0, b.d / 2 + 0.6, 0.7); crate(m, -b.w / 2 + 1.3, 0.9, b.d / 2 + 0.65, 0.7); barrel(m, b.w / 2 - 0.8, b.d / 2 + 0.7, d); }
-}
 
 function marketStall(b: Building, o: BuildOut, d: Detail): void {
   const m = o.solid, h = hashStr(b.id);
@@ -208,23 +161,6 @@ function dock(b: Building, o: BuildOut, d: Detail): void {
     m.box(bx, -0.1, bz + 2.0, 0.9, 0.4, 0.8, k ? '#7a4a2a' : '#3f6a8a', '#2a1c12');
     if (d > 0) m.box(bx, 0.15, bz, 1.0, 0.06, 0.5, PLANK_LIGHT);
   }
-}
-
-function well(b: Building, o: BuildOut, d: Detail): void {
-  const m = o.solid;
-  m.cyl(0, 0, 0, 1.15, 1.05, 1.0, d > 0 ? 10 : 6, STONE, true);
-  m.cyl(0, 0.9, 0, 0.8, 0.8, 0.02, d > 0 ? 10 : 6, '#2f5f7a', true);
-  for (const sx of [-1, 1]) m.box(sx * 0.95, 0, 0, 0.14, 2.3, 0.14, PLANK);
-  m.gable(0, 2.3, 0, 2.2, 1.5, 0.7, 0.15, pick(TILES, hashStr(b.id)), PLANK);
-  if (d > 0) m.box(0, 1.7, 0, 1.9, 0.08, 0.08, PLANK_LIGHT);
-}
-
-function hut(b: Building, o: BuildOut, d: Detail): void {
-  const m = o.solid;
-  const wall = pick(WALLS, hashStr(b.id, 1)), r = b.w / 2;
-  m.cyl(0, 0, 0, r, r, b.h * 0.72, d > 0 ? 8 : 6, wall);
-  m.cone(0, b.h * 0.72, 0, r + 0.5, 1.5, d > 0 ? 8 : 6, pick(THATCH, hashStr(b.id, 2)));
-  m.box(0, 0, r - 0.02, 0.8, 1.6, 0.08, DOOR);
 }
 
 function tent(b: Building, o: BuildOut): void {
@@ -306,24 +242,14 @@ export function placeBuildingModel(model: BuildingModel, b: Building, d: Detail,
 function proceduralBuilding(b: Building, d: Detail, o: BuildOut, ruined = false): void {
   if (ruined && ruinedBuilding(b, d, o)) return;   // Whisper Steps: the landing has fallen into ruin
   switch (b.kind) {
-    case 'house': houseLike(b, o, d); break;
-    case 'tavern': houseLike(b, o, d, { porch: true, sign: true }); break;
-    case 'longhouse': houseLike(b, o, d, { ridgeX: true }); break;
-    case 'storehouse': houseLike(b, o, d); break;
-    case 'boat_shed': {
-      const m = o.solid;
-      m.box(0, 0, 0, b.w, b.h, b.d, PLANK_LIGHT);
-      m.lean(0, b.h, 0, b.w, b.d, 1.0, 0.35, PLANK);
-      m.box(0, 0, b.d / 2 + 0.03, b.w * 0.55, b.h - 0.35, 0.08, DOOR);
-      if (d > 0) m.box(b.w / 2 + 1.0, 0, 0.4, 1.3, 0.5, 3.4, '#7a4a2a', '#2a1c12'); // a boat drawn up beside it
-      break;
-    }
-    case 'market_stall': marketStall(b, o, d); break;
+    case 'house': case 'tavern': case 'longhouse': case 'storehouse': timberBuilding(b, o, d); break;
+    case 'boat_shed': detailedBoatShed(b, o, d); break;
+    case 'market_stall': marketStall(b, o, d); stallExtras(b, o, d); break;
     case 'watchtower': watchtower(b, o, d); break;
     case 'lighthouse': lighthouse(b, o, d); break;
-    case 'dock': dock(b, o, d); o.boats += 2; break;
-    case 'well': well(b, o, d); break;
-    case 'hut': hut(b, o, d); break;
+    case 'dock': dock(b, o, d); dockExtras(b, o, d); o.boats += 2; break;
+    case 'well': detailedWell(b, o, d); break;
+    case 'hut': detailedHut(b, o, d); break;
     case 'tent': tent(b, o); break;
     case 'fishing_rack': fishingRack(b, o, d); break;
     case 'campfire': campfire(b, o, d); break;
@@ -346,7 +272,7 @@ export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOu
     if (pd > 0.1) o.solid.box(0, -pd + 0.02, 0, b.w + 0.7, pd, b.d + 0.7, DIRT, STONE_DARK);
   }
   const ruined = def.id === HAUNTED_ISLAND;
-  const model = ruined ? null : pickBuildingModel(models, b);
+  const model = ruined || CODE_DETAILED.has(b.kind) ? null : pickBuildingModel(models, b);
   if (!model) { proceduralBuilding(b, d, o, ruined); return; }
   // Effects from the recipe (built into a scratch output that is thrown away), geometry from the model.
   const scratch = newBuildOut();
@@ -411,7 +337,7 @@ export function buildIslandBuildings(def: IslandDef, quality: Quality, models?: 
   const lay = islandLayout(def);
   const out = newBuildOut();
   let n = 0, modelled = 0;
-  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (def.id !== HAUNTED_ISLAND && pickBuildingModel(models, b)) modelled++; }
+  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (def.id !== HAUNTED_ISLAND && !CODE_DETAILED.has(b.kind) && pickBuildingModel(models, b)) modelled++; }
   const paths = buildPaths(def, lay.paths);
   // Chimney smoke is a medium+ luxury; campfires and the beacon always glow.
   return {
@@ -580,6 +506,10 @@ export class VillagerCrowd {
       s.char.root.scale.setScalar(s.scale * (0.001 + 0.999 * e));
       s.char.root.visible = e > 0.01;
       if (pose !== s.pose) { s.pose = pose; s.char.setPose(pose); }
+      if (s.char.setLookTarget) {   // standing villagers glance toward the player when near (clamped neck turn)
+        const dx = focus.x - s.x, dz = focus.z - s.z, rel = Math.atan2(Math.sin(Math.atan2(dx, dz) - s.yaw), Math.cos(Math.atan2(dx, dz) - s.yaw));
+        s.char.setLookTarget(pose === 'walk' ? null : rel, 0, Math.hypot(dx, dz));
+      }
       s.char.update(dt, t);
     }
   }
@@ -596,7 +526,7 @@ export class VillagerCrowd {
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
-    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality });
+    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id), npcId: s.id });
     char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
     char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);
@@ -643,6 +573,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
   windows.userData.skipAutoShadow = true;
   const pathMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const solidMat = solid.material as THREE.MeshStandardMaterial;
+  applyBuildingDetail(solidMat, quality);   // shared grain / plaster / thatch / shingle detail (a no-op without a canvas)
   const paths = new THREE.Mesh(b.paths, pathMat);
   paths.receiveShadow = true; paths.userData.skipAutoShadow = true;
   group.add(solid, windows, paths);

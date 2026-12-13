@@ -3,6 +3,7 @@
 // flattens the result. The 0.764 key is the original warm-sunset palette (palette.ts / sky.ts defaults).
 import * as THREE from 'three';
 import type { AtmosphereState } from '@ahoy/shared';
+import { ambientFloor } from './sky-params';
 
 export interface Look {
   zenith: THREE.Color; mid: THREE.Color; horizon: THREE.Color;
@@ -21,15 +22,16 @@ export interface Look {
 type KeyDef = { t: number; zenith: string; mid: string; horizon: string; sun: string; light: string; lightI: number; hemiSky: string; hemiGround: string; hemiI: number; fill: string; fillI: number; deep: string; shallow: string; cloudLit: string; cloudShade: string; stars: number };
 
 const NIGHT: Omit<KeyDef, 't'> = {
-  zenith: '#0a1534', mid: '#1b2d5c', horizon: '#3a5482', sun: '#ffffff',
-  light: '#a9c0f2', lightI: 1.1, hemiSky: '#86a2dc', hemiGround: '#26324a', hemiI: 1.65, fill: '#8aa6dc', fillI: 0.4,
-  deep: '#0a2238', shallow: '#174c66', cloudLit: '#56688e', cloudShade: '#1c2540', stars: 1,
+  // Full-moon night: cool blue-white key (a real second sun), bright cool fill, readable sea (see sky-params.ts).
+  zenith: '#0d1a42', mid: '#233a70', horizon: '#4c6c9e', sun: '#ffffff',
+  light: '#bccfff', lightI: 2.0, hemiSky: '#9db6ee', hemiGround: '#34425e', hemiI: 1.9, fill: '#97b2e6', fillI: 0.6,
+  deep: '#0d2a46', shallow: '#1d5878', cloudLit: '#8196c2', cloudShade: '#27345c', stars: 1,
 };
 
 const KEYS: KeyDef[] = [
   { t: 0, ...NIGHT },
   { t: 0.12, ...NIGHT },
-  { t: 0.155, zenith: '#0f1a40', mid: '#30396b', horizon: '#80688a', sun: '#ffd8b0', light: '#b0b8e0', lightI: 0.6, hemiSky: '#8e98c8', hemiGround: '#2a2a3a', hemiI: 1.4, fill: '#8a9fd0', fillI: 0.32, deep: '#0a2337', shallow: '#17455a', cloudLit: '#8f7c9c', cloudShade: '#2e2e4c', stars: 0.55 },
+  { t: 0.155, zenith: '#0f1a40', mid: '#30396b', horizon: '#80688a', sun: '#ffd8b0', light: '#b4bde6', lightI: 1.5, hemiSky: '#98a4d2', hemiGround: '#303246', hemiI: 1.8, fill: '#8a9fd0', fillI: 0.32, deep: '#0a2337', shallow: '#17455a', cloudLit: '#8f7c9c', cloudShade: '#2e2e4c', stars: 0.55 },
   { t: 0.19, zenith: '#2a4078', mid: '#a77d97', horizon: '#ffab6e', sun: '#fff0c8', light: '#ffb27a', lightI: 1.1, hemiSky: '#ffcfaa', hemiGround: '#3e4656', hemiI: 1.4, fill: '#b6c9ec', fillI: 0.4, deep: '#0d3550', shallow: '#1f6f84', cloudLit: '#ffc49a', cloudShade: '#6e5a72', stars: 0.1 },
   { t: 0.225, zenith: '#3a5f9e', mid: '#c2a2a8', horizon: '#ffd3a3', sun: '#fff3d6', light: '#ffd2a0', lightI: 2.0, hemiSky: '#ffe2c8', hemiGround: '#5a5a52', hemiI: 1.5, fill: '#b6d9ec', fillI: 0.5, deep: '#0d4262', shallow: '#1f8296', cloudLit: '#fff0dc', cloudShade: '#a2939a', stars: 0 },
   { t: 0.3, zenith: '#3a72c4', mid: '#8fb9e6', horizon: '#d6e6f0', sun: '#fffaf0', light: '#fff1dc', lightI: 2.5, hemiSky: '#d9e8ff', hemiGround: '#74634f', hemiI: 1.65, fill: '#b6d9ec', fillI: 0.55, deep: '#0d4a6e', shallow: '#1d93a6', cloudLit: '#ffffff', cloudShade: '#a9b6c8', stars: 0 },
@@ -39,8 +41,8 @@ const KEYS: KeyDef[] = [
   { t: 0.73, zenith: '#2f5596', mid: '#a7a6c8', horizon: '#f3cf9e', sun: '#fff0cc', light: '#ffd09a', lightI: 2.35, hemiSky: '#e3dcec', hemiGround: '#7a6448', hemiI: 1.58, fill: '#b9cfe8', fillI: 0.5, deep: '#0d4462', shallow: '#1f8494', cloudLit: '#ffe2bc', cloudShade: '#9c90a6', stars: 0 },
   // Warm sunset: orange horizon, pink and violet sky, orange key light, violet-tinted shade (Update 04 reference).
   { t: 0.764, zenith: '#2a4479', mid: '#b27d8c', horizon: '#f5a26c', sun: '#fff0c8', light: '#ffbe86', lightI: 2.3, hemiSky: '#d6cfe2', hemiGround: '#72604c', hemiI: 1.6, fill: '#b0bfe0', fillI: 0.52, deep: '#0d3a57', shallow: '#1f7f8f', cloudLit: '#ffcaa0', cloudShade: '#806a86', stars: 0 },
-  { t: 0.81, zenith: '#18234e', mid: '#5c3f74', horizon: '#e07a5c', sun: '#ffc8a0', light: '#ff9a6a', lightI: 0.9, hemiSky: '#b6a8d8', hemiGround: '#3c3448', hemiI: 1.45, fill: '#8fa6d8', fillI: 0.4, deep: '#0b2c47', shallow: '#18586d', cloudLit: '#ff9e7a', cloudShade: '#4c3b5e', stars: 0.15 },
-  { t: 0.85, zenith: '#0b1438', mid: '#28295c', horizon: '#544874', sun: '#ffb090', light: '#a8b4e6', lightI: 0.55, hemiSky: '#8290c8', hemiGround: '#262836', hemiI: 1.4, fill: '#7d99cc', fillI: 0.32, deep: '#081f33', shallow: '#123e55', cloudLit: '#6c5f86', cloudShade: '#262640', stars: 0.6 },
+  { t: 0.81, zenith: '#18234e', mid: '#5c3f74', horizon: '#e07a5c', sun: '#ffc8a0', light: '#ff9a6a', lightI: 1.5, hemiSky: '#b6a8d8', hemiGround: '#3c3448', hemiI: 1.8, fill: '#8fa6d8', fillI: 0.4, deep: '#0b2c47', shallow: '#18586d', cloudLit: '#ff9e7a', cloudShade: '#4c3b5e', stars: 0.15 },
+  { t: 0.85, zenith: '#0b1438', mid: '#28295c', horizon: '#544874', sun: '#ffb090', light: '#aebbec', lightI: 1.75, hemiSky: '#8a9ad0', hemiGround: '#2c3044', hemiI: 1.85, fill: '#7d99cc', fillI: 0.32, deep: '#081f33', shallow: '#123e55', cloudLit: '#6c5f86', cloudShade: '#262640', stars: 0.6 },
   { t: 0.9, ...NIGHT },
   { t: 1, ...NIGHT },
 ];
@@ -114,6 +116,19 @@ export function gradeWeather(look: Look, a: AtmosphereState): Look {
   look.hemiI *= 1 + 0.12 * o - 0.2 * storm;
   look.fillI *= 1 - 0.3 * o;
   look.stars *= 1 - o;
+  return look;
+}
+
+/**
+ * Night ambient floor: whatever the weather, the hemisphere light at night never falls below ambientFloor(daylight)
+ * (luminance x intensity), so storms and overcast stay readable. No-op by day. Call after gradeWeather.
+ */
+export function applyNightFloor(look: Look, daylight: number): Look {
+  const floor = ambientFloor(daylight);
+  if (floor <= 0) return look;
+  const lum = Math.max(1e-3, luminance(look.hemiSky));
+  const cur = lum * look.hemiI;
+  if (cur < floor) look.hemiI = Math.min(look.hemiI * 2.5, floor / lum);
   return look;
 }
 

@@ -56,6 +56,9 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
     const { sent } = mk();
     const atk = contextActions().find((a) => a.id === 'combat-attack')!;
     expect(atk.cls).toBe('ctx-weapon');
+    atk.onPress(); atk.onRelease!();   // first press only draws the sheathed weapon
+    expect(sent.filter((i) => i.t === 'combat_attack')).toHaveLength(0);
+    expect(atk.label).toMatch(/^attack/i);
     atk.onPress(); atk.onRelease!();
     expect(sent.filter((i) => i.t === 'combat_attack')).toHaveLength(1);
     const guard = contextActions().find((a) => a.id === 'combat-guard')!; guard.onPress();
@@ -69,12 +72,32 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   it('a lone Old Rusty Sword is auto-equipped and the button attacks with it', () => {
     const { sent } = mk({ tiers: {}, found: ['old_rusty_sword'] });
     expect(ids()).toEqual(['combat-attack', 'combat-equipment']);   // no guard, no reload, nothing to swap to
-    contextActions().find((a) => a.id === 'combat-attack')!.onPress();
+    const btn = contextActions().find((a) => a.id === 'combat-attack')!;
+    expect(btn.label).toMatch(/^draw sword/i); btn.onPress(); btn.onRelease!();   // sheathed: the first press draws
+    btn.onPress();
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'old_rusty_sword' });
   });
-  it('unarmed shows only Gear on foot, and no attack button', () => {
-    mk({ tiers: {} });
-    expect(ids()).toEqual(['combat-equipment']);
+  it('unarmed shows Fight (fists) and Gear on foot; Fight punches through the built-in fists', () => {
+    const { sent } = mk({ tiers: {} });
+    expect(ids()).toEqual(['combat-attack', 'combat-equipment']);
+    const btn = contextActions().find((a) => a.id === 'combat-attack')!;
+    expect(btn.label).toMatch(/^fight/i);
+    btn.onPress(); btn.onRelease!();
+    expect(sent.find((i) => i.t === 'combat_switch')).toMatchObject({ weapon: 'fists' });
+    expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'fists' });
+  });
+  it('a sheathed weapon is drawn by the button, then Sheathe appears and puts it away', () => {
+    const { ch } = mk();
+    const btn = contextActions().find((a) => a.id === 'combat-attack')!;
+    expect(btn.label).toMatch(/^draw sword/i);
+    expect(ids()).not.toContain('combat-sheathe');
+    btn.onPress(); btn.onRelease!();
+    expect(ids()).toContain('combat-sheathe');
+    contextActions().find((a) => a.id === 'combat-sheathe')!.onPress();
+    expect(ids()).not.toContain('combat-sheathe'); void ch;
+  });
+  it('at the helm there is no Fight button', () => {
+    const { st } = mk(); st.stance = 'helm'; expect(ids()).toEqual([]);
   });
   it('dispose unregisters buttons and listeners', () => {
     const { sent } = mk(); installed!.dispose(); installed = null;

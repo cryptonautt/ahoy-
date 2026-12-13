@@ -8,6 +8,7 @@ import { SHIP_CLASSES } from './balance.js';
 import { SHALLOWS_DEPTH, groundY, inIslandShallows, islandNear, landAt, seabedDepth, type IslandDef } from './islands.js';
 import { pushOutOfStructures } from './settlements.js';
 import { onPier } from './docking.js';
+import { caveEntrancePadY } from './caves.js';
 import { pointInHull } from './rules/index.js';
 import type { ShipClassId } from './types.js';
 
@@ -221,6 +222,8 @@ export function climbSpeedFactor(grade: number): number {
 export function limitClimb(px: number, pz: number, nx: number, nz: number): { x: number; z: number; blocked: boolean } {
   const dx = nx - px, dz = nz - pz, len = Math.hypot(dx, dz);
   if (len < 1e-6) return { x: nx, z: nz, blocked: false };
+  // The floor of a cave entrance's recess is a level pad (cut into the hill): walking along it climbs nothing.
+  if (caveEntrancePadY(px, pz) !== null && caveEntrancePadY(nx, nz) !== null) return { x: nx, z: nz, blocked: false };
   const h0 = groundY(px, pz);
   if (h0 < 0.4 && groundY(nx, nz) < 0.4) return { x: nx, z: nz, blocked: false };
   const ux = dx / len, uz = dz / len, P = WALK_SLOPE.probe;

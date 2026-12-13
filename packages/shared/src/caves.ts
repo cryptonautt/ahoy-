@@ -14,58 +14,17 @@
 import { ISLANDS, groundY, hash, noise2, shoreRadius, type IslandDef } from './islands.js';
 import { FALLS_MOUTH, HUSHWATER_ID, waterfallOf } from './hushwater.js';
 import { ZONE_OFFSETS } from './islands-mod/biomes.js';
-import { islandLayout, type Settlement } from './settlements.js';
+import { islandLayout, setRecessProbe, type Settlement } from './settlements.js';
 import type { Poi, PoiPart } from './island-pois.js';
+import { TEMPLATES, type PartKind } from './cave-templates.js';
+import { arenaColliders, arenaCanon, laneDist, planCaveFeatures, type CaveCollider, type CaveFeature, type CaveFns, type TrailMark } from './cave-features.js';
 
 
 const TAU = Math.PI * 2;
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 const smooth = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// ───────── Interior templates ─────────
-
-/** A chamber / junction of a cave in local metres: u across, v deeper into the rock. */
-interface Node { u: number; v: number; r: number }
-interface Template {
-  nodes: Node[];
-  edges: [number, number][];
-  /** Index of the node with a pool (floor dips, water surface). */
-  pool?: number;
-  /** Node indexes with a treasure spot, shallowest first, and the deepest/hidden nook last. */
-  treasure: number[];
-  /** Nodes where animals live. */
-  wild: number[];
-}
-
-const TEMPLATES: Record<string, Template> = {
-  winding: {
-    nodes: [{ u: 0, v: 0, r: 1.9 }, { u: 0, v: 9, r: 2.1 }, { u: -6, v: 17, r: 4.6 }, { u: 4, v: 26, r: 2.3 }, { u: 10, v: 34, r: 5.6 }, { u: 3, v: 42, r: 2.5 }, { u: -6, v: 49, r: 3.6 }],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]], pool: 4, treasure: [2, 6], wild: [2, 4, 3],
-  },
-  fork: {
-    nodes: [{ u: 0, v: 0, r: 1.9 }, { u: 0, v: 10, r: 2.2 }, { u: 0, v: 18, r: 5 }, { u: -9, v: 25, r: 2.1 }, { u: -15, v: 33, r: 4 }, { u: 8, v: 26, r: 2.1 }, { u: 13, v: 35, r: 4.6 }],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [2, 5], [5, 6]], pool: 6, treasure: [2, 4], wild: [2, 6, 5],
-  },
-  grotto: {
-    nodes: [{ u: 0, v: 0, r: 2 }, { u: 2, v: 8, r: 2.4 }, { u: 0, v: 20, r: 8.5 }, { u: -9, v: 30, r: 2.4 }, { u: -14, v: 38, r: 3.6 }, { u: 10, v: 28, r: 2.2 }, { u: 15, v: 35, r: 3.2 }],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [2, 5], [5, 6]], pool: 2, treasure: [4, 6], wild: [2, 3, 5],
-  },
-  // Hushwater's cave behind the waterfall (about 150 m deep): the great entrance hall, a pool hall, a winding gallery with a side
-  // vault and an east alcove, a long tunnel, and at the very back a huge circular boss arena (node 8, r 34, see `CaveDef.arena`).
-  cavern: {
-    nodes: [
-      { u: 0, v: 0, r: 8.6 }, { u: 0, v: 12, r: 10 }, { u: -4, v: 27, r: 14 },            // 0-2: mouth, antechamber, pool hall
-      { u: 6, v: 44, r: 6 }, { u: 15, v: 54, r: 8.5 }, { u: 26, v: 68, r: 12 },             // 3-5: winding gallery
-      { u: 15, v: 84, r: 6.5 }, { u: 2, v: 96, r: 7.5 }, { u: 0, v: 124, r: 34 },           // 6-8: long tunnel, boss arena
-      { u: -24, v: 33, r: 7 }, { u: -33, v: 49, r: 9 }, { u: 44, v: 76, r: 8 },             // 9-11: side vault, east alcove
-    ],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [2, 9], [9, 10], [5, 11]], pool: 2, treasure: [10, 11], wild: [2, 5, 3],
-  },
-  crevice: {
-    nodes: [{ u: 0, v: 0, r: 1.6 }, { u: 3, v: 7, r: 1.7 }, { u: -1, v: 14, r: 1.8 }, { u: -5, v: 22, r: 2.6 }, { u: -2, v: 30, r: 4 }, { u: 5, v: 36, r: 1.9 }, { u: 9, v: 44, r: 4.2 }],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]], pool: 4, treasure: [4, 6], wild: [3, 4, 2],
-  },
-};
+// ───────── Interior templates: see cave-templates.ts ─────────
 
 // ───────── Specs: every island gets its own caves ─────────
 
@@ -117,8 +76,8 @@ const SPECS: Record<string, CaveSpec[]> = {
 /** Stable slot of every cave (island order, then spec order): decides where its interior sits. */
 const SLOTS: string[] = ISLANDS.flatMap(i => (SPECS[i.id] ?? []).map(s => `${i.id}.${s.key}`));
 const SLOT_X0 = -1000, SLOT_DX = 220, SLOT_Z = -1128;
-/** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep. */
-const INTERIOR_REACH = 170;
+/** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep (the islands end at z = -450). */
+const INTERIOR_REACH = 300;
 
 // ───────── Public types ─────────
 
@@ -147,8 +106,20 @@ export interface CaveDef {
   spawn: { x: number; z: number };
   exit: { x: number; z: number; r: number };
   baseY: number;
-  nodes: { x: number; z: number; r: number }[];
+  /** Chambers and junctions: `y` is the floor level above `baseY` (ramps up to a high gallery). */
+  nodes: { x: number; z: number; r: number; y?: number }[];
   edges: [number, number][];
+  /** What each node is (entrance hall, pool, squeeze, crystal grotto ...): the dressing gives every part its own look. */
+  zones: PartKind[];
+  /** The way on: node indexes from the mouth to the deepest chamber (torches, trail and markers follow it). */
+  main: number[];
+  /** True when some node is raised (the floor height then blends the nodes' levels). */
+  elevated: boolean;
+  /** Solid features (stalagmites, columns, boulders, crates, posts ...) and everything that stops a walker: circles in world metres. */
+  features: CaveFeature[];
+  colliders: CaveCollider[];
+  /** Footprints of the worn trail along the way on. */
+  trail: TrailMark[];
   pool: { x: number; z: number; r: number; waterY: number } | null;
   containers: CaveContainer[];
   creatures: CaveCreature[];
@@ -194,13 +165,38 @@ export function caveDepth(c: CaveDef, x: number, z: number): Nearest {
   return { d: best, r: rr };
 }
 
+/**
+ * Floor level of the raised parts (ramps, the high gallery) above the base: the nodes' levels blended along the passages. Blended
+ * smoothly (a softmax by depth inside each passage), so there is no seam where two passages meet and the floor is continuous.
+ */
+export function caveElev(c: CaveDef, x: number, z: number): number {
+  if (!c.elevated) return 0;
+  const nodes = c.nodes;
+  let top = -1e9;
+  for (const [a, b] of c.edges) {
+    const A = nodes[a]!, B = nodes[b]!, abx = B.x - A.x, abz = B.z - A.z, l2 = abx * abx + abz * abz || 1;
+    const t = Math.max(0, Math.min(1, ((x - A.x) * abx + (z - A.z) * abz) / l2));
+    const d = A.r + (B.r - A.r) * t - Math.hypot(x - (A.x + abx * t), z - (A.z + abz * t));
+    if (d > top) top = d;
+  }
+  let ws = 0, es = 0;
+  for (const [a, b] of c.edges) {
+    const A = nodes[a]!, B = nodes[b]!, abx = B.x - A.x, abz = B.z - A.z, l2 = abx * abx + abz * abz || 1;
+    const t = Math.max(0, Math.min(1, ((x - A.x) * abx + (z - A.z) * abz) / l2));
+    const d = A.r + (B.r - A.r) * t - Math.hypot(x - (A.x + abx * t), z - (A.z + abz * t));
+    const w = Math.exp(Math.max(-30, (d - top) * 0.7));
+    ws += w; es += w * ((A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t);
+  }
+  return es / (ws || 1);
+}
+
 export function caveFloorY(c: CaveDef, x: number, z: number): number {
   const { d, r } = caveDepth(c, x, z);
   const bump = (noise2(x * 0.55, z * 0.55, c.seed + 3) - 0.5) * 0.4 + (noise2(x * 0.17, z * 0.17, c.seed + 5) - 0.5) * 0.5;
-  let y = c.baseY + bump;
+  let y = c.baseY + bump + caveElev(c, x, z);
   if (c.pool) {
     const pd = Math.hypot(x - c.pool.x, z - c.pool.z);
-    y -= 0.62 * (1 - smooth(c.pool.r * 0.45, c.pool.r * 0.95, pd));
+    y -= 0.62 * (1 - smooth(c.pool.r * 0.25, c.pool.r * 1.0, pd));
   }
   const H = caveRoofHeight(c, x, z, r);
   // Walls: the floor slopes up toward the rock, meeting the roof at depth -WALL_SOFT.
@@ -209,14 +205,14 @@ export function caveFloorY(c: CaveDef, x: number, z: number): number {
 }
 function caveRoofHeight(c: CaveDef, x: number, z: number, r: number): number {
   // (halls wider than 9 m, such as Hushwater's, get proper vaults; every older cave is narrower, so none of them changes)
-  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72) + Math.min(5.5, Math.max(0, r - 9) * 1.1) + Math.min(9, Math.max(0, r - 16) * 0.5);
+  return 4.0 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72) + Math.min(5.5, Math.max(0, r - 9) * 1.1) + Math.min(9, Math.max(0, r - 16) * 0.5);
 }
 export function caveRoofY(c: CaveDef, x: number, z: number): number {
   const { d, r } = caveDepth(c, x, z);
   const H = caveRoofHeight(c, x, z, r);
   const s = smooth(-WALL_SOFT, 1.6, d);
   const bump = (noise2(x * 0.4, z * 0.4, c.seed + 13) - 0.5) * 0.7;
-  return c.baseY + H * 0.5 + (H * 0.5 + bump) * s;
+  return c.baseY + caveElev(c, x, z) + H * 0.5 + (H * 0.5 + bump) * s;
 }
 /** Surface (water) height of the pool, or null. */
 export function caveWaterAt(c: CaveDef, x: number, z: number): number | null {
@@ -280,6 +276,15 @@ const MOUTH_DIMS: Record<MouthStyle, { w: [number, number]; h: [number, number];
   overhang: { w: [4.6, 6.2], h: [3.8, 5.0], n: [3.2, 4.5] },
   aframe: { w: [2.8, 4.0], h: [6.5, 8.5], n: [1.0, 1.0] },
 };
+/** The generous mouths every cave is built with now (at least 6 m wide and 5 m tall: a clearly hollow opening you can see into). */
+const ROOMY_DIMS: Record<MouthStyle, { w: [number, number]; h: [number, number]; n: [number, number] }> = {
+  arch: { w: [3.4, 4.8], h: [6.0, 8.2], n: [2.2, 3.0] },
+  fissure: { w: [3.0, 3.6], h: [8.6, 11.2], n: [1.0, 1.5] },
+  overhang: { w: [4.8, 6.4], h: [5.2, 6.4], n: [3.2, 4.5] },
+  aframe: { w: [3.2, 4.2], h: [7.2, 9.0], n: [1.0, 1.0] },
+};
+/** How much deeper the recess is than its site was searched for (the extra length is hill, so the way in reads as a long hollow). */
+const RECESS_EXTRA = 8;
 const lerp = (r: [number, number], t: number): number => r[0] + (r[1] - r[0]) * t;
 
 /** Half-width (m) of the opening at height y above the floor: the curve of the arch. */
@@ -291,11 +296,11 @@ export function mouthHalfWidthAt(m: Mouth, y: number): number {
 }
 
 /** A cave's mouth: its style, size and the rocks of its face. Deterministic from the cave's seed, so every cave differs. */
-function mouthFor(seed: number, hidden: number, slot: number, big = false): Mouth {
+function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy = false): Mouth {
   const h = (i: number, k = 31): number => hash(i, k, seed);
   const style = MOUTH_STYLES[(Math.max(0, slot) + Math.floor(h(1) * 3)) % MOUTH_STYLES.length]!;
-  const d = MOUTH_DIMS[style];
-  const halfW = lerp(d.w, h(2)), height = lerp(d.h, h(3)), depth = 8 + h(4) * 4.5, exp = lerp(d.n, h(5));
+  const d = (roomy ? ROOMY_DIMS : MOUTH_DIMS)[style];
+  const halfW = lerp(d.w, h(2)), height = lerp(d.h, h(3)), depth = 8 + h(4) * 4.5 + (roomy && !big ? RECESS_EXTRA : 0), exp = lerp(d.n, h(5));
   const skew = (h(6) - 0.5) * 0.7 * halfW, thick = 2.4 + h(7) * 1.8;
   const rocks: FacadeRock[] = [];
   const add = (u: number, w: number, r: number, hh: number, kind: FacadeRock['kind'], lift: number, i: number): void => {
@@ -311,7 +316,7 @@ function mouthFor(seed: number, hidden: number, slot: number, big = false): Mout
   // The rock mass behind and above: this is what makes the entrance read as a hillside.
   const mass = 3 + Math.round(h(20) * 2);
   for (let i = 0; i < mass; i++) add((i - (mass - 1) / 2) * (4.2 + h(21 + i) * 3) + (h(26 + i) - 0.5) * 2, -depth - 1.5 - h(30 + i) * 4, 4.6 + h(35 + i) * 3.4, height * (0.9 + h(40 + i) * 0.9) + 1.5, 'crag', -1.5, 20 + i);
-  add(skew * 0.5, -depth * 0.5, halfW + thick + 1.2, height * 0.55 + 1.8, 'crag', height * 0.5, 50);
+  add(skew * 0.5, -depth * 0.5, halfW + thick + 1.2, height * 0.55 + 1.8, 'crag', height * 0.93, 50);   // sits ON the roof of the tunnel, never inside it
   // Flank outcrops of mixed size, further out on a randomly leaning side.
   const flank = 4 + Math.round(h(55) * 3);
   for (let i = 0; i < flank; i++) {
@@ -332,8 +337,33 @@ function mouthFor(seed: number, hidden: number, slot: number, big = false): Mout
   for (let i = 0; i < 7; i++) add((h(110 + i) - 0.5) * 2 * (halfW - 0.4), 0.3 + h(118 + i) * 5.4, 0.18 + h(126 + i) * 0.34, 0.18 + h(134 + i) * 0.3, i % 3 === 0 ? 'rock' : 'pebble', -0.05, 110 + i);
   const ferns = Array.from({ length: 4 + Math.round(hidden * 5) }, (_, i) => ({ u: (i % 2 ? 1 : -1) * (halfW + 0.6 + h(140 + i) * 3.6), w: 0.4 + h(150 + i) * 4.4, s: 0.8 + h(160 + i) * 0.9 }));
   const vines = Array.from({ length: 3 + Math.round(h(170) * 5) }, (_, i) => (h(171 + i) - 0.5) * 1.7 * halfW);
-  if (big) return bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines });
-  return { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+  const m: Mouth = big ? bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines }) : { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+  return roomy ? keepOpeningClear(m) : m;
+}
+
+/** The corridor of the opening: across the arch's width, from just inside the back wall out to the approach in front of the mouth. */
+export const MOUTH_CORRIDOR_OUT = 8;
+/** Does a rock of the face stand in the opening? Only rocks above the arch (roof, lintel) and low rubble may overlap it. */
+export function rockIntrudes(m: Mouth, r: FacadeRock): boolean {
+  if (r.kind === 'pebble' || r.lift > m.height * 0.8 || r.h < 0.6) return false;
+  const reach = r.r * 0.85, hw = m.halfW * 0.97;
+  if (r.w - reach > MOUTH_CORRIDOR_OUT || r.w + reach < -m.depth - 0.2) return false;
+  return Math.abs(r.u) - reach < hw;
+}
+/**
+ * The face of a cave is made of big rocks; some of the old random placements stood IN the opening (a roof boulder hanging half way
+ * down the tunnel, buttresses leaning over the doorway, the hill's rock mass poking through the back wall) so the mouth read as
+ * blocked. Move every such rock out of the corridor: the hill mass back behind the end wall, the face rocks sideways.
+ */
+function keepOpeningClear(m: Mouth): Mouth {
+  const rocks = m.rocks.map(r => {
+    if (!rockIntrudes(m, r)) return r;
+    const reach = r.r * 0.85;
+    if (r.w < -2) return { ...r, w: -m.depth - 0.4 - reach - 0.3 };
+    const sign = r.u < 0 ? -1 : 1;
+    return { ...r, u: sign * (m.halfW * 0.97 + reach + 0.15) };
+  });
+  return { ...m, rocks };
 }
 
 /** The waterfall cave's mouth: a tall, wide arch (hushwater.ts holds its size, because the terrain is shaped round it). */
@@ -365,6 +395,24 @@ function buildEntrance(cx: number, cz: number, yaw: number, m: Mouth): { solids:
   }
   return { solids };
 }
+/** Where the two torch posts beside the mouth stand (clear of the face's rocks): the client draws them there, and they are solid. */
+export function entrancePostSpots(c: Pick<CaveDef, 'x' | 'z' | 'yaw' | 'padY' | 'mouth'>): { x: number; z: number; groundY: number }[] {
+  const m = c.mouth, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), out: { x: number; z: number; groundY: number }[] = [];
+  const at = (u: number, w: number): [number, number] => [c.x + u * cy + w * sy, c.z - u * sy + w * cy];
+  const solid = m.rocks.filter(r => r.kind !== 'pebble' && r.lift <= 1.5 && r.r >= 0.5);
+  for (const side of [-1, 1]) {
+    let best: { u: number; w: number; s: number } | null = null;
+    for (let u = m.halfW + 0.15; u <= m.halfW + 3.2; u += 0.3) for (let w = 0.6; w <= 5; w += 0.35) {
+      if (solid.some(r => Math.hypot(side * u - r.u, w - r.w) < r.r * 0.85 + 0.45)) continue;
+      const s = Math.abs(u - (m.halfW + 0.9)) + Math.abs(w - 1.8) * 0.7;
+      if (!best || s < best.s) best = { u: side * u, w, s };
+    }
+    const b = best ?? { u: side * (m.halfW + 0.9), w: 2.4, s: 0 }, [x, z] = at(b.u, b.w);
+    out.push({ x, z, groundY: Math.max(groundY(x, z), c.padY - 0.6) });
+  }
+  return out;
+}
+
 /** A point `d` metres from node a toward node b. */
 function along(a: { x: number; z: number }, b: { x: number; z: number }, d: number): { x: number; z: number } { const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return { x: a.x + (b.x - a.x) / l * d, z: a.z + (b.z - a.z) / l * d }; }
 function entPoint(f: { at(u: number, w: number): { x: number; z: number } }, u: number, w: number, r: number) { const p = f.at(u, w); return { x: p.x, z: p.z, r }; }
@@ -383,6 +431,8 @@ export function caveEntrancePadY(x: number, z: number): number | null {
   }
   return null;
 }
+
+setRecessProbe((x, z) => caveEntrancePadY(x, z) !== null);
 
 // ───────── Placement ─────────
 
@@ -452,18 +502,22 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
   const seed = caveSeed(def, si);
   const tpl = TEMPLATES[spec.template]!;
   const origin = { x: SLOT_X0 + SLOT_DX * slot, z: SLOT_Z };
+  // Half the caves of a template run the other way round (mirrored across the entrance axis), so no two look alike.
+  const flip = !tpl.arena && (seed & 1) === 1 ? -1 : 1;
   // The tunnel behind the mouth is as wide as the mouth: the first two chambers open up to match it.
-  const nodes = tpl.nodes.map((n, i) => ({ x: origin.x + n.u, z: origin.z + n.v, r: i === 0 ? Math.max(n.r, Math.min(4.6, mouth.halfW * 0.92)) : i === 1 ? Math.max(n.r, Math.min(4.2, mouth.halfW * 0.78)) : n.r }));
+  const nodes = tpl.nodes.map((n, i) => ({ x: origin.x + n.u * flip, z: origin.z + n.v, r: i === 0 ? Math.max(n.r, Math.min(7, mouth.halfW * 0.95)) : i === 1 ? Math.max(n.r, Math.min(6.5, mouth.halfW * 0.8)) : n.r, ...(n.y ? { y: n.y } : {}) }));
   const f = entranceFrame(site.x, site.z, site.yaw);
   const enterP = f.at(0, -mouth.depth + 1.1), outP = f.at(0, 4.2 + mouth.halfW * 0.4);
   const ent = buildEntrance(site.x, site.z, site.yaw, mouth);
+  for (const p of entrancePostSpots({ x: site.x, z: site.z, yaw: site.yaw, padY: site.padY, mouth })) ent.solids.push({ x: p.x, z: p.z, r: 0.16 });
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   for (const n of nodes) { x0 = Math.min(x0, n.x - n.r - 4); x1 = Math.max(x1, n.x + n.r + 4); z0 = Math.min(z0, n.z - n.r - 4); z1 = Math.max(z1, n.z + n.r + 4); }
   const cave: CaveDef = {
     id, islandId: def.id, name: spec.name, blurb: spec.blurb, template: spec.template,
     x: site.x, z: site.z, yaw: site.yaw, enter: { x: enterP.x, z: enterP.z, r: 1.15 + mouth.halfW * 0.22 }, outside: outP, padY: site.padY,
     origin, spawn: along(nodes[0]!, nodes[1]!, 3.6), exit: { x: nodes[0]!.x, z: nodes[0]!.z, r: 1.1 },
-    baseY: BASE_Y, nodes, edges: tpl.edges, pool: null, containers: [], creatures: [], snakes: [], mouth, parts: [], solids: ent.solids, decor: [], bounds: { x0, z0, x1, z1 }, seed, hidden: spec.hidden >= 0.55,
+    baseY: BASE_Y, nodes, edges: tpl.edges, zones: tpl.nodes.map(n => n.part), main: tpl.main, elevated: nodes.some(n => !!n.y), features: [], colliders: [], trail: [],
+    pool: null, containers: [], creatures: [], snakes: [], mouth, parts: [], solids: ent.solids, decor: [], bounds: { x0, z0, x1, z1 }, seed, hidden: spec.hidden >= 0.55,
   };
   if (tpl.pool !== undefined) {
     const n = nodes[tpl.pool]!;
@@ -481,6 +535,7 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
       const x = n.x + Math.cos(a) * rr, z = n.z + Math.sin(a) * rr;
       if (caveDepth(cave, x, z).d < 0.9) continue;
       if (cave.pool && Math.hypot(x - cave.pool.x, z - cave.pool.z) < cave.pool.r + 0.7) continue;
+      if (t < 28 && laneDist(cave, x, z) < 2.7) continue;          // keep props off the way through (relaxed in the tightest nooks)
       return { x, z };
     }
     return { x: n.x, z: n.z - n.r * 0.3 };
@@ -523,20 +578,35 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
       ci++;
     }
   }
-  // Dressing: lanterns near the way in, old crates and bones in the chambers, glow moss in the damp ones.
-  cave.decor.push({ kind: 'lantern', x: nodes[1]!.x + 1.1, z: nodes[1]!.z, yaw: 0 });
+  // Dressing: a lantern beside the way in, old crates and bones in the chambers, glow moss in the damp ones.
+  {
+    const n0 = nodes[0]!, n1 = nodes[1]!, l = Math.hypot(n1.x - n0.x, n1.z - n0.z) || 1, px = -(n1.z - n0.z) / l, pz = (n1.x - n0.x) / l, off = Math.max(2, Math.min(3.4, n1.r - 1.3));
+    cave.decor.push({ kind: 'lantern', x: n1.x + px * off, z: n1.z + pz * off, yaw: 0 });
+  }
   tpl.wild.forEach((ni, i) => {
     const p = wallSpot(ni, 80 + i);
     cave.decor.push({ kind: i % 3 === 0 ? 'bones' : i % 3 === 1 ? 'moss' : 'barrel', x: p.x, z: p.z, yaw: hash(i, 3, seed) * TAU });
   });
-  if (spec.template === 'cavern') {
+  if (tpl.arena !== undefined) {
     // The deep cave: lanterns hung along the way in, then a ring of them round the arena, which is kept clear of creatures and clutter.
-    const ar = nodes[8]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r };
-    for (const ni of [3, 4, 5, 6, 7]) { const nd = nodes[ni]!; cave.decor.push({ kind: 'lantern', x: nd.x + nd.r * 0.45, z: nd.z, yaw: 0 }); }
+    const ar = nodes[tpl.arena]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r };
+    for (const ni of tpl.main) { const nd = nodes[ni]!; if (ni >= 3 && ni < tpl.arena - 1 && nd.r >= 5.5) cave.decor.push({ kind: 'lantern', x: nd.x + nd.r * 0.45, z: nd.z, yaw: 0 }); }
     for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; cave.decor.push({ kind: 'lantern', x: ar.x + Math.cos(a) * ar.r * 0.86, z: ar.z + Math.sin(a) * ar.r * 0.86, yaw: a }); }
     for (let k = 0; k < 6; k++) { const a = hash(k, 91, seed) * TAU, rr = ar.r * (0.55 + 0.3 * hash(k, 92, seed)); cave.decor.push({ kind: k % 2 ? 'skull' : 'bones', x: ar.x + Math.cos(a) * rr, z: ar.z + Math.sin(a) * rr, yaw: hash(k, 93, seed) * TAU }); }
   }
   if (cave.pool) cave.decor.push({ kind: 'moss', x: cave.pool.x + cave.pool.r + 0.8, z: cave.pool.z, yaw: 0 });
+  // Solid features and the guiding landmarks: planned from the same seed the client draws them from (cave-features.ts).
+  const fns: CaveFns = { depth: (x, z) => caveDepth(cave, x, z), floorY: (x, z) => caveFloorY(cave, x, z), roofY: (x, z) => caveRoofY(cave, x, z) };
+  const plan = planCaveFeatures(cave, fns);
+  cave.features = plan.features; cave.trail = plan.trail;
+  const cols: CaveCollider[] = [...plan.colliders];
+  if (cave.arena) cols.push(...arenaColliders(arenaCanon(cave, fns)));
+  for (const k of cave.containers) cols.push({ x: k.x, z: k.z, r: k.tier === 'sword' ? 0.35 : 0.45 });
+  for (const d of cave.decor) {
+    if (d.kind === 'crate' || d.kind === 'barrel') cols.push({ x: d.x, z: d.z, r: 0.45 });
+    else if (d.kind === 'lantern' && laneDist(cave, d.x, d.z) > 1.9 && !(cave.arena && Math.hypot(d.x - cave.arena.x, d.z - cave.arena.z) < cave.arena.r * 0.7)) cols.push({ x: d.x, z: d.z, r: 0.18 });
+  }
+  cave.colliders = cols;
   return { cave, parts: [], solids: ent.solids };
 }
 
@@ -547,10 +617,12 @@ function placeCaves(def: IslandDef, settlements: Settlement[], pois: Poi[]): Cav
   const taken: { x: number; z: number }[] = [];
   specs.forEach((spec, si) => {
     const slot = SLOTS.indexOf(`${def.id}.${spec.key}`);
-    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed);
-    const site = findSite(def, spec, si, mouth, settlements, pois, taken);
+    // The site is searched with the original (smaller) mouth so every cave keeps its place; the roomy mouth is built on that site.
+    const probe = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed);
+    const site = findSite(def, spec, si, probe, settlements, pois, taken);
     if (!site) return;
     taken.push(site);
+    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, true);
     caves.push(buildCave(def, spec, si, site, slot, mouth).cave);
   });
   return caves;
@@ -599,7 +671,7 @@ export const caveSnakes = (): { id: string; cave: string; x: number; z: number }
 
 /** Which cave interior contains this world point (interiors lie in their own strip of the sea, so position alone says it). */
 export function caveAt(x: number, z: number): CaveDef | null {
-  if (z > SLOT_Z + INTERIOR_REACH || z < SLOT_Z - 8) return null;
+  if (z > SLOT_Z + INTERIOR_REACH || z < SLOT_Z - 16) return null;
   for (const c of allCaves()) if (x >= c.bounds.x0 && x <= c.bounds.x1 && z >= c.bounds.z0 && z <= c.bounds.z1) return c;
   return null;
 }
@@ -630,18 +702,30 @@ export function validateCaves(): string[] {
 
 // ───────── Walking: the one step the server runs for a walker (also used by tests) ─────────
 
-export interface CaveStep { x: number; z: number; /** The walker crossed between island and interior this step. */ moved: boolean; inside: boolean; cave: string }
-/**
- * Apply cave rules to a walker's position: inside an interior, stay in the open space and leave by the mouth; on the island,
- * the entrance rock is solid and the end of the recess leads in. Idempotent when nothing applies.
- */
-export function stepCaveWalker(x: number, z: number, radius = 0.5): CaveStep {
-  const inCave = caveAt(x, z);
-  if (inCave) {
-    const q = caveConstrain(inCave, x, z, radius);
-    if (dist(q, inCave.exit) < inCave.exit.r) return { x: inCave.outside.x, z: inCave.outside.z, moved: true, inside: false, cave: inCave.id };
-    return { x: q.x, z: q.z, moved: false, inside: true, cave: inCave.id };
+/** Push a walker of `radius` out of the interior's solid features (circles), keeping it inside the open space. Slides along them. */
+export function caveWalkerPush(c: CaveDef, x: number, z: number, radius = 0.5): { x: number; z: number; hit: boolean } {
+  let hit = false;
+  for (let pass = 0; pass < 8; pass++) {
+    const q = caveConstrain(c, x, z, radius);
+    x = q.x; z = q.z; hit = hit || q.hit;
+    let pushed = false;
+    for (const o of c.colliders) {
+      const dx = x - o.x, dz = z - o.z, r = o.r + radius;
+      if (Math.abs(dx) >= r || Math.abs(dz) >= r) continue;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      const d = Math.sqrt(d2), ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+      x = o.x + ux * r; z = o.z + uz * r; pushed = true; hit = true;
+    }
+    if (!pushed) break;
   }
+  if (hit) { const q = caveConstrain(c, x, z, radius); x = q.x; z = q.z; }
+  return { x, z, hit };
+}
+
+/** The solid rock and posts of an entrance on the island (the recess walls, the face's rocks): slide a walker out of them. */
+function pushOutOfEntrances(x: number, z: number, radius: number): { x: number; z: number; hit: boolean } {
+  let hit = false;
   for (const def of ISLANDS) {
     if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
     for (const c of cavesOf(def.id)) {
@@ -649,8 +733,44 @@ export function stepCaveWalker(x: number, z: number, radius = 0.5): CaveStep {
       if (Math.abs(x - c.x) > reach || Math.abs(z - c.z) > reach) continue;
       for (let pass = 0; pass < 2; pass++) for (const o of c.solids) {
         const dx = x - o.x, dz = z - o.z, r = o.r + radius, d = Math.hypot(dx, dz);
-        if (d < r) { const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }
+        if (d < r) { const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; hit = true; }
       }
+    }
+  }
+  return { x, z, hit };
+}
+
+/**
+ * Everything solid about caves for a walker, without any crossing: inside an interior the walls and every solid feature hold you,
+ * on the island the entrance rock does. The server runs it inside `stepCaveWalker`; the client's prediction runs it as is, so
+ * the two agree to the centimetre.
+ */
+export function cavePush(x: number, z: number, radius = 0.5): { x: number; z: number } {
+  const inCave = caveAt(x, z);
+  if (inCave) { const q = caveWalkerPush(inCave, x, z, radius); return { x: q.x, z: q.z }; }
+  const q = pushOutOfEntrances(x, z, radius);
+  return { x: q.x, z: q.z };
+}
+
+export interface CaveStep { x: number; z: number; /** The walker crossed between island and interior this step. */ moved: boolean; inside: boolean; cave: string }
+/**
+ * Apply cave rules to a walker's position: inside an interior, stay in the open space, slide round its solid features and leave by
+ * the mouth; on the island, the entrance rock is solid and the end of the recess leads in. Idempotent when nothing applies.
+ */
+export function stepCaveWalker(x: number, z: number, radius = 0.5): CaveStep {
+  const inCave = caveAt(x, z);
+  if (inCave) {
+    const q = caveWalkerPush(inCave, x, z, radius);
+    if (dist(q, inCave.exit) < inCave.exit.r) return { x: inCave.outside.x, z: inCave.outside.z, moved: true, inside: false, cave: inCave.id };
+    return { x: q.x, z: q.z, moved: false, inside: true, cave: inCave.id };
+  }
+  const q = pushOutOfEntrances(x, z, radius);
+  x = q.x; z = q.z;
+  for (const def of ISLANDS) {
+    if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
+    for (const c of cavesOf(def.id)) {
+      const reach = c.mouth.depth + c.mouth.halfW + 14;
+      if (Math.abs(x - c.x) > reach || Math.abs(z - c.z) > reach) continue;
       if (dist({ x, z }, c.enter) < c.enter.r) return { x: c.spawn.x, z: c.spawn.z, moved: true, inside: true, cave: c.id };
     }
   }

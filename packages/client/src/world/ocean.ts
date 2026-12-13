@@ -1,9 +1,10 @@
-// One camera-following ocean grid, with smooth Gerstner normals, wind ripples,
-// Fresnel sky reflection and broken crest foam. No render targets or texture downloads.
+// One camera-following ocean grid: a wind-sea spectrum of Gerstner waves (ocean-spectrum.ts) under a moving sea-state field,
+// shaded as water: Schlick Fresnel sky reflection, GGX sun glints, Beer-Lambert depth colour, Jacobian whitecaps. No render targets or texture downloads.
 import * as THREE from 'three';
 import { FOG_FAR, PALETTE, SUN_DIR } from './palette';
 import { acquireDetailTexture, releaseDetailTexture, seaDetail } from './ocean-textures';
-import { SHOAL, SHOAL_CELL, WAVES, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, WAVE_MAX_AMP, setWaveCenter, waveScaleUniform } from './waves';
+import { SHOAL, SHOAL_CELL, WAVES, WAVE_CREST_REF, WAVE_FADE_END, WAVE_FADE_START, WAVE_GLSL, setWaveCenter, waveScaleUniform } from './waves';
+import { TIER_COUNTS } from './ocean-spectrum';
 
 const HALF = FOG_FAR * 2.2;
 /** Grid coordinate warp: x = HALF * (A*u + (1-A)*u^3), u in [-1, 1]. */
@@ -51,41 +52,46 @@ uniform sampler2D uShoal;
 uniform vec4 uShoalRect; // x0, z0, 1/(w*cell), 1/(h*cell)
 varying vec3 vWorld;
 varying vec3 vNormal;
+varying vec2 vLabel;
 varying float vH;
 varying float vFade;
 varying float vShoal;
+varying float vShelter;
+varying float vEnv;
+varying float vJ;
+varying float vTrail;
 #include <fog_pars_vertex>
 ${WAVE_GLSL}
-// Analytic tangents of the same four waves that drive displacement and ship buoyancy.
-// Interpolating these avoids deriving a separate, flat normal for every triangle.
-vec3 waveNormal(vec2 p, float t, float fade) {
-  vec3 tx = vec3(1.0, 0.0, 0.0);
-  vec3 tz = vec3(0.0, 0.0, 1.0);
-  float ph;
-  float s;
-  float c;
-${WAVES.map((w) => `
-  ph = ${w.k.toFixed(6)} * (dot(vec2(${w.dx.toFixed(6)}, ${w.dz.toFixed(6)}), p) - ${w.c.toFixed(6)} * t);
-  s = sin(ph) * ${(w.a * w.k).toFixed(6)} * fade;
-  c = cos(ph) * ${(w.a * w.k).toFixed(6)} * fade;
-  tx += vec3(-${(w.dx * w.dx).toFixed(6)} * s, ${w.dx.toFixed(6)} * c, ${(-w.dx * w.dz).toFixed(6)} * s);
-  tz += vec3(${(-w.dx * w.dz).toFixed(6)} * s, ${w.dz.toFixed(6)} * c, -${(w.dz * w.dz).toFixed(6)} * s);`).join('\n')}
-  return normalize(cross(tz, tx));
-}
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  float fade = 1.0 - smoothstep(${WAVE_FADE_START.toFixed(1)}, ${WAVE_FADE_END.toFixed(1)}, distance(wp.xz, uCenter));
+  // Gerstner label position: the surface particle that ends up at wp + d. Detail textures are indexed by it, so they ride the waves.
+  vec2 label = wp.xz;
+  float fade = 1.0 - smoothstep(${WAVE_FADE_START.toFixed(1)}, ${WAVE_FADE_END.toFixed(1)}, distance(label, uCenter));
   // uWaveScale (weather) multiplies every amplitude exactly like the CPU sampler in waves.ts.
   // Outside the baked rect the clamped edge texel is 1 (open water), so no branch is needed.
-  float shoal = texture2D(uShoal, (wp.xz - uShoalRect.xy) * uShoalRect.zw).r;
+  float shoal = texture2D(uShoal, (label - uShoalRect.xy) * uShoalRect.zw).r;
+  float shelter = seaShelter(label);
+  float env = seaStateS(label, uTime, shelter);
+  float amp = fade * uWaveScale * shoal * env;
+  vec3 d, tx, tz;
+  waveSurface(label, uTime, amp, d, tx, tz);
+  vNormal = normalize(cross(tz, tx));
+  // Jacobian of the horizontal map: < 1 where the surface pinches together (breaking crests).
+  vJ = tx.x * tz.z - tx.z * tz.x;
   vShoal = shoal;
-  vec3 d = waveDisplace(wp.xz, uTime) * fade * uWaveScale * shoal;
-  vNormal = waveNormal(wp.xz, uTime, fade * uWaveScale * shoal);
+  vShelter = shelter;
+  vEnv = env;
+  vLabel = label;
   wp.xyz += d;
   vWorld = wp.xyz;
-  // Crest height normalized to the current sea state, so foam/crest shading keep their calm-sea distribution.
-  vH = d.y / (${WAVE_MAX_AMP.toFixed(4)} * max(uWaveScale, 0.05));
+  // Crest height normalized to a typical open-sea crest, so foam/crest shading follows the real sea state.
+  vH = d.y / (${WAVE_CREST_REF.toFixed(3)} * max(uWaveScale, 0.05));
   vFade = fade;
+  // Foam that the two longest waves leave behind their crests, decaying with the phase since the crest passed.
+  float tp0 = ${WAVES[0]!.k.toFixed(6)} * (${WAVES[0]!.dx.toFixed(6)} * label.x + ${WAVES[0]!.dz.toFixed(6)} * label.y) - ${WAVES[0]!.om.toFixed(6)} * uTime + ${WAVES[0]!.phi.toFixed(6)};
+  float tp1 = ${WAVES[1]!.k.toFixed(6)} * (${WAVES[1]!.dx.toFixed(6)} * label.x + ${WAVES[1]!.dz.toFixed(6)} * label.y) - ${WAVES[1]!.om.toFixed(6)} * uTime + ${WAVES[1]!.phi.toFixed(6)};
+  float ag0 = mod(1.5707963 - tp0, 6.2831853), ag1 = mod(1.5707963 - tp1, 6.2831853);
+  vTrail = max(exp(-ag0 * 1.4), exp(-ag1 * 1.4) * 0.8) * smoothstep(0.45, 0.85, amp);
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -111,6 +117,11 @@ uniform sampler2D uDetailMap; // ocean-textures.ts: RG slope, B ridge network, A
 uniform float uNormStrength;
 uniform float uGlintPower;
 varying float vShoal;
+varying float vShelter;
+varying float vEnv;
+varying float vJ;
+varying float vTrail;
+varying vec2 vLabel;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vH;
@@ -146,14 +157,23 @@ vec2 rippleSlope(vec2 p, vec2 direction, float frequency, float speed, float str
   return direction * cos(phase) * strength * (1.0 - smoothstep(0.2, 0.85, filterWidth));
 }
 
+// Detail texture rotations (different angles per layer hide the tiling) and their inverses for the slopes.
+const mat2 ROT1 = mat2(0.8253, -0.5646, 0.5646, 0.8253);
+const mat2 ROT2 = mat2(0.6216, 0.7833, -0.7833, 0.6216);
+const mat2 ROT3 = mat2(-0.5048, -0.8632, 0.8632, -0.5048);
+
 void main() {
   vec3 n = normalize(vNormal);
+  vec2 p = vLabel;
+  float camDist = distance(cameraPosition, vWorld);
+  // Light wind keeps a faint capillary shimmer, dead calm goes glassy, a rough sea shows full chop.
+  float calmK = 0.4 + 0.6 * smoothstep(0.1, 0.65, vEnv);
+  float capK = smoothstep(0.1, 0.35, vEnv) * (1.0 - smoothstep(0.55, 0.95, vEnv));
+  float detailSlope = 0.0;
 #ifdef OCEAN_DETAIL
-  vec2 p = vWorld.xz;
   vec2 ripples = rippleSlope(p, vec2(0.94, 0.34), 2.4, -1.8, 0.065 * uChop);
   ripples += rippleSlope(p, vec2(-0.44, 0.90), 4.1, 2.2, 0.038 * uChop);
   ripples += rippleSlope(p, vec2(0.72, -0.69), 7.3, -3.1, 0.019 * uChop);
-  float camDist = distance(cameraPosition, vWorld);
   float rippleFade = 1.0 - smoothstep(50.0, 240.0, camDist);
 #ifdef OCEAN_WEATHER
   if (uRain > 0.01) {
@@ -163,62 +183,100 @@ void main() {
     ripples += rr * 0.55 * near;
   }
 #endif
-  n = normalize(n + vec3(-ripples.x, 0.0, -ripples.y) * 0.6 * rippleFade * vFade);
-  // Multi-scale texture normals: swell-scale, chop and fine ripples scroll in different directions. Mip filtering
-  // removes the far ones by itself; the distance fades just keep them calm near the horizon.
-  vec4 d1 = texture2D(uDetailMap, p * 0.021 + uTime * vec2(0.010, 0.004));
-  vec4 d2 = texture2D(uDetailMap, p * 0.083 + uTime * vec2(-0.022, 0.016) + 0.37);
-  vec4 d3 = texture2D(uDetailMap, p * 0.31 + uTime * vec2(0.041, -0.057) + 0.71);
-  vec2 ds = (d1.xy * 2.0 - 1.0) * 0.55 + (d2.xy * 2.0 - 1.0) * 0.4 * (1.0 - smoothstep(120.0, 420.0, camDist))
-          + (d3.xy * 2.0 - 1.0) * 0.28 * (1.0 - smoothstep(40.0, 170.0, camDist));
+  n = normalize(n + vec3(-ripples.x, 0.0, -ripples.y) * 0.6 * rippleFade * vFade * calmK);
+  // Multi-scale texture normals, indexed by the Gerstner label (so they are carried along by the wave motion) and
+  // scrolled with the wind. Each scale uses its own rotation; the swell scale blends two rotations/scales so no tile
+  // repeat shows. Mip filtering removes the far ones; the distance fades just keep them calm near the horizon.
+  vec2 wind = vec2(0.82, 0.57);
+  vec4 d1a = texture2D(uDetailMap, ROT1 * p * 0.021 + uTime * wind * 0.010);
+  vec4 d1b = texture2D(uDetailMap, ROT2 * p * 0.0137 + uTime * wind * 0.007 + 0.43);
+  vec4 d2 = texture2D(uDetailMap, ROT3 * p * 0.083 + uTime * wind * 0.026 + 0.37);
+  vec4 d3 = texture2D(uDetailMap, ROT1 * p * 0.31 + uTime * wind * 0.05 + 0.71);
+  vec2 s1 = ((d1a.xy * 2.0 - 1.0) * ROT1 + (d1b.xy * 2.0 - 1.0) * ROT2) * 0.5 * 1.35;
+  vec2 s2 = (d2.xy * 2.0 - 1.0) * ROT3;
+  vec2 s3 = (d3.xy * 2.0 - 1.0) * ROT1;
+  vec2 ds = s1 * 0.55 + s2 * 0.4 * (1.0 - smoothstep(120.0, 420.0, camDist))
+          + s3 * 0.28 * (1.0 - smoothstep(40.0, 170.0, camDist));
+#ifdef OCEAN_HQ
+  // Capillary layer: very fine, quick, only near the camera; strongest in light wind.
+  vec4 d4 = texture2D(uDetailMap, ROT2 * p * 0.83 + uTime * vec2(0.09, -0.07));
+  ds += (d4.xy * 2.0 - 1.0) * ROT2 * 0.22 * capK * (1.0 - smoothstep(14.0, 70.0, camDist));
+#endif
+  ds *= calmK;
+  detailSlope = length(ds);
   n = normalize(n + vec3(-ds.x, 0.0, -ds.y) * uNormStrength * 0.45 * vFade);
 #endif
   vec3 v = normalize(cameraPosition - vWorld);
   float ndv = max(dot(n, v), 0.0);
-  float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+  vec3 L = normalize(uSunDir);
+
+  // Roughness (GGX alpha): from the weather's glint power, calmer water is glassier, and distance folds the filtered-out
+  // normal detail back into the lobe so far water glitters in a broad path instead of aliasing.
+  float alphaBase = sqrt(2.0 / (uGlintPower + 2.0)) * 0.75;
+  float alpha = clamp(alphaBase * (0.55 + 0.45 * vEnv) + 0.22 * smoothstep(120.0, 900.0, camDist) + 0.05 * detailSlope, 0.02, 0.5);
+  // Fresnel (Schlick, F0 = 0.02 for water); rough surfaces lose a little of the grazing reflection.
+  float f5 = pow(1.0 - ndv, 5.0);
+  float fres = 0.02 + (max(1.0 - alpha, 0.02) - 0.02) * f5;
 
   float crest = clamp(vH * 0.5 + 0.5, 0.0, 1.0);
-  float diff = max(dot(n, uSunDir), 0.0);
+  float diff = max(dot(n, L), 0.0);
   vec3 water = mix(uDeep, uShallow, crest * 0.45 + diff * 0.18);
   // Troughs sink to deep navy.
   water *= mix(vec3(0.72, 0.82, 1.0), vec3(1.0), smoothstep(0.1, 0.55, crest));
+  // Open ocean (far from every island shelter): darker and more saturated blue-green, as in deep water.
+  float off = 1.0 - vShelter;
+  water = mix(water, water * vec3(0.6, 0.86, 1.05), off * 0.65);
   // Depth colour: vShoal is 0 on the waterline and 1 from ~6 m down. Shallows turn turquoise over pale sand.
   float shal = 1.0 - vShoal;
   shal = shal * shal * (3.0 - 2.0 * shal);
   float lum = clamp(dot(uSunColor, vec3(0.3, 0.55, 0.15)), 0.0, 1.0);
   water = mix(water, vec3(0.16, 0.62, 0.6) * (0.45 + 0.55 * lum), shal * 0.75);
 
+  // Reflected sky: gradient with a brighter, broader band at the horizon and a soft sun halo.
   vec3 r = reflect(-v, n);
-  vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(r.y * 1.6, 0.0, 1.0));
+  float rh = clamp(r.y * 1.6, 0.0, 1.0);
+  vec3 sky = mix(uSkyHorizon, uSkyTop, rh);
+  sky = mix(sky, uSkyHorizon * 1.1, pow(1.0 - rh, 5.0) * 0.4);
+  sky += uSunColor * pow(max(dot(r, L), 0.0), 18.0) * 0.07 * (1.0 - alpha);
+  // Rays that would dive under the surface (steep ripples at grazing view) fall back to the water colour.
+  sky = mix(sky, water * 0.8, smoothstep(0.0, -0.3, r.y));
   // Shallows are see-through: fade the sky reflection a little so the sand/seabed tint shows.
-  vec3 col = mix(water * (0.85 + 0.25 * diff), sky, fres * 0.88 * (1.0 - 0.45 * shal));
+  vec3 col = mix(water * (0.85 + 0.25 * diff), sky, fres * 0.92 * (1.0 - 0.45 * shal));
 #ifdef OCEAN_DETAIL
-  // Seabed seen through the shallows: sand tone with a drifting caustic net.
+  // Beer-Lambert extinction over a depth estimate (m): red dies first, so deep water goes blue-green. Seabed seen
+  // through the shallows: sand tone with a drifting caustic net, dimmed and tinted by the water column.
+  float depthM = mix(0.5, 6.0, vShoal) + off * 28.0;
+  vec3 sigma = vec3(0.42, 0.075, 0.05);
   float cn = texture2D(uDetailMap, p * 0.17 + uTime * vec2(0.021, 0.013)).b * texture2D(uDetailMap, p * 0.11 - uTime * vec2(0.017, -0.02)).b;
-  vec3 sand = vec3(0.78, 0.7, 0.5) * (0.35 + 0.65 * lum) * (0.8 + 1.1 * cn);
-  col = mix(col, mix(col, sand, 0.55), shal * shal * (1.0 - fres) * 0.8);
-  // Backlit, thin crests glow turquoise/emerald (cheap subsurface scatter).
-  float sss = pow(clamp(dot(v, -normalize(uSunDir + n * 0.35)), 0.0, 1.0), 3.0) * smoothstep(0.35, 0.95, crest) * lum;
-  col += vec3(0.04, 0.5, 0.42) * sss * 0.55;
+  vec3 sand = vec3(0.78, 0.7, 0.5) * (0.35 + 0.65 * lum) * (0.8 + 1.1 * cn) * exp(-sigma * depthM * 1.8);
+  float seen = exp(-0.5 * depthM) * (1.0 - fres);
+  col = mix(col, mix(col, sand, 0.7), seen * 0.85);
+  // Backlit, thin crests glow turquoise/emerald (cheap subsurface scatter); steeper, higher crests transmit more.
+  float sss = pow(clamp(dot(v, -normalize(L + n * 0.35)), 0.0, 1.0), 3.0) * smoothstep(0.35, 0.95, crest) * lum;
+  col += vec3(0.04, 0.5, 0.42) * sss * (0.55 + 0.35 * smoothstep(0.9, 0.5, vJ));
 #endif
 
 #ifdef OCEAN_DETAIL
-  vec3 h = normalize(uSunDir + v);
+  // Sun specular: GGX microfacet lobe (D) with Smith-Schlick visibility and Schlick Fresnel.
+  vec3 h = normalize(L + v);
   float nh = max(dot(n, h), 0.0);
-  // Glitter streaks stretch toward the sun: squash the slope along the sun's horizontal direction.
-  vec2 sh = normalize(uSunDir.xz + 1e-4);
-  float along = dot(n.xz, sh);
-  vec3 ng = normalize(vec3(n.x, n.y * 1.0, n.z) - vec3(sh.x, 0.0, sh.y) * along * 0.55);
-  float nhg = max(dot(ng, h), 0.0);
-  float spec = pow(nh, uGlintPower * 0.7) * 0.5 + pow(nhg, uGlintPower * 1.6) * 0.45 + pow(nh, 28.0) * 0.10;
-  col += uSunColor * spec * uGlint;
+  float ndl = max(dot(n, L), 0.0);
+  float a2 = alpha * alpha;
+  float dd = nh * nh * (a2 - 1.0) + 1.0;
+  float D = a2 / (3.14159265 * dd * dd);
+  float kk = alpha * 0.5;
+  float vis = 0.25 / ((ndl * (1.0 - kk) + kk) * (ndv * (1.0 - kk) + kk) + 1e-4);
+  float fh = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  float spec = min(D * vis * fh * ndl, 9.0);
+  col += uSunColor * spec * uGlint * (1.0 - 0.6 * smoothstep(0.0, 0.2, 0.2 - L.y) );
 
-  // Crest foam: only the highest crests, broken up by smooth drifting bands. The original product of two
-  // near-perpendicular sines formed a checkerboard of soft squares near the camera; a phase-modulated band
-  // (same two sin() calls) gives curving, irregular streaks instead, sampled at coordinates warped by the surface
-  // normal (one multiply-add).
+  // Foam. Three sources: broken crests (height), surface pinching (Jacobian of the Gerstner sum < 1) and streaks that
+  // trail behind big crests. The foam texture is indexed by the surface label, so it is carried by the water.
   vec2 q = p + n.xz * 7.0;
   float nse = sin(dot(q, vec2(0.83, 0.31)) + 2.2 * sin(dot(q, vec2(-0.27, 0.91)) * 0.6 - uTime * 0.7) + uTime * 0.9);
+  vec4 ft = texture2D(uDetailMap, p * 0.09 + uTime * vec2(0.008, -0.004));
+  vec4 ft2 = texture2D(uDetailMap, ROT2 * p * 0.37 - uTime * vec2(0.012, 0.006));
+  float lacy = clamp(ft.a * 0.8 + ft2.b * 0.6 + ft.b * 0.3, 0.0, 1.0);
 #ifdef OCEAN_WEATHER
   // Storms (high quality): lower threshold and wider breakup → whitecaps across the swell, plus streaky wind foam.
   // Sum of three drifting bands at unrelated angles: a quasi-random breakup instead of the two-sine grid.
@@ -236,21 +294,27 @@ void main() {
   // Medium: the original foam (storm waves still raise vH, so whitecaps grow with the sea).
   float foam = smoothstep(0.62, 0.9, vH + nse * 0.12) * smoothstep(-0.3, 0.65, nse) * vFade;
 #endif
-  // Foam texture breaks the white into lace: ridge network + blobs, drifting with the wind.
-  vec4 ft = texture2D(uDetailMap, p * 0.09 + uTime * vec2(0.012, -0.008));
-  vec4 ft2 = texture2D(uDetailMap, p * 0.37 - uTime * vec2(0.02, 0.01));
-  float lacy = clamp(ft.a * 0.8 + ft2.b * 0.6 + ft.b * 0.3, 0.0, 1.0);
+  // Jacobian foam (thick where the surface pinches) and the thinning trail behind it.
+  float pinch = smoothstep(0.82 + 0.08 * uFoamBoost, 0.5, vJ) * vFade;
+  float thick = smoothstep(0.15, 0.6, lacy + pinch * 0.55) * pinch;
+  float trail = vTrail * vFade * smoothstep(0.3, 0.75, lacy) * 0.7;
+  foam = max(foam, max(thick, trail));
+  // Foam texture breaks the white into lace: ridge network + blobs, drifting with the surface.
   foam *= smoothstep(0.2, 0.7, lacy + foam * 0.5);
   // Shoreline: surf lines that creep up the beach plus a thin foam fringe at the waterline.
   float surf = sin((1.0 - vShoal) * 38.0 - uTime * 0.9 + ft.a * 3.0) * 0.5 + 0.5;
   float fringe = smoothstep(0.12, 0.0, vShoal) * (0.55 + 0.45 * ft2.b) + smoothstep(0.55, 0.0, vShoal) * smoothstep(0.55, 0.9, surf) * 0.45 * lacy;
   foam = max(foam, fringe * smoothstep(0.0, 0.03, 1.0 - vShoal));
-  col = mix(col, uFoam, foam * 0.65);
+  // Foam is a diffuse white: it also covers the reflection underneath.
+  col = mix(col, uFoam * (0.78 + 0.22 * clamp(diff + 0.3, 0.0, 1.0)), foam * 0.7);
   // Wet sand sheen at the water's edge: the thinnest water goes slightly glossy/dark.
   col *= 1.0 - 0.12 * smoothstep(0.08, 0.0, vShoal);
 #else
   col = mix(col, uFoam, smoothstep(0.75, 1.0, vH) * vFade * 0.35);
 #endif
+  // Aerial perspective: grazing reflections of the far sea melt into the horizon colour; scene fog finishes the job.
+  float graz = pow(1.0 - clamp(v.y, 0.0, 1.0), 10.0);
+  col = mix(col, uSkyHorizon, graz * 0.3 * smoothstep(200.0, 900.0, camDist));
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -283,7 +347,7 @@ export class Ocean {
       vertexShader,
       fragmentShader,
       fog: true,
-      defines: { OCEAN_DETAIL: 1 },
+      defines: { OCEAN_DETAIL: 1, OCEAN_HQ: 1, WAVE_TIER: TIER_COUNTS.high },
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
         {
@@ -357,11 +421,19 @@ export class Ocean {
       this.mesh.geometry = buildGrid(segments);
       old.dispose();
     }
-    const has = 'OCEAN_DETAIL' in this.material.defines;
-    if (has !== detail) {
-      if (detail) this.material.defines.OCEAN_DETAIL = 1; else delete this.material.defines.OCEAN_DETAIL;
-      this.material.needsUpdate = true;
-    }
+    const defs = this.material.defines;
+    let dirty = false;
+    const flag = (name: string, on: boolean) => {
+      if ((name in defs) === on) return;
+      if (on) defs[name] = 1; else delete defs[name];
+      dirty = true;
+    };
+    flag('OCEAN_DETAIL', detail);
+    // Fewer wave components and no capillary layer on lighter tiers (the CPU sampler keeps all of them; the tail is small).
+    flag('OCEAN_HQ', detail && segments >= 150);
+    const tier = segments >= 150 ? TIER_COUNTS.high : segments >= 110 ? TIER_COUNTS.medium : TIER_COUNTS.low;
+    if (defs.WAVE_TIER !== tier) { defs.WAVE_TIER = tier; dirty = true; }
+    if (dirty) this.material.needsUpdate = true;
   }
 
   /** Follow the focus point on stable grid steps and advance time. */

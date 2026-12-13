@@ -1,9 +1,13 @@
-// Sky dome (gradient + sun disk/halo + moon/stars + procedural cloud deck + horizon cloud band), scene fog and the
+// Sky dome (gradient + sun disk/halo/bloom + cratered moon with phase, glare and corona + stars/Milky Way + layered volumetric
+// clouds: cirrus, mackerel sky, altocumulus, stratus and a raymarched cumulus/cumulonimbus slab), scene fog and the
 // fixed light rig. Defaults reproduce the warm sunset; world/atmosphere.ts drives the uniforms, light colours and
 // directions for the day/night cycle and weather.
 // Lights are created once and never added/removed at runtime (avoids material recompiles).
 import * as THREE from 'three';
 import { FOG_FAR, FOG_NEAR, PALETTE, SUN_DIR } from './palette';
+import type { Quality } from '../state/store';
+import { SKY_CLOUDS_GLSL, SKY_CLOUD_UNIFORMS_GLSL, SKY_MOON_GLSL, SKY_NOISE_GLSL } from './sky-glsl';
+import { SKY_CLOUD_STEPS } from './sky-params';
 
 const vertexShader = /* glsl */ `
 varying vec3 vDir;
@@ -14,7 +18,7 @@ void main() {
 }
 `;
 
-const fragmentShader = /* glsl */ `
+export const SKY_FRAGMENT = /* glsl */ `
 uniform vec3 uZenith;
 uniform vec3 uMid;
 uniform vec3 uHorizon;
@@ -41,6 +45,13 @@ uniform vec2 uWind;
 // after tone mapping. Blending to it after our own output conversion makes the sky meet the fogged sea seamlessly.
 uniform vec3 fogColor;
 varying vec3 vDir;
+uniform float uMoonGlow;
+${SKY_NOISE_GLSL}
+${SKY_MOON_GLSL}
+#ifdef SKY_DETAIL
+${SKY_CLOUD_UNIFORMS_GLSL}
+${SKY_CLOUDS_GLSL}
+#endif
 
 float skyHash(vec3 c) { return fract(sin(dot(c, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float skyHash2(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
@@ -68,8 +79,13 @@ void main() {
     col = uHorizon;
   }
 
-  // Night: stars (one jittered point per sky cell, gently twinkling) and the moon.
+  float mdot = dot(d, uMoonDir);
+  float mg = max(mdot, 0.0);
+  float aboveHorizon = smoothstep(-0.004, 0.008, y);
+
+  // Night: stars (one jittered point per sky cell, gently twinkling), dimmed by the moon's glare; Milky Way; shooting star.
   if (uStars > 0.01 && y > 0.0) {
+    float starDim = (1.0 - 0.4 * uMoonVis) * (1.0 - 0.9 * smoothstep(0.9, 0.995, mg) * uMoonVis);
     vec3 sp = d * 95.0;
     vec3 cell = floor(sp);
     float h = skyHash(cell);
@@ -77,39 +93,86 @@ void main() {
       vec3 o = vec3(skyHash(cell + 1.7), skyHash(cell + 4.3), skyHash(cell + 8.9)) - 0.5;
       float dist = length(fract(sp) - 0.5 - o * 0.5);
       float tw = 0.65 + 0.35 * sin(uTime * (0.8 + h * 3.0) + h * 91.0);
-      float star = smoothstep(0.17, 0.02, dist) * tw * (0.35 + 0.65 * fract(h * 37.0));
-      col += vec3(0.85, 0.9, 1.0) * star * uStars * smoothstep(0.03, 0.2, y);
+      float star = (1.0 - smoothstep(0.02, 0.17, dist)) * tw * (0.35 + 0.65 * fract(h * 37.0));
+      col += vec3(0.85, 0.9, 1.0) * star * uStars * smoothstep(0.03, 0.2, y) * starDim;
     }
-    float m = max(dot(d, uMoonDir), 0.0);
-    col += uMoonCol * (pow(m, 12.0) * 0.08 + pow(m, 300.0) * 0.25) * uStars;
-    col = mix(col, uMoonCol * 1.25, smoothstep(0.99955, 0.9997, m) * uStars);
+#ifdef SKY_MILKY
+    float band = dot(d, normalize(vec3(0.35, 0.78, 0.52)));
+    float mw = exp(-band * band * 22.0) * (0.35 + 0.9 * f2(d.xy * 6.0 + d.z * 5.0));
+    col += vec3(0.2, 0.24, 0.36) * mw * 0.16 * uStars * smoothstep(0.02, 0.2, y) * starDim;
+    // Rare, deterministic shooting star: a short streak every ~41 s (about half of the slots).
+    float per = 41.0;
+    float k = floor(uTime / per);
+    float tp = uTime - k * per;
+    if (skyHash2(vec2(k, 3.1)) > 0.5 && tp < 1.1) {
+      vec3 a0 = normalize(vec3(skyHash2(vec2(k, 1.3)) - 0.5, 0.45 + 0.4 * skyHash2(vec2(k, 2.2)), skyHash2(vec2(k, 5.1)) - 0.5));
+      vec3 v = normalize(vec3(skyHash2(vec2(k, 8.8)) - 0.5, -0.3, skyHash2(vec2(k, 9.9)) - 0.5)) * 0.5;
+      vec3 head = normalize(a0 + v * tp);
+      vec3 tail = normalize(a0 + v * max(tp - 0.12, 0.0));
+      vec3 e = head - tail;
+      float el2 = dot(e, e) + 1e-6;
+      float u = clamp(dot(d - tail, e) / el2, 0.0, 1.0);
+      vec3 dv = d - (tail + e * u);
+      col += vec3(0.9, 0.95, 1.0) * exp(-dot(dv, dv) * 250000.0) * u * sin(3.14159 * tp / 1.1) * uStars;
+    }
+#endif
+  }
+
+  // Moon: wide glare, halo, then the cratered disk with its phase. Clouds composite over it below.
+  if (uMoonVis > 0.01) {
+    float glare = pow(mg, 10.0) * 0.07 + pow(mg, 150.0) * 0.2 + pow(mg, 1500.0) * 0.4;
+    col += uMoonCol * (glare + pow(mg, 3.0) * 0.025 * uMoonGlow) * uMoonVis * aboveHorizon;
+    if (mdot > 0.98) {
+      vec4 md = moonDisk(d, mdot);
+      col = mix(col, md.rgb, md.a * uMoonVis * aboveHorizon);
+    }
   }
 
   float s = max(dot(d, uSunDir), 0.0);
-  col += uSun * (pow(s, 6.0) * 0.35 + pow(s, 60.0) * 0.6) * uSunVis;
+  col += uSun * (pow(s, 6.0) * 0.35 + pow(s, 60.0) * 0.6 + pow(s, 900.0) * 0.5) * uSunVis;
   col = mix(col, uSun * 1.4, smoothstep(0.9985, 0.9993, s) * uSunVis);
 
+  float cloudA = 0.0;
 #ifdef SKY_DETAIL
-  // Procedural cloud deck projected on a high plane, drifting with the wind; self-shadowed toward the sun.
-  if (uDeck > 0.01 && y > 0.0) {
-    vec2 uv = d.xz / (y + 0.06) * 0.55 + uWind;
-    float n = fbm(uv);
-    float n2 = fbm(uv + normalize(uSunDir.xz + 1e-4) * 0.12);
-    float cover = uDeck;
-    float dens = smoothstep(1.0 - cover - 0.08, 1.0 - cover + 0.42, n + cover * 0.25);
-    float lit = clamp(0.55 + (n - n2) * 3.0, 0.0, 1.0);
-    vec3 cc = mix(uDeckShade, uDeckLit, lit);
-    cc += uSun * pow(s, 8.0) * (1.0 - dens) * 0.5 * uSunVis;
-    col = mix(col, cc, dens * smoothstep(0.0, 0.1, y));
+  if (y > 0.0) {
+#if CLOUD_STEPS == 0
+    // Low quality: a cheap 2D self-shadowed cumulus deck (drifting with the wind) under the shared 2D high layers.
+    if (uDeck > 0.01) {
+      vec2 uv = d.xz / (y + 0.06) * 0.55 + uWind;
+      float n = fbm(uv);
+      float n2d = fbm(uv + normalize(uSunDir.xz + 1e-4) * 0.12);
+      float cover = uDeck;
+      float dens = smoothstep(1.0 - cover - 0.08, 1.0 - cover + 0.42, n + cover * 0.25);
+      float lit = clamp(0.55 + (n - n2d) * 3.0, 0.0, 1.0);
+      vec3 cc = mix(uDeckShade, uDeckLit, lit);
+      cc += uSun * pow(s, 8.0) * (1.0 - dens) * 0.5 * uSunVis;
+      float da = dens * smoothstep(0.0, 0.1, y) * (1.0 - 0.6 * smoothstep(0.0, 0.5, uLayers.w));
+      col = mix(col, cc, da);
+      cloudA = da;
+    }
+#endif
+    float layerA;
+    col = skyClouds(col, d, y, s, layerA);
+    cloudA = max(cloudA, layerA);
   }
 #endif
 
-  // Stylized cloud streaks low over the horizon (the low-quality cloud layer).
+  // Light through thin cloud: silver glow around the sun, a faint corona ring around sun and moon, shafts from cloud gaps.
+  float thin = smoothstep(0.02, 0.25, cloudA) * (1.0 - smoothstep(0.5, 0.95, cloudA));
+  float angM = sqrt(max(2.0 * (1.0 - mg), 0.0));
+  float angS = sqrt(max(2.0 * (1.0 - s), 0.0));
+  float rm = (angM - 0.1) / 0.02;
+  float rs = (angS - 0.38) / 0.05;
+  vec3 ringTint = mix(vec3(0.65, 0.75, 1.0), vec3(1.0, 0.72, 0.6), smoothstep(0.08, 0.13, angM));
+  col += ringTint * exp(-rm * rm) * thin * uMoonVis * 0.16 * aboveHorizon;
+  col += uSun * (exp(-rs * rs) * 0.05 + pow(s, 10.0) * 0.4 * (0.4 + 0.6 * smoothstep(0.1, 0.6, cloudA))) * thin * uSunVis;
+
+  // Stylized cloud streaks low over the horizon (low-quality fallback only: uBand is 0 when the layered clouds run).
   float ang = atan(d.z, d.x);
-  float band = smoothstep(0.03, 0.09, y) * (1.0 - smoothstep(0.12 + uBandCover * 0.1, 0.3 + uBandCover * 0.2, y));
+  float bandM = smoothstep(0.03, 0.09, y) * (1.0 - smoothstep(0.12 + uBandCover * 0.1, 0.3 + uBandCover * 0.2, y));
   float streak = sin(ang * 5.0 + sin(ang * 3.0 + uTime * 0.01) * 1.5) * 0.5 + 0.5;
   streak *= sin(ang * 11.0 + 1.3) * 0.35 + 0.65;
-  float cloud = band * smoothstep(0.55 - uBandCover * 0.6, 0.9 - uBandCover * 0.3, streak);
+  float cloud = bandM * smoothstep(0.55 - uBandCover * 0.6, 0.9 - uBandCover * 0.3, streak);
   vec3 cloudCol = mix(uMid * 0.85, uSun, (pow(s, 3.0) * 0.8 + 0.1) * uSunVis);
   col = mix(col, cloudCol, cloud * uBand);
 
@@ -145,12 +208,12 @@ export class Sky {
 
     this.material = new THREE.ShaderMaterial({
       vertexShader,
-      fragmentShader,
+      fragmentShader: SKY_FRAGMENT,
       side: THREE.BackSide,
       depthWrite: false,
       // fog: true only so three.js keeps `fogColor` current (no fog chunks are included).
       fog: true,
-      defines: { SKY_DETAIL: 1 },
+      defines: { SKY_DETAIL: 1, CLOUD_STEPS: SKY_CLOUD_STEPS.high[0], CLOUD_LIGHT_STEPS: SKY_CLOUD_STEPS.high[1], SKY_MILKY: 1 } as Record<string, number | string>,
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uZenith: { value: new THREE.Color(PALETTE.skyZenith) },
@@ -162,6 +225,15 @@ export class Sky {
         uSunVis: { value: 1 },
         uMoonDir: { value: SUN_DIR.clone().negate() },
         uMoonCol: { value: new THREE.Color('#dfe8ff') },
+        uMoonPhase: { value: 0.5 },
+        uMoonVis: { value: 0 },
+        uMoonGlow: { value: 1 },
+        uLayers: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uCu: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uCloudLightDir: { value: SUN_DIR.clone() },
+        uCloudLight: { value: new THREE.Color('#ffffff') },
+        uWarm: { value: 0 },
+        uWindDir: { value: new THREE.Vector2(1, 0) },
         uStars: { value: 0 },
         uHaze: { value: 0 },
         uFlash: { value: 0 },
@@ -208,6 +280,20 @@ export class Sky {
     if (on) this.material.defines.SKY_DETAIL = 1; else delete this.material.defines.SKY_DETAIL;
     this.material.needsUpdate = true;
   }
+
+  /** Cloud march quality: low = 2D layers only, medium = short march, high = full march + Milky Way / shooting stars. */
+  setCloudQuality(q: Quality): void {
+    const [steps, lightSteps] = SKY_CLOUD_STEPS[q] ?? SKY_CLOUD_STEPS.high;
+    const d = this.material.defines as Record<string, number | string>;
+    const milky = q === 'high';
+    if (d.CLOUD_STEPS === steps && d.CLOUD_LIGHT_STEPS === lightSteps && ('SKY_MILKY' in d) === milky) return;
+    d.CLOUD_STEPS = steps; d.CLOUD_LIGHT_STEPS = lightSteps;
+    if (milky) d.SKY_MILKY = 1; else delete d.SKY_MILKY;
+    this.material.needsUpdate = true;
+  }
+
+  /** Number of view steps of the cloud march currently compiled (0 = 2D fallback). */
+  get cloudSteps(): number { return Number((this.material.defines as Record<string, number | string>).CLOUD_STEPS ?? 0); }
 
   /** Capture the sky for filtered material reflections, without external assets. Call again to refresh it (the
    *  generator and capture scene are reused; the previous target is disposed). */

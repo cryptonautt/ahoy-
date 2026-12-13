@@ -83,6 +83,17 @@ const rustySword: WeaponDef = {
   upgrade: { recipe: null, gate: null },
 };
 
+/** Bare hands: built in, always usable, never in WEAPONS / loot / shops / saves (so nothing enumerating the table sees it).
+ *  Weakest weapon in the game: low damage, short reach, quick jabs, no armor pierce, no guard. */
+export const FISTS_ID = 'fists';
+export const FISTS: WeaponDef = {
+  ...base, kind: 'melee', id: FISTS_ID, family: 'fists', tier: 1, name: 'Fists',
+  damage: 3, attackInterval: 0.42, reach: 1.0, arc: 0.8, staminaCost: 3, comboLength: 2, comboWindowSec: 0.5, finisherMult: 1.25,
+  stagger: 0.5, knockback: 0.1, critChance: 0, critMult: 1, upgrade: { recipe: null, gate: null },
+};
+/** Table lookup that also knows the built-in fists. */
+export const weaponDef = (id: WeaponId): WeaponDef | undefined => (id === FISTS_ID ? FISTS : WEAPONS[id]);
+
 const stats: Record<WeaponFamily, Row<Stats>> = { dagger: daggerStats, cutlass: cutlassStats, deagle: deagleStats };
 
 export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = (() => {
@@ -108,7 +119,7 @@ const NUMERIC: (keyof Stats)[] = ['damage', 'attackInterval', 'reach', 'arc', 's
 /** Returns human-readable problems; empty = valid. */
 export function validateWeapon(w: WeaponDef): string[] {
   const e: string[] = [];
-  if (!isFoundWeapon(w.id) && w.id !== weaponId(w.family as WeaponFamily, w.tier)) e.push(`${w.id}: id must be ${weaponId(w.family as WeaponFamily, w.tier)}`);
+  if (!isFoundWeapon(w.id) && w.id !== FISTS_ID && w.id !== weaponId(w.family as WeaponFamily, w.tier)) e.push(`${w.id}: id must be ${weaponId(w.family as WeaponFamily, w.tier)}`);
   for (const k of NUMERIC) { const v = w[k] as number; if (!Number.isFinite(v) || v < 0) e.push(`${w.id}.${k} must be finite and >= 0`); }
   if (w.damage <= 0) e.push(`${w.id}.damage must be > 0`);
   if (w.attackInterval <= 0) e.push(`${w.id}.attackInterval must be > 0`);
