@@ -73,9 +73,12 @@ export const SALTBORN_DIALOGUE: DialogueDef[] = [
     { when: [st(QUEST.survive, 'completed')], text: 'Take this ammunition. You earned it.', choices: [{ text: 'Thanks.', actions: [{ t: 'claim', quest: QUEST.survive }] }] },
     { when: [st(QUEST.survive, 'active')], text: 'Dagger for flanking, cutlass for guarding, the Eagle for stagger. Switch, do not stand still.' },
     { when: [st(QUEST.survive, 'available')], text: 'Scavengers are stripping the cove. Take your steel and drive them off.',
-      choices: [{ text: 'On it.', actions: [{ t: 'accept', quest: QUEST.survive }] }, { text: 'Train me.', actions: [{ t: 'train' }] }, bye] },
-    { text: 'Spacing, parry, then reload. In that order.', choices: [{ text: 'Train me.', actions: [{ t: 'train' }] }, bye] },
-  ] }] },
+      choices: [{ text: 'On it.', actions: [{ t: 'accept', quest: QUEST.survive }] }, { text: 'Train me.', actions: [{ t: 'train' }] }, { text: 'Any spare blade lying about?', when: [{ not: { item: ITEM.rustySword } }], next: 'sword_hint' }, bye] },
+    { text: 'Spacing, parry, then reload. In that order.', choices: [{ text: 'Train me.', actions: [{ t: 'train' }] }, { text: 'Any spare blade lying about?', when: [{ not: { item: ITEM.rustySword } }], next: 'sword_hint' }, bye] },
+  ] }, {
+    id: 'sword_hint', variants: [{
+      text: 'Not every blade worth carrying comes from a merchant. There is an old cave somewhere on this island, back in the dunes. They say a man left his sword there long ago. Rust will have had it by now, but a sword is still a sword. Mind the dark, and mind the crabs.',
+      choices: [{ text: 'I will go looking.', next: 'hub' }, bye] }] }] },
 
   { id: 'dlg_castaway', npc: NPC.castaway, start: 'hub', nodes: [{ id: 'hub', variants: [
     { when: [{ flag: FLAG.weaponsFound }], text: 'You found the cache! Never trust a smuggler to hide things well.' },

@@ -3,7 +3,7 @@
 // uses `loadoutSlots` to show real slots with real ways to fill them. Nothing here invents inventory: a slot is owned
 // only when LandProgress says so, and a "how to get it" source is listed only when a merchant line or a quest that
 // actually grants that weapon exists in the data.
-import { WEAPON_FAMILIES, weaponId, type LandProgress, type WeaponFamily, type WeaponId, type WeaponTier } from '../mod/contract.js';
+import { FOUND_WEAPONS, WEAPON_FAMILIES, isFoundWeapon, weaponId, type LandProgress, type WeaponFamily, type WeaponId, type WeaponSlotFamily, type WeaponTier } from '../mod/contract.js';
 import { MERCHANTS, unlockMet, weaponFamilyOf, weaponTierOf, type BuyerCtx } from '../islands-mod/merchants.js';
 import { islandById } from '../islands.js';
 import { SALTBORN_QUESTS } from '../saltborn/quests.js';
@@ -11,7 +11,7 @@ import { SALTBORN_NPCS } from '../saltborn/npcs.js';
 import { WEAPONS } from './weapons.js';
 
 /** Equipment slot order and labels (one slot per weapon family the game supports). */
-export const SLOT_LABEL: Record<WeaponFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol' };
+export const SLOT_LABEL: Record<WeaponSlotFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol', sword: 'Sword' };
 
 /** Best tier of a family the player owns: the recorded tier, or the best `${family}_t${n}` item held. 0 = none. */
 export function ownedTier(p: Pick<LandProgress, 'weaponTiers' | 'items'>, family: WeaponFamily): number {
@@ -19,6 +19,15 @@ export function ownedTier(p: Pick<LandProgress, 'weaponTiers' | 'items'>, family
   for (let t = 4; t > best; t--) if ((p.items[weaponId(family, t as WeaponTier)] ?? 0) > 0) { best = t; break; }
   return best;
 }
+
+/** Does this player own this exact weapon? Found weapons are owned by holding the item; tiered ones by tier. */
+export function ownsWeapon(p: Pick<LandProgress, 'weaponTiers' | 'items'>, id: WeaponId): boolean {
+  if (isFoundWeapon(id)) return (p.items[id] ?? 0) > 0;
+  const f = weaponFamilyOf(id) as WeaponFamily | undefined, t = weaponTierOf(id);
+  return !!f && !!t && ownedTier(p, f) >= t;
+}
+/** Found (single-tier) weapons the player holds, in FOUND_WEAPONS order. */
+export const ownedFound = (p: Pick<LandProgress, 'items'>): WeaponId[] => FOUND_WEAPONS.filter(id => (p.items[id] ?? 0) > 0);
 
 /**
  * Make weapon state consistent (pure; returns the same object when nothing changed):
@@ -29,7 +38,7 @@ export function ownedTier(p: Pick<LandProgress, 'weaponTiers' | 'items'>, family
 export function normalizeWeapons(p: LandProgress): LandProgress {
   let items = p.items, tiers = p.weaponTiers, equipped = p.equipped;
   for (const [id, qty] of Object.entries(p.items)) {
-    if (weaponTierOf(id) === undefined || qty <= 1) continue;
+    if ((weaponTierOf(id) === undefined && !isFoundWeapon(id)) || qty <= 1) continue;
     if (items === p.items) items = { ...p.items };
     items[id] = 1;
   }
@@ -38,8 +47,7 @@ export function normalizeWeapons(p: LandProgress): LandProgress {
     if (t > (tiers[f] ?? 0)) { if (tiers === p.weaponTiers) tiers = { ...p.weaponTiers }; tiers[f] = t as WeaponTier; }
   }
   if (equipped) {
-    const f = weaponFamilyOf(equipped) as WeaponFamily | undefined, t = weaponTierOf(equipped);
-    if (!f || !t || ownedTier({ weaponTiers: tiers, items }, f) < t) equipped = undefined;
+    if (!ownsWeapon({ weaponTiers: tiers, items }, equipped)) equipped = undefined;
   }
   if (items === p.items && tiers === p.weaponTiers && equipped === p.equipped) return p;
   const out = { ...p, items, weaponTiers: tiers };
@@ -62,7 +70,7 @@ export interface SlotSource {
   note?: string;
 }
 export interface LoadoutSlot {
-  family: WeaponFamily; label: string; index: number;
+  family: WeaponSlotFamily; label: string; index: number;
   state: SlotState;
   /** Owned weapon in this slot (best tier), else null. */
   weapon: WeaponId | null;
@@ -95,17 +103,21 @@ export function weaponSources(family: WeaponFamily, p: LandProgress, ctx: { leve
 /** The equipment panel's slots: every family, in order, with its state. */
 export function loadoutSlots(p: LandProgress, ctx: { level: number; reputation?: number }): LoadoutSlot[] {
   const eq = p.equipped;
-  return WEAPON_FAMILIES.map((family, index) => {
+  const found = FOUND_WEAPONS.map((id, k): LoadoutSlot => {
+    const def = WEAPONS[id], owned = (p.items[id] ?? 0) > 0;
+    return { family: def.family, label: SLOT_LABEL[def.family], index: WEAPON_FAMILIES.length + k, state: owned ? (eq === id ? 'equipped' : 'owned') : 'locked', weapon: owned ? id : null, name: owned ? def.name : null, tier: owned ? 1 : 0, sources: [] };
+  });
+  return [...WEAPON_FAMILIES.map((family, index): LoadoutSlot => {
     const tier = ownedTier(p, family);
     const weapon = tier > 0 ? weaponId(family, Math.min(4, tier) as WeaponTier) : null;
     const sources = tier > 0 ? [] : weaponSources(family, p, ctx);
     const state: SlotState = weapon ? (eq === weapon || (!eq && weapon === startingWeapon(p)) ? 'equipped' : 'owned') : sources.length > 0 ? 'empty' : 'locked';
     return { family, label: SLOT_LABEL[family], index, state, weapon, name: weapon ? WEAPONS[weapon]?.name ?? weapon : null, tier, sources };
-  });
+  }), ...found];
 }
 
 /** What combat falls back to when nothing is equipped: the first owned weapon in slot order (matches CombatController.sync). */
 export function startingWeapon(p: LandProgress): WeaponId | null {
   for (const f of WEAPON_FAMILIES) { const t = ownedTier(p, f); if (t > 0) return weaponId(f, Math.min(4, t) as WeaponTier); }
-  return null;
+  return ownedFound(p)[0] ?? null;
 }

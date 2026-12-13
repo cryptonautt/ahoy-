@@ -6,7 +6,7 @@ import { ITEM_BY_ID } from '../islands-mod/items.js';
 import { applyEvent, claimQuest, refresh, questStatus } from '../quests/engine.js';
 import { SALTBORN_QUEST_DEFS as D } from '../saltborn/quests.js';
 import { ITEM, NPC, QUEST } from '../saltborn/ids.js';
-import { loadoutSlots, normalizeWeapons, ownedTier, startingWeapon, weaponSources } from './loadout.js';
+import { loadoutSlots, normalizeWeapons, ownedTier, ownsWeapon, startingWeapon, weaponSources } from './loadout.js';
 
 const land = (o: Partial<LandProgress> = {}): LandProgress => ({ ...emptyLandProgress(), ...o });
 
@@ -31,14 +31,15 @@ describe('normalizeWeapons', () => {
 describe('loadoutSlots', () => {
   it('shows every family even with nothing owned, never inventing a weapon', () => {
     const s = loadoutSlots(land(), { level: 1 });
-    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle']);
-    for (const x of s) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
+    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle', 'sword']);
+    for (const x of s.filter(y => y.family !== 'sword')) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
+    expect(s.find(x => x.family === 'sword')).toMatchObject({ weapon: null, state: 'locked' });
     expect(startingWeapon(land())).toBeNull();
   });
   it('marks owned vs equipped, and the best tier per family', () => {
     const p = land({ items: { dagger_t1: 1, cutlass_t1: 1 }, weaponTiers: { dagger: 1, cutlass: 3 }, equipped: 'cutlass_t3' });
     const s = loadoutSlots(p, { level: 1 });
-    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty']);
+    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked']);
     expect(s[1].weapon).toBe('cutlass_t3');
     expect(ownedTier(p, 'cutlass')).toBe(3);
   });
@@ -137,5 +138,20 @@ describe('the Blade-Hand dialogue drives the mission', () => {
     p = pick(p, 'Thanks.');
     expect(p.items[ITEM.dagger]).toBe(1);
     expect(p.quests[QUEST.blade]).toBe('claimed');
+  });
+});
+
+describe('found weapons (Old Rusty Sword)', () => {
+  const base = { ...emptyLandProgress() };
+  it('is owned only by holding the item, and can be equipped then', () => {
+    expect(ownsWeapon(base, 'old_rusty_sword')).toBe(false);
+    const p = { ...base, items: { old_rusty_sword: 1 } };
+    expect(ownsWeapon(p, 'old_rusty_sword')).toBe(true);
+    expect(normalizeWeapons({ ...p, equipped: 'old_rusty_sword' }).equipped).toBe('old_rusty_sword');
+    expect(startingWeapon(p)).toBe('old_rusty_sword');
+  });
+  it('clears an equipped sword that is not owned and never duplicates it', () => {
+    expect(normalizeWeapons({ ...base, equipped: 'old_rusty_sword' }).equipped).toBeUndefined();
+    expect(normalizeWeapons({ ...base, items: { old_rusty_sword: 3 } }).items.old_rusty_sword).toBe(1);
   });
 });

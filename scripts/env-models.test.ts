@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ISLANDS, groundY, islandLayout } from '@ahoy/shared';
 import type { Quality } from '../packages/client/src/state/store';
-import { TERRAIN_STEP, applyIslandModel, buildTerrain, islandModelUrls } from '../packages/client/src/world/islands';
+import { TERRAIN_STEP, applyIslandModel, buildTerrain, islandModelFits, islandModelUrls } from '../packages/client/src/world/islands';
 import { MODEL_PALM_LEAN, buildForest, forestPlan, treeTier, treeVariant } from '../packages/client/src/world/forest';
 import {
   DETAIL, buildBuilding, buildIslandBuildings, buildingModelKey, hasChimney, modelScale, newBuildOut, pickBuildingModel, slotTint,
@@ -33,8 +33,19 @@ const meshes = (root: THREE.Object3D): THREE.Mesh[] => { const out: THREE.Mesh[]
 
 // ───────── Islands ─────────
 
+// Since the landscape overhaul (Update 04) the islands are drawn by the game's own terrain (grass, ground detail and
+// shading live there); island models are optional. Any model that IS published must still match the game ground.
+const PUBLISHED = ISLANDS.flatMap(d => Q.map(q => [d.id, q, d] as const)).filter(([, q, d]) => existsSync(resolve(PUB, islandModelUrls(d.id, q)[0].slice(1))));
+
 describe('island models', () => {
-  it.each(ISLANDS.flatMap(d => Q.map(q => [d.id, q, d] as const)))('%s %s: the model ground is the game ground', async (_id, q, def) => {
+  it('islands without a published model use the procedural terrain built from groundY()', () => {
+    for (const def of ISLANDS) {
+      const g = buildTerrain(def, TERRAIN_STEP.low);
+      expect(g.getAttribute('position').count, def.id).toBeGreaterThan(100);
+      g.dispose();
+    }
+  });
+  it.skipIf(PUBLISHED.length === 0).each(PUBLISHED.length ? PUBLISHED : [['none', 'low', ISLANDS[0]] as const])('%s %s: the model ground is the game ground', async (_id, q, def) => {
     const url = islandModelUrls(def.id, q)[0];
     expect(existsSync(resolve(PUB, url.slice(1)))).toBe(true);
     const scene = await load(url);
@@ -69,7 +80,7 @@ describe('island models', () => {
     proc.dispose();
   });
 
-  it('takes the island materials (wetness) and hides the procedural terrain and boulders', async () => {
+  it.skipIf(PUBLISHED.length === 0)('takes the island materials (wetness) and hides the procedural terrain and boulders', async () => {
     const scene = await load(islandModelUrls('saltborn_cay', 'medium')[0]);
     const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true }), decorMat = new THREE.MeshStandardMaterial({ vertexColors: true });
     const view = { terrain: new THREE.Mesh(), extras: [new THREE.Object3D()], group: new THREE.Group(), terrainMat, decorMat, model: undefined as THREE.Object3D | undefined };
@@ -79,6 +90,17 @@ describe('island models', () => {
     expect(view.model).toBe(scene);
     expect(view.group.children).toContain(scene);
     for (const m of meshes(scene)) expect(m.material).toBe(m.name === 'Terrain' ? terrainMat : decorMat);
+  });
+
+  it('refuses a model whose ground is not the game ground (so trees never float over a stale export)', () => {
+    const def = ISLANDS[0];
+    const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP.low));
+    terrain.name = 'Terrain';
+    const scene = new THREE.Group(); scene.add(terrain);
+    expect(islandModelFits(def, scene)).toBe(true);
+    terrain.position.y = -1;
+    expect(islandModelFits(def, scene)).toBe(false);
+    expect(islandModelFits(def, new THREE.Group())).toBe(false);
   });
 
   it('asks for the quality file first, then the plain one', () => {
@@ -121,10 +143,12 @@ describe('tree models', () => {
     const m = await get();
     for (const q of Q) {
       const f = buildForest(def, q, undefined, m);
-      const plan = forestPlan(def, q);
+      const all = forestPlan(def, q);
+      const plan = all.filter(t => !t.dead);   // dead trees (Whisper Steps) are drawn by haunted-view.ts
       expect(f.usesModels).toBe(true);
-      expect(f.instances).toBe(plan.length);
-      const im = f.group.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+      expect(f.instances).toBe(all.length);
+      const im: THREE.InstancedMesh[] = [];   // the trees sit under the forest's near / far groups
+      f.group.traverse(c => { if (c instanceof THREE.InstancedMesh) im.push(c); });
       expect(im.reduce((a, x) => a + x.count, 0)).toBe(plan.length * 2);    // a trunk and a leaf mesh per tree
       // Each instance: at its tree's spot (0.1 m into the ground), scaled uniformly by the tree's height.
       // (the instance matrix is float32: look the tree up by its 0.1 m cell and its neighbours)
@@ -144,7 +168,7 @@ describe('tree models', () => {
         const t = find(p.x, p.z)!;
         expect(t).toBeDefined();
         expect(p.y).toBeCloseTo(t.y - 0.1, 4);
-        expect(s.x).toBeCloseTo(t.h, 4); expect(s.y).toBeCloseTo(t.h, 4); expect(s.z).toBeCloseTo(t.h, 4);
+        expect(s.x).toBeCloseTo(t.h * (t.w ?? 1), 4); expect(s.y).toBeCloseTo(t.h, 4); expect(s.z).toBeCloseTo(t.h * (t.w ?? 1), 4);
         seen++;
       }
       expect(seen).toBe(plan.length * 2);
@@ -242,7 +266,7 @@ describe('building models', () => {
       const proc = buildIslandBuildings(def, q);
       const mod = buildIslandBuildings(def, q, m);
       expect(proc.modelled).toBe(0);
-      expect(mod.modelled).toBe(mod.buildings);
+      expect(mod.modelled).toBe(def.id === 'rumour_rock' ? 0 : mod.buildings);   // Whisper Steps' landing is always the ruined code-built one
       expect(mod.buildings).toBe(proc.buildings);
       expect(mod.fires).toEqual(proc.fires);
       expect(mod.smokes).toEqual(proc.smokes);
