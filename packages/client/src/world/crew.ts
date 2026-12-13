@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHeight, type CharacterRole, type FactionId, type ShipPublic } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character, type Pose } from './characters';
+import { createCrewCharacter } from './characters/model-character';
 import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
 import { bodyCached, warmReferenceBodies } from './characters/body';
 import { WALK_SPEED } from './characters/layout';
@@ -589,7 +590,7 @@ export class DeckCrew {
       buildsThisFrame++;
     }
     f.releaseChar();
-    f.char = createCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId, own });
+    f.char = createCrewCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId, own });
     f.charKey = key;
     f.holder.add(f.char.root);
     return true;

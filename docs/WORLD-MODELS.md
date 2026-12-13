@@ -17,6 +17,7 @@ Look at the results: `?models=1` (every model on a grid at game size, `&only=wol
 | Asset | Used as | Code |
 | --- | --- | --- |
 | 9 rigged characters | Villagers by role (fishers are the hook-handed cutthroat, the elder a dwarf, guards the warlord / captain); fishermen in boats; goblin and minotaur creatures. Clips: Idle, Walk, LookAround, Attack | `world/folk.ts`, `world/settlements.ts` (VillagerCrowd) |
+| 9 rigged characters (again) | Ship captains (one model per faction), deck crew, NPC sailors, swimmers and boarding parties. The code-built figure shows until the model loads. Poses are mapped onto the six clips (`poseStandIn`); `?models=1&crew=<pose>` previews them | `world/characters/model-character.ts`, used by `world/crew.ts`, `world/swimmers.ts`, `world/seize-layer.ts` |
 | 6 static characters | Creatures: houndfolk, dusk huntress, orc warchief and brutes, Varkhen the Oathbreaker, the Rhythm Guardian | `shared/fauna.ts`, `world/animals.ts` |
 | Wolf, deer (rigged), donkey, elephant, highland cattle, chital | New wildlife species with homes, daily rhythm and wildlife-log entries | `shared/fauna.ts`, `world/animals.ts` |
 | 3 rusty-roof houses, prehistoric house | Every village house and hut (stilt houses), the long hall | `world/village-models.ts` |
@@ -61,4 +62,7 @@ the village mesh), forest trees ≈ 1.6–2 k / 0.8–1.2 k / 0.1–0.3 k per ti
 * All other models are CC-BY-4.0: `public/models/world/CREDITS.md` ships with the client and must stay.
 * The downloaded ships carry their sails in the model: they do not furl or tear, and take no faction tint.
 * Landmark trees, undergrowth, camps and fishing boats are client-side scenery; only the landmark's own trunk is solid.
+* Ship characters wear their model's own gear: the appearance editor's look, faction outfit colours and held props
+  (cutlass, dagger, pistol, tools) are not shown, station work is a standing idle / look-about, and there is no
+  far-distance simplified body (every crew member is about 4.5 k triangles at any range).
 * Static creatures and animals have no skeleton: they sway and bob instead of stepping.
