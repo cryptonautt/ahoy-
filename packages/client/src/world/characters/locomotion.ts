@@ -29,8 +29,8 @@ export const REF_LEG = 0.83;
  * the walk stride to the run stride over the same speed band as the pose tables (`runWeight`), so it is CONTINUOUS in
  * speed (no jump when the gait kind flips). Cadence is speed / strideLength. `kind` only exists for API compatibility.
  */
-export function strideLength(speed: number, _kind?: GaitKind): number {
-  const v = Math.max(0, speed), w = runWeight(v, RUN_EXIT, RUN_ENTER);
+export function strideLength(speed: number, _kind?: GaitKind, walkOnly = false): number {
+  const v = Math.max(0, speed), w = walkOnly ? 0 : runWeight(v, RUN_EXIT, RUN_ENTER);
   return lerp(strideFor('walk', v, REF_LEG), strideFor('run', v, REF_LEG), w);
 }
 
@@ -47,13 +47,15 @@ export class GaitState {
   kind: GaitKind = 'walk';
   /** Distance per cycle at the last update (m). */
   stride = 1;
+  /** Use the walk stride at every speed (the figure shows the walk cycle only). */
+  walkOnly = false;
 
   reset(phase = 0): void { this.phase = phase; this.kind = 'walk'; }
 
   /** Advance by `speed`·`dt` metres. Returns a bitmask of foot strikes crossed: 1 = left, 2 = right. */
   update(speed: number, dt: number): number {
     this.kind = gaitKind(speed, this.kind);
-    this.stride = strideLength(speed, this.kind);
+    this.stride = strideLength(speed, this.kind, this.walkOnly);
     if (speed <= 0.05 || dt <= 0) return 0;
     const dp = Math.min(0.5, (speed * dt) / this.stride);
     const p0 = this.phase;
@@ -134,6 +136,7 @@ export function smoothK(rate: number, dt: number): number { return 1 - Math.exp(
 /** What the figure needs each frame to walk believably on terrain. All fields are in the figure's root space. */
 export interface Locomotion {
   /** Ground speed (m/s). */ speed: number;
+  /** Always use the walk cycle, whatever the speed (villagers, crew, enemies: only the player runs; npc-loco.ts). */ walkOnly?: boolean;
   /** Gait phase (cycles, 0..1; GaitState.phase) and the distance per cycle (m). */ phase: number; stride: number;
   /** Turn rate (rad/s, + = toward the character's left). */ yawRate: number;
   /** Ground height (m) at root-local (x, z) relative to the root's own ground height. Null = flat. */

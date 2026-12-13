@@ -193,7 +193,7 @@ export class CharacterFigure implements Character {
   /** Terrain-walking input (setLocomotion) and its smoothed state (feet, pelvis, leans). */
   private loco: Locomotion | null = null;
   private g = { init: false, yL: 0, yR: 0, pelvis: 0, pitch: 0, roll: 0, slope: 0, steep: 0, accel: 0, bank: 0, speed: 0, lean: 0, yaw: 0 };
-  private readonly gaitCtx = { phase: 0, stride: 1, speed: 0 };
+  private readonly gaitCtx = { phase: 0, stride: 1, speed: 0, walkOnly: false };
   /** Movement profile (archetype / model style, movement-profile.ts), overlay scratch, head-tracking and talking state. */
   private readonly profile: MovementProfile;
   private readonly ovl = makeOverlay();
@@ -328,7 +328,7 @@ export class CharacterFigure implements Character {
     const loco = this.loco && !shot && !far && (this.pose === 'walk' || this.pose === 'run' || this.pose === 'idle') ? this.loco : null;
     if (loco && this.pose !== 'idle') {
       const gc = this.gaitCtx;
-      gc.phase = loco.phase; gc.stride = loco.stride; gc.speed = loco.speed;
+      gc.phase = loco.phase; gc.stride = loco.stride; gc.speed = loco.speed; gc.walkOnly = !!loco.walkOnly;
       c.gait = gc;
     } else c.gait = undefined;
     POSES[this.pose](this.P, c);
@@ -374,11 +374,12 @@ export class CharacterFigure implements Character {
     let on = false;
     if (pose === 'walk' || pose === 'run') {
       const phase = loco ? loco.phase : (this.ctx.T / POSE_LOOP[pose]) % 1;
-      walkOverlay(pr, phase, 1, pose === 'run' ? 1 : 0, this.seedN % 97, t, o); on = true;
-      if (this.captain) captainGait(o, phase, 1, pose === 'run' ? 1 : 0, loco ? loco.speed : pose === 'run' ? 4.2 : 1.5, t);
+      const runs = pose === 'run' && !loco?.walkOnly ? 1 : 0;
+      walkOverlay(pr, phase, 1, runs, this.seedN % 97, t, o); on = true;
+      if (this.captain) captainGait(o, phase, 1, runs, loco ? loco.speed : pose === 'run' ? 4.2 : 1.5, t);
     } else if (pose === 'idle') {
       if (loco && loco.speed > 0.3) {
-        const m = Math.min(1, loco.speed / 1.5), run = loco.speed > 3 ? 1 : 0;
+        const m = Math.min(1, loco.speed / 1.5), run = loco.speed > 3 && !loco.walkOnly ? 1 : 0;
         walkOverlay(pr, loco.phase, m, run, this.seedN % 97, t, o);
         if (this.captain) captainGait(o, loco.phase, m, run, loco.speed, t);
       } else if (this.talking) talkOverlay(t, this.seedN, o);

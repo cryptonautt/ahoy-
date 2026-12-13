@@ -23,6 +23,18 @@ const FWD = new Set(['KeyW', 'ArrowUp']);
 const BACK = new Set(['KeyS', 'ArrowDown']);
 const MOVE_KEYS = new Set([...STEER_PORT, ...STEER_STBD, ...FWD, ...BACK]);
 const RUN = new Set(['ShiftLeft', 'ShiftRight']);
+/**
+ * The stick circle walks; dragging the finger well PAST its edge runs. Distances are fractions of the stick's width, measured
+ * from the circle's edge (the circle's radius is half the width): start running that far beyond it, stop when back inside
+ * the lower one (hysteresis, so the run does not flicker at the line).
+ */
+export const STICK_RUN_BEYOND = { enter: 0.3, exit: 0.18 } as const;
+/** Is the finger far enough outside the stick circle to be running? `dist` = finger distance from the stick centre, `width` = stick width (same unit). */
+export function stickRunning(dist: number, width: number, was: boolean): boolean {
+  if (!(width > 0)) return false;
+  const beyond = dist / width - 0.5;
+  return beyond >= (was ? STICK_RUN_BEYOND.exit : STICK_RUN_BEYOND.enter);
+}
 
 /** v4 Phase C: what the on-board controller (world/onboard.ts) offers the keyboard / touch input. */
 export interface OnboardInput {
@@ -86,7 +98,7 @@ export class SailingInput {
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
   /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
-  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean } | null = null;
+  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean; setStickRun?(on: boolean): void } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -393,8 +405,12 @@ export class SailingInput {
   }
 
   /** Touch: stick vector (x = right, y = forward/up on screen), each -1..1. Steers aboard, swims overboard. */
+  /** The finger is dragged well past the stick circle (touch.ts decides, stickRunning above): run, if you are on foot. */
+  setTouchRun(on: boolean): void { this.onFoot?.setStickRun?.(on && this.onFoot.state === 'on_foot'); }
+
   setTouchStick(x: number, y: number): void {
     this.touchMove = { x: Math.abs(x) < 0.12 ? 0 : q2(x), y: Math.abs(y) < 0.12 ? 0 : q2(y) };
+
     if (this.swimmer()) { if (this.swimming()) this.sendSwimIfChanged(); }
     else if (this.walking()) this.onboard!.setStick(this.touchMove.x, this.touchMove.y);
     else this.setTouchSteer(x);

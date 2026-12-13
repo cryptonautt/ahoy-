@@ -22,7 +22,7 @@
 import { CANNON, SPEED5_SAIL_LEVEL, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
-import type { SailingInput } from './input';
+import { stickRunning, type SailingInput } from './input';
 import { getOnboardApi } from './onboard-api';
 import { autoFireState } from '../ui/autofire';
 import { contextActions, onContextActionsChange, visibleContextActions } from '../ui/context-actions';
@@ -63,6 +63,8 @@ const CSS = `
   background: radial-gradient(circle, rgba(10,24,40,.25) 0 55%, rgba(10,24,40,.45) 56% 100%);
   border: 2px solid rgba(232,214,170,.55); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .ahoy-touch .stick.hidden, .ahoy-touch .btn.hidden { display: none; }
+.ahoy-touch .stick.running { border-color: rgba(255,196,90,.95); box-shadow: 0 2px 10px rgba(0,0,0,.35), 0 0 14px rgba(255,190,80,.55); }
+.ahoy-touch .stick.running .knob { background: radial-gradient(circle at 35% 30%, #fff0c8, #ffb347 60%, #b5651d); }
 .ahoy-touch .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6dc, #d9b86a 60%, #8a6a2a); border: 2px solid rgba(40,26,8,.6);
   box-shadow: 0 3px 8px rgba(0,0,0,.45); will-change: transform; }
@@ -173,6 +175,7 @@ export class TouchControls {
   private rks = new Map<FireSide, HTMLDivElement>();
   private sailLevel: HTMLDivElement;
   private stickPointer: number | null = null;
+  private stickRun = false;
   private shown = false;
   private coarse: MediaQueryList | null;
   private lastSig = '';
@@ -891,6 +894,10 @@ export class TouchControls {
     const s = this.scale || 1;
     this.knob.style.transform = `translate(${(dx / s).toFixed(1)}px,${(dy / s).toFixed(1)}px)`;
     this.input.setTouchStick(dx / R, -dy / R);
+    // Inside the circle (up to its edge) you walk; dragging well beyond the circle runs.
+    this.stickRun = stickRunning(l, r.width, this.stickRun);
+    this.stick.classList.toggle('running', this.stickRun);
+    this.input.setTouchRun(this.stickRun);
   }
 
   private releaseStick(): void {
@@ -900,6 +907,9 @@ export class TouchControls {
       try { this.stick.releasePointerCapture(id); } catch { /* ignore */ }
     }
     this.knob.style.transform = '';
+    this.stickRun = false;
+    this.stick.classList.remove('running');
+    this.input.setTouchRun(false);
     this.input.setTouchStick(0, 0);
   }
 }

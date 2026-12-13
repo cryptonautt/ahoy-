@@ -15,6 +15,7 @@ import {
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
+import { NpcLoco } from './characters/npc-loco';
 import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
@@ -381,7 +382,7 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
 interface VillagerSlot {
   id: string; v: Villager; settlement: Settlement; index: number;
-  char: Character | null; y: number; pose: Pose; scale: number;
+  char: Character | null; loco?: NpcLoco; y: number; pose: Pose; scale: number;
   /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
 }
@@ -522,6 +523,8 @@ export class VillagerCrowd {
         const dx = focus.x - s.x, dz = focus.z - s.z, rel = Math.atan2(Math.sin(Math.atan2(dx, dz) - s.yaw), Math.cos(Math.atan2(dx, dz) - s.yaw));
         s.char.setLookTarget(pose === 'walk' ? null : rel, 0, Math.hypot(dx, dz));
       }
+      // The reference walk: phase by distance so the feet plant, ground-following feet on slopes (characters/npc-loco.ts).
+      (s.loco ??= new NpcLoco((x, z) => Math.max(groundY(x, z), 0.2))).apply(s.char, s.x, s.z, s.y, s.yaw, pose === 'walk' ? VILLAGER_WALK : 0, dt, s.scale);
       s.char.update(dt, t);
     }
   }

@@ -10,9 +10,12 @@ import { caveEntrancePadY } from './caves.js';
 export const STAMINA = {
   /** Size of the pool. */
   max: 100,
-  /** Drain while sprinting on the flat (per second); uphill drains up to (1 + uphillDrain) times as fast. */
-  drainPerSec: 18,
-  uphillDrain: 1.5,
+  /**
+   * Running does NOT tire you: you are either walking or running. Drain is 0, so stamina stays full, nobody is ever winded
+   * and no bar is shown. (The machinery stays so a cost can be put back by setting these two numbers.)
+   */
+  drainPerSec: 0,
+  uphillDrain: 0,
   /** Regeneration while walking / standing (per second), once `regenDelaySec` has passed since you last sprinted. */
   walkRegen: 10,
   idleRegen: 20,

@@ -58,7 +58,7 @@ export interface PoseCtx {
   rate?: number;
   /** Distance-driven gait (locomotion.ts): cycle phase (0..1, left foot strikes at 0), ground distance per cycle and
    *  speed. When set, walk / run use it instead of the clock, so planted feet match a root moving at `speed`. */
-  gait?: { phase: number; stride: number; speed: number };
+  gait?: { phase: number; stride: number; speed: number; walkOnly?: boolean };
   /** Weapon held by the combat poses (default cutlass). */
   weapon?: PropId;
   /** A player's figure: the reference idle stances that hold weapons (twin cutlasses, daggers, harpoon, saber) are skipped,
@@ -656,13 +656,13 @@ function gait(P: PoseState, c: PoseCtx, uL: number, D: number, speed: number, wR
 
 function walk(P: PoseState, c: PoseCtx): void {
   const g = c.gait;
-  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, runWeight(g.speed, RUN_EXIT, RUN_ENTER));
+  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, g.walkOnly ? 0 : runWeight(g.speed, RUN_EXIT, RUN_ENTER));
   else gait(P, c, frac(c.T / WALK.period), (4 * WALK.amp) / (c.rate ?? 1), (4 * WALK.amp) / WALK.period, 0);
 }
 
 function run(P: PoseState, c: PoseCtx): void {
   const g = c.gait;
-  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, runWeight(g.speed, RUN_EXIT, RUN_ENTER));
+  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, g.walkOnly ? 0 : runWeight(g.speed, RUN_EXIT, RUN_ENTER));
   else gait(P, c, frac(c.T / RUN.period), (4 * RUN.amp) / (c.rate ?? 1), RUN_SPEED, 1);
 }
 

@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ISLANDS, InteractRegistry, LAND, landAt } from '@ahoy/shared';
 import { OnFootController } from './onfoot';
+import { contextActions } from '../ui/context-actions';
 
 function offshore(i: number, angle: number, gap: number) {
   const d = ISLANDS[i]; let r = 5;
@@ -20,6 +21,11 @@ function rig(shipPos: { x: number; z: number }, o: { swimmer?: any; speed?: numb
   return { c, store, sent, reg, ship, tick: (s: number) => { t += s; c.refresh(); } };
 }
 const sw = (x: number, z: number, ashore = true) => ({ phase: 'swimming', hp: 30, x, z, ashore });
+
+// attach() wires window key listeners; tests run in node, so give it a bare event target.
+const keyEv = (type: string, code: string) => Object.assign(new Event(type), { code, repeat: false, ctrlKey: false, metaKey: false, altKey: false });
+beforeEach(() => { vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', { activeElement: null, documentElement: { dataset: {} } }); vi.stubGlobal('HTMLElement', class {}); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('OnFootController', () => {
   it('offers "Go ashore" only when a valid landing exists, and F sends one disembark', () => {
@@ -62,6 +68,44 @@ describe('OnFootController', () => {
     const idle = rig(p);
     idle.c.setSprint(true);
     expect(idle.sent).toEqual([]);
+  });
+  it('walks by default; the stick at its far edge runs, short of it walks again (with slack)', () => {
+    const p = offshore(0, 1.7, 8);
+    const r = rig(p, { swimmer: sw(p.x + 40, p.z) });
+    expect(r.c.sprinting).toBe(false);
+    r.c.setStickRun(true);  expect(r.sent).toEqual([{ t: 'sprint', on: true }]);
+    r.c.setStickRun(false); expect(r.sent[r.sent.length - 1]).toEqual({ t: 'sprint', on: false });
+  });
+  it('the Run button: holding runs while held; a quick tap keeps running until tapped again; Shift and the stick do not cancel each other', () => {
+    const p = offshore(0, 1.7, 8);
+    const r = rig(p, { swimmer: sw(p.x + 40, p.z) });
+    const off = r.c.attach();
+    const btn = () => contextActions().find(a => a.id === 'land:run')!;
+    expect(btn().visible()).toBe(true);
+    expect(btn().label).toBe('Run');
+    // hold (longer than a tap)
+    btn().onPress(); expect(r.c.sprinting).toBe(true);
+    r.tick(0.6); btn().onRelease!(); expect(r.c.sprinting).toBe(false);
+    // quick tap latches
+    btn().onPress(); r.tick(0.1); btn().onRelease!();
+    expect(r.c.sprinting).toBe(true); expect(btn().label).toBe('Walk');
+    // another source on top of the latch: dropping the stick edge keeps the latched run
+    r.c.setStickRun(true); r.c.setStickRun(false); expect(r.c.sprinting).toBe(true);
+    // tap again stops
+    btn().onPress(); btn().onRelease!();
+    expect(r.c.sprinting).toBe(false); expect(btn().label).toBe('Run');
+    // Shift and the stick: either one runs, both released walks
+    window.dispatchEvent(keyEv('keydown', 'ShiftLeft')); expect(r.c.sprinting).toBe(true);
+    r.c.setStickRun(true); window.dispatchEvent(keyEv('keyup', 'ShiftLeft')); expect(r.c.sprinting).toBe(true);
+    r.c.setStickRun(false); expect(r.c.sprinting).toBe(false);
+    off();
+  });
+  it('the Run button is only offered on foot', () => {
+    const p = offshore(0, 1.7, 8);
+    const r = rig(p);
+    const off = r.c.attach();
+    expect(contextActions().find(a => a.id === 'land:run')!.visible()).toBe(false);
+    off();
   });
   it('registered world interactables compete in the same pool; higher priority wins', () => {
     const p = offshore(0, 1.7, 8);

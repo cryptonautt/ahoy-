@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { ENEMIES, type CombatEvent, type EnemyView, type HitEvent } from '@ahoy/shared';
 import { createCharacter, type Character, type Pose } from './characters';
+import { NpcLoco } from './characters/npc-loco';
 import { AnimalFigure } from './animal-figure';
 import { enemyAttackClip, enemyLook, kitProp, reactionClip, type Clip } from './combat-anim';
 import type { Quality } from '../state/store';
@@ -22,7 +23,7 @@ export function poseForState(s: EnemyView['state'], moving: boolean, fast: boole
   }
 }
 
-interface Entry { id: string; ch: Character; target: THREE.Vector3; heading: number; view: EnemyView; scale: number; flash: number; dying: boolean; vel: number; /** A clip waiting for its delay (ranged enemies fire after aiming). */ queued: { left: number; clip: Clip } | null }
+interface Entry { loco?: NpcLoco; id: string; ch: Character; target: THREE.Vector3; heading: number; view: EnemyView; scale: number; flash: number; dying: boolean; vel: number; /** A clip waiting for its delay (ranged enemies fire after aiming). */ queued: { left: number; clip: Clip } | null }
 
 export class EnemyViews {
   readonly group = new THREE.Group();
@@ -98,6 +99,7 @@ export class EnemyViews {
       if (e.queued) { e.queued.left -= dt; if (e.queued.left <= 0) { const c = e.queued.clip; e.queued = null; if (!e.dying) e.ch.play(...clipArgs(c)); } }
       if (!e.dying && !e.ch.playing()) e.ch.setPose(poseForState(e.view.state, e.vel > 0.3, e.vel > 3.2, ENEMIES[e.view.archetype].preferredDist > 0));
       e.flash = Math.max(0, e.flash - dt);
+      (e.loco ??= new NpcLoco(this.groundY)).apply(e.ch, r.position.x, r.position.z, r.position.y, r.rotation.y, e.vel, dt, e.scale);
       e.ch.update(dt, t);
     }
   }

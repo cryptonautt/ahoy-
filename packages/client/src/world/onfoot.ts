@@ -50,9 +50,14 @@ export class OnFootController implements OnFootApi {
   readonly overlay = new LandOverlay();
   state: FootState = 'sailing';
   sprinting = false;
-  /** Touch Run button tapped (not held): keep running until tapped again, winded, or off foot. */
+  /** Run button tapped (not held): keep running until tapped again, winded, or off foot. */
   private latched = false;
   private runDownAt = 0;
+  /** The other ways to ask for a run: Shift held, the Run button held, the stick pushed to its far edge. Any one of them runs. */
+  private shiftHeld = false;
+  private btnHeld = false;
+  private stickRun = false;
+  private offRun: (() => void) | null = null;
   private face = 0;
   private last: { x: number; z: number } | null = null;
   private listeners = new Set<() => void>();
@@ -110,10 +115,12 @@ export class OnFootController implements OnFootApi {
       const was = this.state;
       this.state = next;
       if (was === 'on_foot' && this.sprinting) this.setSprint(false);
-      this.latched = false;
+      const wasLatched = this.latched;
+      this.latched = false; this.btnHeld = false; this.stickRun = false;
+      if (wasLatched && this.offRun) this.registerRun();
     }
     // Out of breath: a latched run ends (the server ignores the key until you recover).
-    if (this.latched && you?.swimmer?.winded) { this.latched = false; this.setSprint(false); }
+    if (this.latched && you?.swimmer?.winded) { this.latched = false; this.applySprint(); if (this.offRun) this.registerRun(); }
     if (this.store.mode !== 'sea') this.overlay.reset();
     this.overlay.update(this.now(), this.state);
     const p = this.prompt();
@@ -130,6 +137,16 @@ export class OnFootController implements OnFootApi {
   private combatLive(): boolean { return !!this.combat && this.state === 'on_foot' && this.overlay.inputAllowed(this.state); }
 
   inputBlocked(): boolean { return this.state === 'on_foot' && this.overlay.modalOpen; }
+
+  /** The stick is pushed to its far edge (input.ts): that runs, letting go of the edge walks again. */
+  setStickRun(on: boolean): void {
+    if (on === this.stickRun) return;
+    this.stickRun = on;
+    this.applySprint();
+  }
+
+  /** Running = any of Shift, the Run button (held or latched) or the stick at its edge. Otherwise the character walks. */
+  private applySprint(): void { this.setSprint(this.shiftHeld || this.btnHeld || this.latched || this.stickRun); }
 
   setSprint(on: boolean): void {
     const want = on && this.state === 'on_foot' && !this.overlay.modalOpen;
@@ -208,31 +225,45 @@ export class OnFootController implements OnFootApi {
   /** Server error text arrived: stop waiting on a transition so the prompt comes back. */
   noteError(): void { this.overlay.fail(); this.refresh(); }
 
+  /** (Re)register the Run button; its label says what a tap does (Run, or Walk while a run is latched on). */
+  private registerRun(): void {
+    this.offRun?.();
+    this.offRun = registerContextAction({
+      id: 'land:run', label: this.latched ? 'Walk' : 'Run', icon: this.latched ? '🚶' : '🏃',
+      onPress: () => {
+        if (this.latched) { this.latched = false; this.btnHeld = false; this.runDownAt = 0; this.applySprint(); this.registerRun(); }
+        else { this.runDownAt = this.now(); this.btnHeld = true; this.applySprint(); }
+      },
+      onRelease: () => {
+        const tap = this.runDownAt && this.now() - this.runDownAt < 0.35;
+        this.btnHeld = false;
+        if (tap && !this.latched) { this.latched = true; this.registerRun(); }
+        this.runDownAt = 0;
+        this.applySprint();
+      },
+      visible: () => this.state === 'on_foot',
+    });
+  }
+
   /** Wire Shift (sprint) to the keyboard. Returns a detach function. Not used in tests. */
   attach(): () => void {
     const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
     const down = (e: KeyboardEvent) => {
-      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) this.setSprint(true);
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) { this.shiftHeld = true; this.applySprint(); }
       if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.setSprint(false);
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.shiftHeld = false; this.applySprint(); }
       if (this.combat && this.state === 'on_foot') this.combat.key(e.code, false); // releases always pass (a held guard must not stick)
     };
     const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) e.preventDefault(); };
     const pup = (e: MouseEvent) => { if (this.combat && this.state === 'on_foot') this.combat.pointer(e.button, false); };
     const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
     window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);
-    const blur = () => this.setSprint(false);
+    const blur = () => { this.shiftHeld = false; this.btnHeld = false; this.stickRun = false; this.applySprint(); };
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
-    // Touch: a hold-to-run button in the contextual-action slot (only with touch controls up, only on foot).
-    const offRun = registerContextAction({
-      id: 'land:run', label: 'Run', icon: '🏃',
-      onPress: () => { if (this.latched) { this.latched = false; this.setSprint(false); this.runDownAt = 0; } else { this.runDownAt = this.now(); this.setSprint(true); } },
-      // A quick tap latches running on (tap again to stop); holding it runs only while pressed.
-      onRelease: () => { if (this.runDownAt && this.now() - this.runDownAt < 0.35) this.latched = true; else this.setSprint(false); this.runDownAt = 0; },
-      visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls === 'on',
-    });
-    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
+    // The Run button (touch and desktop): hold to run while pressed; a quick tap keeps running until tapped again.
+    this.registerRun();
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); this.offRun?.(); this.offRun = null; window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
   }
 }

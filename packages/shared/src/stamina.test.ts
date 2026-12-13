@@ -1,10 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LAND } from './land.js';
 import { STAMINA, canSprint, cargoSpeedFactor, hungerRegenMult, newWalker, stepStamina, stepWalker, type WalkerState } from './stamina.js';
 
 const run = (w: WalkerState, secs: number, input: Parameters<typeof stepStamina>[2], dt = 0.05) => { for (let t = 0; t < secs - 1e-9; t += dt) w = stepStamina(w, dt, input); return w; };
 
-describe('stamina', () => {
+describe('running is free', () => {
+  it('sprinting never tires you: stamina stays full, nobody is winded, uphill or not', () => {
+    expect(STAMINA.drainPerSec).toBe(0);
+    let w = newWalker();
+    for (let i = 0; i < 400; i++) w = stepWalker(w, 0.05, { dx: 0, dz: 1, wantSprint: true, grade: 0.5 }).state;
+    expect(w.stamina).toBe(STAMINA.max); expect(w.winded).toBe(false);
+    expect(w.speed).toBeCloseTo(LAND.sprintSpeed, 1);        // and it is still a real sprint after 20 s
+  });
+});
+
+// The drain machinery stays in place (a cost can be put back by setting the two numbers); these tests run it with a cost set.
+describe('stamina (with a drain set)', () => {
+  const saved = { drainPerSec: STAMINA.drainPerSec, uphillDrain: STAMINA.uphillDrain };
+  beforeEach(() => { Object.assign(STAMINA, { drainPerSec: 18, uphillDrain: 1.5 }); });
+  afterEach(() => { Object.assign(STAMINA, saved); });
   it('drains about 18/s while sprinting and regenerates after the 0.8 s delay', () => {
     let w = run(newWalker(), 1, { sprinting: true, moving: true });
     expect(w.stamina).toBeCloseTo(100 - 18, 0);
@@ -50,7 +64,7 @@ describe('momentum', () => {
     const b = sim(0.6, 0.01, () => ({ dx: 0, dz: 1, sprint: true }));
     expect(b.w.speed).toBeCloseTo(LAND.sprintSpeed, 1);
     expect(sim(0.4, 0.01, () => ({ dx: 0, dz: 1, sprint: true })).w.speed).toBeLessThan(LAND.sprintSpeed);
-    const c = sim(0.13, 0.01, () => ({ dx: 0, dz: 0, sprint: false }), { ...newWalker(), speed: 5, hz: 1 });
+    const c = sim(0.13, 0.01, () => ({ dx: 0, dz: 0, sprint: false }), { ...newWalker(), speed: LAND.walkSpeed, hz: 1 });
     expect(c.w.speed).toBe(0);
   });
   it('a full-sprint reversal turns around in about a quarter second', () => {
