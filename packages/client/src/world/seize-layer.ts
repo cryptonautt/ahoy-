@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { defaultLook, type FactionId, type SeizePublic, type ShipPublic } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character } from './characters';
+import { createCrewCharacter } from './characters/model-character';
 import type { Effects } from './effects';
 import { seizeActors, type ActorState } from './seize-choreo';
 import type { ShipRef } from './swimmers';
@@ -90,7 +91,7 @@ export class SeizeLayer {
     const owner: FactionId | 'npc' = a.team === 'def' ? 'npc' : (f.factionOf(s.homeShipId) ?? 'npc');
     const look = a.leader ? (s.look > 0 ? s.look : defaultLook(s.byPlayerId)) : defaultLook(`${s.byPlayerId}:${s.seed}:${a.id}`);
     const own = a.leader && s.byPlayerId === f.myPlayerId;
-    const char = createCharacter({ look, role: a.leader ? 'captain' : a.team === 'def' ? 'smuggler' : 'crew', owner, quality: f.quality, own });
+    const char = createCrewCharacter({ look, role: a.leader ? 'captain' : a.team === 'def' ? 'smuggler' : 'crew', owner, quality: f.quality, own });
     if (own) char.setOwn(true);
     this.scene.add(char.root);
     let h = 0; for (const ch of a.id) h = (h * 31 + ch.charCodeAt(0)) | 0;

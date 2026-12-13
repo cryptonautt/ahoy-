@@ -1,8 +1,13 @@
 // Model yard (?models=1): every world model (world/model-library.ts) on a grid, at its game size, with a 1.8 m post
 // for scale and an arrow along +Z (the way a model must face). Use it to check a new model's facing, size and clips.
 //   ?models=1&only=<id,id>&clip=Idle|Walk|Run|Attack&view=front|side|top|three&cols=6
+//   ?models=1&crew=<pose>   the ship characters instead (characters/model-character.ts): each faction's captain and
+//                           three hands in that pose (idle, helm, walk, swim, tread, defeated, slash …) over a water plane at y = 0.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FACTION_IDS } from '@ahoy/shared';
+import { createCrewCharacter } from './characters/model-character';
+import type { Character, Pose } from './characters';
 import { WORLD_MODEL_IDS, loadWorldModels, worldModelNow, type ClipName, type WorldModelId, type WorldModelInstance } from './model-library';
 
 export function createModelViewer(): void {
@@ -35,8 +40,26 @@ export function createModelViewer(): void {
   const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 2000);
   const controls = new OrbitControls(camera, renderer.domElement);
   const live: { inst: WorldModelInstance; at: THREE.Vector3; tag: HTMLDivElement }[] = [];
+  const crewPose = params.get('crew') as Pose | null;
+  const crew: Character[] = [];
+  if (crewPose) {
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#1d6f8a', transparent: true, opacity: 0.6, depthWrite: false }));
+    scene.add(water);
+    FACTION_IDS.forEach((f, i) => {
+      [['captain', 0], ['crew', 11], ['crew', 222], ['crew', 3333]].forEach(([role, look], j) => {
+        const c = createCrewCharacter({ look: look as number, role: role as 'captain' | 'crew', owner: f, quality: 'high', own: i === 0 && j === 0 });
+        if (i === 0 && j === 0) c.setOwn(true);
+        c.root.position.set((j - 1.5) * 2.6, 0, (i - 1.5) * 3.2);
+        c.setPose(crewPose);
+        scene.add(c.root); crew.push(c);
+      });
+    });
+    camera.position.set(view === 'side' ? 16 : 7, view === 'side' ? 1.5 : 7, view === 'side' ? 0 : 13);
+    controls.target.set(0, 0.6, 0); controls.update();
+    setTimeout(() => { (window as unknown as { __modelsReady?: boolean }).__modelsReady = true; }, 2500);
+  }
 
-  void loadWorldModels(ids).then(() => {
+  if (!crewPose) void loadWorldModels(ids).then(() => {
     let x = 0, z = 0, rowDepth = 0, col = 0;
     const bounds = new THREE.Box3();
     for (const id of ids as WorldModelId[]) {
@@ -79,6 +102,7 @@ export function createModelViewer(): void {
   const clock = new THREE.Clock(), v = new THREE.Vector3();
   renderer.setAnimationLoop(() => {
     const dt = Math.min(0.1, clock.getDelta());
+    for (const c of crew) c.update(dt, clock.elapsedTime);
     for (const l of live) {
       l.inst.update(dt);
       v.copy(l.at).project(camera);
