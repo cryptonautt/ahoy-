@@ -35,3 +35,4 @@ export * from './saltborn/index.js';
 export * from './npcs-extra/index.js';
 export * from './voyage/index.js';
 export * from './caves.js';
+export * from './conversations.js';

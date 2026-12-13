@@ -7,11 +7,13 @@
 import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import {
-  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, wrapAngle,
+  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, atmosphereAt, hourOf, talkContext, wrapAngle,
   type ChestPublic, type ExtractionPublic, type MerchantPublic, type ProjectilePublic, type SabotagePublic, type ShipPublic,
   type SwimmerPublic, type WreckPublic,
 } from '@ahoy/shared';
 import type { Quality, Snapshot, Store } from '../state/store';
+/** Ships within this distance (m) of the view have talking crews. */
+const DECK_EARSHOT = 70;
 import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudgetEntry, type DrivePose } from './crew';
 import { DeckProps } from './deck-props';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
@@ -466,16 +468,21 @@ export class EntityManager implements EffectsLookup {
     }
     for (const [id, e] of this.merchants) entries.push({ id: `m:${id}`, dist: Math.hypot(e.pose.x - this.focus.x, e.pose.z - this.focus.z), own: false });
     const allot = this.crewBudget.allot(entries, quality);
+    // Deck talk: the hands of ships within earshot chat, about the hour and the weather they are in.
+    const ms = store.serverNow();
+    const sky = ms != null ? atmosphereAt(ms) : null;
+    const deckTalk = sky ? talkContext('deck', hourOf(sky), sky.rain, sky.storm) : null;
+    const heard = (x: number, z: number) => deckTalk && Math.hypot(x - this.focus.x, z - this.focus.z) < DECK_EARSHOT ? deckTalk : null;
     this.walkSeen.clear();
     for (const [id, e] of this.ships) {
       this.driveWalkers(id, e, t, ownAboard && you!.shipId === id);
       // A ship being seized: the boarding fight (SeizeLayer) replaces its generated deck crew.
       const shown = e.data.seize || this.seizes.active(id) ? 0 : allot.get(`s:${id}`) ?? 0;
-      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality });
+      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality, talk: heard(e.pose.x, e.pose.z) });
     }
     for (const k of this.walkInterp.keys()) if (!this.walkSeen.has(k)) this.walkInterp.delete(k);
     for (const [id, e] of this.merchants) {
-      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`m:${id}`) ?? 0, quality });
+      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`m:${id}`) ?? 0, quality, talk: heard(e.pose.x, e.pose.z) });
     }
   }
 

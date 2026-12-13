@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import {
   groundY, islandLayout, npcLook, villagerRoutine, type AtmosphereState, type Building, type BuildingKind, type IslandDef, type Path,
   type Settlement, type Villager, type VillagerRoutine,
+  ConversationPlanner, hourOf, talkContext, type Speaker,
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
@@ -22,6 +23,7 @@ import type { BuildingModel, BuildingModels, BuildingSlot } from './env-models';
 import { loadVillageModels, villageModelsNow } from './village-models';
 import { createFolk, loadVillagerModels, villagerModel, type FolkAct } from './folk';
 import { canLoadWorldModels } from './model-library';
+import { SpeechBubbles } from './speech';
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
 export type Detail = 0 | 1 | 2;
@@ -540,7 +542,12 @@ export class VillagerCrowd {
   private slots: VillagerSlot[] = [];
   private nCreated = 0;
   private sky: AtmosphereState | null = null;
+  /** Villagers standing near each other talk, and greet whoever walks up (shared conversations.ts). */
+  readonly talk: ConversationPlanner;
+  private readonly speech = new SpeechBubbles();
   constructor(private group: THREE.Group, private def: IslandDef, settlements: readonly Settlement[], private quality: Quality) {
+    this.talk = new ConversationPlanner(`village:${def.id}`);
+    group.add(this.speech.group);
     for (const s of settlements) s.villagers.forEach((v, i) => {
       const id = `${s.id}.v${i}`;
       this.slots.push({ id, v, settlement: s, index: i, char: null, y: groundY(v.x, v.z), pose: villagerPose(id, v.role), scale: v.role === 'child' ? 0.64 : 1, x: v.x, z: v.z, yaw: v.yaw, fade: 1, props: null });
@@ -596,7 +603,13 @@ export class VillagerCrowd {
         const m = stepToward(s.x, s.z, r.x, r.z, VILLAGER_WALK, dt);
         s.x = m.x; s.z = m.z;
         if (m.moved) { s.yaw = Math.atan2(r.x - s.x, r.z - s.z); pose = 'walk'; }
-        else { const dy = Math.atan2(Math.sin(r.yaw - s.yaw), Math.cos(r.yaw - s.yaw)); s.yaw += dy * Math.min(1, dt * 4); pose = activityPose(s.id, s.v.role, r.activity); }
+        else {
+          // Standing: turned the way the routine says, or toward whoever they are talking to.
+          const to = this.talk.facing(s.id);
+          const want = to && Math.hypot(to.x - s.x, to.z - s.z) > 0.2 ? Math.atan2(to.x - s.x, to.z - s.z) : r.yaw;
+          const dy = Math.atan2(Math.sin(want - s.yaw), Math.cos(want - s.yaw)); s.yaw += dy * Math.min(1, dt * 4);
+          pose = to ? 'idle' : activityPose(s.id, s.v.role, r.activity);
+        }
         this.setProps(s, r);
       }
       s.y = Math.max(groundY(s.x, s.z), 0.2);
@@ -608,6 +621,25 @@ export class VillagerCrowd {
       if (pose !== s.pose) { s.pose = pose; s.char.setPose(pose); }
       s.char.update(dt, t);
     }
+    this.converse(dt, focus);
+  }
+
+  /** Run the village's conversations and float what is being said over the speakers' heads. */
+  private converse(dt: number, focus: THREE.Vector3): void {
+    const sky = this.sky;
+    if (!sky) { this.speech.show([], () => null); return; }
+    const speakers: Speaker[] = [];
+    const out = new Map<string, VillagerSlot>();
+    for (const s of this.slots) {
+      if (!s.char || s.fade < 0.95) continue;
+      out.set(s.id, s);
+      speakers.push({ id: s.id, x: s.x, z: s.z, kind: s.v.role, free: s.pose !== 'walk' });
+    }
+    this.talk.update(dt, speakers, talkContext('village', hourOf(sky), sky.rain, sky.storm, this.def.id), { x: focus.x, z: focus.z });
+    this.speech.show(this.talk.lines(), id => {
+      const s = out.get(id);
+      return s ? { x: s.x - this.def.x, y: s.y + VillagerCrowd.heightOf(s.v.role) + 0.25, z: s.z - this.def.z } : null;
+    });
   }
 
   /** The lantern a villager carries after dark and the mug of an evening drinker. */
@@ -636,7 +668,7 @@ export class VillagerCrowd {
     s.char?.dispose(); s.char = null;
   }
 
-  dispose(): void { this.disposed = true; for (const s of this.slots) this.remove(s); }
+  dispose(): void { this.disposed = true; this.speech.dispose(); for (const s of this.slots) this.remove(s); }
   get created(): number { return this.nCreated; }
   /** Standing height of a villager (m) — children are smaller. */
   static heightOf(role: Villager['role']): number { return CHARACTER_HEIGHT * (role === 'child' ? 0.64 : 1); }
