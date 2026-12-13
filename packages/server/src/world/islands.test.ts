@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DIVE, ISLANDS, PROTOCOL_VERSION, TICK_RATE, clearOfIslands, islandById, landAt, seabedDepth, shoreRadius } from '@ahoy/shared';
+import { DIVE, ISLANDS, islandLayout, PROTOCOL_VERSION, TICK_RATE, clearOfIslands, islandById, landAt, seabedDepth, shoreRadius } from '@ahoy/shared';
 import { Game } from '../game.js';
 import { isDiving, swimmerTargets } from './swimmers.js';
 
@@ -126,5 +126,28 @@ describe('diving', () => {
     t.steps(6);
     expect(sw.wantDive).toBe(false);
     expect(sw.depth).toBe(0);
+  });
+});
+
+describe('walking through a village', () => {
+  it('stops a walker at the wall of a house', () => {
+    const t = setup();
+    const isl = islandById('saltborn_cay')!;
+    const house = islandLayout(isl).settlements[0].buildings.find(b => b.kind === 'house')!;
+    // Start 8 m in front of the door and walk straight at it.
+    const sx = house.x + Math.sin(house.yaw) * 8, sz = house.z + Math.cos(house.yaw) * 8;
+    const sw = jumpTo(t, sx, sz);
+    t.steps(0.3);
+    expect(sw.ashore).toBe(true);
+    for (let k = 0; k < 120; k++) {
+      sw.state.hp = 100;
+      t.send({ t: 'swim', dx: -Math.sin(house.yaw), dz: -Math.cos(house.yaw) });
+      t.steps(0.1);
+    }
+    // They reached the door but never got inside the footprint.
+    const dx = sw.state.x - house.x, dz = sw.state.z - house.z;
+    const v = dx * Math.sin(house.yaw) + dz * Math.cos(house.yaw), u = dx * Math.cos(house.yaw) - dz * Math.sin(house.yaw);
+    expect(Math.abs(u) < house.w / 2 && Math.abs(v) < house.d / 2).toBe(false);
+    expect(Math.hypot(dx, dz)).toBeLessThan(house.d / 2 + 2);
   });
 });

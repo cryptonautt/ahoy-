@@ -22,8 +22,8 @@ export const STATIONS: Station[] = ['helm', 'cannons', 'repair', 'bail', 'fishin
 /** Which battery is being fired. Port = left, starboard = right, bow = forward chaser gun. */
 export type FireSide = 'port' | 'starboard' | 'bow';
 
-/** Sail setting. 0 = anchored/furled, 3 = full sail. */
-export type SailLevel = 0 | 1 | 2 | 3;
+/** Sail setting. 0 = anchored/furled, 3 = full sail, 5 = Speed 5 (top tier, balance.ts SAIL_SPEED_FACTOR). */
+export type SailLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** Cargo item kinds carried in a ship's hold. */
 export type CargoKind = 'fish' | 'materials' | 'trade_goods' | 'treasure';
@@ -172,6 +172,8 @@ export interface ShipPublic {
   alert?: 'calm' | 'alert' | 'fleeing';
   /** Perfect-centre SABOTAGE: this ship is being seized by a boarding party (rules/seize.ts). Absent otherwise. */
   seize?: SeizePublic;
+  /** Moored (or mooring) alongside an island pier (docking.ts): the island, the side of the pier and whether it has arrived. */
+  docked?: { islandId: string; side: 1 | -1; moored: boolean };
 }
 
 /** A boarding party is taking this ship (set on the TARGET ship while the seize sequence runs). Every client turns it

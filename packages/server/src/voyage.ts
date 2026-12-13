@@ -2,7 +2,7 @@
 // abandoning, sink payouts, and v2 progression (XP / reputation) via the World's GameplayBridge.
 import {
   AMMO_RACK, EXTRACTION, FISHING, MERCHANT, MERCHANT_PRICES, NPC_STATIONS, PROGRESSION, REPAIR, REPUTATION, SHIP_CLASSES, WAR,
-  addCargo, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
+  addCargo, atmosphereAt, marketRates, awardXp, cargoUsed, cargoValue, emptySkills, extractionPayout, merchantSellValue, splitLoot, defaultLook, stationSpots,
   type BoardingAction, type CargoKind, type ClientMessage, type MerchantItem, type NpcStation, type PlayerProfile,
   type PrizeShip, type RepairKind, type SinkSplit, type SkillId, type Station, type VoyageResult,
 } from '@ahoy/shared';
@@ -12,7 +12,7 @@ import { capNpcAssignments, freeStation, humanRoom, npcAssigned, type ServerShip
 import {
   acceptDeckPos, applyClaim, checkClaim, ensurePresence, holderOf, holdsSpot, leavePost, quickTravel, startLoading, stopLoading,
 } from './world/deck.js';
-import { climb, jumpOverboard, removeSwimmer, returnToShip, setBoardAction, setDive, setSwim } from './world/swimmers.js';
+import { climb, disembark, jumpOverboard, reboard, setSprint, removeSwimmer, returnToShip, setBoardAction, setDive, setSwim } from './world/swimmers.js';
 import { startHeist, stopHeist } from './world/heist.js';
 import { isSeizing } from './world/seize.js';
 import { GAMEPLAY } from './world/tuning.js';
@@ -21,19 +21,20 @@ import { forgetBorrowed } from './world/crew-gunnery.js';
 
 const SEA_MESSAGES = new Set([
   'input', 'fire', 'set_station', 'trade', 'extract', 'abandon',
-  'assign_npc', 'jump_overboard', 'swim', 'dive', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
+  'assign_npc', 'jump_overboard', 'swim', 'dive', 'dock', 'climb', 'board_action', 'return_to_ship', 'heist_start', 'heist_stop',
   'deck_pos', 'leave_station', 'interact', 'set_auto_fire',
-  'repair_hull', 'sell_prize',
+  'repair_hull', 'sell_prize', 'disembark', 'reboard', 'sprint',
 ]);
 /** Messages that need you aboard your ship (not overboard). deck_pos is not listed: it is a stream, ignored silently. */
-const ABOARD_ONLY = new Set(['fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
+const ABOARD_ONLY = new Set(['dock', 'fire', 'set_station', 'trade', 'extract', 'jump_overboard', 'leave_station', 'interact', 'set_auto_fire']);
 ABOARD_ONLY.add('repair_hull'); // spec §2: repairs are worked from aboard
 ABOARD_ONLY.add('sell_prize');
+ABOARD_ONLY.add('disembark'); // reboard / sprint are for the overboard (ashore) player; checked in their handlers
 /** While your boarding party is taking a ship (world/seize.ts) you are on the enemy deck: only chat-like streams and
  *  orders that don't need your body work. */
 const WHILE_SEIZING = new Set(['assign_npc', 'set_auto_fire', 'abandon']);
 /** Streams / late messages that never earn a "You are not at sea" error. */
-const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos']);
+const SILENT_WHEN_ASHORE = new Set(['input', 'fire', 'swim', 'deck_pos', 'sprint']);
 
 // ───────── Progression bridge (TASKS seam 4) ─────────
 
@@ -124,7 +125,7 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'input':
       player.ackSeq = msg.seq;
       // v4 Phase C: only a helmsman at post steers (not while walking or still travelling to the wheel).
-      if (!overboard && me.station === 'helm' && w.isWorking(player.id, game.now())) { ship.steer = msg.steer; ship.sail = msg.sail; }
+      if (!overboard && !ship.dock && me.station === 'helm' && w.isWorking(player.id, game.now())) { ship.steer = msg.steer; ship.sail = msg.sail; }
       return true;
     case 'fire': {
       if (me.station !== 'helm' && me.station !== 'cannons') { game.error(player, 'Man the helm or the cannons to fire'); return true; }
@@ -165,6 +166,14 @@ export function handleSeaMessage(game: Game, player: Player, msg: ClientMessage)
     case 'jump_overboard': fail(jumpOverboard(w, ship, me)); return true;
     case 'swim': setSwim(w, player.id, msg.dx, msg.dz); return true; // silently ignore when not swimming (10 Hz stream)
     case 'dive': fail(setDive(w, player.id, msg.on)); return true;
+    case 'disembark': fail(disembark(w, ship, me)); return true;
+    case 'reboard': fail(reboard(w, player.id)); return true;
+    case 'sprint': setSprint(w, player.id, msg.on); return true; // a held key: silently ignored when not on foot
+    case 'dock':
+      if (ship.captainId !== player.id) { game.error(player, 'Only the captain can moor or cast off'); return true; }
+      fail(msg.on ? w.moor(ship) : w.castOff(ship));
+      if (!msg.on) crewNotice(game, ship, 'Cast off from the pier'); else if (ship.dock) crewNotice(game, ship, 'Mooring alongside the pier');
+      return true;
     case 'climb': fail(climb(w, player.id)); return true;
     case 'board_action': fail(setBoardAction(w, player.id, (msg.action ?? null) as BoardingAction | null)); return true;
     case 'return_to_ship': fail(returnToShip(w, player.id)); return true;
@@ -300,6 +309,12 @@ function setAutoFire(game: Game, player: Player, ship: ServerShip, on: boolean):
 // ───────── Trading (GDD §8.3) ─────────
 
 function merchantInRange(game: Game, player: Player, ship: ServerShip, merchantId: string) {
+  // The village market at a pier: only a ship moored there can trade with it.
+  if (merchantId.startsWith('dock_')) {
+    const dm = game.world.marketOf(ship);
+    if (!dm || dm.id !== merchantId) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'Moor at the pier to trade with the village market' }); return null; }
+    return dm;
+  }
   const m = game.world.merchants.find(x => x.id === merchantId);
   if (!m) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'No such merchant' }); return null; }
   const d2 = (m.x - ship.x) ** 2 + (m.z - ship.z) ** 2;
@@ -309,9 +324,15 @@ function merchantInRange(game: Game, player: Player, ship: ServerShip, merchantI
 
 const ITEM_LABEL: Record<MerchantItem, string> = { ammo: 'ammo', food: 'food', materials: 'materials', repair_kit: 'repair kit' };
 
+/** The village market's rates for the current sky; merchant ships keep the plain rates. */
+function ratesFor(game: Game, merchantId: string): { buy: number; sell: number; label: string } {
+  return merchantId.startsWith('dock_') ? marketRates(atmosphereAt(game.now())) : { buy: 1, sell: 1, label: '' };
+}
+
 function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, item: MerchantItem, qty: number): void {
   const m = merchantInRange(game, player, ship, merchantId);
   if (!m) return;
+  const rates = ratesFor(game, merchantId);
   const fail = (message: string) => game.sendTo(player, { t: 'trade_result', ok: false, message });
   const price = MERCHANT_PRICES[item];
   const cls = SHIP_CLASSES[ship.shipClass];
@@ -324,7 +345,7 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
     case 'materials': n = Math.min(n, Math.floor((cls.cargoCapacity - cargoUsed(ship.cargo)) / price.amount)); if (n <= 0) return fail('Your hold is full'); break;
     case 'repair_kit': break; // spec §2: kits are stored aboard (no hold space) and spent by an Overhaul
   }
-  const cost = n * price.price;
+  const cost = Math.ceil(n * price.price * rates.buy);
   const bank = player.profile.gold;
   const purse = Math.floor(ship.purse);
   if (purse + bank < cost) return fail(`Not enough gold: ${n} ${ITEM_LABEL[item]} costs ${cost} (purse ${purse}, bank ${bank})`);
@@ -347,18 +368,19 @@ function buy(game: Game, player: Player, ship: ServerShip, merchantId: string, i
   const clamped = n < qty ? ` — only ${n} of ${qty} available/needed` : '';
   const stored = item === 'repair_kit' ? ` — stored aboard (${ship.repairKits} kit${ship.repairKits === 1 ? '' : 's'}; an Overhaul uses one)` : '';
   game.campaign.onTrade(ship, 'buy');
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Bought ${units} ${ITEM_LABEL[item]} for ${cost} gold${paid}${clamped}${stored}${rates.label ? ` — ${rates.label}` : ''}` });
 }
 
 function sell(game: Game, player: Player, ship: ServerShip, merchantId: string, item: CargoKind, qty: number): void {
   if (!merchantInRange(game, player, ship, merchantId)) return;
+  const rates = ratesFor(game, merchantId);
   const n = Math.min(qty, ship.cargo[item]);
   if (n <= 0) { game.sendTo(player, { t: 'trade_result', ok: false, message: `You have no ${item.replace('_', ' ')} to sell` }); return; }
-  const value = merchantSellValue(item, n);
+  const value = Math.floor(merchantSellValue(item, n) * rates.sell);
   ship.cargo[item] -= n;
   ship.purse += value;
   game.campaign.onTrade(ship, 'sell');
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold ${n} ${item.replace('_', ' ')} for ${value} gold (added to the ship's purse)${rates.label ? ` — ${rates.label}` : ''}` });
 }
 
 /** Perfect-centre SABOTAGE prizes: sell one for the offer rolled when it was taken. The prize leaves the list BEFORE
@@ -371,9 +393,11 @@ function sellPrize(game: Game, player: Player, ship: ServerShip, merchantId: str
   if (i < 0) { game.sendTo(player, { t: 'trade_result', ok: false, message: 'That ship has already been sold' }); return; }
   const [prize] = list.splice(i, 1);
   player.profile.prizeShips = list;
-  ship.purse += prize.offer;
+  const prizeRates = ratesFor(game, merchantId);
+  const prizeOffer = Math.floor(prize.offer * prizeRates.sell);
+  ship.purse += prizeOffer;
   game.profileChanged(player);
-  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold the captured ${SHIP_CLASSES[prize.shipClass].displayName} "${prize.name}" for ${prize.offer} gold (added to the ship's purse)` });
+  game.sendTo(player, { t: 'trade_result', ok: true, message: `Sold the captured ${SHIP_CLASSES[prize.shipClass].displayName} "${prize.name}" for ${prizeOffer} gold (added to the ship's purse)` });
 }
 
 /** world/seize.ts finished taking a ship: register it in the player's profile (online or not). */

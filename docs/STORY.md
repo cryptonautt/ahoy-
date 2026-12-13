@@ -60,7 +60,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 |---|---|---|---|
 | 5 | **Holes Below the Waterline** (Brannock) | Defeat two raiders → mend the hull → test the patch under sail 30 s | 2 repairs · 3 sunk · 80% hull |
 | 6 | **Admiral on the Horizon** (Vance) | Reach the blockade → sink the Admiral's flagship **or** outrun her | 2 Ember ships · 60% hull · 6 min |
-| 7 | **Salt and Favours** (Wren) | Salvage 12 → **swim ashore on Saltborn Cay and forage 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
+| 7 | **Salt and Favours** (Wren) | Salvage 12 → **moor at Saltwick's pier and stand in the village square for 20 s** → fish 4 → survive 90 s of open water | 8 fish · 20 s diving · 2 smugglers |
 | 8 | **Boarders** (Rook) | Swim to the Reaver's Fang → board → sabotage → sink her. *Reward: Storm Brig* | 3 sabotages · 2 swims · half hull |
 
 ## Act III — The Brig (stages 9–12)
@@ -70,7 +70,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | 9 | **The Storm Takes a Side** (Stormcaller) | Cross the ocean through an ambush → break her second wave | 5 sunk · 40% hull · one repair |
 | 10 | **Where the Water Sleeps** (Marrow) | Sail to the graveyard → gather keepsakes → **dive to the first bearer's grave** → **watch 3 kinds of sea life while diving** → drive off scouts | 5 kinds of sea life · 16 salvaged · 3 sunk |
 | 11 | **The Ledger of the Breaking** (Vess) | Recover the ledger (salvage 12) → sell surplus → hold the harbor approach for 45 s against thieves | 4 sales · 2 purchases · 70% hull |
-| 12 | **The Other Half** (Fenn) | Crossroads → buy supplies → trade road ambush → sell at the far market. *Fenn gives you her half of the key.* | 4 buys · 4 sells · 2 toll cutters |
+| 12 | **The Other Half** (Fenn) | Crossroads → buy supplies → trade road ambush → **moor at Turtle Cove's pier and sell at the village market**. *Fenn gives you her half of the key.* | 4 buys · 4 sells · 2 toll cutters |
 
 ## Act IV — The Frigate (stages 13–16)
 
@@ -79,7 +79,7 @@ each back for a deeper chapter that reveals one secret. Stages 19–20 belong to
 | 13 | **A Rumour with Teeth** (Gullet) | Two ambush sites to clear, then **swim ashore on Rumour Rock and stand on it for 25 s** to hear the hum | 4 sunk · 2 chests · half hull |
 | 14 | **The Iron Hull** (Brannock) | Salvage 16 → buy materials → defend the yard for 60 s. *Reward: Iron Frigate* | 2 repairs · 4 raiders · 60% hull |
 | 15 | **Honour Among Guns** (Vance) | Meet at the duelling ground → win the honour duel → fight the Admiralty beside her | 4 sunk · half hull · a chest |
-| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 20 salvaged · 6 kinds of sea life |
+| 16 | **The Long Water** (Wren) | *Start adrift near the middle of the ocean.* Fish 6 → salvage 10 → **land on Lone Palm, rest in Palmrest village and find 3 kinds of island animals** → **dive its coral shelf and see 4 kinds of sea life** → survive 120 s → find your way home | 12 fish · 6 kinds of island animals · 6 kinds of sea life |
 
 ## Act V — The Drowned Crown (stages 17–20)
 
@@ -103,6 +103,16 @@ Ships cannot sail onto them: a hull is stopped at the shoreline and scraped if i
 - **Go ashore:** park beside an island, press **F** to jump overboard and swim in. On dry land you walk, take no exposure damage and are safe from sharks. **R** swims you back to your ship.
 - **Dive:** while swimming over water at least 2.5 m deep, press **V**. You sink to just above the seabed and see the underwater world. You have **40 seconds of air**; surface (V again) to refill it at 10 per second. Out of air you are forced up and take damage. Divers cannot be hit by cannons or spotted by smugglers.
 - **Sea life:** eight species (reef fish, angelfish, moon jellyfish, green turtles, manta rays, reef octopus, dolphins, reef sharks) live at different depths. Reefs near the islands are crowded and the open sea is sparse. Spotting each one is logged in the Wildlife Log.
+- **Villages and forests:** every island has a **forest**, one medium **village** (a plaza with a well, a tavern, a hall, about ten houses, market stalls, storehouses, a watchtower, a pier with a boat shed, and a lighthouse on the shore) and two or three small **hamlets** (a campfire ringed by huts, tents and fishing racks), joined by dirt paths. Buildings and tree trunks are solid when you walk ashore. The villages are Saltwick (Saltborn Cay), Hushwater (Sleeper's Isle), Palmrest (Lone Palm), Whisper Steps (Rumour Rock) and Turtle Cove (Crescent Bay). Stages 7 and 16 now send you inland to the village square.
+- **Island animals:** every island is alive, about 50 animals each. **Villages** have chickens, pigs, dogs and goats; the **forest** has wild boar, monkeys and scarlet parrots; the **beaches** have sand crabs and giant tortoises; goats graze the **heights**; **seagulls** wheel over the coast. Animals wander, stop, and stay out of the water, the buildings and the trees. Walk within a few strides of one to spot it; stage 16 asks you to find three kinds, and the Wildlife Log (L) keeps a field guide of every animal you discover.
+- **Docking:** every village has a **pier**. Slow below 4 m/s within 60 m of it and the captain presses **B** to moor: the ship eases into a berth on one side of the pier (two ships fit, one per side) and stops, with the helm locked. While moored, **F** steps the crew onto the pier planking (not into the sea), **T** trades with the **village market** (ammo, food, materials, repair kits; it restocks every 150 s and you can sell your cargo and captured ships there), and **B** casts off again. Only the captain can moor or cast off. Stage 7 moors at Saltwick's pier, and stage 12 moors at Turtle Cove to sell at its market.
+- **Weather and the day-night cycle on the islands:** a game day lasts 24 real minutes, and weather fronts roll through every few minutes (clear, overcast, rain, storm). The islands live by it:
+  - **Wind and rain:** trees and flags sway with the wind, smoke drifts along it, rain wets the sand and roofs, and storms light up with the lightning. Sleeper's Isle fills with mist at dawn and dusk, Rumour Rock wears a cloud cap, and Crescent Bay's bay is sheltered from the wind.
+  - **Villagers live their lives:** every island has 25-35 residents, and each has a **home** (a house or hut). They wake at their own hour (fishers before dawn, children later), step out of their door, and go to work: stall keepers at the stalls, staff at the tavern, hall and storehouses, fishers on the beach by the pier, children at play in the plaza, the elder at the well, and the guard walking his round. Through the day they chat at the well and visit neighbours' doors, go home for lunch at noon, spend the evening on the porch, at the well or at the tavern (with a mug), and turn in at their own bedtime. At night only the guard (with a lantern) and a few tavern regulars are out, while the paths and pier are lit by lamps and the plaza has a bonfire; in rain or a storm everyone goes indoors except the guard.
+  - **Animals too:** chickens, pigs, goats, monkeys and parrots sleep at night; sand crabs come out at dusk and after dark; boars roam at the edges of the day; the harbor dog keeps watch all night; gulls leave at night and in storms; and when it rains the village animals tuck in beside a building's door.
+  - **Gameplay:** a **storm makes the swell too heavy to moor**. The **village market charges night rates** (you pay about 25% more and are paid about 20% less) and **storm rates** (35% more, 30% less); twilight is in between. A HUD clock shows the time, weather and wind, and the weather of the island you are near.
+  - Two optional sub-missions reward being ashore **after dark** (stage 13) and **in the rain** (stage 7).
+- **Swimming and sea life from the surface:** you can swim from a ship or from the beach (**V** dives). The **island shallows** (water under 3 m deep beside an island) are a **safe place to swim**: no cold-water damage and the sharks keep away. You do not have to dive to see wildlife: reef fish, angelfish, turtles, jellyfish and manta rays swim just under the waves near the reefs and can be seen from the water, the beach or a ship's deck (medium and high quality). Getting within about 12 m of a new kind adds it to the Wildlife Log (**L**); diving still shows the full sea life.
 - **Seabed treasure:** chests rest on the seabed near some islands; the first bearer's keepsake (stage 10) is one of them.
 
 ## Sub-missions
