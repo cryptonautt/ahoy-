@@ -197,6 +197,8 @@ const d = client('Dan'); d.send({ t: 'choose_faction', faction: 'saltborn' }); d
 const D = W.ships.get(d.last('voyage_start').shipId)!;
 const npc = [...W.ships.values()].find(s => s.isNpc && !s.sinking)!;
 D.x = 0; D.z = 0; D.heading = 0; npc.x = 100; npc.z = 0; npc.heading = Math.PI / 2;
+// Placed at rest: a cruising NPC teleported in can sail out of detection range before its lookouts notice (world/npc.ts).
+npc.speed = 0;
 const hd = D.hull;
 steps(40);
 assert(D.hull < hd, 'NPC should land hits on a stationary player');

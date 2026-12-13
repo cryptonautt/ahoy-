@@ -56,7 +56,7 @@ function enemy(s: BoarderState, ship?: ShipPublic): ship is ShipPublic {
 /** Commands describe one step. Supplying the current target every tick is required
  * during climbing/boarding; disappearance/sinking interrupts and drops to water.
  * Return transfers cargo exactly once, only within reach of the original ship. */
-export function stepBoarder(state: BoarderState, dt: number, command: BoarderCommand, context: { target?: ShipPublic; home?: ShipPublic; incomingDamage?: number } = {}) {
+export function stepBoarder(state: BoarderState, dt: number, command: BoarderCommand, context: { target?: ShipPublic; home?: ShipPublic; incomingDamage?: number; /** Standing on dry land: no exposure damage. */ ashore?: boolean } = {}) {
   nonnegative(dt, 'dt'); nonnegative(context.incomingDamage ?? 0, 'incomingDamage');
   const s = copy(state); let returnedCargo = emptyCargo(), droppedCargo = emptyCargo();
   if (s.phase === 'dead' || s.phase === 'returned') return { state: s, returnedCargo, droppedCargo };
@@ -68,7 +68,7 @@ export function stepBoarder(state: BoarderState, dt: number, command: BoarderCom
     s.phase = 'swimming'; s.targetShipId = null; s.climbRemainingSec = 0; resetAction(s);
   }
   const inWater = s.phase === 'swimming' || s.phase === 'climbing';
-  s.hp = Math.max(0, s.hp - (context.incomingDamage ?? 0) - (inWater ? dt * BOARDING.exposureDamagePerSec : 0));
+  s.hp = Math.max(0, s.hp - (context.incomingDamage ?? 0) - (inWater && !context.ashore ? dt * BOARDING.exposureDamagePerSec : 0));
   if (s.hp <= 0) {
     s.phase = 'dead'; droppedCargo = { ...s.carried }; s.carried = emptyCargo(); s.targetShipId = null; resetAction(s);
     return { state: s, returnedCargo, droppedCargo };

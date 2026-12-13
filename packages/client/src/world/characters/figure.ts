@@ -3,17 +3,19 @@
 // Per-instance GPU resources: the skeleton's bone texture and, only while fading, one transparent material clone.
 import * as THREE from 'three';
 import { hashSeed } from '@ahoy/shared';
-import type { Character, CharacterOptions, Pose } from './index';
+import type { Character, CharacterOptions, CombatProp, Pose } from './index';
 import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
-import { LIMBS, POSES, PoseState, type PoseCtx } from './poses';
+import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
 import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
 import { referenceDims, referenceSpec } from './reference-cast';
 
 const BLEND_SEC = 0.32;
+/** Combat clips blend in quickly: a slash's wind-up is only ~0.25 s. */
+const SHOT_BLEND_SEC = 0.09;
 const SIDES = [1, -1] as const;
 /** Animation tick per quality (low/medium figures re-solve at a reduced rate; high every frame). */
 const TICK: Record<string, number> = { low: 1 / 20, medium: 1 / 30, high: 0 };
@@ -38,6 +40,8 @@ const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+const _v3 = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
 const _down = new THREE.Vector3(0, -1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -154,6 +158,14 @@ export class CharacterFigure implements Character {
   private readonly rate: number;
   private pose: Pose = 'idle';
   private blend = 1;
+  /** Seconds the current pose blend takes (combat clips blend faster than station poses). */
+  private blendSec = BLEND_SEC;
+  /** One-shot combat clip: the pose to resume afterwards, elapsed/duration, and whether it freezes at HOLD_U. */
+  private shot: { pose: Pose; base: Pose; t: number; dur: number; hold: boolean } | null = null;
+  private carry: CombatProp | null = null;
+  private drawn = false;
+  /** 0 = in the sheath, 1 = in the hand; eased toward the wanted state over DRAW_SEC. */
+  private draw = 0;
   private started = false;
   private own = false;
   private fade = 1;
@@ -200,13 +212,53 @@ export class CharacterFigure implements Character {
   }
 
   setPose(pose: Pose): void {
-    if (pose === this.pose) return;
+    // A running one-shot keeps playing; the new pose is what we return to afterwards.
+    if (this.shot) { this.shot.base = pose; return; }
+    this.switchTo(pose, BLEND_SEC);
+  }
+
+  private switchTo(pose: Pose, blendSec: number, force = false): void {
+    if (pose === this.pose && !force) return;
     this.pose = pose;
+    this.blendSec = blendSec;
     if (!this.started) return;
     for (let i = 0; i < BONE_COUNT; i++) this.fromQ[i].copy(this.bones[i].quaternion);
     this.fromHips.copy(this.bones[B.hips].position);
     this.blend = 0;
   }
+
+  setWeapon(weapon: CombatProp): void { this.ctx.weapon = weapon; }
+
+  /**
+   * Weapon management for the local fighter. With a carried weapon the figure owns its visibility: the weapon rides in
+   * its sheath/holster (SHEATH) whatever the pose, and is drawn into the hand while `drawn` (or during a combat clip).
+   * Without it (null) the pose's own props apply unchanged (deck crew, NPCs).
+   */
+  setCarry(weapon: CombatProp | null): void {
+    if (weapon === this.carry) return;
+    this.carry = weapon;
+    if (weapon) this.ctx.weapon = weapon;
+    if (!weapon) this.draw = 0;
+  }
+  setDrawn(drawn: boolean): void { this.drawn = drawn; }
+  isDrawn(): boolean { return this.carry !== null && this.draw > 0.5; }
+
+  play(pose: Pose, durationSec: number, hold = false): void {
+    const dur = Math.max(0.05, Number.isFinite(durationSec) ? durationSec : 0.5);
+    const base = this.shot ? this.shot.base : this.pose;
+    this.shot = { pose, base, t: 0, dur, hold };
+    // Restart even if the same clip is already showing; blend quickly so the telegraph reads.
+    this.switchTo(pose, SHOT_BLEND_SEC, true);
+  }
+
+  stopPlay(): void {
+    if (!this.shot) return;
+    const base = this.shot.base;
+    this.shot = null;
+    this.switchTo(base, SHOT_BLEND_SEC * 1.5, true);
+  }
+
+  playing(): Pose | null { return this.shot ? this.shot.pose : null; }
 
   update(dt: number, t: number): void {
     if (this.disposed) return;
@@ -218,11 +270,20 @@ export class CharacterFigure implements Character {
     dt = this.acc; this.acc = 0;
     const c = this.ctx;
     c.T = t * this.rate + this.phase;
+    const shot = this.shot;
+    if (shot) {
+      shot.t += dt;
+      const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
+      if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
+      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
+      else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
+    }
     POSES[this.pose](this.P, c);
+    if (this.carry) this.applyCarry(dt);
     this.solve();
     const bones = this.bones;
     if (this.blend < 1 && this.started) {
-      this.blend = Math.min(1, this.blend + dt / BLEND_SEC);
+      this.blend = Math.min(1, this.blend + dt / this.blendSec);
       const w = ss(this.blend);
       for (let i = 0; i < BONE_COUNT; i++) bones[i].quaternion.slerpQuaternions(this.fromQ[i], this.tq[i], w);
       bones[B.hips].position.lerpVectors(this.fromHips, this.hipsT, w);
@@ -416,6 +477,41 @@ export class CharacterFigure implements Character {
     return out;
   }
 
+  /**
+   * Carried-weapon override of the pose's props: strip weapon props the pose put in the hands (reference idles hold
+   * twin blades; walk/run hold nothing), then, while drawn or mid-transition, put the carried weapon in the right hand.
+   */
+  private applyCarry(dt: number): void {
+    const P = this.P, w = this.carry!;
+    const inCombatPose = this.shot !== null || COMBAT_POSES.has(this.pose);
+    const want = this.drawn || inCombatPose ? 1 : 0;
+    this.draw += Math.max(-1, Math.min(1, (want - this.draw) / Math.max(1e-3, DRAW_SEC) * dt)) ;
+    this.draw = Math.max(0, Math.min(1, this.draw));
+    const poseHoldsCarry = inCombatPose && P.propR === w;
+    if (!poseHoldsCarry) {
+      if (P.propR && WEAPON_PROPS.has(P.propR)) P.propR = null;
+      if (P.propL && WEAPON_PROPS.has(P.propL)) P.propL = null;
+      if (P.twoHand && !P.propR) P.twoHand = false;
+    }
+    if (this.draw > 0 && !P.propR) {
+      // Low-ready carry: blade forward and down; the arm keeps whatever swing the gait gave it.
+      P.propR = w; P.propDir.set(-0.12, -0.4, 0.91).normalize(); P.propUp.set(0, 0.91, 0.4);
+      if (!P.armR.ik) P.armR.elbow = Math.min(P.armR.elbow, -0.5);
+    }
+  }
+
+  /** Root-space transform of the carried weapon in its sheath/holster (hips-local SHEATH slot). */
+  private sheathPose(m: THREE.Mesh, id: CombatProp): void {
+    const sl = SHEATH[id], d = this.ctx.d;
+    this.boneWorld(B.hips, _mA);
+    _v.set(sl.side * (d.ww + sl.out), sl.y, sl.z);
+    orient(_q3, _v2.set(sl.side * sl.dir[0], sl.dir[1], sl.dir[2]), _v3.set(sl.side, 0, 0));
+    m.position.copy(_v).applyMatrix4(_mA);
+    _mC.makeRotationFromQuaternion(_q3);
+    _mB.multiplyMatrices(_mA, _mC);
+    m.quaternion.setFromRotationMatrix(_mB);
+  }
+
   private prop(key: string, id: PropId): THREE.Mesh {
     let m = this.props.get(key);
     if (!m) {
@@ -428,10 +524,20 @@ export class CharacterFigure implements Character {
 
   private placeProps(): void {
     const P = this.P;
-    const show = this.blend > 0.55 && !this.far;
+    const carry = this.carry;
+    // A carried weapon never blinks out during pose blends (that made it vanish as idle -> run switched).
+    const show = (carry !== null || this.blend > 0.55) && !this.far;
     const keyR = P.propR ? `R:${P.propR}` : '', keyL = P.propL ? `L:${P.propL}` : '';
-    for (const [key, m] of this.props) m.visible = show && (key === keyR || key === keyL || (key === 'line' && P.line > 0 && P.propR === 'rod'));
+    const keyS = carry && this.draw < 1 ? `R:${carry}` : '';
+    for (const [key, m] of this.props) m.visible = show && (key === keyR || key === keyL || key === keyS || (key === 'line' && P.line > 0 && P.propR === 'rod'));
     if (!show) return;
+    if (carry && this.draw < 1 && !(P.propR === carry && this.draw > 0)) {
+      // Fully sheathed (draw == 0): the weapon sits in its sheath/holster.
+      const m = this.prop(`R:${carry}`, carry);
+      this.sheathPose(m, carry);
+      m.visible = true;
+      if (!P.propR) return;
+    }
     if (P.propR) {
       const m = this.prop(keyR, P.propR);
       const gripR = this.grip(B.hdR, _v);
@@ -443,6 +549,13 @@ export class CharacterFigure implements Character {
       } else {
         m.position.copy(gripR);
         orient(m.quaternion, P.propDir, P.propUp);
+        if (carry && P.propR === carry && this.draw < 1) {
+          // Draw / sheathe transition: travel between the sheath and the hand.
+          const k = ss(this.draw);
+          _v2.copy(m.position); _q3.copy(m.quaternion);
+          this.sheathPose(m, carry);
+          m.position.lerp(_v2, k); m.quaternion.slerp(_q3, k);
+        }
       }
       if (P.propR === 'rod' && P.line > 0) {
         const line = this.prop('line', 'line');
@@ -522,6 +635,22 @@ export class CharacterFigure implements Character {
     return n;
   }
 }
+
+/** Seconds to draw / sheathe a carried weapon. */
+const DRAW_SEC = 0.22;
+/** Props that are weapons (the carried-weapon override replaces these; tools such as the hammer are left alone). */
+const WEAPON_PROPS: ReadonlySet<PropId> = new Set<PropId>(['cutlass', 'dagger', 'pistol']);
+/** Poses that are combat stances/clips: the carried weapon is in hand for them. */
+const COMBAT_POSES: ReadonlySet<Pose> = new Set<Pose>(['attack', 'guard', 'parry', 'slash', 'stab', 'lunge', 'aim', 'shoot', 'reload']);
+/**
+ * Sheath / holster slots, hips-bone local. `side` +1 = left hip; the prop's +Z (blade / barrel) points along `dir`
+ * (x mirrored by side), its grip sitting `out` beyond the waist half-width ww, `y` above the hip bone, `z` forward.
+ */
+const SHEATH: Readonly<Record<CombatProp, { side: 1 | -1; out: number; y: number; z: number; dir: readonly [number, number, number] }>> = {
+  cutlass: { side: 1, out: 0.075, y: 0.0, z: 0.02, dir: [0.06, -0.78, -0.62] },
+  dagger: { side: -1, out: 0.07, y: -0.02, z: -0.06, dir: [0.0, -0.55, -0.83] },
+  pistol: { side: -1, out: 0.07, y: -0.04, z: 0.04, dir: [0.0, -0.45, 0.89] },
+};
 
 function orient(out: THREE.Quaternion, dir: THREE.Vector3, up: THREE.Vector3): void {
   _Z.copy(dir).normalize();

@@ -14,6 +14,9 @@
  *   --tc-rw / --tc-rh   fire / sail cluster (+ the context-action slot while one shows): width from the right, height
  *   --tc-floor          free band under the controls (portrait: the station band; landscape: 0)
  * Gameplay controls always win: every sheet, the centre layer, trade and popovers are bounded by those reserves.
+ * Player-placed HUD buttons (Settings → Button layout; world/hud-buttons.ts): MAP / CREW / SKILLS / CARGO / REPAIRS /
+ *   the chat button get `.hud-moved` (position: fixed at the saved spot, pushed clear of the touch controls and the
+ *   station band); the rules here keep applying to them, only their place changes. Without a saved spot nothing changes.
  * Platform lane: --vvh, --kb-inset, --safe-*, html[data-device|data-orient|data-kb]; theme: --edge, --gap, --ctl-*,
  * --inset-t/r/b/l. Always used with fallbacks.
  */
@@ -441,3 +444,7 @@ html:not([data-touch-controls="on"]) .ahoy-ui .hud-compact .popover {
 
 /* NPC crew panel: opens the NPC crew guide (tutorial/index.ts). */
 .ahoy-ui .npc-pop .npc-guide-btn { align-self: flex-start; margin-top: 8px; }
+
+/* Weapon-action button (desktop HUD): crimson steel, with a clear pressed state. Touch has its own copy in world/touch.ts. */
+.hud-ctx-btn.ctx-weapon { background: linear-gradient(#b8453a, #6a1c18); border-color: rgba(255,220,200,.55); font-weight: 700; }
+.hud-ctx-btn.ctx-weapon.pressed { transform: scale(.94); filter: brightness(1.3); box-shadow: 0 0 12px rgba(255,120,90,.75); }

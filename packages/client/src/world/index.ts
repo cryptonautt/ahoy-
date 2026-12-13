@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
-import { SHIP_CLASSES } from '@ahoy/shared';
+import { SHIP_CLASSES, groundY } from '@ahoy/shared';
 import { CameraRig, DeckCameraRig, ONBOARD_FAR, ONBOARD_FOV, ONBOARD_NEAR, type CameraObstacle } from './camera';
 import { CAMERA_STATES, nextCameraState, shipStateFor, swimStateFor, type CameraState } from './camera-states';
 import { Effects } from './effects';
@@ -15,15 +15,32 @@ import { EntityManager } from './entities';
 import { HarborLayer, LobbyShip } from './harbors';
 import { SailingInput } from './input';
 import { Labels } from './labels';
+import { IslandLayer } from './islands';
 import { Ocean } from './ocean';
+import { Underwater } from './underwater';
+import { AnimalLayer } from './animals';
+import { CaveLayer } from './caves';
+import { QuestPropsLayer } from './quest-props';
+import { CastawayLayer } from './castaway-props';
+import { GearPropsLayer } from './gear-props';
+import { getQuestWorld } from './quest-world';
+import { currentSky } from './islandlife';
 import { createAtmosphere } from './atmosphere';
 import { Fish } from './fish';
 import { OnBoardController } from './onboard';
 import { setOnboardApi } from './onboard-api';
+import { interactRegistry } from './interact';
+import { mountInteractPrompt } from '../ui/interact-prompt';
+import { mountCombat } from './combat-wiring';
+import { OnFootController, setOnFoot } from './onfoot';
 import { PALETTE } from './palette';
 import { QualityManager, type QualityPreset } from './quality';
 import { Sky } from './sky';
 import { TouchControls } from './touch';
+import { director, DEMO_CUTSCENE, type Cutscene } from './cutscene';
+import { CutsceneStage } from './cutscene-stage';
+import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes';
+import { CutsceneOverlay } from '../ui/cutscene';
 
 const FOV = 55;
 const NEAR = 0.5;
@@ -38,10 +55,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   const quality = new QualityManager(store);
   let preset: QualityPreset = quality.preset;
-  const pixelRatio = () => Math.min(preset.pixelRatio, window.devicePixelRatio || 1);
+  const pixelRatio = () => Math.min(preset.pixelRatio * quality.resolutionScale, window.devicePixelRatio || 1);
 
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
-  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2 && quality.quality !== 'low', powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2, powerPreference: 'high-performance' });
   renderer.setPixelRatio(pixelRatio());
   // Shader-status queries (getShaderInfoLog/getProgramInfoLog) are synchronous GPU round trips that stall the main
   // thread on every program link; only pay for them when debugging shaders (?debugShaders).
@@ -65,6 +82,16 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const sky = new Sky(scene);
   sky.createEnvironment(renderer, scene);
   const ocean = new Ocean(scene);
+  // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
+  const islands = new IslandLayer(scene);
+  islands.setQuality(quality.quality);
+  const caves = new CaveLayer(scene, () => quality.quality); // island cave entrances + interiors (caves.ts)
+  const underwater = new Underwater(scene);
+  // Island animals (shared fauna.ts positions, animated here).
+  const animals = new AnimalLayer(scene);
+  const gearProps = new GearPropsLayer(scene, getQuestWorld); // storm wall + rock barrier for the voyage-loop gear (gear-props.ts)
+  const castaways = new CastawayLayer(scene);                   // the stranded soul by the fire on each island without a village (castaway-props.ts)
+  const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
@@ -73,8 +100,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const labels = new Labels(host);
   let effects: Effects | null = null;
   const entities = new EntityManager(scene, labels, () => effects!);
+  entities.setMarine(fish); // hunting sharks swim in the marine renderer's instanced shark layer
   effects = new Effects(scene, entities);
   const fx = effects;
+  store.onEvent(e => { if (e.e === 'cave_pass' && e.playerId === store.playerId) caves.flash(); });
   const rig = new CameraRig(extCam, host, () => store.mode === 'sea' && ob.view === 'external');
   const deckRig = new DeckCameraRig(host, () => store.mode === 'sea' && ob.view === 'onboard');
   const ob = new OnBoardController(store, net, entities, deckRig, () => rig.forwardXZ());
@@ -110,6 +139,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Swimming is camera-relative in the rig's (latched) input frame, so travel alignment can't spiral (camera.ts).
   const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
+  const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
+  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
+  mountInteractPrompt(onFoot);
+  const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter(), characterOf: (id) => entities.characterOf(id) }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
@@ -154,12 +187,14 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   window.addEventListener('resize', resize);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
 
+  quality.onResolutionChange(() => resize());
   quality.onChange((p) => {
     preset = p;
     renderer.shadowMap.enabled = p.shadowSize > 0;
     sky.setShadowQuality(p.shadowSize);
     ocean.setQuality(p.oceanSegments, p.oceanDetail);
-    fish.setCount(p.shadowSize === 0 ? 24 : p.shadowSize <= 1024 ? 48 : 80);
+    islands.setQuality(quality.quality);
+    fish.setCount(80); // same fish on every quality level (fairness: quality never changes what is in the world)
     fx.normal.setBudget(p.particles);
     fx.glow.setBudget(p.glowParticles);
     fx.emitScale = p.emitScale;
@@ -177,7 +212,64 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
   void import('./post').then(({ installPostFx }) => installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
+    cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
   }));
+  // ── cutscenes (docs/CUTSCENES.md) ──
+  // The director drives the render camera while a cutscene plays; the overlay draws bars, captions and the skip hint.
+  // Try it: ?cutscene=demo, or window.__ahoyCutscene('intro-1' | 'clear-3' | 'demo') in the console (ignores the seen list).
+  const cutsceneUi = new CutsceneOverlay();
+  try { director.setReducedMotion(!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches); } catch { /* keep motion */ }
+  const stage = new CutsceneStage(scene);
+  director.onDone(() => stage.end());
+  /** Your ship at sea (standing height = your own feet on deck), or the captain on the lobby quay. */
+  const anchorNow = () => {
+    const own = store.mode === 'sea' ? entities.ownPose() : null;
+    if (own) return { x: own.x, z: own.z, heading: own.heading ?? 0, y: entities.ownFigurePose()?.y ?? 1 };
+    const sub = lobbyShip.focus.subject;
+    return { x: sub?.x ?? rig.focus.x, z: sub?.z ?? rig.focus.z, heading: lobbyShip.focus.yaw ?? 0, y: sub?.y ?? 1 };
+  };
+  const playCut = (cs: Cutscene) => {
+    const a = anchorNow();
+    director.play(cs, a);
+    stage.begin(cs, a, a.y);
+  };
+  const playDemo = () => playCut(DEMO_CUTSCENE);
+  // Story triggers: a stage's intro plays once when the voyage starts, its clear cutscene once on the first clear.
+  // Both wait for the world to be ready (your ship at sea / the harbour in the lobby), then play once per device.
+  let pendingCut: { cs: Cutscene; mode: 'sea' | 'lobby'; since: number } | null = null;
+  let introStage = 0;
+  const queueCut = (cs: Cutscene | null, mode: 'sea' | 'lobby') => {
+    if (!cs || seenCutscenes().has(cs.id)) return;
+    pendingCut = { cs, mode, since: performance.now() };
+  };
+  store.subscribe(() => {
+    const run = store.campaignRun;
+    if (run && store.mode === 'sea' && run.stage !== introStage) { introStage = run.stage; queueCut(introFor(run.stage), 'sea'); }
+    if (!run && store.mode === 'lobby') introStage = 0;
+    const r = store.stageClear?.stage;
+    if (r && r.cleared && r.firstClear && (!pendingCut || pendingCut.cs.id !== `clear-${r.stage}`)) queueCut(clearFor(r.stage), 'lobby');
+  });
+  const tickPending = () => {
+    const pc = pendingCut;
+    if (!pc || director.active) return;
+    if (store.mode !== pc.mode || performance.now() - pc.since > 15000) { if (store.mode !== pc.mode && performance.now() - pc.since < 15000) return; pendingCut = null; return; }
+    if (pc.mode === 'sea' && !entities.ownPose()) return;
+    if (pc.mode === 'lobby' && performance.now() - pc.since < 600) return; // let the harbour render a moment first
+    pendingCut = null;
+    markCutsceneSeen(pc.cs.id);
+    playCut(pc.cs);
+  };
+  (window as unknown as { __ahoyCutscene?: (id?: string) => void }).__ahoyCutscene = (id?: string) => {
+    if (!id || id === 'demo') { playDemo(); return; }
+    const m = /^(intro|clear)-(\d+)$/.exec(id);
+    const cs = m ? (m[1] === 'intro' ? introFor(+m[2]) : clearFor(+m[2])) : null;
+    if (cs) playCut(cs);
+  };
+  (window as unknown as { __ahoyCutsceneSeek?: (t: number) => void }).__ahoyCutsceneSeek = (t: number) => director.seek(t);
+  (window as unknown as { __ahoyCutsceneDebug?: () => unknown }).__ahoyCutsceneDebug = () => ({ pose: director.pose, state: director.state(), shot: director.shotIndex, cam: camera.position.toArray(), stage: stage.debug() });
+  const autoCut = new URLSearchParams(location.search).get('cutscene');
+  if (autoCut) setTimeout(() => (window as unknown as { __ahoyCutscene: (id?: string) => void }).__ahoyCutscene(autoCut), 2500);
+  // ── end cutscenes ──
   // ── end post-processing hook (game-aa) ──
 
   const start = performance.now();
@@ -186,6 +278,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const shadowConfigured = new WeakSet<THREE.Object3D>();
   let nextShadowScan = 0;
 
+  const walkerAt = new THREE.Vector3();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000;
@@ -208,7 +301,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      entities.ownSteer = input.atHelm ? input.sentSteer : null;
+      entities.ownWalk = input.ownWalkIntent();
       const blendBefore = blend;
+      onFoot.frame(dt);
       ob.preUpdate(dt, now);
       entities.ownOnboard = ob.view === 'onboard';
       entities.update(store, now, t, dt, rig.focus);
@@ -282,13 +378,53 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     const fov = extFov + (ONBOARD_FOV - extFov) * w;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
     const far = FAR + (ONBOARD_FAR - FAR) * w;
-    if (camera.fov !== fov || camera.near !== near || camera.far !== far) {
-      camera.fov = fov; camera.near = near; camera.far = far;
+    // Cutscene camera: takes over the pose and FOV after every rig and blend has run.
+    tickPending();
+    cutsceneUi.update(dt);
+    director.update(dt);
+    stage.update(director.shotIndex, director.elapsedSec, (i) => director.shotStart(i));
+    const cutscene = director.active;
+    if (cutscene) {
+      const p = director.pose;
+      camera.position.set(p.position.x, p.position.y, p.position.z);
+      camera.lookAt(p.lookAt.x, p.lookAt.y, p.lookAt.z);
+    }
+    const fovNow = cutscene ? director.pose.fov : fov;
+    const nearNow = cutscene ? 0.3 : near;
+    const farNow = cutscene ? FAR : far;
+    if (camera.fov !== fovNow || camera.near !== nearNow || camera.far !== farNow) {
+      camera.fov = fovNow; camera.near = nearNow; camera.far = farNow;
       camera.updateProjectionMatrix();
     }
     if (camera.fov !== scaleFov) setFxScale();
 
+    // Keep the camera out of the ground ashore, and under the surface (above the seabed) while diving.
+    const ownSwim = store.mode === 'sea' ? store.snapshot?.you?.swimmer : undefined;
+    const diving = !!ownSwim?.diving;
+    if (store.mode === 'sea') {
+      const floor = groundY(camera.position.x, camera.position.z) + 0.8;
+      if (!diving && camera.position.y < floor && floor > 0) camera.position.y = floor;
+    }
+    underwater.clampCamera(camera, diving);
+
     ocean.update(t, rig.focus.x, rig.focus.z);
+    {
+      // Grass thins with distance from the camera and parts around your figure while you walk ashore.
+      const me = ownSwim?.ashore ? entities.ownSwimmerPose() : null;
+      islands.update(t, rig.focus, camera.position, me ? walkerAt.set(me.x, me.y, me.z) : null);
+    }
+    {
+      // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      animals.update({
+        t, worldT: (store.serverNow(now) ?? t * 1000) / 1000,
+        focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
+      });
+    }
+    questProps.update(dt, t, rig.focus, quality.quality);
+    castaways.update(dt, t, rig.focus, quality.quality);
+    gearProps.update(dt, rig.focus, quality.quality);
+    combat.update(dt, t, width, height);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
@@ -306,6 +442,19 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
     atmosphere.update(dt, t, camera);
     sky.update(t, camera);
+    {
+      // Caves: after the atmosphere (which rewrites fog and lights every frame), before the render. Inside, the island is hidden.
+      const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
+      const inCave = caves.update({ t, dt, camera, own: own && own.phase === 'swimming' ? own : null });
+      if (inCave && own) caves.clampCamera(camera, own);
+      labels.range = inCave ? 40 : Infinity;
+    }
+    // Underwater look: after the atmosphere (which rewrites fog and background every frame), before the render.
+    const pose = diving ? entities.ownSwimmerPose() : null;
+    underwater.update({
+      diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
+      worldT: (store.serverNow(now) ?? t * 1000) / 1000, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
+    });
     fx.update(now, dt);
     renderer.render(scene, camera);
     labels.render(camera, width, height);

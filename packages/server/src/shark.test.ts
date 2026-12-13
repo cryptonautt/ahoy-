@@ -1,6 +1,6 @@
 // Spec §1 (fight mechanics): a shark hunts players who stay overboard too long, then they respawn aboard their own ship.
 import { describe, expect, it } from 'vitest';
-import { BOARDING, PROTOCOL_VERSION, SHARK, sharkBitesBy, sharkFor, sharkPose, type GameEvent, type ServerMessage } from '@ahoy/shared';
+import { BOARDING, PROTOCOL_VERSION, SHARK, sharkBitesBy, sharkFor, sharkPose, sharkSnout, type GameEvent, type ServerMessage } from '@ahoy/shared';
 import { Game } from './game.js';
 
 function scenario() {
@@ -40,11 +40,15 @@ describe('shark timeline (pure)', () => {
   it('places the shark deterministically: closing in while circling, on the swimmer when attacking', () => {
     const a = sharkPose({ stage: 'circling', sec: 0, seed: 0.25 }), b = sharkPose({ stage: 'circling', sec: 0, seed: 0.25 });
     expect(a).toEqual(b);
-    expect(Math.hypot(a.dx, a.dz)).toBeCloseTo(SHARK.circleStartRadius);
+    // Appears far off and deep, then closes in to the end of its circle.
+    expect(Math.hypot(a.dx, a.dz)).toBeCloseTo(SHARK.approachRadius);
+    expect(a.y).toBeLessThan(-2.5);
     const late = sharkPose({ stage: 'circling', sec: SHARK.attackSec - SHARK.warnSec, seed: 0.25 });
-    expect(Math.hypot(late.dx, late.dz)).toBeCloseTo(SHARK.circleEndRadius);
-    const bite = sharkPose({ stage: 'attack', sec: SHARK.chargeSec + 0.01, seed: 0.25 });
-    expect(Math.hypot(bite.dx, bite.dz)).toBeLessThan(1.5);
+    expect(Math.hypot(late.dx, late.dz)).toBeLessThan(SHARK.circleEndRadius + 2);
+    // A bite lands when the snout (not the body centre) is on the swimmer, jaws wide.
+    const bite = sharkPose({ stage: 'attack', sec: SHARK.chargeSec, seed: 0.25 });
+    const snout = sharkSnout(bite);
+    expect(Math.hypot(snout.x, snout.z)).toBeLessThan(0.3);
     expect(bite.jaw).toBeGreaterThan(0.9);
   });
 });
@@ -96,5 +100,27 @@ describe('shark attacks (server)', () => {
     sw.pendingDamage = 100; sw.lastHit = 'other';
     tick(0.1);
     expect(of('swimmer_died')[0]?.cause).toBeUndefined();
+  });
+});
+
+describe('island shallows', () => {
+  it('are a safe place to swim: no cold-water damage and no shark', async () => {
+    const { ISLANDS, inIslandShallows } = await import('@ahoy/shared');
+    let spot: { x: number; z: number } | null = null;
+    for (const i of ISLANDS) for (let a = 0; a < 6.28 && !spot; a += 0.05) for (let r = i.radius * 0.8; r < i.radius * 1.6 && !spot; r += 2) {
+      const x = i.x + Math.cos(a) * r, z = i.z + Math.sin(a) * r;
+      if (inIslandShallows(x, z)) spot = { x, z };
+    }
+    expect(spot).not.toBeNull();
+    const { game, p, send, tick, of } = scenario();
+    send({ t: 'jump_overboard' });
+    const sw = game.world.swimmers.get(p.id)!;
+    for (let i = 0; i < Math.round((SHARK.warnSec + 10) / 0.05); i++) {
+      sw.state.x = spot!.x; sw.state.z = spot!.z;
+      tick(0.05);
+    }
+    expect(sw.state.hp).toBe(BOARDING.maxHp);
+    expect(of('shark_warning')).toHaveLength(0);
+    expect(game.world.youState(p.id)!.swimmer!.shark).toBeUndefined();
   });
 });

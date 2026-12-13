@@ -1,0 +1,16 @@
+{
+  "name": "ahoy-ship-tools",
+  "private": true,
+  "type": "module",
+  "description": "Offline optimiser for the Blender ship GLBs (not part of the game build). Run: npm install && npm run optimize",
+  "scripts": {
+    "optimize": "node optimize-ships.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6"
+  }
+}

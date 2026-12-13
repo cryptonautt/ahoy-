@@ -198,9 +198,9 @@ export function reserveFromBoxes(boxes: Record<TouchControlId, Box>, vp: TouchVi
 }
 
 /** Items whose boxes overlap (by more than `tol` px each way) — the editor flags them. */
-export function overlapping(boxes: Partial<Record<TouchControlId, Box>>, tol = 2): Set<TouchControlId> {
-  const ids = Object.keys(boxes) as TouchControlId[];
-  const hit = new Set<TouchControlId>();
+export function overlapping<K extends string = TouchControlId>(boxes: Partial<Record<K, Box>>, tol = 2): Set<K> {
+  const ids = Object.keys(boxes) as K[];
+  const hit = new Set<K>();
   for (let i = 0; i < ids.length; i++) {
     for (let j = i + 1; j < ids.length; j++) {
       if (intersects(boxes[ids[i]]!, boxes[ids[j]]!, tol)) { hit.add(ids[i]); hit.add(ids[j]); }

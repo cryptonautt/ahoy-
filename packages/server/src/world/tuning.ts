@@ -15,7 +15,8 @@ export const GAMEPLAY = {
   jumpClearance: 1,
   /** An enemy ship with a hostile swimmer in the water within this radius (m, center to swimmer) is slowed... */
   swimmerSlowRadius: 35,
-  /** ...to this fraction of its normal top speed (so a boarder in the water can catch it and climb). */
+  /** ...to this fraction of its normal top speed (so a boarder in the water can catch it and climb). Divided by the
+   *  sailing speed boost so the slowed speed stays what it was tuned for (a swimmer can still catch the hull). */
   swimmerSlowMult: 0.7,
   /** A swimmer heading toward an enemy hull within this radius (m) swims faster... */
   swimmerChaseRadius: 45,

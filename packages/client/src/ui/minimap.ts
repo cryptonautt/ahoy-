@@ -1,5 +1,5 @@
 // Corner minimap (canvas 2D). World X → canvas x, world Z → canvas y (overhead view, no flip).
-import { FACTIONS, type FactionId } from '@ahoy/shared';
+import { FACTIONS, ISLANDS, islandLayout, pierOf, shoreRadius, type DockInfo, type FactionId } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { h } from './dom';
 
@@ -7,16 +7,30 @@ const ENEMY = '#ff4a3d';
 const NPC = '#9a9a9a';
 const GOLD = '#f2c94c';
 
+/** Should this island's pier be lit up on the map? (A ship that can moor there, or is moored.) Pure. */
+export function pierHighlighted(dock: DockInfo | null | undefined, islandId: string): boolean {
+  return !!dock && dock.islandId === islandId && (dock.state === 'near' || dock.state === 'docked' || dock.state === 'mooring');
+}
+
 export class Minimap {
   readonly el: HTMLDivElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private cssSize = 0;
   private dpr = 1;
+  /** Settlement markers drawn last frame (canvas px), for the hover tooltip. */
+  private marks: { x: number; y: number; name: string; village: boolean; pier?: boolean }[] = [];
 
   constructor() {
     this.canvas = h('canvas', 'minimap-canvas', { 'aria-label': 'Minimap' });
     this.ctx = this.canvas.getContext('2d')!;
+    this.canvas.addEventListener('mousemove', (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      let best = '', bd = 81;
+      for (const m of this.marks) { const d = (m.x - x) ** 2 + (m.y - y) ** 2; if (d < bd) { bd = d; best = m.pier ? m.name : `${m.name} (${m.village ? 'village' : 'hamlet'})`; } }
+      if (this.canvas.title !== best) this.canvas.title = best;
+    });
     this.el = h('div', 'minimap panel', null, this.canvas,
       h('div', 'minimap-legend', null,
         h('span', 'lg lg-ally', null, 'Ally'),
@@ -65,6 +79,53 @@ export class Minimap {
       ctx.moveTo(0, v); ctx.lineTo(S, v);
     }
     ctx.stroke();
+
+    // Islands: a sandy blob in the true shoreline shape, with a shallow halo.
+    for (const isl of ISLANDS) {
+      const trace = (scale: number) => {
+        ctx.beginPath();
+        for (let i = 0; i <= 28; i++) {
+          const a = (i / 28) * Math.PI * 2, r = shoreRadius(isl, a) * scale * k;
+          const x = px(isl.x) + Math.cos(a) * r, y = pz(isl.z) + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      };
+      trace(1.5); ctx.fillStyle = 'rgba(80, 200, 190, 0.22)'; ctx.fill();
+      trace(1); ctx.fillStyle = '#c9b985'; ctx.fill();
+      ctx.strokeStyle = '#6f9a45'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    // Settlements: a little house for each village (named when the map is big enough), a dot for each hamlet.
+    this.marks = [];
+    for (const isl of ISLANDS) {
+      for (const st of islandLayout(isl).settlements) {
+        const x = px(st.x), y = pz(st.z), village = st.kind === 'village';
+        this.marks.push({ x, y, name: st.name, village });
+        if (village) {
+          ctx.fillStyle = '#f3e3b8'; ctx.fillRect(x - 2.2, y - 1, 4.4, 3.2);
+          ctx.fillStyle = '#b4503a'; ctx.beginPath(); ctx.moveTo(x - 3, y - 1); ctx.lineTo(x, y - 3.8); ctx.lineTo(x + 3, y - 1); ctx.closePath(); ctx.fill();
+          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
+        } else {
+          ctx.fillStyle = '#e8c88a'; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    // Piers: a small anchor at each village pier, ringed in gold when you can moor there or are moored.
+    for (const isl of ISLANDS) {
+      const pier = pierOf(isl);
+      if (!pier) continue;
+      const x = px(pier.x + Math.sin(pier.yaw) * pier.d * 0.5), y = pz(pier.z + Math.cos(pier.yaw) * pier.d * 0.5);
+      const lit = pierHighlighted(snap.you?.dock, isl.id);
+      if (lit) { ctx.strokeStyle = GOLD; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x, y, 5.2, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.strokeStyle = lit ? GOLD : '#dfe9f2'; ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3);            // shank
+      ctx.moveTo(x - 1.6, y - 1.6); ctx.lineTo(x + 1.6, y - 1.6); // stock
+      ctx.moveTo(x - 2.6, y + 1.2); ctx.quadraticCurveTo(x, y + 4.6, x + 2.6, y + 1.2); // flukes
+      ctx.stroke();
+      this.marks.push({ x, y, name: `${isl.name} pier`, village: false, pier: true });
+    }
 
     const you = snap.you;
     const me = you ? snap.ships.find((s) => s.id === you.shipId) : undefined;

@@ -1,4 +1,5 @@
 // Faction harbors (from store.harbors, falling back to balance defaults) and the lobby's moored ship.
+import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import {
   FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, SHIP_CLASSES, SHIP_CLASS_ORDER, defaultLook, npcLook,
@@ -130,7 +131,7 @@ export class LobbyShip {
     ];
     const crew = this.crew!;
     crew.setSpecs(specs, true);
-    crew.update({ t, dt, fade: 1, shown: 3, quality: store.settings.quality });
+    crew.update({ t, dt, fade: 1, shown: 3, quality: FIXED_QUALITY });
     const sp = vis.layout.showcase;
     vis.root.updateMatrixWorld();
     this.focus.subject = store.previewShipClass && store.previewLook === null ? null : vis.root.localToWorld(this.tmp.set(sp.x, sp.y + 1.3, sp.z));
