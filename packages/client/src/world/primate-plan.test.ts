@@ -55,7 +55,7 @@ describe('placement', () => {
   });
   it('the gorilla family has one big silverback and smaller others', () => {
     const g = primateSlots(saltwick, 'high').filter(s => s.species === 'gorilla');
-    expect(g[0]!.scale).toBe(1); expect(g[1]!.scale).toBeLessThan(0.9); expect(g[2]!.scale).toBeLessThan(g[1]!.scale);
+    expect(g[0]!.scale).toBe(1.15); expect(g[1]!.scale).toBeLessThan(1); expect(g[2]!.scale).toBeLessThan(g[1]!.scale);
   });
 });
 

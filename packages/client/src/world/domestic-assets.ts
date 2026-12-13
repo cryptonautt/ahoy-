@@ -8,7 +8,7 @@ export const DOG_URL = '/models/animals/dog.glb';
 export const RAT_URL = '/models/animals/rat.glb';
 export const HORSE_URL = '/models/animals/horse.glb';
 
-export interface SceneAsset { scene: THREE.Object3D }
+export interface SceneAsset { scene: THREE.Object3D; /** The model's baked clips (the dog carries the tiger's idle, walk, trot, gallop, roar), when it has any. */ clips?: THREE.AnimationClip[] }
 export interface HorseAsset extends SceneAsset { clip: THREE.AnimationClip }
 export type Kind3 = 'dog' | 'rat' | 'horse';
 export interface DomesticLoaders { dog: () => Promise<SceneAsset | null>; rat: () => Promise<SceneAsset | null>; horse: () => Promise<HorseAsset | null> }
@@ -35,7 +35,7 @@ const tune = (scene: THREE.Object3D): void => scene.traverse(o => {
 });
 
 export const defaultLoaders: DomesticLoaders = {
-  async dog() { if (!canFetch()) return null; const g = await fetchGltf(DOG_URL); tune(g.scene); return { scene: g.scene }; },
+  async dog() { if (!canFetch()) return null; const g = await fetchGltf(DOG_URL); tune(g.scene); return { scene: g.scene, clips: g.animations }; },
   async rat() { if (!canFetch()) return null; const g = await fetchGltf(RAT_URL); tune(g.scene); return { scene: g.scene }; },
   async horse() {
     if (!canFetch()) return null;

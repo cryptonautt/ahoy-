@@ -6,13 +6,15 @@
 // an animal is hidden beyond HIDE_DIST, animated only within ANIM_DIST (beyond it it holds its last pose) and its brain runs only
 // when it is near. Everything it creates is disposed with the island; the loaded models are shared and stay cached.
 import * as THREE from 'three';
+import { publishSolid, removeSolid, separateAnimal } from './animal-solids';
 import { atmosphereAt, groundY, islandLayout, villagerRoutine, type AtmosphereState, type IslandDef } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { IslandExtra, IslandExtraCtx } from './island-extras';
-import { QuadAnimator } from './domestic-anim';
+import { QuadAnimator, type Pose } from './domestic-anim';
+import { ClipCanineRig, DOG_CLIP_SPEC } from './canine-rig';
 import { DOG_SPEC, RAT_SPEC } from './domestic-gait';
 import { loadDomestic, type DomesticLoaders, type HorseAsset, type SceneAsset } from './domestic-assets';
-import { DogRig, RatRig } from './domestic-rig';
+import { DogRig, RatRig, type Rig } from './domestic-rig';
 import { HorseRig } from './domestic-horse-rig';
 import {
   DogBrain, HorseBody, HorseBrain, OwnerGhost, RatBrain, defaultLegal, domesticCounts, findLegal, planDomestic, strHash,
@@ -22,6 +24,17 @@ import {
 export const LOAD_RANGE = 400;     // m from an island's shore: the models start loading
 export const HIDE_DIST = 150;      // m: beyond it an animal is not drawn
 export const ANIM_DIST = 80;       // m: beyond it an animal keeps its last pose
+/** Solid footprint radius (m) of a live animal (a little wider than the legal-ground radius below). */
+/** An adapter that lets the clip-driven shepherd be driven by the same `Pose` as the IK rig. */
+function clipDogRig(asset: SceneAsset, shadows: boolean, seed: number): Rig {
+  const rig = new ClipCanineRig(asset.scene, asset.clips!, DOG_CLIP_SPEC, shadows, seed);
+  return {
+    root: rig.root,
+    apply(p: Pose, dt: number): void { rig.apply({ x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, roll: p.roll, speed: p.speed, howl: p.act === 'yawn' && p.speed < 0.05, act: p.act }, dt); },
+    dispose(): void { rig.dispose(); },
+  };
+}
+const SOLID: Record<DomesticKind, number> = { dog: 0.4, horse: 0.95, rat: 0.15 };
 const RADIUS: Record<DomesticKind, number> = { dog: 0.35, horse: 0.9, rat: 0.12 };
 
 export interface DomesticAnimal {
@@ -90,8 +103,10 @@ export function buildDomesticView(def: IslandDef, quality: Quality, opts: Domest
   };
 
   const addDog = (spawn: DomesticPlan['dogs'][number], asset: SceneAsset): void => {
-    const rig = new DogRig(asset.scene, shadows);
     const seed = strHash(spawn.id);
+    // The shepherd plays the tiger's clips (retargeted, see canine-rig.ts) when its file carries them; otherwise the older IK rig.
+    const clipped = !!asset.clips?.some(c => c.name === 'walk');
+    const rig: Rig = clipped ? clipDogRig(asset, shadows, seed) : new DogRig(asset.scene, shadows);
     const anim = new QuadAnimator('dog', DOG_SPEC, ground, spawn.x, spawn.z, spawn.yaw, seed);
     const brain = new DogBrain(seed, spawn.mode, spawn.base, legal);
     const settlement = spawn.settlement ? layout.settlements.find(s => s.id === spawn.settlement) : undefined;
@@ -115,6 +130,7 @@ export function buildDomesticView(def: IslandDef, quality: Quality, opts: Domest
         const px = anim.x, pz = anim.z;
         const pose = anim.update(dt, cmd);
         if (!legal(anim.x, anim.z, RADIUS.dog)) { if (legal(anim.x, pz, RADIUS.dog)) anim.setPosition(anim.x, pz); else if (legal(px, anim.z, RADIUS.dog)) anim.setPosition(px, anim.z); else anim.setPosition(px, pz); }
+        { const q = separateAnimal('dom:' + spawn.id, anim.x, anim.z, SOLID.dog, (x, z) => legal(x, z, RADIUS.dog)); if (q.pushed) anim.setPosition(q.x, q.z); publishSolid('dom:' + spawn.id, anim.x, anim.z, SOLID.dog); }
         this.x = anim.x; this.z = anim.z; this.yaw = anim.yaw;
         rig.apply(pose, dt);
         void now;
@@ -139,6 +155,7 @@ export function buildDomesticView(def: IslandDef, quality: Quality, opts: Domest
         const px = anim.x, pz = anim.z;
         const pose = anim.update(dt, cmd);
         if (!legal(anim.x, anim.z, RADIUS.rat)) anim.setPosition(px, pz);
+        { const q = separateAnimal('dom:' + spawn.id, anim.x, anim.z, SOLID.rat, (x, z) => legal(x, z, RADIUS.rat)); if (q.pushed) anim.setPosition(q.x, q.z); publishSolid('dom:' + spawn.id, anim.x, anim.z, SOLID.rat); }
         this.x = anim.x; this.z = anim.z; this.yaw = anim.yaw;
         const sc = Math.max(0.001, brain.scale);
         rig.root.scale.setScalar(sc);
@@ -165,6 +182,7 @@ export function buildDomesticView(def: IslandDef, quality: Quality, opts: Domest
         const px = body.x, pz = body.z;
         body.update(dt, brain.step(dt, { x: body.x, z: body.z, yaw: body.yaw, speed: body.motion.speed }));
         if (!legal(body.x, body.z, RADIUS.horse)) { body.x = px; body.z = pz; }
+        { const q = separateAnimal('dom:' + spawn.id, body.x, body.z, SOLID.horse, (x, z) => legal(x, z, RADIUS.horse)); if (q.pushed) { body.x = q.x; body.z = q.z; } publishSolid('dom:' + spawn.id, body.x, body.z, SOLID.horse); }
         this.x = body.x; this.z = body.z; this.yaw = body.yaw;
         // ground, and a slope tilt from the two ends and the two sides
         const f = 1.0, sn = Math.sin(body.yaw), cs = Math.cos(body.yaw);
@@ -207,7 +225,7 @@ export function buildDomesticView(def: IslandDef, quality: Quality, opts: Domest
       const first = lastNow === 0; lastNow = now; void first;
       for (const a of lives) {
         const d = Math.hypot(ctx.cam.x - a.x, ctx.cam.z - a.z);
-        if (d > HIDE_DIST) { a.root.visible = false; a.visible = false; a.animating = false; continue; }
+        if (d > HIDE_DIST) { a.root.visible = false; a.visible = false; a.animating = false; removeSolid('dom:' + a.id); continue; }
         if (a.kind === 'rat' && a.root.scale.x < 0.02) { a.visible = false; }
         else { a.root.visible = true; a.visible = true; }
         a.animating = d < ANIM_DIST;

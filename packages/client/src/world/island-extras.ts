@@ -1,5 +1,5 @@
 // Per-island scenery that belongs to one island's theme rather than to every island: the village palisade (Saltwick,
-// Palmrest), Hushwater's mountain trail and waterfall, the haunting of Whisper Steps, and the roaming tigers (every island but Whisper Steps), the chimpanzees and gorillas of Saltwick. Each builder returns null for the
+// Palmrest), Hushwater's mountain trail and waterfall, the haunting of Whisper Steps, and the roaming tigers (every island but Whisper Steps), the chimpanzees and gorillas of Saltwick and Lone Palm, the wolves of Turtle Cove. Each builder returns null for the
 // islands it does not dress, so adding a theme is one file plus one line here. The group is a child of the island's own group
 // (local coordinates: origin = the island centre, like the forest and the settlement).
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ import { buildHauntedView } from './haunted-view';
 import { buildTigerView } from './tigers';
 import { buildDomesticExtra } from './domestic-animals';
 import { buildPrimateView } from './primates';
+import { buildWolfView } from './wolves';
 
 /** What every extra is told each frame. */
 export interface IslandExtraCtx {
@@ -38,7 +39,7 @@ export interface IslandExtra {
 
 export function buildIslandExtras(def: IslandDef, quality: Quality): IslandExtra[] {
   const out: IslandExtra[] = [];
-  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildTigerView, buildPrimateView, buildDomesticExtra]) {
+  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildTigerView, buildPrimateView, buildWolfView, buildDomesticExtra]) {
     const x = b(def, quality);
     if (x) out.push(x);
   }

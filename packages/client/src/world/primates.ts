@@ -20,6 +20,7 @@ import { PrimateAnimator } from './primate-anim';
 import type { PoseName } from './primate-gait';
 import { LOAD_RANGE, PRIMATE_LOD, PrimateBrain, PrimateGroup, GROUPS, groupCount, isPrimateIsland, primateSlots, type PrimateSlot } from './primate-plan';
 import { islandTerrain, seedOf, rng, type Point } from './tiger-plan';
+import { publishSolid, removeSolid, separateAnimal } from './animal-solids';
 
 export const CHIMP_URL = '/models/animals/chimpanzee.glb';
 export const GORILLA_URL = '/models/animals/gorilla.glb';
@@ -244,7 +245,8 @@ export class PrimateRig {
     const geo = variantGeometry(b, !!o.silverback);
     const tint = 0.92 + rng(o.seed ^ 0x9e3779b9)() * 0.16;
     this.material = new THREE.MeshStandardMaterial({ map: b.map, roughness: 0.88, metalness: 0, vertexColors: o.species === 'gorilla' && !b.fromGlb, side: THREE.DoubleSide });
-    this.material.color.setScalar(o.species === 'gorilla' || b.fromGlb ? 1 : tint);
+    // Brightened: the chimpanzee's brown texture read as near black in the island light, so its tint is lifted 40 %, and a real gorilla.glb 25 %.
+    this.material.color.setScalar(o.species === 'gorilla' ? (b.fromGlb ? 1.25 : 1) : b.fromGlb ? 1.25 : tint * 1.4);
     this.mesh = new THREE.SkinnedMesh(geo, this.material);
     this.mesh.name = o.species;
     this.mesh.frustumCulled = false; this.mesh.castShadow = !!o.shadows; this.mesh.receiveShadow = true;
@@ -279,7 +281,7 @@ export class PrimateRig {
 
 // ───────── The island add-on ─────────
 
-interface Roamer { brain: PrimateBrain; rig: PrimateRig; slot: PrimateSlot; frame: number; pending: number; since: number }
+interface Roamer { key: string; brain: PrimateBrain; rig: PrimateRig; slot: PrimateSlot; frame: number; pending: number; since: number }
 
 export interface PrimateView extends IslandExtra {
   /** The animals in order (chimpanzees first, then gorillas). */
@@ -314,7 +316,7 @@ export function buildPrimateView(def: IslandDef, quality: Quality, asset?: Promi
         const brain = new PrimateBrain(terrain, s.species, s.x, s.z, seed, s.silverback);
         const rig = new PrimateRig(a, { species: s.species, seed, scale: s.scale, silverback: s.silverback, shadows });
         group.add(rig.root);
-        const r: Roamer = { brain, rig, slot: s, frame: s.index, pending: 0, since: 0 };
+        const r: Roamer = { key: `primate:${def.id}:${g.id}:${s.index}`, brain, rig, slot: s, frame: s.index, pending: 0, since: 0 };
         place(def, r);
         roamers.push(r); brains.push(brain);
       }
@@ -338,9 +340,13 @@ export function buildPrimateView(def: IslandDef, quality: Quality, asset?: Promi
       for (const r of roamers) {
         const { rig, brain } = r;
         const d = Math.hypot(c.cam.x - brain.x, c.cam.z - brain.z);
-        if (d > lod.hide) { rig.root.visible = false; continue; }
+        if (d > lod.hide) { rig.root.visible = false; removeSolid(r.key); continue; }
         rig.root.visible = true;
         brain.step(dt, player);
+        // Solid: out of the player and the other animals, onto ground it may stand on.
+        const rad = bodyRadius(r.slot), q = separateAnimal(r.key, brain.x, brain.z, rad, (x, z) => brain.terrain.stepOk(x, z));
+        brain.x = q.x; brain.z = q.z;
+        publishSolid(r.key, brain.x, brain.z, rad);
         place(def, r);
         // Skeleton: every frame near the camera, every 4th frame (with the time they covered) a little further out, frozen beyond.
         r.since += dt;
@@ -357,13 +363,15 @@ export function buildPrimateView(def: IslandDef, quality: Quality, asset?: Promi
     },
     dispose() {
       disposed = true;
-      for (const r of roamers) r.rig.dispose();
+      for (const r of roamers) { r.rig.dispose(); removeSolid(r.key); }
       roamers.length = 0; groups.length = 0;
       group.removeFromParent();
     },
   };
 }
 
+/** Footprint radius (m) of an animal's body: a chimpanzee about 0.4 m, a gorilla 0.55 m, a silverback 0.7 m, times its scale. */
+export const bodyRadius = (s: Pick<PrimateSlot, 'species' | 'scale' | 'silverback'>): number => (s.species === 'gorilla' ? 0.6 : 0.42) * s.scale + (s.silverback ? 0.08 : 0);
 const ground = (x: number, z: number): number => groundY(x, z);
 function input(b: PrimateBrain, rig: PrimateRig): Parameters<PrimateAnimator['update']>[1] {
   return { x: b.x, z: b.z, yaw: b.yaw, speed: b.speed, turn: b.turn, pose: b.state === 'rest' ? (b.pose as PoseName) : 'stand', look: b.lookAt, ground };

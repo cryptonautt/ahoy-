@@ -301,7 +301,7 @@ export function scaleSkeleton(s: SkeletonDef, k: number): SkeletonDef {
 }
 
 /**
- * Per-vertex colours (linear RGB, may exceed 1) for the gorilla: dark charcoal fur with a blue cast, darker bare skin (face, hands, feet)
+ * Per-vertex colours (linear RGB, may exceed 1) for the gorilla: brownish-grey fur (lifted from the first, too dark, charcoal), a little darker bare skin (face, hands, feet)
  * and, on a silverback, the silver saddle of the back. They multiply the chimpanzee's brown base-colour texture, so the values are
  * low for the fur and above 1 for the saddle. The chimpanzee uses none.
  */
@@ -309,7 +309,7 @@ export function gorillaColors(m: Pick<PrimateMesh, 'saddle' | 'skin'>, silverbac
   const n = m.saddle.length, out = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const sk = m.skin[i]!, sd = silverback ? m.saddle[i]! : 0;
-    const fur = [0.36, 0.37, 0.43], skin = [0.26, 0.26, 0.3], silver = [2.7, 2.85, 3.1];
+    const fur = [0.72, 0.68, 0.66], skin = [0.5, 0.46, 0.45], silver = [3.6, 3.7, 3.85];
     for (let c = 0; c < 3; c++) out[i * 3 + c] = (fur[c]! + (skin[c]! - fur[c]!) * sk) * (1 - sd) + silver[c]! * sd;
   }
   return out;

@@ -10,6 +10,7 @@
 - Used in: `packages/client/public/models/animals/siberian_tiger.glb` and `siberian_tiger_fur.glb`, the roaming tigers (`packages/client/src/world/tigers.ts`).
 - Changes: `scripts/optimize-tiger.mjs` splits the fur cards into their own file, keeps a quarter of them, downscales the textures and drops
   unused data; the game plays the five clips (idle, walk, trot, gallop, roar) at speeds that match the ground speed and tints each tiger slightly.
+  The same five clips are retargeted onto the German Shepherd and the wolf (see their entries).
 
 ## Motion references (walk and run cycles)
 
@@ -67,9 +68,22 @@ included in the repository or the game.
 - License: **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/)
 - Used in: `packages/client/public/models/animals/dog.glb`: the dogs of the villages and the merchants' sheds
   (`packages/client/src/world/domestic-rig.ts`, `domestic-anim.ts`, `domestic-gait.ts`, `domestic-plan.ts`, `domestic-animals.ts`).
-- Changes: the file has a skeleton but no animation clips; every walk, trot, gallop, stop, sit and idle motion is authored at runtime by
-  driving its bones (two-bone IK on the legs). Textures are re-encoded and downscaled by `scripts/optimize-domestic.mjs`; geometry and
-  skeleton are untouched.
+- Changes: the file has a skeleton but no animation clips. Textures are re-encoded and downscaled by `scripts/optimize-domestic.mjs`;
+  then `scripts/build-canine-clips.mjs` adds the Siberian tiger's five clips (idle, walk, trot, gallop, roar), retargeted onto the
+  shepherd's skeleton (`scripts/lib/retarget.mjs`), and the dog is played like the tiger (`canine-rig.ts`): the clip is chosen from the
+  ground speed and timed so the paws do not slide. Run `build-canine-clips.mjs` after `optimize-domestic.mjs` (which writes the clip-less
+  file). The sit and scratch clips are not from the tiger (it never sits): they are authored for this skeleton by
+  `scripts/lib/dog-sit.mjs` and baked in by the same script. Geometry and skeleton are untouched. The older IK rig (`domestic-rig.ts` DogRig) remains the fallback if the clips are missing.
+
+### Medium Poly Wolf Animal 3D model free
+
+- Title: **Medium Poly Wolf Animal 3D model free** (as the file name `midium_poly_wolf_animal_3d_model_free.glb` suggests)
+- Author and license: **author and license NOT confirmed: the GLB carries only Sketchfab export metadata; to be filled in by the project owner before release.**
+- Source: not recorded in the file (the original download is kept in the repository root, untouched, and is not copied into the game).
+- Used in: `packages/client/public/models/animals/wolf.glb`: the wolf pack of Turtle Cove (`wolves.ts`, `wolf-plan.ts`, `canine-rig.ts`).
+- Changes: `scripts/build-wolf.mjs` welds and simplifies the scan (about 300 000 to 38 000 triangles), turns it to face +Z, lays a 40-bone
+  skeleton inside it and skins it by distance to the bones, keeps only the base-colour texture (the normal and roughness maps use extra UV
+  sets), and adds the Siberian tiger's five clips retargeted onto the skeleton. The scan had no skeleton and no animation.
 
 ### Low poly Realistic Rat 3d model free
 

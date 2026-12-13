@@ -134,9 +134,9 @@ describe('species', () => {
 });
 
 describe('gorilla colours', () => {
-  it('dark charcoal fur, and a silver saddle above 1 on a silverback only', () => {
+  it('mid grey-brown fur (not near black), and a silver saddle above 1 on a silverback only', () => {
     const sb = gorillaColors(gorilla, true), pl = gorillaColors(gorilla, false);
-    expect(Math.max(...pl)).toBeLessThan(0.5);
+    expect(Math.max(...pl)).toBeLessThan(0.9); expect(Math.min(...pl)).toBeGreaterThan(0.4);
     expect(Math.max(...sb)).toBeGreaterThan(1.5);
     let saddled = 0; for (let i = 0; i < gorilla.saddle.length; i++) if (gorilla.saddle[i]! > 0.5) saddled++;
     expect(saddled).toBeGreaterThan(100);

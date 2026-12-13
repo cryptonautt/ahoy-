@@ -82,7 +82,7 @@ export function groupSlots(def: IslandDef, g: GroupSpec, count: number, terrain:
     }
     if (!p) continue;
     const silverback = g.species === 'gorilla' && i === 0;
-    const scale = g.species === 'gorilla' ? (i === 0 ? 1 : i === 1 ? 0.82 : 0.66) : 0.86 + r() * 0.14;
+    const scale = g.species === 'gorilla' ? (i === 0 ? 1.15 : i === 1 ? 0.92 : 0.74) : 0.86 + r() * 0.14;
     out.push({ species: g.species, group: g.id, index: i, x: p.x, z: p.z, scale: i === 0 && g.species === 'chimpanzee' ? 1 : scale, silverback });
   }
   return out;
@@ -102,6 +102,8 @@ export function primateSlots(def: IslandDef, quality: Quality, terrain?: TigerTe
 
 // ───────── The behaviour machine ─────────
 
+/** Speed ranges (m/s). The wolves of Crescent Bay borrow this brain (walk, halt, startle, play, follow-the-leader) with their own. */
+export interface SpeedProfile { walk: [number, number]; run: [number, number]; pace: [number, number] }
 export type PrimateState = 'walk' | 'rest' | 'run' | 'play';
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const wrap = (a: number): number => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
@@ -132,7 +134,11 @@ export class PrimateBrain {
   private playMate: PrimateBrain | null = null;
   stats = { plans: 0, failedPlans: 0, startles: 0, plays: 0, blocked: 0, rests: 0, halts: 0, runSeconds: 0, walkSeconds: 0, restSeconds: 0 };
 
-  constructor(terrain: TigerTerrain | IslandDef, species: Species, x: number, z: number, seed: number, silverback = false) {
+  /** The speed ranges this animal moves at (m/s): its walk, its run (a startle or play) and the pace the leader varies between. */
+  readonly speeds: SpeedProfile;
+
+  constructor(terrain: TigerTerrain | IslandDef, species: Species, x: number, z: number, seed: number, silverback = false, speeds?: SpeedProfile) {
+    this.speeds = speeds ?? { walk: PRIMATE_TUNING.walk[species], run: PRIMATE_TUNING.run[species], pace: PRIMATE_TUNING.pace[species] };
     this.terrain = 'stepOk' in terrain ? terrain : islandTerrain(terrain);
     this.species = species; this.silverback = silverback;
     this.seed = seed >>> 0; this.next = rng(seed);
@@ -166,7 +172,7 @@ export class PrimateBrain {
   private decideLeader(): void {
     if (this.state === 'walk' && this.next() < PRIMATE_TUNING.pRest) { this.replans = 0; this.startRest(); return; }
     if (this.replans >= 6) { this.replans = 0; this.startRest(); return; }
-    if (this.pickTarget(8, 28)) { this.state = 'walk'; this.cruise = this.range(PRIMATE_TUNING.walk[this.species]); this.replans = 0; return; }
+    if (this.pickTarget(8, 28)) { this.state = 'walk'; this.cruise = this.range(this.speeds.walk); this.replans = 0; return; }
     this.replans++; this.state = 'rest'; this.hasTarget = false; this.timer = 0.05;
   }
   private startRun(player: Point): boolean {
@@ -181,7 +187,7 @@ export class PrimateBrain {
     }
     if (best < 0) return false;
     this.state = 'run'; this.tx = bx; this.tz = bz; this.hasTarget = true; this.timer = 3 + this.next() * 2;
-    this.cruise = this.range(PRIMATE_TUNING.run[this.species]); this.playMate = null; this.stats.startles++;
+    this.cruise = this.range(this.speeds.run); this.playMate = null; this.stats.startles++;
     return true;
   }
 
@@ -252,18 +258,18 @@ export class PrimateBrain {
     const T = PRIMATE_TUNING;
     if (this.halt > 0) {
       this.halt -= dt; this.cruise = 0;
-      if (this.halt <= 0) { this.halt = 0; this.pose = 'stand'; this.cruise = this.range(T.pace[this.species]); this.paceTimer = this.range(T.paceSeconds); }
+      if (this.halt <= 0) { this.halt = 0; this.pose = 'stand'; this.cruise = this.range(this.speeds.pace); this.paceTimer = this.range(T.paceSeconds); }
       return;
     }
     this.paceTimer -= dt;
     if (this.paceTimer > 0) return;
     this.paceTimer = this.range(T.paceSeconds);
     if (this.next() < T.pHalt) { this.halt = this.range(T.haltSeconds); this.cruise = 0; this.pose = this.next() < 0.5 ? 'look' : 'stand'; this.stats.halts++; }
-    else this.cruise = this.range(T.pace[this.species]);
+    else this.cruise = this.range(this.speeds.pace);
   }
   private slotDist(): number { const s = this.slot(); return Math.hypot(s.x - this.x, s.z - this.z); }
   private decide(): void {
-    if (this.leader) { this.state = 'walk'; this.hasTarget = true; this.cruise = this.range(T_WALK(this.species)); this.replans = 0; }
+    if (this.leader) { this.state = 'walk'; this.hasTarget = true; this.cruise = this.range(this.speeds.walk); this.replans = 0; }
     else this.decideLeader();
   }
   private pickMate(): boolean {
@@ -272,7 +278,7 @@ export class PrimateBrain {
     this.playMate = L[Math.floor(this.next() * L.length)]!; return true;
   }
   private startPlay(): void {
-    this.state = 'play'; this.hasTarget = true; this.timer = PRIMATE_TUNING.playSeconds; this.cruise = this.range(PRIMATE_TUNING.run[this.species]) * 0.85; this.stats.plays++;
+    this.state = 'play'; this.hasTarget = true; this.timer = PRIMATE_TUNING.playSeconds; this.cruise = this.range(this.speeds.run) * 0.85; this.stats.plays++;
     this.tx = this.playMate!.x; this.tz = this.playMate!.z;
   }
 
@@ -289,7 +295,7 @@ export class PrimateBrain {
         // A follower slows to the pace it needs: hurries when far behind, strolls when close.
         const d = Math.hypot(this.tx - this.x, this.tz - this.z);
         const pace = Math.max(0.5, this.leader.speed * 1.1);
-        cruise = d > 16 ? T.run[this.species][0] : d > 6 ? Math.max(pace * 1.5, 1.2) : Math.min(pace * 1.2, 0.3 + 0.5 * d);
+        cruise = d > 16 ? this.speeds.run[0] : d > 6 ? Math.max(pace * 1.5, 1.2) : Math.min(pace * 1.2, 0.3 + 0.5 * d);
         if (d < 0.6) cruise = 0;
       } else if (this.state === 'run') {
         const d = Math.hypot(this.tx - this.x, this.tz - this.z);
@@ -325,7 +331,6 @@ export class PrimateBrain {
   /** A deterministic noise value for a whole second (used by owners for small variations). */
   noise(sec: number): number { return hash01(this.seed, sec); }
 }
-const T_WALK = (s: Species): [number, number] => PRIMATE_TUNING.walk[s];
 
 /** A troop: the first brain leads, the others follow and keep clear of each other. */
 export class PrimateGroup {
