@@ -5,7 +5,8 @@
 //                           three hands in that pose (idle, helm, walk, swim, tread, defeated, slash …) over a water plane at y = 0.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FACTION_IDS } from '@ahoy/shared';
+import { ConversationPlanner, FACTION_IDS, talkContext, type Speaker, type SpeakerKind } from '@ahoy/shared';
+import { SpeechBubbles } from './speech';
 import { createCrewCharacter } from './characters/model-character';
 import type { Character, Pose } from './characters';
 import { WORLD_MODEL_IDS, loadWorldModels, worldModelNow, type ClipName, type WorldModelId, type WorldModelInstance } from './model-library';
@@ -59,7 +60,37 @@ export function createModelViewer(): void {
     setTimeout(() => { (window as unknown as { __modelsReady?: boolean }).__modelsReady = true; }, 2500);
   }
 
-  if (!crewPose) void loadWorldModels(ids).then(() => {
+  // ?models=1&talk=<island id>: six villagers in pairs talking (shared conversations.ts + world/speech.ts); &hour=20 &rain=1.
+  const talkIsland = params.get('talk');
+  let converse: ((dt: number) => void) | null = null;
+  if (talkIsland) {
+    const cast: [SpeakerKind, number, number][] = [['fisher', -5, 0], ['villager', -3, 0.6], ['merchant', 0, 0], ['elder', 2, 0.5], ['guard', 5, -0.4], ['child', 6.6, 0.8]];
+    const people = cast.map(([kind, x, z], i) => {
+      const c = createCrewCharacter({ look: i * 97 + 3, role: i === 2 ? 'merchant' : 'crew', owner: 'saltborn', quality: 'high' });
+      c.root.position.set(x, 0, z); c.root.scale.setScalar(kind === 'child' ? 0.64 : 1); c.setPose('idle');
+      scene.add(c.root); crew.push(c);
+      return { id: `p${i}`, kind, x, z, yaw: 0, c };
+    });
+    const planner = new ConversationPlanner('viewer', { max: 3, rest: [2, 4] });
+    const bubbles = new SpeechBubbles();
+    scene.add(bubbles.group);
+    const ctx = talkContext('village', Number(params.get('hour') ?? 13), Number(params.get('rain') ?? 0), 0, talkIsland);
+    converse = dt => {
+      const speakers: Speaker[] = people.map(p => ({ id: p.id, x: p.x, z: p.z, kind: p.kind, free: true }));
+      planner.update(dt, speakers, ctx, { x: 0, z: 30 });
+      for (const p of people) {
+        const to = planner.facing(p.id);
+        const want = to ? Math.atan2(to.x - p.x, to.z - p.z) : 0;
+        p.yaw += Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw)) * Math.min(1, dt * 4);
+        p.c.root.rotation.y = p.yaw;
+      }
+      bubbles.show(planner.lines(), id => { const p = people.find(q => q.id === id)!; return { x: p.x, y: p.c.height * (p.kind === 'child' ? 0.64 : 1) + 0.25, z: p.z }; });
+      (window as unknown as { __talkLines?: string[] }).__talkLines = planner.lines().map(l => `${l.speaker}: ${l.text}`);
+    };
+    camera.position.set(0.8, 3.4, 16); controls.target.set(0.8, 1.9, 0); controls.update();
+    setTimeout(() => { (window as unknown as { __modelsReady?: boolean }).__modelsReady = true; }, 9000);
+  }
+  if (!crewPose && !talkIsland) void loadWorldModels(ids).then(() => {
     let x = 0, z = 0, rowDepth = 0, col = 0;
     const bounds = new THREE.Box3();
     for (const id of ids as WorldModelId[]) {
@@ -103,6 +134,7 @@ export function createModelViewer(): void {
   renderer.setAnimationLoop(() => {
     const dt = Math.min(0.1, clock.getDelta());
     for (const c of crew) c.update(dt, clock.elapsedTime);
+    converse?.(dt);
     for (const l of live) {
       l.inst.update(dt);
       v.copy(l.at).project(camera);
