@@ -174,11 +174,25 @@ export class Feed {
         return;
       case 'swimmer_hit':
         return;
+      case 'npc_alarm':
+        if (e.playerId === me) this.push(e.cause === 'boarder' || e.cause === 'climber' ? 'Spotted! The smugglers raised the alarm — their crew is coming for you.' : 'Spotted! The smugglers raised the alarm.', 'warn');
+        return;
+      case 'npc_flee':
+        if (e.threatShipId === mine) this.push(`${this.shipName(e.shipId)} is fleeing from you!`, 'info');
+        return;
       case 'swimmer_died':
         if (e.playerId === me) this.push('You were lost at sea — anything you carried sank with you.', 'error');
         return;
       case 'returned_aboard':
         if (e.playerId === me) this.push('Back aboard — your loot is in the hold.', 'good');
+        return;
+      case 'seize_start':
+        if (e.playerId === me) this.push('Dead centre! Your ship comes alongside — boarding party, away!', 'good');
+        else if (e.homeShipId === mine) this.push('A crewmate’s perfect sabotage: we’re boarding the enemy ship!', 'good');
+        return;
+      case 'seize_done':
+        if (e.ok && e.playerId !== me && e.homeShipId === mine) this.push(`Prize taken: the ${e.name}’s hold is ours.`, 'good');
+        else if (e.ok && e.playerId === me) this.push(`Prize ship ready to sell: take her to any merchant (offer ${e.prize?.offer ?? '?'} gold).`, 'good');
         return;
       case 'station_full': {
         if (e.playerId !== me || e.shipId !== mine) return;

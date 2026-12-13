@@ -22,6 +22,13 @@ export const SNAPSHOT_RATE = 10;
 // ───────────────────────── Client → Server ─────────────────────────
 
 export type ClientMessage =
+  | import('./quests/protocol.js').QuestC2S
+  | import('./combat/protocol.js').CombatIntent
+  | import('./islands-mod/protocol.js').IslandsClientMsg
+  | import('./islands-mod/protocol.js').IslandsGateMsg
+  | import('./islands-mod/protocol.js').IslandsFishMsg
+  | import('./islands-mod/protocol.js').IslandsBindMsg
+  | import('./islands-mod/protocol.js').IslandsRestMsg
   /** First message after connecting. `token` lets a returning player reclaim their profile. */
   | { t: 'hello'; v: number; name: string; token?: string }
   /** Lobby: choose faction for this war (only allowed while faction is null — GDD §3.5). */
@@ -32,7 +39,8 @@ export type ClientMessage =
   | { t: 'craft_ship'; shipClass: ShipClassId }
   /** Lobby: launch a voyage as captain of one of your owned ships. `npcCrew` NPC sailors are hired with banked gold
    *  (NPC_CREW.hireCost each, at most crewCapacity - 1) — GDD §12. */
-  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number; shipDesign?: import('./ship-designs.js').ShipDesignId }
+  | { t: 'launch'; shipClass: ShipClassId; npcCrew?: number; shipDesign?: import('./ship-designs.js').ShipDesignId;
+      /** Campaign: launch this stage (1–10) instead of a free voyage. Must be unlocked. */ stage?: number }
   /** Lobby: create an account for this profile (name 3–20 chars [A-Za-z0-9_], password 8–128 chars). */
   | { t: 'register'; username: string; password: string }
   /** Lobby: log into an existing account from any device. On success the server sends a fresh `welcome`. */
@@ -41,6 +49,8 @@ export type ClientMessage =
   | { t: 'tutorial_done' }
   /** Lobby: change your captain's appearance (packed Appearance; server validates with isValidLook). */
   | { t: 'set_appearance'; look: number }
+  /** Lobby: after clearing the final stage, choose the ending (keep or sink the Crown). */
+  | { t: 'campaign_ending'; choice: import('./campaign.js').CampaignEnding }
   /** Lobby: join an allied ship at sea as crew (GDD §13.1). */
   | { t: 'join_crew'; shipId: string }
   /** At sea: continuous control input. Sent at ~10–20 Hz while at sea, or on change. Only the helm station's input moves the ship. */
@@ -59,6 +69,10 @@ export type ClientMessage =
   | { t: 'jump_overboard' }
   /** While swimming: desired swim direction (world X/Z, any length; zero = tread water). Send on change and ~10 Hz. */
   | { t: 'swim'; dx: number; dz: number }
+  /** Captain, at sea, near an island pier: moor alongside it (on) or cast off (off). See docking.ts. */
+  | { t: 'dock'; on: boolean }
+  /** While swimming (not ashore): dive under the surface (on) or come back up (off). Diving uses breath; see DIVE. */
+  | { t: 'dive'; on: boolean }
   /** While swimming within reach of an enemy hull: start climbing aboard. */
   | { t: 'climb' }
   /** While aboard an enemy ship: perform/continue a timed boarding action (null = stop). */
@@ -70,6 +84,9 @@ export type ClientMessage =
   /** Spec §3: stop the SABOTAGE pointer. `elapsedMs` is the client's time since the attempt began (as shown); the
    *  server only accepts it within HEIST.maxLagMs below its own clock. */
   | { t: 'heist_stop'; elapsedMs: number | null }
+  /** At sea, aboard and within MERCHANT_TRADE_RADIUS of a merchant: sell a ship you seized (PlayerProfile.prizeShips)
+   *  for its stored offer. The gold goes to your ship's purse; the prize is removed first (it can be sold only once). */
+  | { t: 'sell_prize'; merchantId: string; prizeId: string }
   /** At sea: trade with a merchant you are within MERCHANT_TRADE_RADIUS of (GDD §8.3). */
   | { t: 'trade'; merchantId: string; op: 'buy'; item: MerchantItem; qty: number }
   | { t: 'trade'; merchantId: string; op: 'sell'; item: CargoKind; qty: number }
@@ -90,7 +107,9 @@ export type ClientMessage =
   /** Spec §2: start a hull repair on your ship using stored materials / repair kits (REPAIR in balance.ts). */
   | { t: 'repair_hull'; kind: import('./types.js').RepairKind }
   /** Spec §4: turn your ship's NPC auto-shooting on or off (any crew member aboard; takes effect immediately). */
-  | { t: 'set_auto_fire'; on: boolean };
+  | { t: 'set_auto_fire'; on: boolean }
+  /** Sea-to-land flow (land-protocol.ts): disembark / reboard / sprint. */
+  | import('./land-protocol.js').LandC2S;
 
 // ───────────────────────── Server → Client ─────────────────────────
 
@@ -112,23 +131,56 @@ export type GameEvent =
   | { e: 'sabotage_cleared'; shipId: string; effectId: string }
   | { e: 'cargo_stolen'; fromShipId: string; byPlayerId: string; kind: CargoKind; amount: number }
   | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
+  /** A walker crossed between an island and a cave interior (the client fades the screen). */
+  | { e: 'cave_pass'; playerId: string; cave: string; inside: boolean }
   | { e: 'swimmer_died'; playerId: string; x: number; z: number; cause?: 'shark' }
   /** Spec §1: a shark fin is circling this swimmer (sent once per swim when the warning starts). */
   | { e: 'shark_warning'; playerId: string; x: number; z: number }
   /** Spec §1: a shark bite landed on this swimmer. */
   | { e: 'shark_bite'; playerId: string; x: number; z: number; damage: number }
   /** Spec §3: a SABOTAGE attempt by a swimmer was judged. On success, what was stolen (carried until back aboard). */
-  | { e: 'heist_result'; playerId: string; shipId: string; ok: boolean; zone: HeistZone; pointer: number; stolen?: Partial<Record<CargoKind, number>>; gold?: number; value?: number; reason?: 'timeout' | 'cancelled' }
+  | { e: 'heist_result'; playerId: string; shipId: string; ok: boolean; zone: HeistZone; pointer: number; stolen?: Partial<Record<CargoKind, number>>; gold?: number; value?: number; reason?: 'timeout' | 'cancelled'
+      /** The stop hit the exact centre of the green zone (rules/heist.ts heistIsPerfect). */
+      perfect?: boolean;
+      /** A perfect stop started a seize sequence (nothing is stolen now; see seize_done). */
+      seize?: boolean;
+      /** Why a perfect stop could not seize the ship (it became an ordinary theft), e.g. a player-crewed hull. */
+      note?: string }
+  /** Perfect-centre SABOTAGE: a boarding party started to take `shipId` (ShipPublic.seize drives the animation). */
+  | { e: 'seize_start'; playerId: string; shipId: string; homeShipId: string }
+  /** The seize sequence ended. ok: the ship was taken — its cargo and gold went into `homeShipId`'s hold and purse
+   *  (overflow beyond the hold is paid into the purse at harbor value), and `prize` was added to the player's
+   *  prize ships. !ok: it was called off (the ship was lost) and nothing changed hands. */
+  | { e: 'seize_done'; playerId: string; shipId: string; homeShipId: string; ok: boolean; shipClass: ShipClassId; name: string;
+      cargo?: Partial<Record<CargoKind, number>>; gold?: number; prize?: import('./types.js').PrizeShip }
   /** Spec §3: a failed SABOTAGE attempt alerted this ship's crew. */
   | { e: 'heist_alert'; shipId: string; byPlayerId: string; x: number; z: number }
   | { e: 'returned_aboard'; playerId: string; shipId: string }
   | { e: 'level_up'; playerId: string; skill: SkillId | null; level: number }
   /** v4 (spec §5.1): set_station / assign_npc refused or capped because every spot of that station is taken. `playerId` = who asked (the captain for assign_npc). */
-  | { e: 'station_full'; shipId: string; playerId: string; station: Station };
+  | { e: 'station_full'; shipId: string; playerId: string; station: Station }
+  /** NPC behaviour: an NPC smuggler spotted this swimmer / climber / boarder (or a failed SABOTAGE tipped it off) and
+   *  raised the alarm — it sails away from swimmers and its deck crew repels boarders. */
+  | { e: 'npc_alarm'; shipId: string; playerId: string; cause: 'swimmer' | 'climber' | 'boarder' | 'heist' }
+  /** NPC behaviour: an NPC smuggler judged this ship too strong (or itself too damaged) and is running from it. */
+  | { e: 'npc_flee'; shipId: string; threatShipId: string };
 
 export type ServerMessage =
+  | import('./quests/protocol.js').QuestS2C
+  | import('./combat/protocol.js').CombatResult
+  | import('./combat/protocol.js').CombatEvent
+  | import('./combat/protocol.js').StatusEvent
+  | import('./islands-mod/protocol.js').IslandsServerMsg
+  | import('./islands-mod/protocol.js').IslandsRuntimeS2C
+  | import('./mod/wire.js').ModS2C
   | { t: 'welcome'; v: number; playerId: string; token: string; profile: PlayerProfile; war: WarInfo; harbors: HarborPublic[]; worldSize: number }
   | { t: 'profile'; profile: PlayerProfile }
+  /** Campaign: your live stage progress (null = no stage running). Sent when it changes. */
+  | { t: 'campaign_run'; run: import('./campaign.js').CampaignRunPublic | null }
+  /** Campaign: a character speaks to you at sea (a hail). */
+  /** Campaign: you completed an optional sub-mission (its gold is paid when the stage is cleared). */
+  | { t: 'sub_done'; stage: number; id: string; text: string; gold: number }
+  | { t: 'story'; who: import('./campaign.js').CastId; text: string; stage: number }
   /** Lobby info: allied ships at sea that have free crew slots. */
   | { t: 'lobby'; war: WarInfo; joinableShips: { shipId: string; name: string; shipClass: ShipClassId; crew: number; crewCapacity: number }[] }
   /** Sent when your voyage begins (you are now aboard shipId). */
@@ -157,6 +209,10 @@ export interface YouState {
   /** Present while you are overboard (swimming / climbing / boarding an enemy). */
   swimmer: (SwimmerPublic & {
     carried: Record<CargoKind, number>; actionKey: string | null; actionProgressSec: number; canClimb: boolean;
+    /** Islands/diving: seconds of air left (DIVE.maxBreath when at the surface or ashore). */
+    breath?: number;
+    /** The island you are standing on or swimming right beside (its id), if any. */
+    islandId?: string | null;
     /** Spec §1: seconds spent swimming this trip overboard (drives the shark timeline; see rules/shark.ts). */
     overboardSec?: number;
     /** Spec §3: stolen gold carried back to your ship (banked into its purse on return, dropped as a chest on death). */
@@ -168,6 +224,10 @@ export interface YouState {
     /** Spec §3: your running SABOTAGE attempt: the meter and the server's elapsed time when this snapshot was built. */
     heist?: { shipId: string; periodSec: number; zoneCenter: number; zoneWidth: number; phase0: number; elapsedMs: number; difficulty: string } | null;
   }) | null;
+  /** Docking: the nearest island pier and whether you can moor (absent when none is near). */
+  dock?: import('./docking.js').DockInfo | null;
+  /** Docking: the village market you can trade with while moored (same shape as a merchant's public info). */
+  dockMarket?: import('./types.js').MerchantPublic | null;
   /** Latest inspection of an enemy ship you boarded (GDD §6.2). */
   inspected: InspectResult | null;
   /** v4 Phase C: your body on the deck. null while overboard (absent from older servers). */

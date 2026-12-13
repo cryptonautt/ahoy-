@@ -20,7 +20,7 @@ describe('boarding state machine', () => {
   it('normalizes swimming input, applies exposure and does not mutate', () => {
     const s = swimmer(), before = structuredClone(s);
     const next = stepBoarder(s, 2, { kind: 'swim', direction: { x: 3, z: 4 } }).state;
-    expect(Math.hypot(next.x, next.z)).toBeCloseTo(6); expect(next.hp).toBe(30 - 2 * BOARDING.exposureDamagePerSec); expect(s).toEqual(before);
+    expect(Math.hypot(next.x, next.z)).toBeCloseTo(2 * BOARDING.swimSpeed); expect(next.hp).toBe(30 - 2 * BOARDING.exposureDamagePerSec); expect(s).toEqual(before);
     expect(stepBoarder(s, 1, { kind: 'swim', direction: { x: 0, z: 0 } }).state.x).toBe(0);
   });
   it('shots kill swimmers, drop carried loot once and cannot resurrect', () => {

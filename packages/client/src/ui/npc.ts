@@ -84,7 +84,10 @@ export class NpcPanel {
     const close = button(html(ICONS.close), 'ui-icon-btn is-sm', () => this.setOpen(false), { 'aria-label': 'Close NPC crew', title: 'Close (N / Esc)' });
     this.el = h('section', 'popover npc-pop panel interactive', { role: 'dialog', 'aria-label': 'NPC crew' },
       h('div', 'panel-head', null, h('span', 'panel-title', null, html(ICONS.npc), ' NPC crew'), close),
-      h('div', 'popover-body', null, this.emptyEl, this.bodyEl),
+      h('div', 'popover-body', null, this.emptyEl, this.bodyEl,
+        // tutorial/index.ts: the NPC crew guide (highlights each button to press).
+        button('How does NPC crew work?', 'ui-btn is-sm npc-guide-btn',
+          () => window.dispatchEvent(new CustomEvent('ahoy:guide-start', { detail: { guide: 'crew' } })))),
       h('div', 'popover-foot muted small', null, h('kbd', null, null, 'N'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
     this.el.hidden = true;
   }

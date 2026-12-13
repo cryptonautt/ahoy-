@@ -83,6 +83,23 @@ export function heistZoneAt(m: HeistMeter, pos: number): HeistZone {
   return 'red';
 }
 
+/** Perfect-centre band. Defined in TIME, not bar width: the needle spends `windowMs` inside it on every pass at the
+ *  centre, so at 30 fps (33 ms frames) at least one drawn frame shows the needle in it whatever the hull. On the
+ *  fastest, narrowest meters the band is capped to `maxZoneFrac` of the green zone (it stays a real "centre"); there
+ *  the window shrinks to ~17 ms, still at least one frame at 60 fps. */
+export const HEIST_PERFECT = { windowMs: 50, maxZoneFrac: 0.55 } as const;
+
+/** Half-width (bar fraction) of the perfect-centre band of a meter. */
+export function heistPerfectHalf(m: Pick<HeistMeter, 'periodSec' | 'zoneWidth'>): number {
+  const barPerSec = 2 / m.periodSec; // a full period sweeps the bar there and back
+  return Math.min((barPerSec * HEIST_PERFECT.windowMs) / 1000, m.zoneWidth * HEIST_PERFECT.maxZoneFrac) / 2;
+}
+
+/** True when a stop at bar position `pos` hit the exact centre of the green zone (the ship-capture target). */
+export function heistIsPerfect(m: HeistMeter, pos: number): boolean {
+  return Math.abs(pos - m.zoneCenter) <= heistPerfectHalf(m) + 1e-9;
+}
+
 /** The elapsed time the server judges: the client's report clamped to [serverElapsed - maxLag, serverElapsed]. */
 export function judgedElapsedMs(serverElapsedMs: number, clientElapsedMs: number | null | undefined): number {
   if (clientElapsedMs == null || !Number.isFinite(clientElapsedMs)) return serverElapsedMs;

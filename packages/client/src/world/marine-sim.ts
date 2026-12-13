@@ -21,7 +21,7 @@ export const LEADER_STEP = 0.25;
 export const GRAVITY = 9.81;
 /** Unit-scale model heights the renderer's geometry uses (see fishGeometry / dolphinGeometry). */
 export const SHARK_FIN_TIP = 1.0;
-export const SHARK_BODY_TOP = 0.4;
+export const SHARK_BODY_TOP = 0.44;
 export const FISH_FIN_TIP = 0.74;
 export const DOLPHIN_FIN_TIP = 0.6;
 /** Shark cruising "fin up": body just under the surface, dorsal fin cutting it (× scale). */
@@ -85,7 +85,7 @@ interface SpeciesCfg {
 }
 export const SPECIES_CFG: Record<Species, SpeciesCfg> = {
   fish: { p: 0.55, min: 6, max: 12, scale: [1.0, 1.5], speed: 1.7, speedVar: 0.45, turn: 0.4, freq: 0.05, tether: 70, spread: 3.4 },
-  shark: { p: 0.17, min: 1, max: 1, scale: [1.2, 1.7], speed: 1.8, speedVar: 0.35, turn: 0.24, freq: 0.035, tether: 95, spread: 0 },
+  shark: { p: 0.17, min: 1, max: 1, scale: [1.3, 1.75], speed: 1.8, speedVar: 0.35, turn: 0.24, freq: 0.035, tether: 95, spread: 0 },
   dolphin: { p: 0.17, min: 2, max: 6, scale: [0.9, 1.15], speed: 3.8, speedVar: 0.4, turn: 0.32, freq: 0.045, tether: 120, spread: 4.6 },
 };
 
@@ -147,9 +147,15 @@ export interface Animal {
   panic: number; rippleAt: number; hidden: boolean;
   slotX: number; slotZ: number; rideFwd: number; rideSide: number;
 }
-export interface SimShip { id: string; x: number; z: number; heading: number; speed: number; length: number; sinking?: boolean }
+export interface SimShip { id: string; x: number; z: number; heading: number; speed: number; length: number; beam?: number; sinking?: boolean }
 export interface Disturbance { x: number; z: number; radius: number }
-export interface Island { x: number; z: number; r: number }
+export interface Island {
+  x: number; z: number; r: number;
+  /** Metres from (x, z) to the real shoreline, negative on land. Overrides the circle `r` for irregular islands. */
+  edge?: (x: number, z: number) => number;
+}
+/** Metres of water between a point and the island: negative = inside it. */
+const islandGap = (i: Island, x: number, z: number): number => i.edge ? i.edge(x, z) : Math.hypot(x - i.x, z - i.z) - i.r;
 export interface MarineEnv {
   ships: readonly SimShip[];
   disturbances?: readonly Disturbance[];
@@ -162,6 +168,18 @@ export interface MarineEvent { kind: MarineEventKind; species: Species; id: numb
 
 export function shipLength(shipClass: ShipClassId | string): number {
   return (SHIP_CLASSES as Record<string, { length: number } | undefined>)[shipClass]?.length ?? 14;
+}
+export function shipBeam(shipClass: ShipClassId | string): number {
+  return (SHIP_CLASSES as Record<string, { beam: number } | undefined>)[shipClass]?.beam ?? 4.5;
+}
+
+/** Ship-local position of a point (forward along the heading, right to starboard) and its ellipse "radius" (1 = on
+ *  the hull's waterline ellipse grown by `pad`). */
+export function hullFrame(s: SimShip, x: number, z: number, pad: number): { f: number; r: number; k: number; a: number; b: number } {
+  const sin = Math.sin(s.heading), cos = Math.cos(s.heading), dx = x - s.x, dz = z - s.z;
+  const f = dx * sin + dz * cos, r = dx * cos - dz * sin;
+  const a = s.length / 2 + pad, b = (s.beam ?? s.length * 0.32) / 2 + pad;
+  return { f, r, a, b, k: Math.sqrt((f / a) ** 2 + (r / b) ** 2) };
 }
 
 const flat = () => 0;
@@ -237,7 +255,7 @@ export class MarineSim {
         if (a.species === 'fish') this.updateFish(a, g, dt, wt, env);
         else if (a.species === 'shark') this.updateShark(a, g, dt, wt, env);
         else this.updateDolphin(a, g, dt, wt, env);
-        a.hidden = islands.some(i => Math.hypot(a.x - i.x, a.z - i.z) < i.r);
+        a.hidden = islands.some(i => islandGap(i, a.x, a.z) < 0);
       }
       if (g.dying && g.members.every(a => a.fade <= 0 && !a.jump)) this.remove(g);
     }
@@ -301,8 +319,8 @@ export class MarineSim {
     const hx = g.homeX - L.x, hz = g.homeZ - L.z, hd = Math.hypot(hx, hz);
     if (hd > c.tether * 0.55) steerTo(Math.atan2(hx, hz), clamp((hd - c.tether * 0.55) / (c.tether * 0.45), 0, 1) * 0.6);
     for (const i of islands) {
-      const dx = L.x - i.x, dz = L.z - i.z, d = Math.hypot(dx, dz);
-      if (d < i.r + 45) steerTo(Math.atan2(dx, dz), 0.9 * (1 - clamp((d - i.r) / 45, 0, 1)));
+      const dx = L.x - i.x, dz = L.z - i.z, gap = islandGap(i, L.x, L.z);
+      if (gap < 45) steerTo(Math.atan2(dx, dz), 0.9 * (1 - clamp(gap / 45, 0, 1)));
     }
     const edge = HALF_WORLD - 60;
     if (Math.abs(L.x) > edge || Math.abs(L.z) > edge) steerTo(Math.atan2(-L.x, -L.z), 0.8);
@@ -358,8 +376,8 @@ export class MarineSim {
 
   private avoidIslands(a: Animal, env: MarineEnv, out: { x: number; z: number }): void {
     for (const i of env.islands ?? []) {
-      const dx = a.x - i.x, dz = a.z - i.z, d = Math.hypot(dx, dz);
-      if (d < i.r + 20 && d > 1e-3) { const w = 3 * (1 - (d - i.r) / 20); out.x += dx / d * w; out.z += dz / d * w; }
+      const dx = a.x - i.x, dz = a.z - i.z, d = Math.hypot(dx, dz), gap = islandGap(i, a.x, a.z);
+      if (gap < 20 && d > 1e-3) { const w = 3 * (1 - gap / 20); out.x += dx / d * w; out.z += dz / d * w; }
     }
   }
 
@@ -492,13 +510,54 @@ export class MarineSim {
         const want = 20 + s.length * 0.4, corr = clamp((want - sd) / want, -1, 1);
         dx += (uz * orbit + ux * corr * 1.5) * k * 1.8; dz += (-ux * orbit + uz * corr * 1.5) * k * 1.8;
       }
-      const hull = s.length / 2 + 6;
-      if (sd < hull) { dx += ux * 3; dz += uz * 3; }
+      // Hull clearance on the real (long, narrow) footprint: steer away from the waterline ellipse well before it.
+      const hf = hullFrame(s, a.x, a.z, 6);
+      if (hf.k < 1.4) {
+        const w = 3 * Math.min(1, (1.4 - hf.k) / 0.6);
+        const nf = hf.f / (hf.a * hf.a), nr = hf.r / (hf.b * hf.b), nl = Math.hypot(nf, nr) || 1;
+        const sin = Math.sin(s.heading), cos = Math.cos(s.heading);
+        dx += ((nf * sin + nr * cos) / nl) * w; dz += ((nf * cos - nr * sin) / nl) * w;
+      }
+    }
+    // Wary of anything in the water: an ambient shark never brushes a swimmer (the hunt is the server-timed shark).
+    let wary = 0;
+    for (const d of env.disturbances ?? []) {
+      const ddx = a.x - d.x, ddz = a.z - d.z, dd = Math.hypot(ddx, ddz);
+      if (dd < 16 && dd > 1e-3) {
+        const k = 1 - dd / 16;
+        wary = Math.max(wary, k);
+        dx += (ddx / dd) * 5 * k; dz += (ddz / dd) * 5 * k;
+      }
+    }
+    // Investigating: a swimmer or a splash in the water draws a curious shark in to circle it at a wary distance
+    // (never the hunt itself — that is the server-timed shark of rules/shark.ts).
+    if (curious) {
+      let best: Disturbance | null = null, bestD = 60;
+      for (const d of env.disturbances ?? []) {
+        const dd = Math.hypot(d.x - a.x, d.z - a.z);
+        if (dd < bestD) { best = d; bestD = dd; }
+      }
+      if (best && bestD > 1e-3) {
+        const ux = (a.x - best.x) / bestD, uz = (a.z - best.z) / bestD;
+        const k = smooth01((60 - bestD) / 30);
+        interest = Math.max(interest, k);
+        const want = 13 + best.radius * 0.4 + 4 * noise1(a.seed + 77, wt * 0.05), corr = clamp((want - bestD) / want, -1, 1);
+        dx += (uz * orbit + ux * corr * 1.6) * k * 1.6; dz += (-ux * orbit + uz * corr * 1.6) * k * 1.6;
+      }
     }
     const f = { x: dx, z: dz };
     this.avoidIslands(a, env, f);
     const want = Math.min(4.2, ls * (1 + 0.2 * noise1(a.seed + 5, wt * 0.1)) + Math.min(1.2, d * 0.04) + interest * 0.6);
-    this.steer(a, f.x, f.z, want, 0.45, 0.7, dt);
+    // Close to a swimmer it eases off and turns harder (sheering away) instead of ploughing on.
+    this.steer(a, f.x, f.z, want * (1 - 0.4 * wary), 0.45 + 0.8 * wary, 0.7, dt);
+    // Never through a hull: if the turn was not enough (a ship bearing down on it), slide out round the waterline.
+    for (const s of env.ships) {
+      if (s.sinking) continue;
+      const hf = hullFrame(s, a.x, a.z, 1);
+      if (hf.k >= 1 || hf.k < 1e-6) continue;
+      const sin = Math.sin(s.heading), cos = Math.cos(s.heading), f2 = hf.f / hf.k, r2 = hf.r / hf.k;
+      a.x = s.x + f2 * sin + r2 * cos; a.z = s.z + f2 * cos - r2 * sin;
+    }
     // Long deep passes alternate with shallow cruising where only the dorsal fin shows.
     const shallow = fbm(a.seed + 3, wt / 26) + interest * 0.35 > 0.12;
     const target = shallow ? SHARK_SURFACE_DEPTH * a.scale : -(2.6 + 1.2 * (0.5 + 0.5 * noise1(a.seed + 9, wt * 0.03))) * a.scale;

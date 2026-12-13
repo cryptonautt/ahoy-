@@ -1,8 +1,8 @@
 import { isShipDesign } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
-  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, isValidLook,
-  type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
+  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, MAX_SAIL_LEVEL, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
+  parseLandMessage, parseQuestMessage, parseCombatIntent, parseIslandsMessage, QUEST_C2S_TYPES, COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
 } from '@ahoy/shared';
 import { SERVER } from './config.js';
 import { clamp } from './util.js';
@@ -78,8 +78,14 @@ export function validate(data: unknown): ParseResult {
       if (data.t === 'craft_ship') return { ok: true, msg: { t: 'craft_ship', shipClass } };
       const npcCrew = data.npcCrew === undefined ? 0 : num(data.npcCrew);
       if (npcCrew === null || !Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= SHIP_CLASSES[shipClass].crewCapacity) return bad('npcCrew');
-      if (data.shipDesign !== undefined && !isShipDesign(data.shipDesign)) return bad('shipDesign');
-      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: data.shipDesign ?? 'classic' } };
+      // An unknown design (e.g. a newer client's design) falls back to the default instead of blocking the launch.
+      if (data.shipDesign !== undefined && typeof data.shipDesign !== 'string') return bad('shipDesign');
+      let stage: number | undefined;
+      if (data.stage !== undefined) {
+        stage = num(data.stage) ?? undefined;
+        if (stage === undefined || !Number.isInteger(stage) || stage < 1 || stage > STAGE_COUNT) return bad('stage');
+      }
+      return { ok: true, msg: { t: 'launch', shipClass, npcCrew, shipDesign: isShipDesign(data.shipDesign) ? data.shipDesign : 'classic', ...(stage !== undefined ? { stage } : {}) } };
     }
     case 'register':
     case 'login': {
@@ -140,7 +146,7 @@ export function validate(data: unknown): ParseResult {
       if (seq === null) return bad('seq');
       if (steer === null) return bad('steer');
       if (sail === null) return bad('sail');
-      return { ok: true, msg: { t: 'input', seq: Math.floor(seq), steer: clamp(steer, -1, 1), sail: clamp(Math.round(sail), 0, 3) as SailLevel } };
+      return { ok: true, msg: { t: 'input', seq: Math.floor(seq), steer: clamp(steer, -1, 1), sail: clamp(Math.round(sail), 0, MAX_SAIL_LEVEL) as SailLevel } };
     }
     case 'fire': {
       const side = oneOf(data.side, FIRE_SIDES);
@@ -183,6 +189,11 @@ export function validate(data: unknown): ParseResult {
       return { ok: true, msg: { t: 'interact', target: 'ammo_crate', on: data.on } };
     }
     case 'set_auto_fire': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'set_auto_fire', on: data.on } } : bad('on');
+    case 'sell_prize': {
+      const merchantId = str(data.merchantId, 64), prizeId = str(data.prizeId, 64);
+      if (!merchantId) return bad('merchantId');
+      return prizeId ? { ok: true, msg: { t: 'sell_prize', merchantId, prizeId } } : bad('prizeId');
+    }
     case 'trade': {
       const merchantId = str(data.merchantId, 64);
       if (!merchantId) return bad('merchantId');
@@ -202,6 +213,9 @@ export function validate(data: unknown): ParseResult {
       const kind = oneOf(data.kind, REPAIR_KINDS);
       return kind ? { ok: true, msg: { t: 'repair_hull', kind } } : bad('kind');
     }
+    case 'campaign_ending': return data.choice === 'keep' || data.choice === 'sink' ? { ok: true, msg: { t: 'campaign_ending', choice: data.choice } } : bad('choice');
+    case 'dock': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'dock', on: data.on } } : bad('on');
+    case 'dive': return typeof data.on === 'boolean' ? { ok: true, msg: { t: 'dive', on: data.on } } : bad('on');
     case 'extract': return { ok: true, msg: { t: 'extract' } };
     case 'abandon': return { ok: true, msg: { t: 'abandon' } };
     case 'chat': {
@@ -215,7 +229,17 @@ export function validate(data: unknown): ParseResult {
       const now = num(data.now);
       return now === null ? bad('now') : { ok: true, msg: { t: 'ping', now } };
     }
-    default:
-      return { ok: false, error: 'Unknown message type' };
+    case 'disembark': case 'reboard': case 'sprint': {
+      const m = parseLandMessage(data);
+      return m ? { ok: true, msg: m } : bad('land message');
+    }
+    default: {
+      const t = data.t as string;
+      const m = (QUEST_C2S_TYPES as readonly string[]).includes(t) ? parseQuestMessage(data)
+        : (COMBAT_C2S_TYPES as readonly string[]).includes(t) ? parseCombatIntent(data)
+        : (ISLANDS_C2S_TYPES as readonly string[]).includes(t) ? parseIslandsMessage(data) : undefined;
+      if (m === undefined) return { ok: false, error: 'Unknown message type' };
+      return m ? { ok: true, msg: m } : bad('island message');
+    }
   }
 }
