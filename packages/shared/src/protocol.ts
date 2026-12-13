@@ -131,6 +131,8 @@ export type GameEvent =
   | { e: 'sabotage_cleared'; shipId: string; effectId: string }
   | { e: 'cargo_stolen'; fromShipId: string; byPlayerId: string; kind: CargoKind; amount: number }
   | { e: 'swimmer_hit'; playerId: string; x: number; z: number; damage: number }
+  /** A walker crossed between an island and a cave interior (the client fades the screen). */
+  | { e: 'cave_pass'; playerId: string; cave: string; inside: boolean }
   | { e: 'swimmer_died'; playerId: string; x: number; z: number; cause?: 'shark' }
   /** Spec §1: a shark fin is circling this swimmer (sent once per swim when the warning starts). */
   | { e: 'shark_warning'; playerId: string; x: number; z: number }

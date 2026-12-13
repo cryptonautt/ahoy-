@@ -9,6 +9,8 @@ import { ANIMALS, animalsNear, type Animal, type AnimalId, type AtmosphereState 
 import type { Quality } from '../state/store';
 import { Mesher, hashStr } from './mesher';
 import { loadAnimalModels } from './env-models';
+import { createFolk, type FolkFigure } from './folk';
+import { canLoadWorldModels, loadWorldModels, type WorldModelId } from './model-library';
 
 /** Animals are drawn within this distance (m) of the camera focus. */
 export const ANIMAL_RADIUS = 120;
@@ -65,7 +67,58 @@ const leg = (x: number, y: number, z: number, len: number, w: number, color: str
 });
 const SK = (id: AnimalId) => ANIMALS[id].color;
 
+/**
+ * A plain four-legged stand-in (body, head, tail, four legs) for the big game. These species are drawn from their
+ * sculpted models (WORLD_ANIMALS below) in the browser; this is what tests, the server-side tools and a failed download see.
+ */
+function quad(id: AnimalId, o: { h: number; len: number; wid: number; neck: number; head: number; horn?: string; trunk?: boolean }): Spec {
+  const c = SK(id), belly = o.h * 0.55, bh = o.h - belly, lw = o.wid * 0.24;
+  const parts: PartSpec[] = [
+    { anim: 'body', pos: [0, belly + bh / 2, 0], build: m => { m.box(0, -bh / 2, 0, o.wid, bh, o.len, c, lighten(c, 0.1)); } },
+    { anim: 'head', pos: [0, o.h + o.neck, o.len / 2], build: m => {
+      m.box(0, -o.neck - bh * 0.3, -o.head * 0.3, o.wid * 0.5, o.neck + bh * 0.4, o.head * 0.6, c);
+      m.box(0, -o.head * 0.3, o.head * 0.35, o.wid * 0.55, o.head * 0.6, o.head, shade(c, 0.92));
+      m.pyramid(-o.wid * 0.3, o.head * 0.3, 0, o.head * 0.25, o.head * 0.35, o.head * 0.2, shade(c, 0.8));
+      m.pyramid(o.wid * 0.3, o.head * 0.3, 0, o.head * 0.25, o.head * 0.35, o.head * 0.2, shade(c, 0.8));
+      if (o.horn) { m.cone(-o.wid * 0.22, o.head * 0.3, 0.02, o.head * 0.07, o.head * 1.1, 5, o.horn); m.cone(o.wid * 0.22, o.head * 0.3, 0.02, o.head * 0.07, o.head * 1.1, 5, o.horn); }
+      if (o.trunk) m.box(0, -o.head * 1.5, o.head * 0.8, o.head * 0.28, o.head * 1.3, o.head * 0.28, shade(c, 0.85));
+    } },
+    { anim: 'tail', pos: [0, o.h - bh * 0.15, -o.len / 2], build: m => { m.box(0, -bh * 0.5, -lw * 0.4, lw * 0.5, bh * 0.6, lw * 0.5, shade(c, 0.8)); } },
+    leg(-o.wid * 0.32, belly, o.len * 0.36, belly, lw, shade(c, 0.9), 0), leg(o.wid * 0.32, belly, o.len * 0.36, belly, lw, shade(c, 0.9), Math.PI),
+    leg(-o.wid * 0.32, belly, -o.len * 0.36, belly, lw, shade(c, 0.9), Math.PI), leg(o.wid * 0.32, belly, -o.len * 0.36, belly, lw, shade(c, 0.9), 0),
+  ];
+  return { scale: 1, yawOffset: 0, amp: 0.55, parts };
+}
+
+/** Species drawn from a world model (world/model-library.ts) once it has loaded. */
+export const WORLD_ANIMALS: Partial<Record<AnimalId, WorldModelId>> = {
+  deer: 'deer', chital: 'chital', wolf: 'wolf', donkey: 'donkey', highland_cattle: 'highland_cattle', elephant: 'elephant',
+  goblin: 'goblin_scavenger', orc_brute: 'orc_brute', orc_warchief: 'orc_warchief', minotaur: 'minotaur', houndfolk: 'dog_warrior',
+  huntress: 'female_spirit', oathbreaker: 'varkhen', guardian: 'guardian_angel',
+};
+/** Creatures that square up to you when you walk in close (the others just watch). */
+const HOSTILE: ReadonlySet<AnimalId> = new Set(['orc_brute', 'orc_warchief', 'minotaur', 'oathbreaker']);
+
+/** A plain upright stand-in (legs, body, arms, head) for the folk that are not human, as tall as `h`. See quad(). */
+function biped(id: AnimalId, h: number, wide = 0.26): Spec {
+  const c = SK(id), w = h * wide, legH = h * 0.45, bodyH = h * 0.36, head = h * 0.19;
+  const parts: PartSpec[] = [
+    { anim: 'body', pos: [0, legH + bodyH / 2, 0], build: m => { m.box(0, -bodyH / 2, 0, w, bodyH, w * 0.55, c, lighten(c, 0.1)); m.box(-w * 0.62, -bodyH * 0.45, 0, w * 0.2, bodyH * 0.9, w * 0.22, shade(c, 0.85)); m.box(w * 0.62, -bodyH * 0.45, 0, w * 0.2, bodyH * 0.9, w * 0.22, shade(c, 0.85)); } },
+    { anim: 'head', pos: [0, legH + bodyH, 0], build: m => { m.box(0, 0, 0, head * 0.85, head, head * 0.85, shade(c, 1.1)); } },
+    leg(-w * 0.25, legH, 0, legH, w * 0.3, shade(c, 0.75), 0), leg(w * 0.25, legH, 0, legH, w * 0.3, shade(c, 0.75), Math.PI),
+  ];
+  return { scale: 1, yawOffset: 0, amp: 0.5, parts };
+}
+
 const SPECS: Record<AnimalId, Spec> = {
+  goblin: biped('goblin', 1.4, 0.4), orc_brute: biped('orc_brute', 2.7, 0.36), orc_warchief: biped('orc_warchief', 2.8, 0.36), minotaur: biped('minotaur', 2.9, 0.4),
+  houndfolk: biped('houndfolk', 2.2), huntress: biped('huntress', 2.4), oathbreaker: biped('oathbreaker', 3.0, 0.32), guardian: biped('guardian', 3.6, 0.3),
+  deer: quad('deer', { h: 1.15, len: 1.3, wid: 0.36, neck: 0.4, head: 0.3, horn: '#d8c9a8' }),
+  chital: quad('chital', { h: 0.85, len: 1.05, wid: 0.3, neck: 0.3, head: 0.24 }),
+  wolf: quad('wolf', { h: 0.75, len: 1.15, wid: 0.32, neck: 0.1, head: 0.3 }),
+  donkey: quad('donkey', { h: 1.0, len: 1.2, wid: 0.36, neck: 0.25, head: 0.34 }),
+  highland_cattle: quad('highland_cattle', { h: 1.15, len: 1.7, wid: 0.62, neck: 0.05, head: 0.42, horn: '#e6dcc4' }),
+  elephant: quad('elephant', { h: 2.5, len: 3.2, wid: 1.4, neck: 0.1, head: 0.95, horn: '#efe6d2', trunk: true }),
   chicken: { scale: 1, yawOffset: 0, amp: 0.8, parts: [
     { anim: 'body', pos: [0, 0.24, 0], build: m => { m.box(0, -0.1, 0, 0.2, 0.2, 0.32, SK('chicken'), lighten(SK('chicken'), 0.15)); m.box(0, -0.02, -0.19, 0.08, 0.14, 0.1, shade(SK('chicken'), 0.55)); m.box(0, -0.04, -0.23, 0.04, 0.18, 0.06, '#2f6aa8'); } },
     { anim: 'head', pos: [0, 0.34, 0.14], build: m => { m.box(0, 0, 0.02, 0.1, 0.13, 0.1, lighten(SK('chicken'), 0.2)); m.box(0, 0.04, 0.09, 0.03, 0.03, 0.06, '#e8b12e'); m.box(0, 0.12, 0.01, 0.025, 0.05, 0.07, '#d32f2f'); m.box(0, -0.02, 0.07, 0.02, 0.04, 0.02, '#d32f2f'); } },
@@ -214,6 +267,8 @@ function partMaterial(sp: AnimalId, i: number): THREE.MeshLambertMaterial {
 export interface AnimalModel {
   species: AnimalId;
   root: THREE.Group;
+  /** The sculpted model standing in for the parts (WORLD_ANIMALS), once loaded. */
+  fig?: FolkFigure | null;
   parts: { mesh: THREE.Mesh; spec: PartSpec; base: THREE.Euler }[];
   spec: Spec;
 }
@@ -232,7 +287,22 @@ export function buildAnimalModel(species: AnimalId): AnimalModel {
     return { mesh, spec: p, base: mesh.rotation.clone() };
   });
   root.scale.setScalar(spec.scale);
-  return { species, root, parts, spec };
+  const model: AnimalModel = { species, root, parts, spec };
+  useWorldModel(model);
+  return model;
+}
+
+/** Swap an animal's code-built parts for its world model, if it has one and it has loaded. */
+function useWorldModel(model: AnimalModel): boolean {
+  const id = WORLD_ANIMALS[model.species];
+  if (!id || model.fig) return false;
+  const fig = createFolk(id, Math.random());
+  if (!fig) return false;
+  for (const p of model.parts) p.mesh.visible = false;
+  fig.root.traverse(o => { o.userData.skipAutoShadow = true; });
+  model.root.add(fig.root);
+  model.fig = fig;
+  return true;
 }
 
 /** Triangle count of one model (for budgets and tests). */
@@ -384,6 +454,11 @@ export class AnimalLayer {
     scene.add(this.group);
     // The Blender shapes arrive a moment later (or never): swap them into the models already made.
     void loadAnimalModels().then(parts => { if (parts && !this.disposed) this.useModels(parts); });
+    // The big game's sculpted models: animals already out (as code-built stand-ins) change over when the files arrive.
+    if (canLoadWorldModels()) void loadWorldModels(Object.values(WORLD_ANIMALS)).then(() => {
+      if (this.disposed) return;
+      for (const m of [...this.active.values()].map(e => e.model).concat(...this.pool.values())) useWorldModel(m);
+    });
   }
 
   /** Switch to Blender-made part shapes (null = back to the code-built ones), also on models already drawn or pooled. */
@@ -429,7 +504,12 @@ export class AnimalLayer {
         if (d < SHY_RANGE) { near = 1 - d / SHY_RANGE; look = wrapPi(Math.atan2(dx, dz) - h); }
       }
       // Far animals keep their pose (cheap): only those within ~70 m animate their limbs.
-      if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.asleep || e.sheltering ? 'idle' : e.state, seed: e.seed, near: e.asleep ? 0 : near, look, rest: e.rest, hunch: e.hunch });
+      if (e.model.fig) {
+        // A sculpted model: its own clips (or a sway for the ones without a skeleton). Curious when you come close.
+        const still = e.asleep || e.sheltering || e.state === 'idle';
+        e.model.fig.setAct(near > 0.3 && !e.asleep && HOSTILE.has(e.model.species) ? 'attack' : still ? (near > 0.25 && !e.asleep ? 'look' : 'idle') : 'walk');
+        if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 90 * 90) e.model.fig.update(e.asleep ? dt * 0.3 : dt, u.t);
+      } else if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.asleep || e.sheltering ? 'idle' : e.state, seed: e.seed, near: e.asleep ? 0 : near, look, rest: e.rest, hunch: e.hunch });
     }
   }
 
