@@ -15,8 +15,10 @@ small pointer files, run `git lfs pull`.
 | `trees/` | 3 trees / forest scenes and the 1000-asset low-poly nature pack |
 | `props/` | butcher meat hook rail |
 
-These are source assets, not game-ready: the static models are large (up to 140 MB) and are
-not wired into the client. Nothing in `packages/` loads this folder.
+These are the untouched sources: the static models are large (up to 140 MB) and nothing in
+`packages/` loads this folder. The game uses web-ready copies in
+`packages/client/public/models/world/`, made by `tools/models/optimize-models.mjs`
+(see [docs/WORLD-MODELS.md](../docs/WORLD-MODELS.md) for what each model is used for).
 
 Licences and required credits are in [CREDITS.md](CREDITS.md). All are CC-BY-4.0 except
 `buildings/prehistoric_house_asparn.glb`, which is **CC-BY-NC-4.0 (non-commercial only)**.
