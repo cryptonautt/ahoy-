@@ -1,7 +1,7 @@
 import { SHIP_DESIGNS, SHIP_DESIGN_IDS, shipDesign, type SailPattern } from '@ahoy/shared';
 // Lobby screen (GDD §15.1): profile, faction pick, shipyard, ammo packs, crew joining, war, last voyage.
 import {
-  FACTIONS, FACTION_IDS, LOBBY, MAX_PLAYER_NAME, NPC_CREW, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_CLASS_ORDER, WAR,
+  FACTIONS, FACTION_IDS, LOBBY, MAX_PLAYER_NAME, MAX_SAIL_LEVEL, NPC_CREW, SAIL_SPEED_FACTOR, SHIP_CLASSES, SHIP_CLASS_ORDER, WAR,
   canCraft, type FactionId, type PlayerProfile, type ShipClassId, type VoyageResult, type WarInfo,
 } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
@@ -610,7 +610,7 @@ export class Lobby {
     const s = SHIP_CLASSES[id];
     const owned = p.ownedShips.includes(id);
     const reason = owned ? null : canCraft(p, id);
-    const kn = (s.maxSpeed * speedMod * SAIL_SPEED_FACTOR[3] * MS_TO_KNOTS).toFixed(1);
+    const kn = (s.maxSpeed * speedMod * SAIL_SPEED_FACTOR[MAX_SAIL_LEVEL] * MS_TO_KNOTS).toFixed(1);
     const actions: HTMLElement[] = [];
     let hire: HTMLElement | null = null;
     if (owned) {

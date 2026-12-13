@@ -1,5 +1,7 @@
 // Game: owns the world, profiles and connected players. Socket-agnostic — inject `send`/`close` per connection.
 // Construction has no side effects (no timers, no disk) unless `dataDir` is given (then profiles are loaded from it).
+import { LandStore } from './land-store.js';
+import { IslandMod } from './island-mod.js';
 import {
   DECK, FACTION_IDS, HARBOR_POSITIONS, HARBOR_RADIUS, MAX_CHAT_LEN, MAX_PLAYER_NAME, MERCHANT, PROTOCOL_VERSION,
   SNAPSHOT_RATE, TICK_RATE, WORLD_SIZE, NETWORK, type SnapshotMessage,
@@ -62,6 +64,10 @@ export interface GameOptions {
 
 export class Game {
   readonly store: ProfileStore;
+  /** Land/island progression (quests, items, world flags); persisted in the checkpoint. */
+  readonly land = new LandStore();
+  /** Quests, combat and merchants for the island upgrade (constructed after the world exists). */
+  island!: IslandMod;
   readonly accounts: Accounts;
   readonly persistence: VoyagePersistence;
   readonly world: World;
@@ -94,10 +100,11 @@ export class Game {
     this.accounts = new Accounts(opts.dataDir ?? null);
     this.persistence = new VoyagePersistence(opts.dataDir ?? null);
     this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId),
-      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => onPrizeTaken(this, playerId, prize) }, this.now());
+      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => { onPrizeTaken(this, playerId, prize); this.island.onPrizeSeized(playerId); } }, this.now());
     this.campaign = new CampaignDirector(this);
     this.world.story = this.campaign;
     this.persistence.restore(this);
+    this.island = new IslandMod(this);
     bindGameplay(this);
   }
 
@@ -133,6 +140,7 @@ export class Game {
     this.ticks++;
     this.world.step(dt, now);
     this.campaign.tick(dt);
+    this.island.step(dt);
 
     // Disconnect protection (GDD §18.4): a captain who stays away too long abandons the ship.
     for (const ship of [...this.world.ships.values()]) {
@@ -170,6 +178,7 @@ export class Game {
     conn.playerId = null;
     if (!player || player.conn !== conn) return;
     player.conn = null;
+    this.island.onLeave(player);
     const swimmer = this.world.swimmers.get(player.id);
     if (swimmer) { swimmer.dir = { x: 0, z: 0 }; swimmer.action = null; swimmer.returning = false; }
     const ship = this.shipOf(player);
@@ -204,12 +213,13 @@ export class Game {
   /** Handle a decoded message (re-validated defensively, so tests may pass arbitrary objects). */
   handle(conn: Conn, input: ClientMessage | unknown): void {
     if (!this.conns.has(conn)) return;
-    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     const parsed = validate(input);
+    // Pings carry no account state: answer them even mid-login (the client measures RTT every 2 s).
+    if (parsed.ok && parsed.msg.t === 'ping') { conn.send({ t: 'pong', now: parsed.msg.now, serverTime: this.now() }); return; }
+    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     if (!parsed.ok) { conn.send({ t: 'error', message: parsed.error }); return; }
     const msg = parsed.msg;
     try {
-      if (msg.t === 'ping') { conn.send({ t: 'pong', now: msg.now, serverTime: this.now() }); return; }
       if (msg.t === 'hello') { this.onHello(conn, msg); return; }
       const player = conn.playerId ? this.players.get(conn.playerId) : undefined;
       if (!player) { conn.send({ t: 'error', message: 'Say hello first' }); return; }
@@ -221,6 +231,7 @@ export class Game {
         player.profile.look = msg.look; this.profileChanged(player); return;
       }
       if (msg.t === 'chat') { this.onChat(player, msg.channel, msg.text); return; }
+      if (this.island.handle(player, msg)) return;
       if (handleLobbyMessage(this, player, msg)) return;
       if (handleSeaMessage(this, player, msg)) return;
       conn.send({ t: 'error', message: 'Unsupported message' });
@@ -267,6 +278,7 @@ export class Game {
     this.snapshotCache.delete(conn.id);
     player.conn = conn;
     conn.playerId = player.id;
+    this.island.onJoin(player);
 
     conn.send({ t: 'welcome', v: PROTOCOL_VERSION, playerId: profile.id, token, profile: structuredClone(profile), war: this.store.warInfo(), harbors: this.harbors, worldSize: WORLD_SIZE });
 
@@ -437,11 +449,29 @@ export class Game {
         }
       }
       // Round only wire values; never mutate authoritative simulation state.
-      p.conn.send(JSON.parse(JSON.stringify(msg, (key, value: unknown) => {
-        if (typeof value !== 'number' || Number.isInteger(value)) return value;
-        const precision = key === 'heading' ? 10000 : key === 'waterLevel' || key === 'severity' ? 1000 : 100;
-        return Math.round(value * precision) / precision;
-      })) as SnapshotMessage);
+      p.conn.send(roundWire(msg) as SnapshotMessage);
+      const foes = this.island.enemiesFor(p.id);
+      if (foes) p.conn.send(foes);
     }
   }
+}
+
+/** Copy `value` with fractional numbers rounded for the wire (one pass; replaces a JSON stringify+parse round trip
+ *  per player per snapshot, which was the hottest allocation in the tick loop with many players). */
+function roundWire(value: unknown, key = ''): unknown {
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) return value;
+    const precision = key === 'heading' ? 10000 : key === 'waterLevel' || key === 'severity' ? 1000 : 100;
+    return Math.round(value * precision) / precision;
+  }
+  if (Array.isArray(value)) return value.map(v => roundWire(v, key));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k in value as Record<string, unknown>) {
+      const v = (value as Record<string, unknown>)[k];
+      if (v !== undefined) out[k] = roundWire(v, k);
+    }
+    return out;
+  }
+  return value;
 }

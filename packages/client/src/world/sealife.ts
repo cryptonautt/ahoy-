@@ -7,7 +7,7 @@ import { SPECIES, type Creature, type SpeciesId } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 
 /** Most creatures drawn at once. */
-export const CREATURE_CAP: Record<Quality, number> = { low: 22, medium: 40, high: 64 };
+export const CREATURE_CAP: Record<Quality, number> = { low: 64, medium: 64, high: 64 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
 const SCHOOL = { reef_fish: 7, angelfish: 5 } as const;
 
 function hashId(id: string): number { let h = 2166136261; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
@@ -189,7 +189,7 @@ export class SeaLife {
   setQuality(q: Quality): void { this.cap = CREATURE_CAP[q]; }
 
   /** Show `list` (already filtered to the creatures worth drawing) at time `t` (seconds). `from` sorts by distance. */
-  update(list: Creature[], t: number, from: { x: number; z: number }): void {
+  update(list: Creature[], t: number, from: { x: number; z: number }, surfaceY?: (x: number, z: number) => number): void {
     this.frame++;
     const sorted = list.length > this.cap
       ? [...list].sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z)).slice(0, this.cap)
@@ -203,7 +203,7 @@ export class SeaLife {
         this.views.set(c.id, v);
       }
       v.seen = this.frame;
-      v.built.root.position.set(c.x, -c.depth, c.z);
+      v.built.root.position.set(c.x, surfaceY ? surfaceY(c.x, c.z) - c.depth : -c.depth, c.z);
       v.built.root.rotation.y = c.heading;
       v.built.animate(t, v.seed);
     }

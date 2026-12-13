@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, islandById, shoreRadius, seabedDepth, villageOf, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
+  CAST, CAST_IDS, FACTION_IDS, STAGE_HINTS, atmosphereAt, islandById, shoreRadius, seabedDepth, villageOf, berthFor, HARBOR_POSITIONS, PROTOCOL_VERSION, STAGES, STAGE_COUNT, TICK_RATE, objectiveList, stageById, stageUnlocked,
   type CampaignRunPublic, type Place,
 } from '@ahoy/shared';
 import { Game } from './game.js';
 import { removeSwimmer } from './world/swimmers.js';
 
-function setup() {
-  let now = 1_800_000_000_000;
+function setup(startMs = 1_800_000_000_000) {
+  let now = startMs;
   let seed = 7;
   const rng = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
   const game = new Game({ now: () => now, rng, log: () => {} });
@@ -124,7 +124,7 @@ describe('campaign director', () => {
     expect(end.profile.campaign.cleared).toBe(0);
   });
 
-  it('can clear all ten stages in order, unlocking ships and the ending choice', () => {
+  it('can clear all twenty stages in order, unlocking ships and the ending choice', { timeout: 120_000 }, () => {
     const c = setup();
     const pid = c.last('welcome').playerId;
     const w = c.game.world;
@@ -159,11 +159,30 @@ describe('campaign director', () => {
         switch (o.kind) {
           case 'reach': { const p = resolve(o.place, me); me.x = p.x; me.z = p.z; safe(); break; }
           case 'hold': { if (o.ashore) { const pl = o.place as { island?: string; village?: string }; const at = pl.village ? villageOf(pl.village)! : islandById(pl.island!)!; const sw = body(); sw.state.x = at.x; sw.state.z = at.z; for (let s2 = 0; s2 < (o.sec ?? 0) + 2; s2++) { safe(); sw.state.hp = 30; c.steps(1); } break; } const p = resolve(o.place, me); me.x = p.x; me.z = p.z; for (let s = 0; s < (o.sec ?? 0) + 2; s++) { safe(); c.steps(1); } break; }
+          case 'dock': {
+            const isl = islandById((o.place as { island: string }).island)!; const b = berthFor(isl, me.shipClass, 1)!;
+            me.x = b.x - 14; me.z = b.z; me.speed = 0; me.sail = 0;
+            c.send({ t: 'dock', on: true }); safe(); c.steps(5);
+            expect(me.dock?.phase, `stage ${stage.id} dock`).toBe('moored');
+            break;
+          }
           case 'landfall': { const isl = islandById((o.place as { island: string }).island)!; const sw = body(); sw.state.x = isl.x; sw.state.z = isl.z; safe(); c.steps(1); break; }
           case 'dive': {
             const p = o.place as { x: number; z: number }; const sw = body(); sw.state.x = p.x; sw.state.z = p.z; sw.wantDive = true;
             expect(seabedDepth(p.x, p.z)).toBeGreaterThan(2.5);
             for (let k = 0; k < 8; k++) { safe(); sw.state.hp = 30; c.steps(1); }
+            break;
+          }
+          case 'spot': {
+            // Walk about the village square, the beach and the highlands until enough kinds have been seen.
+            const sw = body(); const isl = ISLAND_FOR_STAGE[stage.id]; const v = villageOf(isl.id)!;
+            let k = 0;
+            while (c.game.campaign.runs.get(pid)?.idx === i && k < 600) {
+              const a = k * 0.7;
+              const ring = k % 3 === 0 ? { x: v.x + Math.cos(a) * v.radius * 0.7, z: v.z + Math.sin(a) * v.radius * 0.7 } : { x: isl.x + Math.cos(a) * shoreRadius(isl, a) * 0.93, z: isl.z + Math.sin(a) * shoreRadius(isl, a) * 0.93 };
+              sw.state.x = ring.x; sw.state.z = ring.z; sw.state.hp = 30; safe(); c.steps(0.6); k++;
+            }
+            expect(c.game.campaign.runs.get(pid)?.idx, `stage ${stage.id} spot`).not.toBe(i);
             break;
           }
           case 'observe': {
@@ -197,6 +216,7 @@ describe('campaign director', () => {
           case 'loot': safe(); c.steps(5); expect(me.cargo.treasure).toBe(o.n); break;
           case 'extract': {
             removeSwimmer(w, pid, false);
+            if (me.dock) w.castOff(me);
             const h = HARBOR_POSITIONS[faction]; me.x = h.x; me.z = h.z; safe();
             for (const s of [...w.ships.values()]) if (s.story) w.ships.delete(s.id);
             c.send({ t: 'extract' });
@@ -290,5 +310,31 @@ describe('sub-missions', () => {
     const end = c.last('voyage_end');
     expect(end.result.stage).toMatchObject({ cleared: false, subGold: 0 });
     expect(end.profile.campaign.subs).toEqual([]);
+  });
+});
+
+describe('weather sub-missions', () => {
+  const findSky = (pred: (a: ReturnType<typeof atmosphereAt>) => boolean) => {
+    for (let ms = 1_800_000_000_000; ms < 1_800_000_000_000 + 14 * 86400_000; ms += 30_000) if (pred(atmosphereAt(ms))) return ms;
+    throw new Error('no such sky');
+  };
+  const ashoreFor = (startMs: number, subId: string, secs: number) => {
+    const c = setup(startMs);
+    const pid = c.last('welcome').playerId;
+    c.profile().campaign = { cleared: 12, titles: [], ending: null, subs: [] };
+    c.send({ t: 'launch', shipClass: 'light_skiff', stage: 13 });
+    const w = c.game.world;
+    c.send({ t: 'jump_overboard' });
+    const sw = w.swimmers.get(pid)!;
+    const isl = islandById('rumour_rock')!;
+    sw.state.x = isl.x; sw.state.z = isl.z;
+    for (let k = 0; k < secs; k++) { sw.state.hp = 30; const me = [...w.ships.values()].find(s => s.captainId === pid)!; me.hull = me.maxHull; c.steps(1); }
+    return c.all('sub_done').some(m => m.id === subId);
+  };
+  it('counts time ashore after dark, and not by day', () => {
+    const night = findSky(a => a.daylight < 0.1 && a.storm < 0.1 && a.rain < 0.2);
+    const day = findSky(a => a.daylight > 0.9 && a.storm < 0.1);
+    expect(ashoreFor(night, 'c', 45)).toBe(true);
+    expect(ashoreFor(day, 'c', 45)).toBe(false);
   });
 });
