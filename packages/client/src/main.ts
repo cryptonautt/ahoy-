@@ -10,9 +10,20 @@ import './ui/styles.css';
 import './ui/theme.css';
 import './ui/responsive-lobby.css';
 import './ui/responsive-hud.css';
+import './ui/campaign.css';
+import './ui/clock.css';
+import './ui/dive.css';
 
 if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/characters/viewer').then(m => m.createCastViewer());
+} else if (new URLSearchParams(location.search).get('ships') === '1') {
+  import('./world/ship-viewer').then(m => m.createShipViewer());
+} else if (new URLSearchParams(location.search).get('models') === '1') {
+  import('./world/model-viewer').then(m => m.createModelViewer());
+} else if (new URLSearchParams(location.search).get('treelab') === '1') {
+  import('./world/tree-lab').then(m => m.createTreeLab());
+} else if (new URLSearchParams(location.search).get('island')) {
+  import('./world/island-viewer').then(m => m.createIslandViewer());
 } else {
 const store = new Store();
 const net = new Connection(store);

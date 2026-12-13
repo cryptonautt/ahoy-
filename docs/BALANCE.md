@@ -32,17 +32,21 @@ Baseline run, 2,000 voyages per row. Stay is working time, excluding travel, mer
 | NPC hunting | 1 | 120 | 966.4 | 0 | 24.1 |
 | NPC hunting | 1 | 300 | 1243.8 | 0 | 41.5 |
 | NPC hunting | 1 | 600 | 623.1 | 0 | 70.2 |
-| Fishing | 3 | 120 | 2001.8 | 59.4 | 5.3 |
-| Fishing | 3 | 300 | 1201.4 | 34.5 | 10.3 |
-| Fishing | 3 | 600 | 671.3 | 19.1 | 19.3 |
-| Salvage | 3 | 120 | 798.9 | 58.0 | 9.3 |
-| Salvage | 3 | 300 | 867.8 | 63.4 | 16.4 |
-| Salvage | 3 | 600 | 602.4 | 41.4 | 29.8 |
-| NPC hunting | 3 | 120 | 506.0 | 0 | 16.8 |
-| NPC hunting | 3 | 300 | 757.0 | 0 | 33.2 |
-| NPC hunting | 3 | 600 | 593.7 | 0 | 56.8 |
+| Fishing | 3 | 120 | 2298.7 | 59.4 | 5.3 |
+| Fishing | 3 | 300 | 1377.9 | 34.5 | 10.3 |
+| Fishing | 3 | 600 | 768.1 | 19.1 | 19.3 |
+| Salvage | 3 | 120 | 914.7 | 58.0 | 9.3 |
+| Salvage | 3 | 300 | 992.9 | 63.4 | 16.4 |
+| Salvage | 3 | 600 | 685.8 | 41.4 | 29.8 |
+| NPC hunting | 3 | 120 | 580.7 | 0 | 16.8 |
+| NPC hunting | 3 | 300 | 866.0 | 0 | 33.2 |
+| NPC hunting | 3 | 600 | 692.0 | 0 | 56.8 |
 
 Short solo fishing's sampling interval is +/-86.3 gold/h; short solo salvage +/-42.0. Long hunting is much more sensitive to the assumed survival and kill probabilities. Shared fishing spots and loot splits penalize per-person crew income even when the crew's total income is higher.
+
+## Ship-size gold rewards
+
+Spec §2 (fight mechanics): extraction gold (purse plus cargo sold at the harbor) is multiplied by `SHIP_REWARD_MULT` for the ship class: Light Skiff ×1, Coastal Cutter ×1.15, Storm Brig ×1.3, Iron Frigate ×1.5, Sovereign ×1.75. Materials are not multiplied. The bonus is applied once, at banking (normal extraction and the war-end auto-settle), so sales, chests and bounties added to the purse never compound. Faction war score uses the boosted gold. The crew-3 rows above own a Coastal Cutter and include its ×1.15; solo skiff rows are unchanged.
 
 ## Craft progression, pool and shards
 
@@ -56,7 +60,7 @@ Hold the solo 120-second salvage rates fixed through all upgrades and accumulate
 | Iron Frigate | 4500 | 340 | 2.01 |
 | Sovereign | 11500 | 840 | 4.97 |
 
-For 100 active players playing two hours/day over 21 days, an equal player-hour mix of the 18 configurations extracts 1156.9 gold/player-hour. Pool estimate: **247,943 gold**, consisting of the 5,000 seed plus 5% of successful extraction gold. Contribution is minted, not deducted. Sinking payouts do not fund the pool. Capacity/competition makes this population extrapolation optimistic. The current war implementation keeps faction prize allocations in history; it does not credit that treasury to personal gold.
+For 100 active players playing two hours/day over 21 days, an equal player-hour mix of the 18 configurations extracts 1222.2 gold/player-hour. Pool estimate: **261,671 gold**, consisting of the 5,000 seed plus 5% of successful extraction gold. Contribution is minted, not deducted. Sinking payouts do not fund the pool. Capacity/competition makes this population extrapolation optimistic. The current war implementation keeps faction prize allocations in history; it does not credit that treasury to personal gold.
 
 Unspent personal gold converts at 100:1, floored: 99 -> 0 shards, 100 -> 1, 1,000 -> 10, 10,000 -> 100. For illustration, a player maintaining the short-salvage rate for 42 hours with no purchases would finish with about 98,048 gold including starting gold, or 980 shards. Crafting and supplies reduce this; faction treasury prizes are excluded.
 

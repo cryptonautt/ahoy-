@@ -132,7 +132,15 @@ export class Effects {
         this.miniSplash(ev.x, ev.z, 10);
         break;
       }
+      case 'shark_warning': this.ring(ev.x, ev.z, 6); break;
+      case 'shark_bite': {
+        this.glow.spawn({ x: ev.x, y: 0.9, z: ev.z, life: 0.5, size: 3.5, sizeEnd: 7, color: C.blood });
+        this.miniSplash(ev.x, ev.z, 22);
+        this.puff(ev.x, 0.4, ev.z, 5, C.bloodDark, 0.6);
+        break;
+      }
       case 'swimmer_died': {
+        if (ev.cause === 'shark') { this.splash(ev.x, ev.z); this.puff(ev.x, 0.4, ev.z, 10, C.bloodDark, 0.7); }
         this.miniSplash(ev.x, ev.z, 14);
         this.puff(ev.x, 0.6, ev.z, 6, C.bloodDark, 0.5);
         const x = ev.x, z = ev.z;

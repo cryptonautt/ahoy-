@@ -1,8 +1,8 @@
 // Server-side ship model, construction, public/private views, and motion physics.
 // ServerShip is plain JSON-serializable data (voyage persistence relies on it — TASKS seam 5).
 import {
-  SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
-  factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
+  SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, SPEED5_SAIL_LEVEL, SPEED5_TURN_FACTOR, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
+  factionMods, headingRate, wrapAngle, defaultLook, npcLook, npcShipDesign, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
   type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos, type RepairKind,
 } from '@ahoy/shared';
@@ -10,6 +10,7 @@ import { SERVER } from '../config.js';
 import { clamp, round } from '../util.js';
 import { GAMEPLAY } from './tuning.js';
 import { rackActive, rackMax } from './rack.js';
+import { alertState, type NpcMode, type NpcTemperament, type ThreatMemory } from './npc-awareness.js';
 
 export interface NpcBrain {
   waypoint: { x: number; z: number };
@@ -17,6 +18,23 @@ export interface NpcBrain {
   retargetTimer: number;
   /** True while steering out of a harbor-avoid band toward an escape waypoint. */
   escaping: boolean;
+  // ── NPC behaviour (npc.ts / npc-awareness.ts). Optional so older literal brains still work; npc.ts fills them in.
+  /** Personality rolled at spawn (courage, lookouts, how often it stops). */
+  temperament?: NpcTemperament;
+  /** What it is doing this tick. */
+  mode?: NpcMode;
+  /** Seconds until the next stop / seconds left in the current stop. */
+  pauseIn?: number;
+  pauseLeft?: number;
+  /** Awareness per threat (ship id or `sw:<playerId>`). */
+  threats?: Record<string, ThreatMemory>;
+  /** Ship it is running from (mode 'flee'). */
+  fleeFromId?: string | null;
+  /** Swimmer key it is sailing away from, and for how much longer (s). */
+  evadeFromId?: string | null;
+  evadeLeft?: number;
+  /** Seconds left on a raised alarm (faster sabotage clearing). */
+  alarmLeft?: number;
 }
 
 export interface ServerShip {
@@ -60,6 +78,10 @@ export interface ServerShip {
   lastAttackedAt: number;
   fishTimer: number;
   salvageAccum: number;
+  /** Campaign story ship (server/src/campaign.ts): which stage run owns it. Never respawns when sunk. */
+  story?: { playerId: string; stage: number };
+  /** Moored (or easing into a berth) at an island pier (docking.ts). */
+  dock?: { islandId: string; side: 1 | -1; phase: 'mooring' | 'moored'; t: number; from: { x: number; z: number; heading: number } } | null;
   harborHitTimer: number;
   outOfAmmoTimer: number;
   launchedAt: number;
@@ -75,6 +97,10 @@ export interface ServerShip {
   repairKits: number;
   /** Spec §2: hull repair being channelled (world/hull-repair.ts), else null. Costs were paid at start. */
   repairing: HullRepairState | null;
+  /** Perfect-centre SABOTAGE (world/seize.ts): id (= target ship id) of the seize sequence this ship is part of — the
+   *  target being taken, or the boarder's ship berthed beside it. Both are pinned, frozen and take no hits meanwhile.
+   *  In-memory only: cleared on restore. */
+  seizeLock?: string | null;
 }
 
 /** Spec §2: an in-progress hull repair. Plain JSON (persisted with the ship). */
@@ -130,7 +156,8 @@ export function createShip(opts: {
   // v4 (AMMO_RACK, off by default): the rack starts full, carved out of the launch magazine.
   const rack = rackActive({ isNpc: opts.faction === 'npc' }) ? Math.max(0, Math.min(rackMax(opts.shipClass), opts.ammo)) : 0;
   return {
-    shipDesign: opts.shipDesign ?? 'classic',
+    // NPC captains sail the downloaded hulls (shared ship-designs.ts); a player without a pick gets the classic.
+    shipDesign: opts.shipDesign ?? (opts.faction === 'npc' ? npcShipDesign(opts.id) : 'classic'),
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
     hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,
@@ -169,6 +196,8 @@ export function normalizeShip(ship: ServerShip): ServerShip {
   if (!Number.isFinite(s.rackFill)) s.rackFill = 0;
   // Spec §4: ships saved before the auto-fire toggle keep today's behaviour (on).
   if (typeof s.autoFire !== 'boolean') s.autoFire = true;
+  // A seize sequence never survives a restart (its target was an NPC, regenerated): unpin the ship.
+  s.seizeLock = null;
   s.holes = (Array.isArray(s.holes) ? s.holes : []).map(h => ({ ...h, side: h.side === 'starboard' ? 'starboard' : 'port', along: Number.isFinite(h.along) ? h.along : 0, height: Number.isFinite(h.height) ? h.height : 0.3 }));
   // Spec §2: stored repair kits and an in-progress hull repair (older saves have neither).
   s.repairKits = Number.isFinite(s.repairKits) && s.repairKits > 0 ? Math.floor(s.repairKits) : 0;
@@ -235,16 +264,17 @@ export function collisionRadius(ship: ServerShip): number {
 }
 
 /** Integrate speed, heading and position for dt seconds. `helmBonus` = sailing skillBonus of the human at the helm
- *  (scales acceleration and turn rate, not top speed). Sabotage speed/turn impairment is applied here. */
-export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1): void {
+ *  (scales acceleration and turn rate, not top speed). Sabotage speed/turn impairment is applied here.
+ *  `speedMult` scales top speed for this step (hostile swimmers alongside slow the ship, see swimmerDrag). */
+export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1, speedMult = 1): void {
   const cls = SHIP_CLASSES[ship.shipClass];
   const mods = factionMods(ship.faction);
   const sab = effectiveModifiersFromSabotage(ship.sabotage, ship.id);
-  const target = ship.sinking ? 0 : shipMaxSpeed(ship);
+  const target = ship.sinking ? 0 : shipMaxSpeed(ship) * speedMult;
   const accel = cls.acceleration * helmBonus;
   if (ship.speed < target) ship.speed = Math.min(target, ship.speed + accel * dt);
   else ship.speed = Math.max(target, ship.speed - cls.acceleration * SERVER.decelFactor * dt);
-  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus) * dt);
+  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus * (ship.sail >= SPEED5_SAIL_LEVEL ? SPEED5_TURN_FACTOR : ship.sail === SPEED5_SAIL_LEVEL - 1 ? 0.9 : 1)) * dt);
   ship.x += Math.sin(ship.heading) * ship.speed * dt;
   ship.z += Math.cos(ship.heading) * ship.speed * dt;
   const half = WORLD_SIZE / 2 - SERVER.worldEdgeMargin;
@@ -287,6 +317,8 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
     ...(ship.isNpc ? {} : { autoFire: ship.autoFire !== false }),
+    ...(ship.dock ? { docked: { islandId: ship.dock.islandId, side: ship.dock.side, moored: ship.dock.phase === 'moored' } } : {}),
+    ...(ship.isNpc && ship.npc ? { alert: alertState(ship.npc) } : {}),
     holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage
       .filter(e => e.remainingSec > 0 && e.clearRemainingSec > 0)

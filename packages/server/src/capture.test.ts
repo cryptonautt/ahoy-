@@ -2,6 +2,9 @@ import { expect, it } from 'vitest';
 import { BOARDING, PROTOCOL_VERSION, type ServerMessage } from '@ahoy/shared';
 import { Game } from './game.js';
 import { validate } from './session.js';
+import { GAMEPLAY } from './world/tuning.js';
+/** Swim time that covers the ~7.5 m these scenarios were laid out for, at the chase speed used near an enemy hull. */
+const SWIM_7M = 7.5 / (BOARDING.swimSpeed * GAMEPLAY.swimmerChaseMult);
 function scenario() {
   let now = 1800000000000;
   const game = new Game({now:()=>now,log:()=>{}});
@@ -24,7 +27,7 @@ function scenario() {
     send({t:'jump_overboard'});
     const sw=game.world.swimmers.get(a.p.id)!;
     expect(sw.state.phase).toBe('swimming');
-    send({t:'swim',dx:1,dz:0});tick(2.5);
+    send({t:'swim',dx:1,dz:0});tick(SWIM_7M);
     expect(sw.state.x).toBeGreaterThan(7);
     send({t:'swim',dx:0,dz:0});send({t:'climb'});tick(BOARDING.climbSec+0.1);
     expect(sw.state.phase).toBe('boarding');
