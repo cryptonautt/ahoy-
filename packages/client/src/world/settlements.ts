@@ -12,12 +12,18 @@ import * as THREE from 'three';
 import {
   groundY, islandLayout, npcLook, villagerRoutine, type AtmosphereState, type Building, type BuildingKind, type IslandDef, type Path,
   type Settlement, type Villager, type VillagerRoutine,
+  ConversationPlanner, hourOf, talkContext, type Speaker,
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
-import { buildingModelsNow, loadBuildingModels, type BuildingModel, type BuildingModels, type BuildingSlot } from './env-models';
+import { HAUNTED_ISLAND, ruinedBuilding } from './ruined-landing';
+import type { BuildingModel, BuildingModels, BuildingSlot } from './env-models';
+import { loadVillageModels, villageModelsNow } from './village-models';
+import { createFolk, loadVillagerModels, villagerModel, type FolkAct } from './folk';
+import { canLoadWorldModels } from './model-library';
+import { SpeechBubbles } from './speech';
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
 export type Detail = 0 | 1 | 2;
@@ -302,7 +308,8 @@ export function placeBuildingModel(model: BuildingModel, b: Building, d: Detail,
 }
 
 /** The code-built building (no foundation pad): boxes, roofs and props, plus its fires, smoke and beacon points. */
-function proceduralBuilding(b: Building, d: Detail, o: BuildOut): void {
+function proceduralBuilding(b: Building, d: Detail, o: BuildOut, ruined = false): void {
+  if (ruined && ruinedBuilding(b, d, o)) return;   // Whisper Steps: the landing has fallen into ruin
   switch (b.kind) {
     case 'house': houseLike(b, o, d); break;
     case 'tavern': houseLike(b, o, d, { porch: true, sign: true }); break;
@@ -343,8 +350,9 @@ export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOu
     const pd = padDepth(b);
     if (pd > 0.1) o.solid.box(0, -pd + 0.02, 0, b.w + 0.7, pd, b.d + 0.7, DIRT, STONE_DARK);
   }
-  const model = pickBuildingModel(models, b);
-  if (!model) { proceduralBuilding(b, d, o); return; }
+  const ruined = def.id === HAUNTED_ISLAND;
+  const model = ruined ? null : pickBuildingModel(models, b);
+  if (!model) { proceduralBuilding(b, d, o, ruined); return; }
   // Effects from the recipe (built into a scratch output that is thrown away), geometry from the model.
   const scratch = newBuildOut();
   scratch.solid.base(lx, by, lz, b.yaw); scratch.windows.base(lx, by, lz, b.yaw);
@@ -408,7 +416,7 @@ export function buildIslandBuildings(def: IslandDef, quality: Quality, models?: 
   const lay = islandLayout(def);
   const out = newBuildOut();
   let n = 0, modelled = 0;
-  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (pickBuildingModel(models, b)) modelled++; }
+  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (def.id !== HAUNTED_ISLAND && pickBuildingModel(models, b)) modelled++; }
   const paths = buildPaths(def, lay.paths);
   // Chimney smoke is a medium+ luxury; campfires and the beacon always glow.
   return {
@@ -450,9 +458,11 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 // ───────── Villagers ─────────
 
 interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
+/** What the crowd needs of a body: the code-built Character, or a world model (world/folk.ts) behind the same calls. */
+type VillagerBody = Pick<Character, 'root' | 'setPose' | 'update' | 'dispose'> & { model?: boolean };
 interface VillagerSlot {
   id: string; v: Villager; settlement: Settlement; index: number;
-  char: Character | null; y: number; pose: Pose; scale: number;
+  char: VillagerBody | null; y: number; pose: Pose; scale: number;
   /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
 }
@@ -476,6 +486,23 @@ export function activityPose(id: string, role: Villager['role'], activity: Villa
     case 'work': return role === 'child' ? 'cheer' : role === 'fisher' ? 'haul' : 'work';
     default: return villagerPose(id, role);
   }
+}
+
+/** What a world-model villager does for each pose (their clips: Idle, Walk, Run, LookAround, Attack). Pure. */
+export function poseAct(pose: Pose): FolkAct {
+  switch (pose) {
+    case 'walk': return 'walk';
+    case 'run': return 'run';
+    case 'wave': case 'trade': case 'cheer': case 'work': return 'look';
+    default: return 'idle';
+  }
+}
+
+/** A villager drawn from their world model, or null while the models are not loaded (or cannot load). */
+function modelBody(id: string, role: Villager['role']): VillagerBody | null {
+  const fig = createFolk(villagerModel(id, role), hashStr(id, 5));
+  if (!fig) return null;
+  return { root: fig.root, model: true, setPose: p => fig.setAct(poseAct(p)), update: (dt, t) => fig.update(dt, t), dispose: () => fig.dispose() };
 }
 
 /** Villagers walk to their post at this pace (m/s). */
@@ -515,12 +542,21 @@ export class VillagerCrowd {
   private slots: VillagerSlot[] = [];
   private nCreated = 0;
   private sky: AtmosphereState | null = null;
+  /** Villagers standing near each other talk, and greet whoever walks up (shared conversations.ts). */
+  readonly talk: ConversationPlanner;
+  private readonly speech = new SpeechBubbles();
   constructor(private group: THREE.Group, private def: IslandDef, settlements: readonly Settlement[], private quality: Quality) {
+    this.talk = new ConversationPlanner(`village:${def.id}`);
+    group.add(this.speech.group);
     for (const s of settlements) s.villagers.forEach((v, i) => {
       const id = `${s.id}.v${i}`;
       this.slots.push({ id, v, settlement: s, index: i, char: null, y: groundY(v.x, v.z), pose: villagerPose(id, v.role), scale: v.role === 'child' ? 0.64 : 1, x: v.x, z: v.z, yaw: v.yaw, fade: 1, props: null });
     });
+    // The villagers' models arrive a moment later (or never): the code-built figures already out are sent home and
+    // come back as models, two per frame like any other arrival.
+    if (canLoadWorldModels()) void loadVillagerModels().then(() => { if (!this.disposed) for (const s of this.slots) if (s.char && !s.char.model) this.remove(s); });
   }
+  private disposed = false;
   get active(): number { return this.slots.filter(s => s.char).length; }
   get total(): number { return this.slots.length; }
   /** Villagers out and about right now (present in the current routine, fully or partly faded in). */
@@ -567,7 +603,13 @@ export class VillagerCrowd {
         const m = stepToward(s.x, s.z, r.x, r.z, VILLAGER_WALK, dt);
         s.x = m.x; s.z = m.z;
         if (m.moved) { s.yaw = Math.atan2(r.x - s.x, r.z - s.z); pose = 'walk'; }
-        else { const dy = Math.atan2(Math.sin(r.yaw - s.yaw), Math.cos(r.yaw - s.yaw)); s.yaw += dy * Math.min(1, dt * 4); pose = activityPose(s.id, s.v.role, r.activity); }
+        else {
+          // Standing: turned the way the routine says, or toward whoever they are talking to.
+          const to = this.talk.facing(s.id);
+          const want = to && Math.hypot(to.x - s.x, to.z - s.z) > 0.2 ? Math.atan2(to.x - s.x, to.z - s.z) : r.yaw;
+          const dy = Math.atan2(Math.sin(want - s.yaw), Math.cos(want - s.yaw)); s.yaw += dy * Math.min(1, dt * 4);
+          pose = to ? 'idle' : activityPose(s.id, s.v.role, r.activity);
+        }
         this.setProps(s, r);
       }
       s.y = Math.max(groundY(s.x, s.z), 0.2);
@@ -579,6 +621,25 @@ export class VillagerCrowd {
       if (pose !== s.pose) { s.pose = pose; s.char.setPose(pose); }
       s.char.update(dt, t);
     }
+    this.converse(dt, focus);
+  }
+
+  /** Run the village's conversations and float what is being said over the speakers' heads. */
+  private converse(dt: number, focus: THREE.Vector3): void {
+    const sky = this.sky;
+    if (!sky) { this.speech.show([], () => null); return; }
+    const speakers: Speaker[] = [];
+    const out = new Map<string, VillagerSlot>();
+    for (const s of this.slots) {
+      if (!s.char || s.fade < 0.95) continue;
+      out.set(s.id, s);
+      speakers.push({ id: s.id, x: s.x, z: s.z, kind: s.v.role, free: s.pose !== 'walk' });
+    }
+    this.talk.update(dt, speakers, talkContext('village', hourOf(sky), sky.rain, sky.storm, this.def.id), { x: focus.x, z: focus.z });
+    this.speech.show(this.talk.lines(), id => {
+      const s = out.get(id);
+      return s ? { x: s.x - this.def.x, y: s.y + VillagerCrowd.heightOf(s.v.role) + 0.25, z: s.z - this.def.z } : null;
+    });
   }
 
   /** The lantern a villager carries after dark and the mug of an evening drinker. */
@@ -593,7 +654,7 @@ export class VillagerCrowd {
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
-    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality });
+    const char: VillagerBody = modelBody(s.id, s.v.role) ?? createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality });
     char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
     char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);
@@ -607,7 +668,7 @@ export class VillagerCrowd {
     s.char?.dispose(); s.char = null;
   }
 
-  dispose(): void { for (const s of this.slots) this.remove(s); }
+  dispose(): void { this.disposed = true; this.speech.dispose(); for (const s of this.slots) this.remove(s); }
   get created(): number { return this.nCreated; }
   /** Standing height of a villager (m) — children are smaller. */
   static heightOf(role: Villager['role']): number { return CHARACTER_HEIGHT * (role === 'child' ? 0.64 : 1); }
@@ -627,8 +688,9 @@ export interface SettlementView {
 }
 
 /** Build the meshes, effects and villagers of one island (island-local coordinates; the caller positions the group). */
-export function buildSettlementView(def: IslandDef, quality: Quality, models: BuildingModels | null | undefined = buildingModelsNow()): SettlementView {
+export function buildSettlementView(def: IslandDef, quality: Quality, models: BuildingModels | null | undefined = villageModelsNow()): SettlementView {
   const b = buildIslandBuildings(def, quality, models ?? null);
+  const haunted = def.id === HAUNTED_ISLAND;   // Old Hesper's fire burns low and pale blue
   const group = new THREE.Group();
   group.name = `settlements:${def.id}`;
 
@@ -645,7 +707,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
 
   const fx: FxState = { fires: [], smoke: [], beacon: [] };
   const tex = glowTexture();
-  const fireMat = new THREE.SpriteMaterial({ map: tex, color: '#ff9a3c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const fireMat = new THREE.SpriteMaterial({ map: tex, color: haunted ? '#8fd4ff' : '#ff9a3c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const smokeMat = new THREE.SpriteMaterial({ map: tex, color: '#b9b4ac', transparent: true, depthWrite: false, opacity: 0.35 });
   const lampMat = new THREE.SpriteMaterial({ map: tex, color: '#ffe9a8', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const beamMat = new THREE.MeshBasicMaterial({ color: '#fff1c0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -678,7 +740,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
   let disposed = false;
   // Models still loading: the code-built village is on screen now; swap its geometry when the file arrives. Fires, smoke
   // and the beacon do not move (they come from the same recipe either way).
-  if (models === undefined) void loadBuildingModels().then(m => {
+  if (models === undefined) void loadVillageModels().then(m => {
     if (!m || disposed) return;
     const nb = buildIslandBuildings(def, quality, m);
     solid.geometry.dispose(); windows.geometry.dispose();
@@ -700,7 +762,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
       fireMat.opacity = 0.55 + 0.45 * night;
       for (let i = 0; i < fx.fires.length; i++) {
         const s = fx.fires[i], f = 0.82 + 0.18 * Math.sin(t * 11 + i * 2.1) * Math.sin(t * 7.3 + i);
-        s.scale.setScalar(2.2 * f * (0.8 + 0.5 * night));
+        s.scale.setScalar(2.2 * f * (0.8 + 0.5 * night) * (haunted ? 0.42 : 1));
       }
       for (const m of fx.smoke) {
         const k = (t * 0.28 + m.phase) % 1;

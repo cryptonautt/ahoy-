@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ANIMALS, ANIMAL_IDS, ISLANDS, animalAt, animalsNear, groundY, islandHomes, villageOf, type Animal } from '@ahoy/shared';
 import {
-  ANIMAL_CAP, ANIMAL_RADIUS, AnimalLayer, MODEL_SPECIES, SAMPLE_DT, animateModel, buildAnimalModel, modelTriangles, selectVisible,
+  ANIMAL_CAP, ANIMAL_RADIUS, AnimalLayer, MODEL_SPECIES, WORLD_ANIMALS, SAMPLE_DT, animateModel, buildAnimalModel, modelTriangles, selectVisible,
 } from './animals';
 
 const village = villageOf('lone_palm')!;
@@ -29,9 +29,10 @@ describe('animal models', () => {
       expect(tris, sp).toBe(modelTriangles(sp));
       expect(tris).toBeLessThan(400);
       const size = box.getSize(new THREE.Vector3());
-      // Animals are between a crab and a pig / a gull's wingspan: well under 2 m, over 15 cm.
+      // The small animals are between a crab and a pig / a gull's wingspan: well under 2 m, over 15 cm. The big game
+      // (stags, cattle, the elephant) stands taller than a person.
       expect(Math.max(size.x, size.y, size.z), sp).toBeGreaterThan(0.15);
-      expect(Math.max(size.x, size.y, size.z), sp).toBeLessThan(1.6);
+      expect(Math.max(size.x, size.y, size.z), sp).toBeLessThan(sp in WORLD_ANIMALS ? 4.6 : 1.6);
       // Walkers stand on the ground: their lowest point is at (or just under) y = 0.
       if (!ANIMALS[sp].flies) { expect(box.min.y, sp).toBeGreaterThan(-0.06); expect(box.min.y, sp).toBeLessThan(0.05); }
     }

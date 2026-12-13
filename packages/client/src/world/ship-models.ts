@@ -79,6 +79,7 @@ function prepare(scene: THREE.Group, def: ShipModelDef): Template {
     o.receiveShadow = true;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     const out = mats.map((m) => {
+      if (def.wash && m instanceof THREE.MeshStandardMaterial && !m.userData.washed) { m.color.lerp(new THREE.Color(def.wash.color), def.wash.amount); m.userData.washed = true; }
       const hex = def.tints[m.name as keyof ShipModelDef['tints']];
       if (!hex || !(m instanceof THREE.MeshStandardMaterial)) return m;
       let t = tinted.get(m);
@@ -113,7 +114,8 @@ function prepare(scene: THREE.Group, def: ShipModelDef): Template {
   holder.name = 'ship-model';
   const inner = new THREE.Group();
   inner.add(scene);
-  scene.position.x = def.transform.keelOffset;
+  const off = def.transform.offset ?? [0, 0, 0];
+  scene.position.set(def.transform.keelOffset + off[0], off[1], off[2]);
   holder.add(inner);
   inner.rotation.y = def.transform.rotationY;
   holder.userData.lift = def.transform.lift;

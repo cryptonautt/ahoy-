@@ -21,6 +21,7 @@ import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
 import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
+import { CastawayLayer } from './castaway-props';
 import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
 import { currentSky } from './islandlife';
@@ -84,11 +85,12 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
-  const caves = new CaveLayer(scene); // island cave entrances + interiors (caves.ts)
+  const caves = new CaveLayer(scene, () => quality.quality); // island cave entrances + interiors (caves.ts)
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
   const gearProps = new GearPropsLayer(scene, getQuestWorld); // storm wall + rock barrier for the voyage-loop gear (gear-props.ts)
+  const castaways = new CastawayLayer(scene);                   // the stranded soul by the fire on each island without a village (castaway-props.ts)
   const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
@@ -276,6 +278,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const shadowConfigured = new WeakSet<THREE.Object3D>();
   let nextShadowScan = 0;
 
+  const walkerAt = new THREE.Vector3();
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000;
@@ -298,6 +301,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     if (store.mode === 'sea') {
       lobbyShip.hide();
       entities.sailOverride = input.atHelm ? input.localSail : null;
+      entities.ownSteer = input.atHelm ? input.sentSteer : null;
       entities.ownWalk = input.ownWalkIntent();
       const blendBefore = blend;
       onFoot.frame(dt);
@@ -404,16 +408,21 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     underwater.clampCamera(camera, diving);
 
     ocean.update(t, rig.focus.x, rig.focus.z);
-    islands.update(t, rig.focus);
+    {
+      // Grass thins with distance from the camera and parts around your figure while you walk ashore.
+      const me = ownSwim?.ashore ? entities.ownSwimmerPose() : null;
+      islands.update(t, rig.focus, camera.position, me ? walkerAt.set(me.x, me.y, me.z) : null);
+    }
     {
       // Animals follow the server clock (so they match what the server counts as spotted) and react to your own body.
       const own = store.mode === 'sea' ? entities.ownSwimmerPose() : null;
       animals.update({
-        t, worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t,
+        t, worldT: (store.serverNow(now) ?? t * 1000) / 1000,
         focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
     questProps.update(dt, t, rig.focus, quality.quality);
+    castaways.update(dt, t, rig.focus, quality.quality);
     gearProps.update(dt, rig.focus, quality.quality);
     combat.update(dt, t, width, height);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));
@@ -444,7 +453,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     const pose = diving ? entities.ownSwimmerPose() : null;
     underwater.update({
       diving, camera, x: pose?.x ?? camera.position.x, z: pose?.z ?? camera.position.z, depth: ownSwim?.depth ?? 0, t,
-      worldT: store.snapshot ? (store.snapshot.serverTime + (now - store.snapshotAt)) / 1000 : t, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
+      worldT: (store.serverNow(now) ?? t * 1000) / 1000, dt, quality: quality.quality, surface: store.mode === 'sea' && !diving,
     });
     fx.update(now, dt);
     renderer.render(scene, camera);
