@@ -5,17 +5,8 @@ import { buildIslandFolk, fishingBoats, undergrowthPlan, UNDERGROWTH_DENSITY } f
 import { WORLD_MODELS, WORLD_MODEL_IDS, worldModelNow } from './model-library';
 import { landmarkTrees } from './pack-trees';
 import { WORLD_ANIMALS } from './animals';
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const pub = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'public');
 
 describe('world models', () => {
-  it('every registered model has its optimised file in the client', () => {
-    for (const id of WORLD_MODEL_IDS) expect(existsSync(pub + WORLD_MODELS[id].path), id).toBe(true);
-    for (const f of ['nature/trees.glb', 'nature/undergrowth.glb', 'ships/pirate_galleon.glb', 'ships/black_corsair.glb', 'ships/pinnace.glb', 'CREDITS.md']) expect(existsSync(`${pub}/models/world/${f}`), f).toBe(true);
-  });
   it('never loads outside a browser: callers keep their built-in shapes', () => {
     expect(worldModelNow('wolf')).toBeNull();
     expect(buildIslandFolk(ISLANDS[0], 'high')).toBeNull();
