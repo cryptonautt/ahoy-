@@ -73,7 +73,7 @@ function fernGeometry(): THREE.BufferGeometry {
 function shrubGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let k = 0; k < 3; k++) {
-    const g = new THREE.IcosahedronGeometry(0.42 + hash(k, 1, 5) * 0.12, 1).toNonIndexed();
+    const g = new THREE.IcosahedronGeometry(0.42 + hash(k, 1, 5) * 0.12, 1);
     const p = g.getAttribute('position');
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -116,7 +116,7 @@ function logGeometry(): THREE.BufferGeometry {
 
 /** Stone: a flattened, lumpy icosahedron (the instance sinks it into the ground). Unit radius. */
 function stoneGeometry(): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const g = new THREE.IcosahedronGeometry(1, 1);
   const p = g.getAttribute('position');
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -151,7 +151,7 @@ function driftwoodGeometry(): THREE.BufferGeometry {
   const a = new THREE.CylinderGeometry(0.05, 0.09, 1, 6, 4).rotateZ(Math.PI / 2).toNonIndexed();
   const p = a.getAttribute('position');
   for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setXYZ(i, x, p.getY(i) + 0.08 + Math.sin(x * 5) * 0.03, p.getZ(i) + Math.sin(x * 3.3) * 0.06); }
-  const knot = new THREE.IcosahedronGeometry(0.14, 0).scale(1, 0.8, 1.2).translate(0.5, 0.1, 0).toNonIndexed();
+  const knot = new THREE.IcosahedronGeometry(0.14, 0).scale(1, 0.8, 1.2).translate(0.5, 0.1, 0);
   const g = mergeAll([a, knot]);
   g.computeVertexNormals();
   return colored(g, () => [0.72, 0.66, 0.56]);

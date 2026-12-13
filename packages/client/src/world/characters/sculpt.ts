@@ -9,6 +9,9 @@ import { referenceDims, referenceSpec, type ReferenceId, type ReferenceSpec } fr
 import type { Quality } from '../../state/store';
 import { CHARACTER_SURFACES, type CharacterSurface } from './materials';
 
+/** Cloth surface triple with the tidy grain (still decoded as cloth: grain >= 0.05; see GRAIN_TIDY in surface-detail.ts). */
+const TIDY_CLOTH = [CHARACTER_SURFACES.cloth[0], CHARACTER_SURFACES.cloth[1], 0.0575] as const;
+
 export class Sculpt {
   parts: T.BufferGeometry[] = [];
   bone: number = B.hips;
@@ -16,6 +19,9 @@ export class Sculpt {
   /** Explicit surface for the current paint (overrides the color lookup in `surfaces`). */
   surface: CharacterSurface | undefined = undefined;
   surfaces = new Map<string, CharacterSurface>();
+  /** Tailored cloth (fine wool, linen shirts): painted with a slightly higher grain so the shader leaves out the random sewn
+   *  patches, salt streaks and stains (surface-detail.ts reads it back as `tidy`). Everything else stays on the plain cloth look. */
+  tidy = false;
   /** Region currently being sculpted ('body' | 'head' | 'hands' | 'hair' | 'headwear'); tallied per triangle for the
    *  per-region budgets (scripts/character-stats.ts, reference-budget.test.ts). */
   region = 'body';
@@ -31,7 +37,8 @@ export class Sculpt {
     this.regionTris.set(this.region, (this.regionTris.get(this.region) ?? 0) + (g.index ? g.index.count : count) / 3);
     const colors = new Float32Array(count * 3), indices = new Uint16Array(count * 4), weights = new Float32Array(count * 4);
     const surfaces = new Float32Array(count * 3);
-    const surface = CHARACTER_SURFACES[this.surface ?? this.surfaces.get(this.color) ?? 'cloth'];
+    const sname = this.surface ?? this.surfaces.get(this.color) ?? 'cloth';
+    const surface = this.tidy && sname === 'cloth' ? TIDY_CLOTH : CHARACTER_SURFACES[sname];
     const c = new T.Color(this.color), p = g.getAttribute('position');
     for (let i=0;i<count;i++) {
       // Small deterministic color variation: worn cloth / leather, no external textures.

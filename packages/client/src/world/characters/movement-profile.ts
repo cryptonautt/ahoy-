@@ -3,7 +3,7 @@
 // the solved PoseState (walk sway, posture, arm swing scale, idle occupation gestures, head tracking) and every value
 // is clamped by MOVE_LIMITS so no profile can break a skeleton or a foot plant. Unit-tested in Node (no DOM).
 
-export type MoveStyle = 'default' | 'captain' | 'sailor' | 'soldier' | 'elder' | 'laborer' | 'merchant' | 'child' | 'castaway' | 'tipsy' | 'brisk' | 'furtive';
+export type MoveStyle = 'default' | 'captain' | 'sailor' | 'soldier' | 'elder' | 'laborer' | 'merchant' | 'child' | 'castaway' | 'tipsy' | 'brisk' | 'furtive' | 'barkeep' | 'priest';
 export type IdleKind = 'none' | 'scan' | 'gesture' | 'wipe' | 'hammer' | 'hoe' | 'lean' | 'fidget' | 'sway' | 'mend' | 'count';
 
 export interface MovementProfile {
@@ -63,6 +63,10 @@ export const MOVE_STYLES: Readonly<Record<MoveStyle, MovementProfile>> = {
   castaway: P({ stride: 0.88, cadence: 0.85, hipSway: 0.035, shoulderTwist: 0.03, armSwing: 0.45, lean: 0.17, drag: 0.55, headBob: 0.022, idle: 'lean', weightShift: 0.05, limp: 0.12 }),
   tipsy: P({ stride: 0.92, cadence: 0.9, hipSway: 0.09, shoulderTwist: 0.14, armSwing: 1.15, roll: 0.07, tipsy: 0.8, headBob: 0.03, idle: 'sway', weightShift: 0.08 }),
   brisk: P({ stride: 1.02, cadence: 1.12, hipSway: 0.025, shoulderTwist: 0.05, armSwing: 1.0, lean: 0.02, idle: 'gesture' }),
+  // Tavern keeper: quick, busy steps with a little belly roll; polishes a mug while standing.
+  barkeep: P({ stride: 0.98, cadence: 1.1, hipSway: 0.045, shoulderTwist: 0.07, armSwing: 0.85, lean: 0.03, roll: 0.02, headBob: 0.016, idle: 'wipe', weightShift: 0.04 }),
+  // Priest: slow, measured steps, upright, hands kept in front (small arm swing), still head.
+  priest: P({ stride: 0.9, cadence: 0.82, hipSway: 0.015, shoulderTwist: 0.025, armSwing: 0.35, lean: 0.02, headBob: 0.006, idle: 'none', weightShift: 0.02 }),
   furtive: P({ stride: 0.94, cadence: 1.05, hipSway: 0.02, shoulderTwist: 0.04, armSwing: 0.6, lean: 0.1, headBob: 0.008, idle: 'scan', weightShift: 0.03 }),
 };
 

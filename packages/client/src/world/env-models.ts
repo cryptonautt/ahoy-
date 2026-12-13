@@ -83,8 +83,8 @@ function plainGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   if (nor) g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
   const idx = src.getIndex();
   if (idx) g.setIndex(Array.from(idx.array as ArrayLike<number>));
-  const out = g.toNonIndexed();   // one entry per triangle corner; the file's own normals are kept (smooth on sculpted skin, flat where the model is flat)
-  g.dispose();
+  const out = g.index ? g.toNonIndexed() : g;   // one entry per triangle corner; the file's own normals are kept (smooth on sculpted skin, flat where the model is flat)
+  if (out !== g) g.dispose();
   if (!nor) out.computeVertexNormals();   // a model without normals gets flat faces
   out.computeBoundingSphere();
   return out;

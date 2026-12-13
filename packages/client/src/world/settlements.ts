@@ -15,7 +15,7 @@ import {
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
-import { archetypeForVillager } from './characters/archetypes';
+import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
 import { applyBuildingDetail } from './building-textures';
@@ -386,6 +386,18 @@ interface VillagerSlot {
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
 }
 
+/** Where a villager's household spot is: the tavern's staff become tavern keepers, the hall's resident a priest (archetypes.ts). */
+function villagerPost(s: VillagerSlot): VillagerPost | undefined {
+  let best: VillagerPost | undefined, bestD = Infinity;
+  for (const b of s.settlement.buildings) {
+    if (b.kind !== 'tavern' && b.kind !== 'longhouse') continue;
+    // The staff stand by the door: half a depth plus ~2 m out, up to ~2.4 m along the front (shared/settlements.ts `beside`).
+    const d = Math.hypot(b.x - s.v.x, b.z - s.v.z), reach = Math.hypot(b.d / 2 + 2.1, 2.6) + 0.3;
+    if (d < reach && d < bestD) { bestD = d; best = b.kind === 'tavern' ? 'tavern' : 'hall'; }
+  }
+  return best;
+}
+
 const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave' };
 
 /** The pose a villager takes (some residents work instead of idling, deterministic by id). */
@@ -526,7 +538,7 @@ export class VillagerCrowd {
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
-    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id), npcId: s.id });
+    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id, villagerPost(s)), npcId: s.id });
     char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
     char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);

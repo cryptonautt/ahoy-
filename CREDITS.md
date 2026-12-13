@@ -2,12 +2,95 @@
 
 ## 3D models
 
-### Running Tiger
+### Siberian Tiger (rigged, animated, fur)
 
-- Title: **Running Tiger**
-- Author: **Amil** (francescolima74), https://sketchfab.com/francescolima74
-- Source: https://sketchfab.com/3d-models/running-tiger-fc2c7fd74dd04e39935803b884c77258
+- Title: **Siberian Tiger (rigged, animated, fur)** (as the Sketchfab file name `siberian_tiger_v3_sketchfab.glb` suggests)
+- Author and license: **author and license NOT confirmed: the GLB carries no metadata; to be filled in by the project owner before release.**
+- Source: not recorded in the file (the original download is kept outside the game's folders, in the repository root, and is not committed).
+- Used in: `packages/client/public/models/animals/siberian_tiger.glb` and `siberian_tiger_fur.glb`, the roaming tigers (`packages/client/src/world/tigers.ts`).
+- Changes: `scripts/optimize-tiger.mjs` splits the fur cards into their own file, keeps a quarter of them, downscales the textures and drops
+  unused data; the game plays the five clips (idle, walk, trot, gallop, roar) at speeds that match the ground speed and tints each tiger slightly.
+
+## Motion references (walk and run cycles)
+
+Only the MOTION of these two clips is used (joint trajectories baked into numbers by `scripts/bake-gait.mjs`, normalised by
+leg length, into `packages/client/src/world/characters/gait-data.ts`). No mesh, texture or skeleton of either file is
+included in the repository or the game.
+
+### Mr Man Walking
+
+- Title: **Mr Man Walking**
+- Author: **Instinto Ideal Studio**
+- Source: https://sketchfab.com/3d-models/mr-man-walking-98ccac2b0e2845789b6f789978ca06ed
 - License: **CC-BY-4.0**, https://creativecommons.org/licenses/by/4.0/
-- Used in: `packages/client/public/models/animals/tiger.glb`, the roaming tigers (`packages/client/src/world/tigers.ts`).
-- Changes: the file is used as exported from Sketchfab; the game scales it, plays its single "Run" clip at other speeds and
-  holds one frame of it as a standing pose, and tints each tiger slightly.
+- Used in: `packages/client/src/world/characters/gait-data.ts` (WALK_TABLE), the walk cycle of every character
+  (`poses.ts`, `gait-retarget.ts`, `locomotion.ts`).
+- Changes: used only as a motion reference for the walk cycle (1.033 s loop): foot, pelvis, torso, head and arm curves
+  extracted, normalised by leg length, symmetrised and resampled to 32 keys.
+
+### Low Poly Pirate Rigged Model
+
+- Title: **Low Poly Pirate Rigged Model**
+- Author: **prorookie123**
+- Source: https://sketchfab.com/3d-models/low-poly-pirate-rigged-model-219521f67c1c42d0aa56349153ebbd2f
+- License: **CC-BY-4.0**, https://creativecommons.org/licenses/by/4.0/
+- Used in: `packages/client/src/world/characters/gait-data.ts` (RUN_TABLE), the run cycle of every character
+  (`poses.ts`, `gait-retarget.ts`, `locomotion.ts`).
+- Changes: used only as a motion reference for the run cycle (0.633 s loop): foot, pelvis, torso, head and arm curves
+  extracted, normalised by leg length, symmetrised and resampled to 24 keys.
+
+### Chimpanzee (3D model free)
+
+- Title: **Chimpanzee (3D model free)** (taken from the folder name `chimpanzee-monkey-3d-model-free`; the GLB itself carries no title, author or license metadata, only the exporter tag "Tripo")
+- Author: **unknown**, author and license NOT confirmed; to be filled in by the project owner before release
+- Source: not recorded (the file was supplied in the repository root as `chimpanzee-monkey-3d-model-free/source/74dad3ed-72ed-4500-a6f0-a25c89325f2c_glb.glb` with one base-colour texture)
+- License: **unknown**, author and license NOT confirmed; to be filled in by the project owner before release
+- Used in: `packages/client/public/models/animals/chimpanzee.glb`, rigged and animated procedurally at runtime
+  (`packages/client/src/world/primate-rig.ts`, `primate-anim.ts`, `primate-gait.ts`, `primates.ts`): the chimpanzees of Saltwick.
+- Changes: the mesh is unchanged (one static mesh, no skeleton in the original); the 4096 px texture is downscaled to 1536 px by
+  `scripts/optimize-chimpanzee.mjs`; a skeleton and skin weights are generated at runtime.
+
+### Gorilla (derived from the chimpanzee model; reference video of unknown origin)
+
+- There is no gorilla model file in the repository: the gorillas of Saltwick are the **Chimpanzee (3D model free)** mesh above,
+  re-proportioned at runtime (bigger and broader torso, longer arms, shorter legs, a crest, a belly and darker fur colours); author and
+  license are therefore those of that model, NOT confirmed. A real `public/models/animals/gorilla.glb` with the same bone names would be
+  used in its place.
+- Motion reference: the video `IMG_0258.MOV` (a 13.7 s turntable of an animated gorilla knuckle-walking) was studied for the knuckle-walking
+  mechanics (hunched torso, planted knuckles, deep hind-leg flexion, diagonal-sequence gait). Its author and source are unknown; no pixels,
+  mesh or animation data from it are used in the game, only measured proportions and gait timings.
+
+### German Shepherd Rig
+
+- Title: **German Shepherd Rig**
+- Author: **Puppies4life** (https://sketchfab.com/FlyingSou)
+- License: **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/)
+- Used in: `packages/client/public/models/animals/dog.glb`: the dogs of the villages and the merchants' sheds
+  (`packages/client/src/world/domestic-rig.ts`, `domestic-anim.ts`, `domestic-gait.ts`, `domestic-plan.ts`, `domestic-animals.ts`).
+- Changes: the file has a skeleton but no animation clips; every walk, trot, gallop, stop, sit and idle motion is authored at runtime by
+  driving its bones (two-bone IK on the legs). Textures are re-encoded and downscaled by `scripts/optimize-domestic.mjs`; geometry and
+  skeleton are untouched.
+
+### Low poly Realistic Rat 3d model free
+
+- Title: **Low poly Realistic Rat 3d model free**
+- Author: **iRahulRajput** (https://sketchfab.com/rt699448)
+- License: **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/)
+- Used in: `packages/client/public/models/animals/rat.glb`: the rats round the buildings NPCs use
+  (`domestic-rat-skin.ts`, `domestic-rig.ts`, `domestic-animals.ts`).
+- Changes: the original is one static mesh (no skeleton, no animation). A skeleton and skin weights are generated at runtime
+  (`domestic-rat-skin.ts`) so the rat can walk, scurry, rear up and swish its tail; the texture is downscaled by
+  `scripts/optimize-domestic.mjs`.
+
+### Horse Walk
+
+- Title: **Horse Walk**
+- Author: **Amitesh Nandan** (https://sketchfab.com/creatureanimator)
+- License: **CC-BY-ND-4.0** (https://creativecommons.org/licenses/by-nd/4.0/): **NoDerivatives**
+- Used in: `packages/client/public/models/animals/horse.glb`: the hitched horses of the villages and a merchant's packhorse
+  (`domestic-horse.ts`, `domestic-horse-rig.ts`, `domestic-animals.ts`).
+- Changes: **none to the model.** The file is a byte-for-byte copy (`scripts/optimize-domestic.mjs` copies it without re-encoding
+  anything). It is only scaled uniformly, placed, and played: its own morph-target clip is set to a time chosen from the horse's ground
+  speed (faster playback for a trot, one held frame of the clip for standing), and its separate ground-disc mesh is hidden. ND forbids
+  derivative works: this use should be reviewed against the licence before release (the way the clip is played, scaled and shown may or
+  may not count as adaptation); if it is judged a derivative, replace the model or obtain permission from the author.

@@ -9,7 +9,7 @@ import type { Quality } from '../../state/store';
 import { CharacterFigure } from './figure';
 import type { Locomotion } from './locomotion';
 import { referenceFor, useReferenceCast, type ReferenceId } from './reference-cast';
-import { archetypeDef, archetypeReference, referenceForNpc, type ArchetypeId } from './archetypes';
+import { archetypeDef, archetypeOfReference, archetypeReference, heldFor, referenceForNpc, type ArchetypeId } from './archetypes';
 
 /** Real-world human height (m). */
 export const HUMAN_HEIGHT = 1.75;
@@ -113,5 +113,10 @@ export function createCharacter(opts: CharacterOptions): Character {
   const fig = new CharacterFigure({ ...opts, referenceId: ref }, CHARACTER_HEIGHT);
   const carry = opts.archetype ? archetypeDef(opts.archetype).carry : null;
   if (carry && opts.archetype === 'guard') fig.setCarry(carry);
+  // Elders lean on a cane, hermits on a staff, tavern keepers hold a mug, priests clasp their hands (never the player's own figure).
+  if (!opts.own && typeof ref === 'string') {
+    const a = archetypeOfReference(ref);
+    if (a) fig.setHeld(heldFor(a, Number(ref.slice(ref.lastIndexOf(':') + 1))));
+  }
   return fig;
 }
