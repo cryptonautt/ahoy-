@@ -20,6 +20,7 @@ Contract with the game:
 import bpy, math, os, random, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from realism import gable_plaster, half_timber, plaster_walls, roof_slopes, rubble
 from ahoy_bl import Builder, args, export_glb, hex3, mix, render_preview, repo_root, reset_scene, shade, TAU, WHITE
 
 PLANK, PLANK_LIGHT, STONE, STONE_DARK, DOOR = '#6a4a30', '#8a6a46', '#8d887e', '#6e695f', '#4a3220'
@@ -89,7 +90,7 @@ def side_window(b, x, y, z, w=0.7, h=0.75, face=1, detail=2):
     b.box(xx + 0.02 * face, y + h, z, 0.1, 0.08, w + 0.2, TIMBER)
 
 
-def gable_roof(b, w, d, y, rise, over, courses, thick, ridge_x=False, mat='roof', wall_mat='wall', gable_col=WHITE, cap=True):
+def gable_roof(b, w, d, y, rise, over, courses, thick, ridge_x=False, mat='roof', wall_mat='wall', gable_col=WHITE, cap=True, real=False):
     """
     A pitched roof over a w x d box whose top is at y. Ridge along Z (gable faces the front) unless ridge_x.
     Each slope is `courses` overlapping strips (a stepped, shingled look). Gable ends are closed with the wall material.
@@ -135,6 +136,10 @@ def gable_roof(b, w, d, y, rise, over, courses, thick, ridge_x=False, mat='roof'
     if cap:
         b.use(mat + '@1', 0.0)
         b.box(0, y + rise + thick * 0.25 - 0.04, 0, 0.3, 0.14, hl * 2 + 0.06, shade(WHITE, 0.7))
+    if real:      # the high tier: thatch bundles or pan tiles over the slabs, and plastered gable ends (see realism.py)
+        b.use(mat + '@2', 0.0)
+        roof_slopes(b, hs, hl, eave_y, y, rise, 'thatch' if thick >= 0.15 else 'tile', courses, thick, seed=int(span * 10 + length))
+        if wall_mat == 'wall': gable_plaster(b, span, length, y, rise)
     b.transform(None)
 
 
@@ -215,7 +220,9 @@ def house(variant, roof):
     b.use('wall', 0.03); b.box(0, 0, 0, w, h, d, WHITE, WHITE)
     plinth(b, w, d)
     timber_frame(b, w, d, h)
-    gable_roof(b, w, d, h, rise, 0.45, courses, thick, ridge_x)
+    rr = random.Random(77 + variant * 5 + (0 if roof == 'thatch' else 1))
+    plaster_walls(b, w, d, h, seed=variant + (0 if roof == 'thatch' else 4)); half_timber(b, w, d, h, rr); rubble(b, w, d, 0.45, rr)
+    gable_roof(b, w, d, h, rise, 0.45, courses, thick, ridge_x, real=True)
     door(b, 0, d / 2)
     sh = SHUTTERS[variant]
     for sx in (-1, 1): window(b, sx * w * 0.3, 1.1, d / 2, shutter=sh, box=variant == 1)
@@ -260,7 +267,9 @@ def tavern():
     b.use('solid@2', 0.05)
     for sx in (-1, 1):       # diagonal braces on the front
         b.obox((sx * w * 0.42, h * 0.45, d / 2 + 0.03), (0.7 * sx, 0.7, 0), (-0.7 * sx, 0.7, 0), (0, 0, 1), 0.12, 1.5, 0.06, TIMBER)
-    gable_roof(b, w, d, h, rise, 0.5, 7, 0.09)
+    rr = random.Random(2001)
+    plaster_walls(b, w, d, h, y0=0.45, seed=9); rubble(b, w, d, 0.5, rr)
+    gable_roof(b, w, d, h, rise, 0.5, 7, 0.09, real=True)
     door(b, 0, d / 2, w=1.3, h=2.1)
     for sx in (-1, 1): window(b, sx * w * 0.3, 1.2, d / 2, w=1.0, h=0.95, shutter=SHUTTERS[2])
     for sx in (-1, 1): window(b, sx * 1.1, h + 0.5, d / 2, w=0.7, h=0.8)          # upper windows in the gable
@@ -312,7 +321,7 @@ def longhouse():
     b.use('solid@1', 0.05)
     for sx in (-1, -0.34, 0.34, 1):
         for sz in (-1, 1): b.box(sx * w / 2 * 0.985, 0, sz * (d / 2 + 0.03), 0.3, h, 0.14, TIMBER)
-    gable_roof(b, w, d, h, rise, 0.6, 4, 0.22, ridge_x=True)
+    gable_roof(b, w, d, h, rise, 0.6, 4, 0.22, ridge_x=True, real=True)
     # crossed gable boards at both ends
     b.use('solid@1', 0.04)
     for sx in (-1, 1):
