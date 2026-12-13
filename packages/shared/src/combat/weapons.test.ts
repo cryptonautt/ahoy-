@@ -3,8 +3,9 @@ import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
 import { NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
 
 describe('weapon table', () => {
-  it('has 12 valid weapons with contract ids', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(12);
+  it('has 12 tiered weapons plus the Old Rusty Sword, all valid', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(13);
+    expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 0 });
     expect(validateWeaponTable()).toEqual([]);
     for (const f of WEAPON_FAMILIES) for (const t of WEAPON_TIERS) expect(WEAPONS[weaponId(f, t)].tier).toBe(t);
   });

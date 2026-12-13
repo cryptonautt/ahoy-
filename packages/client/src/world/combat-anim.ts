@@ -5,6 +5,7 @@ import type { CombatProp, Pose } from './characters';
 export interface Clip { pose: Pose; sec: number; hold?: boolean; /** Hold `lead` for this long first, then play the clip (ranged enemies aim before they fire). */ delay?: number; lead?: Pose }
 
 /** Hand prop for a weapon family. */
+/** The sword family shares the cutlass model and slash clip until it gets its own prop. */
 export const propFor = (w: Pick<WeaponDef, 'family'>): CombatProp => (w.family === 'deagle' ? 'pistol' : w.family === 'dagger' ? 'dagger' : 'cutlass');
 
 /** Clip for a swing/shot; timing comes from shared/combat/timing.ts so the visible cut matches the server's strike. */

@@ -112,8 +112,7 @@ export class DiveUI {
     const now = performance.now();
     if (now < this.nextDiscover) return;
     this.nextDiscover = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
     for (const id of newSpecies(this.known, surface ? surfaceSpecies(x, z, worldT) : observableSpecies(x, z, depth, worldT))) {
       this.known.add(id);
       this.store.toast(`New species: ${SPECIES[id].name}. ${SPECIES[id].blurb}`, 'good');
@@ -127,8 +126,7 @@ export class DiveUI {
     const now = performance.now();
     if (now < this.nextSpot) return;
     this.nextSpot = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
     const fresh = newAnimals(this.knownAnimals, spottableAnimals(x, z, worldT));
     if (fresh.length === 0) return;
     for (const id of fresh) {

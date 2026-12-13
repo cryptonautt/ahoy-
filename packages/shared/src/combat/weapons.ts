@@ -1,7 +1,7 @@
 // Data-driven weapon table: 3 families x 4 tiers (spec §11). Every §11.6 stat is a field; combat rules read only this.
 // Add a family by extending WEAPON_FAMILIES in mod/contract.ts and adding a row group here; no rules code changes.
 // Economy lives elsewhere: `upgrade` carries ids only (recipe/gate owned by the progression goal).
-import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId, type ItemId, type WeaponFamily, type WeaponId, type WeaponTier, type WorldFlagId } from '../mod/contract.js';
+import { WEAPON_FAMILIES, WEAPON_TIERS, isFoundWeapon, weaponId, type ItemId, type WeaponFamily, type WeaponSlotFamily, type WeaponId, type WeaponTier, type WorldFlagId } from '../mod/contract.js';
 
 export type StatusKind = 'bleed' | 'venom' | 'flame';
 export interface StatusSpec { kind: StatusKind; /** damage per second per stack */ dps: number; durationSec: number; maxStacks: number }
@@ -9,7 +9,7 @@ export type AmmoKind = 'standard' | 'piercing' | 'shrapnel';
 export const AMMO_KINDS: readonly AmmoKind[] = ['standard', 'piercing', 'shrapnel'];
 
 export interface WeaponDef {
-  id: WeaponId; family: WeaponFamily; tier: WeaponTier; name: string;
+  id: WeaponId; family: WeaponSlotFamily; tier: WeaponTier; name: string;
   kind: 'melee' | 'ranged';
   damage: number;
   /** Seconds between attack starts (attack speed). */
@@ -76,6 +76,13 @@ const deagleStats: Row<Stats> = [
   { ...base, ...ammo, damage: 52, attackInterval: 0.5, reach: 28, arc: 0.06, staminaCost: 0, magazine: 8, reloadSec: 2.4, recoverySec: 0.3, ammoKinds: ['standard'], stagger: 9, knockback: 3.5, critChance: 0.15, critMult: 1.8, armorPierce: 0.5 },
   { ...base, ...ammo, damage: 58, attackInterval: 0.45, reach: 30, arc: 0.05, staminaCost: 0, magazine: 9, reloadSec: 2.2, recoverySec: 0.3, ammoKinds: ['standard', 'piercing', 'shrapnel'], stagger: 10, knockback: 3.5, critChance: 0.3, critMult: 2.2, armorPierce: 0.6 },
 ];
+/** Old Rusty Sword: the first melee weapon found by exploring. Deliberately basic: one slash, no combo, no guard. */
+const rustySword: WeaponDef = {
+  ...base, kind: 'melee', id: 'old_rusty_sword', family: 'sword', tier: 1, name: 'Old Rusty Sword',
+  damage: 12, attackInterval: 0.7, reach: 1.8, arc: 1.1, staminaCost: 10, stagger: 2, knockback: 0.5, critChance: 0.03, critMult: 1.5,
+  upgrade: { recipe: null, gate: null },
+};
+
 const stats: Record<WeaponFamily, Row<Stats>> = { dagger: daggerStats, cutlass: cutlassStats, deagle: deagleStats };
 
 export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = (() => {
@@ -88,18 +95,20 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = (() => {
       upgrade: { recipe: tier === 1 ? null : `recipe_${id}`, gate: tier === 4 ? `flag_forge_${family}_t4` : null },
     };
   }
+  out[rustySword.id] = rustySword;
   return out;
 })();
 
+const FOUND: readonly string[] = ['old_rusty_sword'];
 export const getWeapon = (id: WeaponId): WeaponDef | undefined => WEAPONS[id];
-export const weaponsOfFamily = (f: WeaponFamily): WeaponDef[] => WEAPON_TIERS.map((t) => WEAPONS[weaponId(f, t)]);
+export const weaponsOfFamily = (f: typeof WEAPON_FAMILIES[number]): WeaponDef[] => WEAPON_TIERS.map((t) => WEAPONS[weaponId(f, t)]);
 
 const NUMERIC: (keyof Stats)[] = ['damage', 'attackInterval', 'reach', 'arc', 'staminaCost', 'comboLength', 'comboWindowSec', 'finisherMult', 'magazine', 'reloadSec', 'recoverySec', 'stagger', 'knockback', 'critChance', 'critMult', 'armorPierce', 'flankMult', 'unawareMult', 'blockStaminaCost', 'parryWindowSec', 'riposteMult', 'finisherSpeedMult', 'finisherSpeedSec'];
 
 /** Returns human-readable problems; empty = valid. */
 export function validateWeapon(w: WeaponDef): string[] {
   const e: string[] = [];
-  if (w.id !== weaponId(w.family, w.tier)) e.push(`${w.id}: id must be ${weaponId(w.family, w.tier)}`);
+  if (!isFoundWeapon(w.id) && w.id !== weaponId(w.family as WeaponFamily, w.tier)) e.push(`${w.id}: id must be ${weaponId(w.family as WeaponFamily, w.tier)}`);
   for (const k of NUMERIC) { const v = w[k] as number; if (!Number.isFinite(v) || v < 0) e.push(`${w.id}.${k} must be finite and >= 0`); }
   if (w.damage <= 0) e.push(`${w.id}.damage must be > 0`);
   if (w.attackInterval <= 0) e.push(`${w.id}.attackInterval must be > 0`);
@@ -122,6 +131,7 @@ export function validateWeaponTable(table: Readonly<Record<WeaponId, WeaponDef>>
   const e: string[] = [];
   for (const f of WEAPON_FAMILIES) for (const t of WEAPON_TIERS) if (!table[weaponId(f, t)]) e.push(`missing ${weaponId(f, t)}`);
   for (const w of Object.values(table)) e.push(...validateWeapon(w));
+  if (table === WEAPONS) for (const id of FOUND) if (!table[id]) e.push(`missing ${id}`);
   return e;
 }
 

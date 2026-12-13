@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ISLANDS, ISLAND_SCALE, allPois, islandLayout, landAt, groundY, poiById, poisOf, pushOutOfStructures, shoreRadius, standable } from './index.js';
 
 describe('island expansion', () => {
-  it('made every island 1.4x its original mean radius', () => {
+  it('made every island ISLAND_SCALE (2x) its original mean radius', () => {
     const original: Record<string, number> = { saltborn_cay: 130, sleepers_isle: 115, lone_palm: 90, rumour_rock: 105, crescent_bay: 120 };
     for (const i of ISLANDS) expect(i.radius).toBeCloseTo(original[i.id] * ISLAND_SCALE, 0);
   });
