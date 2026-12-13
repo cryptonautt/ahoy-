@@ -9,10 +9,10 @@ import {
   stepFlooding, stepHunger, stepSabotage, defaultLook, holeFromImpact, hullFreeboard, stationSpots,
   type ChestPublic, type ExtractionPublic, type FireSide, type GameEvent, type InspectResult, type MerchantPublic,
   type ProjectilePublic, type ShipPublic, type SinkSplit, type CargoKind, type SkillId, type SwimmerPublic,
-  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip,
+  type WreckPublic, type YouState, type ShipClassId, WORLD_SIZE, type PrizeShip, pushOffIslands, DOCK, ISLANDS, berthFor, marketId, nearestPier, pierOf, villageOf, wrapAngle, type DockInfo, type DockSide, atmosphereAt, mooringWeatherBlock,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
-import { minDistToHarbor, pick, rand, randId, randomOpenWater, type Rng } from '../util.js';
+import { minDistToHarbor, pick, rand, randId, randomOpenWater, round, type Rng } from '../util.js';
 import { fireBattery, projectilePublic, stepProjectile, type FireResult, type Projectile } from './combat.js';
 import {
   chestPublic, createChest, createMerchant, createWreck, createZone, fullStock, merchantPublic, placeMerchant, placeWreck,
@@ -27,7 +27,7 @@ import {
   capNpcAssignments, collisionRadius, createShip, crewAt, freeStation, stepMotion, toPrivate, toPublic, type ServerShip,
 } from './ship.js';
 import {
-  inWater, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
+  inWater, isDiving, removeSwimmer, repelBoarder, stepSwimmers, swimSpeedOf, swimmerDrag, swimmerPublic, swimmerTargets, swimmerView, type Swimmer,
 } from './swimmers.js';
 import { heistView, stepHeists } from './heist.js';
 import { isSeizing, seizePublic, stepSeizes } from './seize.js';
@@ -50,11 +50,20 @@ export interface WorldHooks {
   onPrizeTaken?(playerId: string, prize: PrizeShip): void;
 }
 
+/** Campaign seam (server/src/campaign.ts): the director watches every event and salvage tick. Optional. */
+export interface StoryTap {
+  onEvent(e: GameEvent): void;
+  /** `units` of wreck loot just came aboard `ship`. */
+  onSalvage(ship: ServerShip, units: number): void;
+}
+
 export interface WorldPublicView {
   ships: ShipPublic[]; projectiles: ProjectilePublic[]; merchants: MerchantPublic[]; chests: ChestPublic[];
   wrecks: WreckPublic[]; extractions: ExtractionPublic[]; swimmers: SwimmerPublic[];
 }
 
+/** Running aground: how hard an island scrapes a hull. */
+const ISLAND_SCRAPE = { minSpeed: 4, damagePerMps: 3, speedKeep: 0.25 } as const;
 const NPC_NAMES = ['Black Gull', 'Rusty Eel', 'Quiet Moray', 'Salt Wraith', 'Grey Widow', 'Lucky Bilge', 'Night Heron', 'Crooked Mast'];
 
 /** Per-tick work force of a ship (humans weighted by skill bonus, NPCs by NPC_CREW.efficiency). */
@@ -71,6 +80,9 @@ export class World {
   merchants: Merchant[] = [];
   chests: Chest[] = [];
   wrecks: Wreck[] = [];
+  /** Village markets at the island piers (docking.ts): static merchants a moored ship can trade with. */
+  dockMarkets = new Map<string, Merchant>();
+  private dockRestockIn = DOCK.marketRestockSec;
   zones: ExtractionZone[] = [];
   /** v2: players overboard (swimming / climbing / boarding / dead awaiting respawn), keyed by playerId. Plain data. */
   swimmers = new Map<string, Swimmer>();
@@ -85,6 +97,14 @@ export class World {
   /** v2: buffered XP / reputation (flushed through `gameplay`). */
   ledger = new ProgressLedger();
   gameplay: GameplayBridge | null;
+  /** Campaign director tap (null = no campaign). */
+  story: StoryTap | null = null;
+  /** Island-upgrade hooks (set by IslandMod): relic breath multiplier and the dive-quest pickup. */
+  diveHooks: { breathMult(pid: string): number; onDiver(pid: string, x: number, z: number, depth: number): void; /** In-world reason a player may NOT dive here (gear gates), else null. */ gate?(pid: string, x: number, z: number): string | null } | null = null;
+  /** Extra solid ground for walkers (set by IslandMod): returns the pushed-out position when (x,z) is inside a gear barrier, else null. */
+  walkBlock: ((x: number, z: number) => { x: number; z: number } | null) | null = null;
+  /** Home-port respawn (set by IslandMod): where a player who died ASHORE at (x,z) wakes instead of going back aboard, or null. */
+  respawnHook: ((pid: string, x: number, z: number) => { x: number; z: number } | null) | null = null;
   /** Events accumulated since the last snapshot broadcast. */
   events: GameEvent[] = [];
   tick = 0;
@@ -105,6 +125,10 @@ export class World {
     for (let i = 0; i < EXTRACTION.temporaryCount; i++) this.zones.push(createZone(`x${i + 1}`, rng, this.avoidList(), (i + 1) / EXTRACTION.temporaryCount));
     for (let i = 0; i < WRECKS.count; i++) this.wrecks.push(createWreck(`w${i + 1}`, rng, this.avoidList()));
     for (let i = 0; i < NPC_SHIPS.count; i++) this.spawnNpc(now);
+    for (const isl of ISLANDS) {
+      const pier = pierOf(isl);
+      if (pier) this.dockMarkets.set(marketId(isl.id), { id: marketId(isl.id), x: pier.x, z: pier.z, heading: pier.yaw, relocatesIn: 999999, stock: fullStock() });
+    }
   }
 
   /** Install the progression bridge (idempotent: keeps the first one unless `force`). */
@@ -150,6 +174,129 @@ export class World {
     return ship;
   }
 
+  /**
+   * Campaign: spawn a named, relentless NPC ship at (x, z) that hunts `targetId` (never flees, never respawns).
+   * `story` marks it for the director; its cargo is a normal smuggler's so sinking it pays out like any other.
+   */
+  spawnStoryShip(opts: { name: string; shipClass: ShipClassId; x: number; z: number; playerId: string; stage: number; targetId: string; now: number }): ServerShip {
+    const cls = opts.shipClass;
+    const half = WORLD_SIZE / 2 - 80;
+    const x = Math.max(-half, Math.min(half, opts.x)), z = Math.max(-half, Math.min(half, opts.z));
+    const brain = newNpcBrain(this.rng);
+    brain.temperament = { ...brain.temperament!, courage: 99, fleeHullFrac: 0, pauses: false, pauseGapSec: Infinity, vigilance: 3 };
+    brain.pauseIn = Infinity;
+    const ship = createShip({
+      id: randId('npc_', 4), name: opts.name, faction: 'npc', shipClass: cls, x, z,
+      heading: Math.atan2(-x, -z), ammo: SHIP_CLASSES[cls].maxAmmo, maxAmmo: SHIP_CLASSES[cls].maxAmmo, now: opts.now, npc: brain,
+    });
+    ship.story = { playerId: opts.playerId, stage: opts.stage };
+    ship.sail = SERVER.npcAttackSail;
+    const cargo = NPC_AI.classes[cls].cargo;
+    for (const k of Object.keys(cargo) as CargoKind[]) addCargo(ship.cargo, k, cargo[k] ?? 0, SHIP_CLASSES[cls].cargoCapacity);
+    npcNoticeShip(ship, opts.targetId);
+    this.ships.set(ship.id, ship);
+    return ship;
+  }
+
+  // ───────── Docking (docking.ts) ─────────
+
+  /** The side of an island's pier a ship can use right now: the nearer free berth, or null if both are taken. */
+  freeBerthSide(ship: ServerShip, islandId: string): DockSide | null {
+    const isl = ISLANDS.find(i => i.id === islandId);
+    if (!isl) return null;
+    const taken = new Set<number>();
+    for (const o of this.ships.values()) if (o !== ship && !o.sinking && o.dock?.islandId === islandId) taken.add(o.dock.side);
+    let best: DockSide | null = null, bd = Infinity;
+    for (const side of [-1, 1] as DockSide[]) {
+      if (taken.has(side)) continue;
+      const b = berthFor(isl, ship.shipClass, side);
+      if (!b) continue;
+      const d = Math.hypot(ship.x - b.x, ship.z - b.z);
+      if (d < bd) { bd = d; best = side; }
+    }
+    return best;
+  }
+
+  /** Why this ship cannot moor right now (null = it can), and the pier it would use. */
+  dockCheck(ship: ServerShip): { islandId: string | null; side: DockSide | null; reason: string | null; dist: number } {
+    const near = nearestPier(ship.x, ship.z, DOCK.promptRange);
+    if (!near) return { islandId: null, side: null, reason: 'No pier nearby', dist: Infinity };
+    const side = this.freeBerthSide(ship, near.def.id);
+    const berth = side ? berthFor(near.def, ship.shipClass, side) : null;
+    const dist = berth ? Math.hypot(ship.x - berth.x, ship.z - berth.z) : near.dist;
+    if (ship.dock) return { islandId: near.def.id, side, reason: 'Already moored', dist };
+    if (!side || !berth) return { islandId: near.def.id, side: null, reason: 'The pier is full', dist };
+    const weather = mooringWeatherBlock(atmosphereAt(this.lastNow));
+    if (weather) return { islandId: near.def.id, side, reason: weather, dist };
+    if (dist > DOCK.range) return { islandId: near.def.id, side, reason: `Sail closer to the pier (${Math.round(dist)} m, need ${DOCK.range})`, dist };
+    if (Math.abs(ship.speed) > DOCK.maxSpeed) return { islandId: near.def.id, side, reason: `Slow down to ${DOCK.maxSpeed} m/s or less to moor`, dist };
+    return { islandId: near.def.id, side, reason: null, dist };
+  }
+
+  /** Start easing the ship into its berth. Returns an error message or null. */
+  moor(ship: ServerShip): string | null {
+    if (ship.sinking) return 'Your ship is sinking';
+    if (ship.dock) return 'You are already moored';
+    const c = this.dockCheck(ship);
+    if (c.reason || !c.islandId || !c.side) return c.reason ?? 'Cannot moor here';
+    ship.dock = { islandId: c.islandId, side: c.side, phase: 'mooring', t: 0, from: { x: ship.x, z: ship.z, heading: ship.heading } };
+    ship.sail = 0; ship.steer = 0;
+    return null;
+  }
+
+  /** Cast off: the ship drifts out, bow seaward. */
+  castOff(ship: ServerShip): string | null {
+    if (!ship.dock) return 'You are not moored';
+    ship.dock = null;
+    ship.speed = 1.5; ship.sail = 1; ship.steer = 0;
+    return null;
+  }
+
+  private stepDock(s: ServerShip, dt: number): void {
+    const d = s.dock!;
+    const isl = ISLANDS.find(i => i.id === d.islandId);
+    const berth = isl ? berthFor(isl, s.shipClass, d.side) : null;
+    s.sail = 0; s.steer = 0; s.speed = 0;
+    if (!berth) { s.dock = null; return; }
+    if (d.phase === 'mooring') {
+      d.t = Math.min(1, d.t + dt / DOCK.tieUpSec);
+      const e = d.t * d.t * (3 - 2 * d.t);
+      s.x = d.from.x + (berth.x - d.from.x) * e; s.z = d.from.z + (berth.z - d.from.z) * e;
+      s.heading = wrapAngle(d.from.heading + wrapAngle(berth.heading - d.from.heading) * e);
+      if (d.t >= 1) d.phase = 'moored';
+    } else { s.x = berth.x; s.z = berth.z; s.heading = berth.heading; }
+  }
+
+  /** The village market a moored ship can trade with (null unless it is moored). */
+  marketOf(ship: ServerShip): Merchant | null {
+    return ship.dock && ship.dock.phase === 'moored' ? this.dockMarkets.get(marketId(ship.dock.islandId)) ?? null : null;
+  }
+
+  /** Dock info for a ship's captain/crew HUD. */
+  dockInfoFor(ship: ServerShip): DockInfo | null {
+    if (ship.dock) {
+      return { islandId: ship.dock.islandId, village: villageOf(ship.dock.islandId)?.name ?? ship.dock.islandId, dist: 0, state: ship.dock.phase === 'moored' ? 'docked' : 'mooring' };
+    }
+    const c = this.dockCheck(ship);
+    if (!c.islandId) return null;
+    return { islandId: c.islandId, village: villageOf(c.islandId)?.name ?? c.islandId, dist: Math.round(c.dist), state: c.reason ? 'far' : 'near', ...(c.reason ? { reason: c.reason } : {}) };
+  }
+
+  /** Ships cannot sail onto an island: push the hull back to the shoreline, kill most of its way and scrape the keel. */
+  private collideWithIslands(s: ServerShip): void {
+    if (s.sinking) return;
+    const half = SHIP_CLASSES[s.shipClass].length / 2;
+    const p = pushOffIslands(s.x, s.z, half);
+    if (p.overlap <= 0) return;
+    s.x = p.x; s.z = p.z;
+    const impact = Math.abs(s.speed);
+    if (impact > ISLAND_SCRAPE.minSpeed) {
+      s.hull = Math.max(0, s.hull - (impact - ISLAND_SCRAPE.minSpeed) * ISLAND_SCRAPE.damagePerMps);
+      this.emit({ e: 'hit', shipId: s.id, x: round(s.x), z: round(s.z), damage: (impact - ISLAND_SCRAPE.minSpeed) * ISLAND_SCRAPE.damagePerMps });
+    }
+    s.speed *= ISLAND_SCRAPE.speedKeep;
+  }
+
   /** Open water NPC_AI.spawnNearMin..spawnNearMax from a player ship (inside the world, clear of harbors), or null. */
   private spotNear(anchor: ServerShip): { x: number; z: number } | null {
     const half = WORLD_SIZE / 2 - 150;
@@ -165,7 +312,7 @@ export class World {
 
   addShip(ship: ServerShip): void { this.ships.set(ship.id, ship); }
 
-  emit(e: GameEvent): void { this.events.push(e); }
+  emit(e: GameEvent): void { this.events.push(e); this.story?.onEvent(e); }
 
   // ───────── v2 helpers ─────────
 
@@ -257,7 +404,7 @@ export class World {
   retireShip(ship: ServerShip): void {
     this.dropSwimmersOf(ship);
     this.ships.delete(ship.id);
-    if (ship.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+    if (ship.isNpc && !ship.story) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
     this.hooks.onShipRemoved?.(ship);
   }
 
@@ -343,7 +490,9 @@ export class World {
       shipId: ship.id,
       station: me.station,
       ship: toPrivate(ship, { deck: id => privateDeck(this, id) }),
-      nearMerchantId: this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
+      nearMerchantId: this.marketOf(ship)?.id ?? this.nearestMerchantWithin(ship, MERCHANT.tradeRadius)?.id ?? null,
+      dock: this.dockInfoFor(ship),
+      dockMarket: (() => { const m = this.marketOf(ship); return m ? merchantPublic(m) : null; })(),
       inExtractZone: this.inExtractZone(ship),
       swimmer: sw ? { ...swimmerView(this, sw), ...heistView(this, sw) } : null,
       inspected,
@@ -371,7 +520,11 @@ export class World {
       for (const side of ['port', 'starboard', 'bow'] as const) s.reload[side] = Math.max(0, s.reload[side] - dt);
       s.outOfAmmoTimer = Math.max(0, s.outOfAmmoTimer - dt);
       const helm = s.isNpc || s.sinking ? null : this.helmsman(s);
-      stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
+      if (s.dock) this.stepDock(s, dt);
+      else {
+        stepMotion(s, dt, this.skillBonusOf(helm, 'sailing'), swimmerDrag(this, s));
+        this.collideWithIslands(s);
+      }
       if (helm) this.ledger.addXp(helm, 'sailing', (Math.abs(s.speed) * dt / 1000) * PROGRESSION.xp.sailingPerKm);
     }
 
@@ -406,7 +559,7 @@ export class World {
         s.sinkTimer -= dt;
         if (s.sinkTimer <= 0) {
           this.ships.delete(s.id);
-          if (s.isNpc) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
+          if (s.isNpc && !s.story) this.npcRespawnTimers.push(SERVER.npcRespawnSec);
           this.hooks.onShipRemoved?.(s);
         }
         continue;
@@ -431,6 +584,7 @@ export class World {
     for (const sw of this.swimmers.values()) {
       const ph = sw.state.phase;
       if (ph !== 'swimming' && ph !== 'climbing' && ph !== 'boarding') continue;
+      if (isDiving(sw)) continue; // a diver is out of sight
       swimmers.push({
         playerId: sw.state.playerId, x: sw.state.x, z: sw.state.z, phase: ph, speed: swimSpeedOf(this, sw),
         targetShipId: sw.state.targetShipId, acting: ph === 'boarding' && !!sw.action,
@@ -506,7 +660,7 @@ export class World {
 
   private applySwimmerHit(playerId: string, p: Projectile, x: number, z: number): void {
     const sw = this.swimmers.get(playerId);
-    if (!sw || !inWater(sw)) return;
+    if (!sw || !inWater(sw) || isDiving(sw)) return;
     const dmg = Math.round(p.damage * GAMEPLAY.swimmerDamageMult * 10) / 10;
     sw.pendingDamage += dmg;
     sw.lastHit = 'other';
@@ -644,6 +798,7 @@ export class World {
         const take = Math.min(w.remaining, WRECKS.salvagePerSec * dt);
         w.remaining -= take;
         s.salvageAccum += take * WRECKS.lootValueUnits;
+        this.story?.onSalvage(s, take * WRECKS.lootValueUnits);
         while (s.salvageAccum >= 1) {
           s.salvageAccum -= 1;
           const kind: CargoKind = this.rng() < SERVER.salvageMaterialsFraction ? 'materials' : 'trade_goods';
@@ -737,6 +892,11 @@ export class World {
     for (const zn of this.zones) {
       zn.expiresIn -= dt;
       if (zn.expiresIn <= 0) placeZone(zn, this.rng, this.avoidList().filter(a => a.x !== zn.x || a.z !== zn.z));
+    }
+    this.dockRestockIn -= dt;
+    if (this.dockRestockIn <= 0) {
+      this.dockRestockIn = DOCK.marketRestockSec;
+      for (const m of this.dockMarkets.values()) { const full = fullStock(); for (const k of Object.keys(full) as (keyof typeof full)[]) m.stock[k] = Math.min(full[k], m.stock[k] + Math.ceil(full[k] / 3)); }
     }
     for (let i = this.npcRespawnTimers.length - 1; i >= 0; i--) {
       this.npcRespawnTimers[i] -= dt;

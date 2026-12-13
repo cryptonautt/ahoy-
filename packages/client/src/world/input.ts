@@ -11,7 +11,7 @@
 //   hold-type ammo crate); Q/E/Space are not sent while you work no post. The 10 Hz `input` stream runs only for the
 //   helmsman at the wheel when the server sends deck data (older servers: unchanged).
 // The touch controls call the public methods below, so keyboard and touch share one sender (no competing 10 Hz streams).
-import type { FireSide, SailLevel } from '@ahoy/shared';
+import { BOARDING, LAND, MAX_SAIL_LEVEL, type FireSide, type SailLevel } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { toggleAutoFire } from '../ui/autofire';
@@ -77,12 +77,16 @@ export class SailingInput {
   private touchMove = { x: 0, y: 0 };
   private lastSent: { steer: number; sail: SailLevel } | null = null;
   private lastSwim: { dx: number; dz: number } | null = null;
+  /** Back to Ship pressed: the server auto-walks/swims you home until you steer, so there is no local walk intent to predict. */
+  private autoReturn = false;
   /** Ship id we seeded sail from (re-seed per voyage / ship). */
   private seededFor: string | null = null;
   private wasSea = false;
   private wasOverboard = false;
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
+  /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
+  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -158,7 +162,8 @@ export class SailingInput {
     if (!this.atSea() || isEditable(document.activeElement)) return;
     const c = e.code;
     const overboard = !!this.swimmer();
-    if (c === 'KeyV') { if (!e.repeat) this.onboard?.toggle(); return; }
+    // V toggles the on-deck view; while overboard it is the dive key, handled by ui/dive.ts.
+    if (c === 'KeyV') { if (!e.repeat && !overboard) this.onboard?.toggle(); return; }
     if (RUN.has(c)) { this.held.add(c); if (this.walking()) this.updateWalk(); return; }
     if (MOVE_KEYS.has(c)) {
       const fresh = !this.held.has(c);
@@ -179,7 +184,7 @@ export class SailingInput {
       case 'KeyE': this.fire('starboard'); break;
       case 'Space': this.fire('bow'); break;
       case 'KeyF': this.primaryAction(); break;
-      case 'KeyR': this.returnToShip(); break;
+      case 'KeyR': if (this.onFoot?.state !== 'on_foot') this.returnToShip(); break; // on foot R belongs to combat (reload); reboard is a prompt
       default: return;
     }
   };
@@ -265,6 +270,7 @@ export class SailingInput {
 
   /** Swim axes from the keys, else the touch stick: forward / right, each −1..1. */
   private swimAxes(): { fwd: number; right: number } {
+    if (this.onFoot?.inputBlocked()) return { fwd: 0, right: 0 }; // dialogue / merchant open: stand still, keys stay held
     let fwd = 0, right = 0;
     for (const k of this.held) {
       if (FWD.has(k)) fwd += 1; if (BACK.has(k)) fwd -= 1;
@@ -273,6 +279,16 @@ export class SailingInput {
     fwd = Math.max(-1, Math.min(1, fwd)); right = Math.max(-1, Math.min(1, right));
     if (fwd === 0 && right === 0) { fwd = this.touchMove.y; right = this.touchMove.x; }
     return { fwd, right };
+  }
+
+  /** Your on-foot walk intent for local prediction (world/walk-predict.ts): the exact direction this client sends in
+   *  `swim`, at the server's speed (sprint ashore = LAND.sprintSpeed). Null when not walking ashore. */
+  ownWalkIntent(): { dx: number; dz: number; speed: number } | null {
+    if (!this.atSea() || !this.swimming() || this.onFoot?.state !== 'on_foot') return null;
+    const v = this.swimVector();
+    // Auto-return with no steering: the server moves you, so draw you like any moving figure (walk pose, facing, no slide).
+    if (this.autoReturn && v.dx === 0 && v.dz === 0) return null;
+    return { dx: v.dx, dz: v.dz, speed: this.onFoot.sprinting ? LAND.sprintSpeed : BOARDING.swimSpeed };
   }
 
   /** Swim input (keys or stick) is held: the swimming camera keeps its input frame latched (camera.ts). */
@@ -305,6 +321,7 @@ export class SailingInput {
   private tick = (): void => {
     if (!this.atSea() || !this.store.snapshot?.you) return;
     const sw = this.swimmer();
+    if (this.autoReturn && !this.swimming()) this.autoReturn = false;
     this.syncWalkMode();
     if (!sw) { if (this.streams() && !this.walking()) this.send(); }
     else if (sw.phase === 'swimming') this.sendSwim();
@@ -316,7 +333,7 @@ export class SailingInput {
   /** Sail one level up (+1) or down (-1). Ignored overboard. */
   sailStep(d: 1 | -1): void {
     if (!this.atSea() || this.swimmer() || this.walking()) return;
-    const l = Math.max(0, Math.min(3, this.sail + d)) as SailLevel;
+    const l = Math.max(0, Math.min(MAX_SAIL_LEVEL, this.sail + d)) as SailLevel;
     if (l === this.sail) return;
     this.sail = l;
     this.sendIfChanged();
@@ -335,6 +352,8 @@ export class SailingInput {
   primaryAction(): void {
     const ctx = this.context;
     if (ctx.aboard && this.onboard?.view === 'onboard') { this.onboard.press(true); return; }
+    // One winner (spec §19): go ashore / climb aboard / any registered interactable beats the legacy jump and climb.
+    if (this.onFoot?.interact()) return;
     if (ctx.canJump) {
       // Let go of the wheel first so the ship doesn't keep turning without you.
       this.keySteer = 0; this.touchSteer = 0;
@@ -345,7 +364,7 @@ export class SailingInput {
 
   /** R: head back to your ship while swimming / boarding. */
   returnToShip(): void {
-    if (this.context.canReturn) this.net.send({ t: 'return_to_ship' });
+    if (this.context.canReturn) { this.autoReturn = this.swimming(); this.net.send({ t: 'return_to_ship' }); }
   }
 
   /** Touch: analog steer -1..1 (aboard). */
@@ -366,5 +385,7 @@ export class SailingInput {
 
   /** Locally-held sail level (for the world to show immediate feedback on the own ship). */
   get localSail(): SailLevel { return this.sail; }
+  /** The steer the server was last sent (−1..1), for local helm prediction (world/helm-predict.ts). */
+  get sentSteer(): number { return this.lastSent?.steer ?? 0; }
   get atHelm(): boolean { const y = this.store.snapshot?.you; return y?.station === 'helm' && !y.swimmer && (!y.deck || y.deck.spot !== null); }
 }

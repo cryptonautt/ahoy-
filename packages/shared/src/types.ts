@@ -22,8 +22,8 @@ export const STATIONS: Station[] = ['helm', 'cannons', 'repair', 'bail', 'fishin
 /** Which battery is being fired. Port = left, starboard = right, bow = forward chaser gun. */
 export type FireSide = 'port' | 'starboard' | 'bow';
 
-/** Sail setting. 0 = anchored/furled, 3 = full sail. */
-export type SailLevel = 0 | 1 | 2 | 3;
+/** Sail setting. 0 = anchored/furled, 3 = full sail, 5 = Speed 5 (top tier, balance.ts SAIL_SPEED_FACTOR). */
+export type SailLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** Cargo item kinds carried in a ship's hold. */
 export type CargoKind = 'fish' | 'materials' | 'trade_goods' | 'treasure';
@@ -90,6 +90,11 @@ export interface SwimmerPublic {
   climbRemainingSec: number;
   /** Packed Appearance of the swimmer. */
   look: number;
+  /** Standing on an island's dry land (walking, not swimming). Absent = false. */
+  ashore?: boolean;
+  /** Diving under the surface, and how deep (m). Absent = at the surface. */
+  diving?: boolean;
+  depth?: number;
   /** Spec §1: the shark hunting this swimmer, if any (rules/shark.ts sharkPose places it relative to the swimmer). */
   shark?: { stage: 'circling' | 'attack'; sec: number; seed: number };
 }
@@ -167,6 +172,8 @@ export interface ShipPublic {
   alert?: 'calm' | 'alert' | 'fleeing';
   /** Perfect-centre SABOTAGE: this ship is being seized by a boarding party (rules/seize.ts). Absent otherwise. */
   seize?: SeizePublic;
+  /** Moored (or mooring) alongside an island pier (docking.ts): the island, the side of the pier and whether it has arrived. */
+  docked?: { islandId: string; side: 1 | -1; moored: boolean };
 }
 
 /** A boarding party is taking this ship (set on the TARGET ship while the seize sequence runs). Every client turns it
@@ -280,6 +287,8 @@ export interface PlayerProfile {
   /** Ships seized with a perfect-centre SABOTAGE, sellable to any merchant at sea. Reset each war (like gold).
    *  Optional: older servers / saves lack it. */
   prizeShips?: PrizeShip[];
+  /** Campaign "The Drowned Crown" progress. Permanent (survives wars). Optional: older saves lack it. */
+  campaign?: import('./campaign.js').CampaignProgress;
 }
 
 export interface FactionScore { faction: FactionId; score: number; players: number }
@@ -308,6 +317,8 @@ export interface VoyageResult {
   shipClass?: ShipClassId;
   rewardMult?: number;
   bonusGold?: number;
+  /** Set when this voyage was a campaign stage run. */
+  stage?: import('./campaign.js').StageResult;
 }
 
 export function emptyCargo(): Cargo {

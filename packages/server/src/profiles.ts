@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import {
   FACTION_IDS, LOBBY, SHIP_CLASS_ORDER, WAR, PRIZE_POOL, PRIZE_VALUE, emptySkills, defaultLook, isValidLook, type WarHistoryEntry, type FactionId, type PlayerProfile, type WarInfo,
-  type PrizeShip, type ShipClassId,
+  type PrizeShip, type ShipClassId, type CampaignProgress, STAGE_COUNT, ENDINGS, emptyCampaign,
 } from '@ahoy/shared';
 import { randId, randToken } from './util.js';
 
@@ -123,6 +123,7 @@ export class ProfileStore {
       reputation: 0, xp: 0, skills: emptySkills(), account: null, tutorialDone: false,
       stats: { voyages: 0, extractions: 0, sinks: 0, shipsSunk: 0, goldEarned: 0 },
       prizeShips: [],
+      campaign: emptyCampaign(),
     };
     const token = randToken();
     this.profiles.set(profile.id, profile);
@@ -181,7 +182,18 @@ function normalizeProfile(p: PlayerProfile): PlayerProfile {
       shipsSunk: Number(s.shipsSunk) || 0, goldEarned: Number(s.goldEarned) || 0,
     },
     prizeShips: normalizePrizes(p.prizeShips),
+    campaign: normalizeCampaign(p.campaign),
   };
+}
+
+/** Saved campaign progress: clamp the stage count, keep string titles, validate the ending. */
+export function normalizeCampaign(c: unknown): CampaignProgress {
+  const raw = (c && typeof c === 'object' ? c : {}) as Partial<CampaignProgress>;
+  const cleared = Math.max(0, Math.min(STAGE_COUNT, Math.floor(Number(raw.cleared) || 0)));
+  const titles = Array.isArray(raw.titles) ? raw.titles.filter((t: unknown): t is string => typeof t === 'string').slice(-20) : [];
+  const ending = raw.ending && raw.ending in ENDINGS ? raw.ending : null;
+  const subs = Array.isArray(raw.subs) ? [...new Set(raw.subs.filter((t: unknown): t is string => typeof t === 'string' && /^\d+\.[a-z]$/.test(t)))].slice(0, 200) : [];
+  return { cleared, titles, ending, subs };
 }
 
 /** Saved prize ships: keep well-formed entries only, offers clamped to their class range, no duplicate ids. */
