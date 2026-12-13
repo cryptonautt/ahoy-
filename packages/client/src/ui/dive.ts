@@ -2,7 +2,7 @@
 // (species you have seen, remembered per device) and a touch dive button. The server judges diving (DIVE in shared
 // islands.ts); this file only sends `{ t: 'dive' }` and shows what the snapshot says.
 // Keys: V dive / surface (while overboard; on a ship V is still the on-deck view), L wildlife log.
-import { ANIMALS, ANIMAL_IDS, DIVE, SPECIES, SPECIES_IDS, islandNear, observableSpecies, seabedDepth, spottableAnimals, type AnimalId, type SpeciesId } from '@ahoy/shared';
+import { ANIMALS, ANIMAL_IDS, DIVE, SPECIES, SPECIES_IDS, islandNear, inIslandShallows, observableSpecies, seabedDepth, surfaceSpecies, spottableAnimals, type AnimalId, type SpeciesId } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { button, h, setHidden } from './dom';
@@ -42,7 +42,7 @@ export function newAnimals(known: ReadonlySet<AnimalId>, seen: readonly AnimalId
 
 /** Where an undiscovered animal can be found, for the log. */
 export const ANIMAL_HABITAT: Record<(typeof ANIMALS)[AnimalId]['habitat'], string> = {
-  village: 'island villages and farms', forest: 'the island forests', beach: 'the beaches', highland: 'the high ground', coast_air: 'the sky over the coast',
+  village: 'island villages and farms', forest: 'the island forests', beach: 'the beaches', highland: 'the high ground', coast_air: 'the sky over the coast', wilds: 'the wild corners of one island or another',
 };
 
 /** Breath bar fill (0..1) and a state class for its colour. Pure. */
@@ -108,13 +108,12 @@ export class DiveUI {
     this.net.send({ t: 'dive', on: !sw.diving });
   }
 
-  private discover(x: number, z: number, depth: number): void {
+  private discover(x: number, z: number, depth: number, surface = false): void {
     const now = performance.now();
     if (now < this.nextDiscover) return;
     this.nextDiscover = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
-    for (const id of newSpecies(this.known, observableSpecies(x, z, depth, worldT))) {
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
+    for (const id of newSpecies(this.known, surface ? surfaceSpecies(x, z, worldT) : observableSpecies(x, z, depth, worldT))) {
       this.known.add(id);
       this.store.toast(`New species: ${SPECIES[id].name}. ${SPECIES[id].blurb}`, 'good');
       this.lastLogKey = '';
@@ -127,13 +126,12 @@ export class DiveUI {
     const now = performance.now();
     if (now < this.nextSpot) return;
     this.nextSpot = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
     const fresh = newAnimals(this.knownAnimals, spottableAnimals(x, z, worldT));
     if (fresh.length === 0) return;
     for (const id of fresh) {
       this.knownAnimals.add(id);
-      this.store.toast(`New animal: ${ANIMALS[id].name}. ${ANIMALS[id].blurb}`, 'good');
+      this.store.toast(`${ANIMALS[id].creature ? 'New encounter' : 'New animal'}: ${ANIMALS[id].name}. ${ANIMALS[id].blurb}`, 'good');
     }
     this.lastLogKey = '';
     try { this.storage?.setItem(ANIMALS_KEY, JSON.stringify([...this.knownAnimals])); } catch { /* private mode */ }
@@ -172,6 +170,7 @@ export class DiveUI {
     if (sw && !sw.ashore) {
       const water = seabedDepth(sw.x, sw.z);
       if (diving) hint = b4(snap?.you?.swimmer?.breath) ? 'Low on air: press V to surface!' : 'Press V to surface';
+      else if (inIslandShallows(sw.x, sw.z)) hint = water >= DIVE.minWater ? 'Safe island shallows: swim, or press V to dive' : 'Safe island shallows: look for fish and turtles';
       else if (water >= DIVE.minWater && (snap?.you?.swimmer?.breath ?? DIVE.maxBreath) >= 5) hint = 'Press V to dive and look for wildlife';
       else if (water < DIVE.minWater) hint = 'Too shallow to dive here';
     } else if (sw?.ashore) hint = isl ? `Ashore on ${isl.name}` : 'Ashore';
@@ -179,7 +178,11 @@ export class DiveUI {
     setHidden(this.hint, !hint);
 
     if (sw?.diving) this.discover(sw.x, sw.z, sw.depth ?? 0);
-    else if (sw?.ashore) this.spot(sw.x, sw.z);
+    else if (sw) {
+      // At the surface or wading: reef life can be seen through the shallows without diving.
+      this.discover(sw.x, sw.z, 0, true);
+      if (sw.ashore) this.spot(sw.x, sw.z);
+    }
     this.renderLog();
   }
 
@@ -206,7 +209,7 @@ export class DiveUI {
         button('×', 'ui-icon-btn', () => this.setLogOpen(false), { 'aria-label': 'Close' })),
       h('h4', 'dive-log-sec', null, `Sea life · ${this.known.size} / ${SPECIES_IDS.length}`),
       h('ul', null, null, ...rows),
-      h('h4', 'dive-log-sec', null, `Island animals · ${this.knownAnimals.size} / ${ANIMAL_IDS.length}`),
+      h('h4', 'dive-log-sec', null, `Island animals and strangers · ${this.knownAnimals.size} / ${ANIMAL_IDS.length}`),
       h('ul', null, null, ...animalRows));
   }
 }

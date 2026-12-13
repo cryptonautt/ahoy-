@@ -1,8 +1,8 @@
 // Server-side ship model, construction, public/private views, and motion physics.
 // ServerShip is plain JSON-serializable data (voyage persistence relies on it — TASKS seam 5).
 import {
-  SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
-  factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
+  SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, SPEED5_SAIL_LEVEL, SPEED5_TURN_FACTOR, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
+  factionMods, headingRate, wrapAngle, defaultLook, npcLook, npcShipDesign, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
   type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos, type RepairKind,
 } from '@ahoy/shared';
@@ -80,6 +80,8 @@ export interface ServerShip {
   salvageAccum: number;
   /** Campaign story ship (server/src/campaign.ts): which stage run owns it. Never respawns when sunk. */
   story?: { playerId: string; stage: number };
+  /** Moored (or easing into a berth) at an island pier (docking.ts). */
+  dock?: { islandId: string; side: 1 | -1; phase: 'mooring' | 'moored'; t: number; from: { x: number; z: number; heading: number } } | null;
   harborHitTimer: number;
   outOfAmmoTimer: number;
   launchedAt: number;
@@ -154,7 +156,8 @@ export function createShip(opts: {
   // v4 (AMMO_RACK, off by default): the rack starts full, carved out of the launch magazine.
   const rack = rackActive({ isNpc: opts.faction === 'npc' }) ? Math.max(0, Math.min(rackMax(opts.shipClass), opts.ammo)) : 0;
   return {
-    shipDesign: opts.shipDesign ?? 'classic',
+    // NPC captains sail the downloaded hulls (shared ship-designs.ts); a player without a pick gets the classic.
+    shipDesign: opts.shipDesign ?? (opts.faction === 'npc' ? npcShipDesign(opts.id) : 'classic'),
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
     hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,
@@ -271,7 +274,7 @@ export function stepMotion(ship: ServerShip, dt: number, helmBonus = 1, speedMul
   const accel = cls.acceleration * helmBonus;
   if (ship.speed < target) ship.speed = Math.min(target, ship.speed + accel * dt);
   else ship.speed = Math.max(target, ship.speed - cls.acceleration * SERVER.decelFactor * dt);
-  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus) * dt);
+  if (!ship.sinking) ship.heading = wrapAngle(ship.heading + headingRate(ship.steer, cls.turnRate * mods.turn * sab.turn * helmBonus * (ship.sail >= SPEED5_SAIL_LEVEL ? SPEED5_TURN_FACTOR : ship.sail === SPEED5_SAIL_LEVEL - 1 ? 0.9 : 1)) * dt);
   ship.x += Math.sin(ship.heading) * ship.speed * dt;
   ship.z += Math.cos(ship.heading) * ship.speed * dt;
   const half = WORLD_SIZE / 2 - SERVER.worldEdgeMargin;
@@ -314,6 +317,7 @@ export function toPublic(ship: ServerShip, context?: { look(id: string): number;
     waterLevel: round(ship.waterLevel, 3), sail: ship.sail, sinking: ship.sinking,
     crewCount: ship.crew.length, isNpc: ship.isNpc,
     ...(ship.isNpc ? {} : { autoFire: ship.autoFire !== false }),
+    ...(ship.dock ? { docked: { islandId: ship.dock.islandId, side: ship.dock.side, moored: ship.dock.phase === 'moored' } } : {}),
     ...(ship.isNpc && ship.npc ? { alert: alertState(ship.npc) } : {}),
     holes: ship.holes.map(holePublic), sailDamage: round(ship.sailDamage, 3),
     sabotage: ship.sabotage

@@ -42,6 +42,7 @@ const http = createServer((req, res) => {
   if (req.method === 'HEAD') { res.end(); return; }
   createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
+const SNAPSHOT_BACKLOG_BYTES = 64 * 1024;
 const wss = new WebSocketServer({ noServer: true, maxPayload: SERVER.maxPayload });
 const counts = new Map<string, number>();
 http.on('upgrade', (req, socket, head) => {
@@ -60,6 +61,8 @@ http.on('upgrade', (req, socket, head) => {
     const conn = game.connect((msg: ServerMessage) => {
       if (ws.readyState === WebSocket.OPEN) {
         if (ws.bufferedAmount > SERVER.maxPayload * 128) { ws.terminate(); return; }
+        // A slow client's send queue only grows (stale snapshots pile up and play back as lag); drop this one, the next is fresher.
+        if (msg.t === 'snapshot' && ws.bufferedAmount > SNAPSHOT_BACKLOG_BYTES) return;
         ws.send(encode(msg));
       }
     }, () => ws.close(), ip);

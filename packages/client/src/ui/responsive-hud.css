@@ -444,3 +444,7 @@ html:not([data-touch-controls="on"]) .ahoy-ui .hud-compact .popover {
 
 /* NPC crew panel: opens the NPC crew guide (tutorial/index.ts). */
 .ahoy-ui .npc-pop .npc-guide-btn { align-self: flex-start; margin-top: 8px; }
+
+/* Weapon-action button (desktop HUD): crimson steel, with a clear pressed state. Touch has its own copy in world/touch.ts. */
+.hud-ctx-btn.ctx-weapon { background: linear-gradient(#b8453a, #6a1c18); border-color: rgba(255,220,200,.55); font-weight: 700; }
+.hud-ctx-btn.ctx-weapon.pressed { transform: scale(.94); filter: brightness(1.3); box-shadow: 0 0 12px rgba(255,120,90,.75); }

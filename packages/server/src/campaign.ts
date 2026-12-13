@@ -3,7 +3,7 @@
 // objective each tick, spawns story ships, sends hails + live progress to the captain, and on extraction decides
 // whether the stage is cleared and pays the reward. Clients never report progress; they only display it.
 import {
-  DIVE, FACTION_IDS, HARBOR_POSITIONS, SEABED_CHESTS, islandById, landAt, observableSpecies, villageOf, spottableAnimals, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
+  DIVE, FACTION_IDS, HARBOR_POSITIONS, SEABED_CHESTS, islandById, landAt, pushOffIslands, observableSpecies, villageOf, spottableAnimals, onPier, atmosphereAt, SHIP_CLASS_ORDER, SHIP_CLASSES, STAGES, ENDINGS, addCargo, awardXp, cargoUsed, emptyCampaign,
   objectiveList, relativeClass, stageById, stageUnlocked,
   type CampaignEnding, type CampaignRunPublic, type GameEvent, type Hail, type Objective, type Place, type SpawnSpec,
   type StageDef, type StageResult, type SubKind,
@@ -53,6 +53,8 @@ interface Run {
   /** Island animal species spotted on foot: this objective, and the whole voyage. */
   spotted: Set<string>;
   spottedAll: Set<string>;
+  /** The ship was moored on the previous tick (so a mooring is counted once). */
+  wasMoored: boolean;
 }
 
 export class CampaignDirector implements StoryTap {
@@ -69,7 +71,7 @@ export class CampaignDirector implements StoryTap {
     const run: Run = {
       playerId: player.id, shipId: ship.id, stage, objs: objectiveList(stage), idx: 0, objSec: 0, count: 0, clock: 0,
       pending: [], spawned: [], all: new Set(), huntClock: 0, sent: '', looted: false,
-      subCount: stage.subs.map(() => 0), subDone: stage.subs.map(() => false), total: 0, seen: new Set(), seenAll: new Set(), spotted: new Set(), spottedAll: new Set(),
+      subCount: stage.subs.map(() => 0), subDone: stage.subs.map(() => false), total: 0, seen: new Set(), seenAll: new Set(), spotted: new Set(), spottedAll: new Set(), wasMoored: false,
     };
     this.runs.set(player.id, run);
     this.begin(run, ship);
@@ -186,7 +188,10 @@ export class CampaignDirector implements StoryTap {
       if (!ship || ship.sinking || ship.captainId !== run.playerId) { this.end(run.playerId); continue; }
       run.objSec += dt; run.total += dt;
       this.watchDiver(run, dt);
-      this.watchWalker(run);
+      this.watchWalker(run, dt);
+      const moored = ship.dock?.phase === 'moored';
+      if (moored && !run.wasMoored) this.bump(run, 'dock', 1);
+      run.wasMoored = !!moored;
       this.releaseSpawns(run, ship);
       this.hunt(run, ship, dt);
       let guard = 0;
@@ -198,10 +203,14 @@ export class CampaignDirector implements StoryTap {
   }
 
   /** On foot ashore: which island animals are within a few strides (for `spot` objectives and `animals` sub-missions). */
-  private watchWalker(run: Run): void {
+  private watchWalker(run: Run, dtSec: number): void {
     const sw = this.swimmer(run);
     if (!sw || !sw.ashore || sw.state.phase !== 'swimming') return;
-    for (const sp of spottableAnimals(sw.state.x, sw.state.z, this.game.now() / 1000)) {
+    // After dark and in the rain the island looks different: count the time ashore for the weather sub-missions.
+    const sky = atmosphereAt(this.game.now());
+    if (sky.daylight < 0.25) this.bump(run, 'night', dtSec);
+    if (sky.rain > 0.45 || sky.storm > 0.3) this.bump(run, 'storm', dtSec);
+    for (const sp of spottableAnimals(sw.state.x, sw.state.z, this.game.now() / 1000, sky)) {
       run.spotted.add(sp);
       if (run.spottedAll.has(sp)) continue;
       run.spottedAll.add(sp);
@@ -238,9 +247,10 @@ export class CampaignDirector implements StoryTap {
     let done = false;
     switch (o.kind) {
       case 'reach': { const p = this.resolve(o.place, ship); done = !!p && dist(ship, p) <= (o.r ?? 80); break; }
+      case 'dock': done = ship.dock?.phase === 'moored' && !!o.place && 'island' in o.place && ship.dock.islandId === o.place.island; break;
       case 'landfall': {
         const sw = this.swimmer(run);
-        const isl = sw && sw.ashore ? landAt(sw.state.x, sw.state.z) : null;
+        const isl = sw && sw.ashore ? (landAt(sw.state.x, sw.state.z) ?? onPier(sw.state.x, sw.state.z)) : null;
         done = !!isl && isl.id === (o.place && 'island' in o.place ? o.place.island : '');
         break;
       }
@@ -263,7 +273,7 @@ export class CampaignDirector implements StoryTap {
       case 'hold': {
         if (o.ashore) {
           const sw = this.swimmer(run);
-          const isl = sw && sw.ashore ? landAt(sw.state.x, sw.state.z) : null;
+          const isl = sw && sw.ashore ? (landAt(sw.state.x, sw.state.z) ?? onPier(sw.state.x, sw.state.z)) : null;
           if (isl && o.place && 'island' in o.place && isl.id === o.place.island) run.clock += dt;
           else if (isl && o.place && 'village' in o.place) {
             const v = villageOf(o.place.village);
@@ -373,7 +383,9 @@ export class CampaignDirector implements StoryTap {
       const f = ship.faction === 'npc' ? null : ship.faction;
       if (!f) return null;
       const h = HARBOR_POSITIONS[f];
-      return { x: h.x * place.harbor, z: h.z * place.harbor };
+      // A point on the harbour's line to the centre. Since the islands grew, it can fall on one: move it out to sea.
+      const p = pushOffIslands(h.x * place.harbor, h.z * place.harbor, 40);
+      return { x: p.x, z: p.z };
     }
     if ('village' in place) { const v = villageOf(place.village); return v ? { x: v.x, z: v.z } : null; }
     if ('island' in place) { const isl = islandById(place.island); return isl ? { x: isl.x, z: isl.z } : null; }
