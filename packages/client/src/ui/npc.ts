@@ -58,8 +58,8 @@ export class NpcPanel {
     const list = h('div', 'npc-rows');
     for (const st of NPC_STATIONS) {
       const count = h('span', 'stepper-value', null, '0');
-      const minus = button('−', 'btn btn-step', () => this.bump(st, -1), { 'aria-label': `Fewer NPCs at ${NPC_STATION_LABEL[st]}` });
-      const plus = button('+', 'btn btn-step', () => this.bump(st, 1), { 'aria-label': `More NPCs at ${NPC_STATION_LABEL[st]}` });
+      const minus = button('−', 'ui-btn is-sm btn-step', () => this.bump(st, -1), { 'aria-label': `Fewer NPCs at ${NPC_STATION_LABEL[st]}` });
+      const plus = button('+', 'ui-btn is-sm btn-step', () => this.bump(st, 1), { 'aria-label': `More NPCs at ${NPC_STATION_LABEL[st]}` });
       const note = h('span', 'npc-note');
       const el = h('div', `npc-row st-${st}`, null,
         h('span', 'npc-st', null, html(ICONS[st]), h('span', null, null, NPC_STATION_LABEL[st])),
@@ -81,10 +81,13 @@ export class NpcPanel {
       h('p', 'muted small npc-foot', null,
         `NPCs work at ${Math.round(NPC_CREW.efficiency * 100)}% of a sailor and add ${Math.round(NPC_CREW.hungerPerNpc * 100)}% hunger each. They never take the helm.`));
 
-    const close = button(html(ICONS.close), 'icon-btn', () => this.setOpen(false), { 'aria-label': 'Close NPC crew', title: 'Close (N / Esc)' });
+    const close = button(html(ICONS.close), 'ui-icon-btn is-sm', () => this.setOpen(false), { 'aria-label': 'Close NPC crew', title: 'Close (N / Esc)' });
     this.el = h('section', 'popover npc-pop panel interactive', { role: 'dialog', 'aria-label': 'NPC crew' },
       h('div', 'panel-head', null, h('span', 'panel-title', null, html(ICONS.npc), ' NPC crew'), close),
-      h('div', 'popover-body', null, this.emptyEl, this.bodyEl),
+      h('div', 'popover-body', null, this.emptyEl, this.bodyEl,
+        // tutorial/index.ts: the NPC crew guide (highlights each button to press).
+        button('How does NPC crew work?', 'ui-btn is-sm npc-guide-btn',
+          () => window.dispatchEvent(new CustomEvent('ahoy:guide-start', { detail: { guide: 'crew' } })))),
       h('div', 'popover-foot muted small', null, h('kbd', null, null, 'N'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
     this.el.hidden = true;
   }

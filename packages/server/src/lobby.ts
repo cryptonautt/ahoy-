@@ -1,6 +1,6 @@
 // Lobby actions (GDD §15.1): faction choice, ammo packs, crafting, launch, join crew.
 import {
-  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft,
+  FACTIONS, HARBOR_POSITIONS, HARBOR_RADIUS, LOBBY, SHIP_CLASSES, NPC_CREW, canCraft, bindOf, bindPointById, islandById, VOYAGE,
   type ClientMessage,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
@@ -13,7 +13,8 @@ export function handleLobbyMessage(game: Game, player: Player, msg: ClientMessag
     case 'choose_faction': chooseFaction(game, player, msg.faction); return true;
     case 'buy_ammo_pack': buyAmmoPacks(game, player, msg.count); return true;
     case 'craft_ship': craftShip(game, player, msg.shipClass); return true;
-    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0, msg.shipDesign); return true;
+    case 'launch': launch(game, player, msg.shipClass, msg.npcCrew ?? 0, msg.shipDesign, msg.stage); return true;
+    case 'campaign_ending': game.campaign.chooseEnding(player, msg.choice); return true;
     case 'join_crew': joinCrew(game, player, msg.shipId); return true;
     default: return false;
   }
@@ -59,10 +60,11 @@ function craftShip(game: Game, player: Player, shipClass: Parameters<typeof canC
   game.log(`${p.name} crafted a ${s.displayName}`);
 }
 
-function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number, shipDesign: import('@ahoy/shared').ShipDesignId = 'classic'): void {
+function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraft>[1], npcCrew: number, shipDesign: import('@ahoy/shared').ShipDesignId = 'classic', stage?: number): void {
   if (!inLobby(game, player)) return;
   const p = player.profile;
   if (!p.faction) { game.error(player, 'Choose a faction first'); return; }
+  if (stage !== undefined) { const why = game.campaign.canStart(player, stage); if (why) { game.error(player, why); return; } }
   if (!p.ownedShips.includes(shipClass)) { game.error(player, `You do not own a ${SHIP_CLASSES[shipClass].displayName}`); return; }
   const cls = SHIP_CLASSES[shipClass];
   if (!Number.isInteger(npcCrew) || npcCrew < 0 || npcCrew >= cls.crewCapacity) { game.error(player, 'Invalid NPC crew count'); return; }
@@ -81,13 +83,21 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
   const dx = -h.x / len, dz = -h.z / len;
   const out = HARBOR_RADIUS + 15 + rand(game.rng, 0, 15);
   const lat = rand(game.rng, -35, 35);
+  // Campaign stages may start you out at sea (stage 1: pulled from the water), heading for your harbor.
+  const stageStart = stage !== undefined ? game.campaign.startPoint(stage, p.faction) : null;
+  // Home port (voyage loop): a player bound to an island lighthouse starts their voyage in the open sea off that island.
+  const bind = stageStart ? undefined : bindPointById(bindOf(game.land.progress(player.id).flags));
+  const bindIsle = bind ? islandById(bind.islandId) : undefined;
+  const sx = stageStart ? stageStart.x : bind ? bind.seaX : h.x + dx * out + -dz * lat, sz = stageStart ? stageStart.z : bind ? bind.seaZ : h.z + dz * out + dx * lat;
   const ship = createShip({
     id: randId('s_', 4), name: `${p.name}'s ${cls.displayName}`, faction: p.faction, shipClass,
-    x: h.x + dx * out + -dz * lat, z: h.z + dz * out + dx * lat,
-    heading: Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
+    x: sx, z: sz,
+    heading: stageStart ? Math.atan2(h.x - sx, h.z - sz) : bind && bindIsle ? Math.atan2(sx - bindIsle.x, sz - bindIsle.z) : Math.atan2(dx, dz) + rand(game.rng, -0.15, 0.15),
     ammo: maxAmmo, maxAmmo, now, npcCrew, shipDesign,
   });
   p.gold -= hireCost;
+  // Wright Tolliver's hull plating (voyage loop side quest): a permanent bonus on every ship this player launches.
+  if (game.land.itemCount(player.id, 'hull_plating') > 0) { ship.maxHull = Math.round(ship.maxHull * (1 + VOYAGE.shipwright.hullBonusFrac)); ship.hull = ship.maxHull; }
   ship.captainId = player.id;
   ship.crew.push({ playerId: player.id, name: p.name, station: 'helm', isCaptain: true });
   game.world.addShip(ship);
@@ -97,6 +107,7 @@ function launch(game: Game, player: Player, shipClass: Parameters<typeof canCraf
   player.ackSeq = 0;
   game.profileChanged(player);
   game.sendTo(player, { t: 'voyage_start', shipId: ship.id, station: 'helm' });
+  if (stage !== undefined) game.campaign.start(player, ship, stage);
   game.log(`${p.name} launched ${ship.id} (${cls.displayName}, ammo ${maxAmmo})`);
 }
 

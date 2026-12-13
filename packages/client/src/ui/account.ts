@@ -16,13 +16,25 @@ function field(label: string, input: HTMLInputElement): HTMLElement {
 }
 
 function textInput(attrs: Record<string, string | number>): HTMLInputElement {
-  const i = h('input', 'acct-input', { spellcheck: 'false', autocapitalize: 'off', ...attrs });
+  const i = h('input', 'acct-input', { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', ...attrs });
   // Keep lobby/UI hotkeys out of the fields; Esc just leaves the field.
   i.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape') i.blur();
   });
+  i.addEventListener('focus', () => keepInView(i));
   return i;
+}
+
+/**
+ * Touch screens: once the on-screen keyboard has slid up (and the platform layer has shrunk the lobby to --vvh), bring
+ * the field back to the middle of its scrolling panel so it is not hidden under the keyboard.
+ */
+function keepInView(el: HTMLElement): void {
+  if (typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches) return;
+  for (const ms of [120, 450]) {
+    window.setTimeout(() => { if (document.activeElement === el) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, ms);
+  }
 }
 
 export function validateUsername(u: string): string | null {
@@ -49,9 +61,9 @@ export class AccountPanel {
   private loginForm: HTMLFormElement;
   private regUser = textInput({ type: 'text', maxlength: ACCOUNTS.usernameMax, autocomplete: 'username', placeholder: 'e.g. Rook_42' });
   private regPass = textInput({ type: 'password', maxlength: ACCOUNTS.passwordMax, autocomplete: 'new-password' });
-  private regConfirm = textInput({ type: 'password', maxlength: ACCOUNTS.passwordMax, autocomplete: 'new-password' });
+  private regConfirm = textInput({ type: 'password', maxlength: ACCOUNTS.passwordMax, autocomplete: 'new-password', enterkeyhint: 'go' });
   private loginUser = textInput({ type: 'text', maxlength: ACCOUNTS.usernameMax, autocomplete: 'username' });
-  private loginPass = textInput({ type: 'password', maxlength: ACCOUNTS.passwordMax, autocomplete: 'current-password' });
+  private loginPass = textInput({ type: 'password', maxlength: ACCOUNTS.passwordMax, autocomplete: 'current-password', enterkeyhint: 'go' });
   private regError = h('div', 'acct-error', { role: 'alert' });
   private loginError = h('div', 'acct-error', { role: 'alert' });
   private regSubmit: HTMLButtonElement;
@@ -63,7 +75,7 @@ export class AccountPanel {
     this.tabReg = button('Register', 'tab', () => this.setTab('register'));
     this.tabLogin = button('Log in', 'tab', () => this.setTab('login'));
 
-    this.regSubmit = button('Create account', 'btn btn-primary btn-small', () => {}, { type: 'submit' });
+    this.regSubmit = button('Create account', 'ui-btn is-primary', () => {}, { type: 'submit' });
     this.regForm = h('form', 'acct-form', { novalidate: true },
       field('Username', this.regUser),
       field('Password', this.regPass),
@@ -74,7 +86,7 @@ export class AccountPanel {
       h('div', 'acct-actions', null, this.regSubmit));
     this.regForm.addEventListener('submit', (e) => { e.preventDefault(); this.register(); });
 
-    this.loginSubmit = button('Log in', 'btn btn-primary btn-small', () => {}, { type: 'submit' });
+    this.loginSubmit = button('Log in', 'ui-btn is-primary', () => {}, { type: 'submit' });
     this.loginForm = h('form', 'acct-form', { novalidate: true },
       field('Username', this.loginUser),
       field('Password', this.loginPass),
@@ -96,7 +108,7 @@ export class AccountPanel {
     this.userView = h('div', 'acct-user', null,
       h('div', 'acct-signed', null, html(ICONS.user), h('span', null, null, 'Signed in as '), this.accountName),
       h('p', 'muted small', null, 'Your progress is saved to your account. Log in with it on any device.'),
-      h('div', 'acct-actions', null, button('Log out', 'btn btn-small btn-ghost acct-logout', () => this.confirmLogout())));
+      h('div', 'acct-actions', null, button('Log out', 'ui-btn is-sm acct-logout', () => this.confirmLogout())));
 
     this.el = h('section', 'card account-section', null,
       h('h3', 'card-title', null, 'Account'),

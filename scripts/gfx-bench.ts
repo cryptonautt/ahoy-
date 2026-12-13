@@ -49,13 +49,27 @@ if (process.argv.includes('--fixture-server')) {
   await main();
 }
 
+/** Terminate only the process tree owned by this harness (including Vite/esbuild and Chrome helpers). */
+async function killOwned(p: ChildProcess) {
+  if (!p.pid || p.exitCode !== null || p.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    await new Promise<void>(resolve => {
+      const killer = spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const timeout = setTimeout(() => { killer.kill(); resolve(); }, 5000);
+      const done = () => { clearTimeout(timeout); resolve(); };
+      killer.once('exit', done); killer.once('error', done);
+    });
+  }
+  if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
+}
+
 async function freePort(excluded: number[]) {
   for (;;) {
     const port = await new Promise<number>((res, rej) => {
       const s = createServer(); s.on('error', rej);
       s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(e => e ? rej(e) : res(p)); });
     });
-    if (![5173, 5193, 5196, ...excluded].includes(port)) return port;
+    if (!(port >= 5711 && port <= 5762) && ![5173, 5193, 5196, 8811, 5811, 8821, 5821, 8831, 5831, 8841, 5841, 8940, 8941, 8942, ...excluded].includes(port)) return port;
   }
 }
 
@@ -66,18 +80,30 @@ async function main() {
   assert(Number.isFinite(seconds) && seconds >= 1 && seconds <= 300, '--seconds must be 1..300');
   assert(Number.isInteger(count) && count >= 4 && count <= 64, '--bots must be 4..64 (all four factions)');
   assert(qualities.length > 0 && new Set(qualities).size === qualities.length && qualities.every(q => ['low', 'medium', 'high'].includes(q)), 'Invalid/duplicate quality');
+  const mobile = process.argv.includes('--mobile');
+  const match = /^(\d+)x(\d+)$/i.exec(opt('viewport', '1280x800'));
+  assert(match, '--viewport must be WxH');
+  const width = Number(match[1]), height = Number(match[2]);
+  const dpr = Number(opt('dpr', '1')), throttle = Number(opt('cpu-throttle', '1'));
+  const warmupRuns = Number(opt('warmup-runs', mobile ? '1' : '0'));
+  assert(width > 0 && height > 0 && width <= 16384 && height <= 16384, 'Invalid viewport dimensions');
+  assert(Number.isFinite(dpr) && dpr > 0 && dpr <= 8, '--dpr must be >0 and <=8');
+  assert(Number.isFinite(throttle) && throttle >= 1, '--cpu-throttle must be >=1');
+  assert(Number.isInteger(warmupRuns) && warmupRuns >= 0 && warmupRuns <= 20, '--warmup-runs must be 0..20');
+  const viewport = { width, height, dpr };
   const hardware = process.argv.includes('--hardware');
   const out = resolve(opt('out', join(tmpdir(), `ahoy-gfx-${Date.now()}`)));
   mkdirSync(out, { recursive: true });
   const report: any = { schema: 1, date: new Date().toISOString(), seconds, bots: count, hardwareRequested: hardware,
-    device: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model }, viewport: { width: 1280, height: 800, dpr: 1 }, results: [] };
+    device: { platform: platform(), arch: arch(), cpu: cpus()[0]?.model }, viewport, dpr, mobile, throttle, warmupRuns, results: [] };
   const save = () => writeFileSync(join(out, 'benchmark.json'), JSON.stringify(report, null, 2));
   try {
+    for (let i = 0; i < warmupRuns; i++) { console.log(`Discarded warmup ${i + 1}/${warmupRuns}`); await run(qualities[0], true); }
     for (const quality of qualities) { report.results.push(await run(quality)); save(); }
   } catch (e) { report.error = String(e); process.exitCode = 1; console.error(e); }
   finally { save(); console.log(`Artifacts: ${out}`); }
 
-  async function run(quality: string) {
+  async function run(quality: string, discard = false) {
     const scratch = mkdtempSync(join(tmpdir(), 'ahoy-gfx-'));
     const gamePort = await freePort([]), vitePort = await freePort([gamePort]), cdpPort = await freePort([gamePort, vitePort]);
     const children: ChildProcess[] = [], connections: CDP[] = [], bots: Bot[] = [];
@@ -184,12 +210,7 @@ async function main() {
       for (const b of bots) b.socket.terminate();
       if (browser?.ws.readyState === WebSocket.OPEN) await browser.call('Browser.close').catch(() => {});
       for (const c of connections) c.close();
-      await Promise.all(children.map(async p => {
-        if (!p.pid || p.exitCode !== null || p.signalCode !== null) return;
-        p.kill('SIGTERM');
-        await Promise.race([new Promise<void>(res => p.once('exit', () => res())), delay(1500)]);
-        if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
-      }));
+      await Promise.all(children.map(killOwned));
     }
     const signal = () => { void stop().finally(() => process.exit(1)); };
     process.once('SIGINT', signal); process.once('SIGTERM', signal);
@@ -215,10 +236,12 @@ async function main() {
       const targets = await (await http(`http://127.0.0.1:${cdpPort}/json/list`)).json() as any[];
       const page = new CDP(targets.find(t => t.id === target.targetId).webSocketDebuggerUrl); await page.ready();
       for (const domain of ['Runtime', 'Page', 'Network', 'Performance']) await page.call(`${domain}.enable`);
-      await page.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile, screenWidth: width, screenHeight: height });
+      await page.call('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 });
+      await page.call('Emulation.setCPUThrottlingRate', { rate: throttle });
       await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `
         localStorage.setItem('ahoy.name','GfxObserver');
-        localStorage.setItem('ahoy.settings',JSON.stringify({quality:${JSON.stringify(quality)},muted:true,tutorialPromptDismissed:true}));
+        localStorage.setItem('ahoy.settings',JSON.stringify({quality:${JSON.stringify(quality)},muted:true,tutorialPromptDismissed:true,touchControls:${JSON.stringify(mobile ? 'on' : 'auto')}}));
         window.__ahoyNoAutoQuality=true;
         window.__gfxFrames={active:false,frames:[],last:null,hidden:false};
         function record(t){const r=window.__gfxFrames;if(r.active){if(r.last!==null)r.frames.push(t-r.last);r.last=t;r.hidden ||= document.hidden;}else r.last=null;requestAnimationFrame(record);}requestAnimationFrame(record);
@@ -231,7 +254,7 @@ async function main() {
       timer = setInterval(() => bots.forEach(b => b.tick()), 100);
       await until(async () => bots.every(b => b.active && b.snapshot?.you?.ship.npcCrew === SHIP_CLASSES[b.shipClass].crewCapacity - 1) && (page.snapshot?.ships.filter(s => s.name.startsWith('GfxBot')).length ?? 0) === count, 'full crews inside observer interest radius');
       // Wider chase view through normal camera input; unchanged across tiers.
-      for (let i = 0; i < 3; i++) await page.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY: 300 });
+      for (let i = 0; i < 3; i++) await page.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: width / 2, y: height / 2, deltaX: 0, deltaY: 300 });
       await delay(5000);
       const metrics = async () => Object.fromEntries((await page.call('Performance.getMetrics')).metrics.map((m: any) => [m.name, m.value]));
       const before = await metrics();
@@ -264,14 +287,16 @@ async function main() {
       if (!samples.some(s => s.projectiles > 0)) warnings.push('No projectiles sampled; battle workload unverified.');
       if (!samples.some(s => s.visibleShipLabels > 1)) warnings.push('No other ship labels visible; inspect screenshot/camera.');
       if (errors.length) warnings.push('Console/protocol errors recorded; inspect errors before using results.');
-      const result = { quality, actualQuality, browser: version.Browser, gpu, rendererInfo,
+      const drawingBuffer = await page.evaluate(`(()=>{const c=document.querySelector('#world canvas');return c?{width:c.width,height:c.height}:null})()`);
+      const result = { viewport, dpr, mobile, throttle, drawingBuffer, quality, actualQuality, browser: version.Browser, gpu, rendererInfo,
         rendererInfoSource: rendererInfo ? 'exposed window renderer' : 'unavailable; CDP metrics are not draw-call/triangle substitutes',
         frames: sorted.length, elapsedMs, meanFps: sorted.length * 1000 / elapsedMs,
         p50Ms: pct(.5), p95Ms: pct(.95), p99Ms: pct(.99), longFramesOver50Ms: sorted.filter(n => n > 50).length,
         jsHeapUsedBytes: after.JSHeapUsedSize ?? null, performanceBefore: before, performanceAfter: after,
         samples, frameTimesMs: frames.frames, warnings, errors };
-      console.table([{ quality, FPS: result.meanFps.toFixed(2), p50: result.p50Ms.toFixed(2), p95: result.p95Ms.toFixed(2), p99: result.p99Ms.toFixed(2), longFrames: result.longFramesOver50Ms,
+      console.table([{ quality, discarded: discard, viewport: `${width}x${height}`, dpr, mobile, throttle, drawingBuffer: drawingBuffer ? `${drawingBuffer.width}x${drawingBuffer.height}` : 'n/a', FPS: result.meanFps.toFixed(2), p50: result.p50Ms.toFixed(2), p95: result.p95Ms.toFixed(2), p99: result.p99Ms.toFixed(2), longFrames: result.longFramesOver50Ms,
         heapMiB: result.jsHeapUsedBytes === null ? 'n/a' : (result.jsHeapUsedBytes / 1048576).toFixed(1), visibleLabels: samples.at(-1)?.visibleShipLabels, calls: rendererInfo?.calls ?? 'n/a', triangles: rendererInfo?.triangles ?? 'n/a' }]);
+      if (discard) return result;
       writeFileSync(join(out, `${quality}.json`), JSON.stringify(result, null, 2));
       const shot = await page.call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(out, `${quality}.png`), Buffer.from(shot.data, 'base64'));
@@ -280,8 +305,8 @@ async function main() {
     } finally {
       clearTimeout(watchdog); await stop();
       process.removeListener('SIGINT', signal); process.removeListener('SIGTERM', signal);
-      writeFileSync(join(out, `${quality}-process.log`), logs.join(''));
-      writeFileSync(join(out, `${quality}-errors.json`), JSON.stringify(errors, null, 2));
+      if (!discard) writeFileSync(join(out, `${quality}-process.log`), logs.join(''));
+      if (!discard) writeFileSync(join(out, `${quality}-errors.json`), JSON.stringify(errors, null, 2));
     }
   }
 }

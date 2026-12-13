@@ -8,6 +8,8 @@ export interface ConfirmOpts {
   cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
+  /** Called when dismissed without confirming (Cancel, backdrop, Esc via close()). */
+  onCancel?: () => void;
 }
 
 export class Modal {
@@ -35,9 +37,10 @@ export class Modal {
         'div',
         'modal-actions',
         null,
-        button(opts.cancelLabel ?? 'Cancel', 'btn btn-ghost', () => this.close()),
-        button(opts.confirmLabel, opts.danger ? 'btn btn-danger' : 'btn btn-primary', () => {
+        button(opts.cancelLabel ?? 'Cancel', 'ui-btn', () => this.close()),
+        button(opts.confirmLabel, opts.danger ? 'ui-btn is-danger' : 'ui-btn is-primary', () => {
           const fn = this.current?.onConfirm;
+          if (this.current) this.current = { ...this.current, onCancel: undefined };
           this.close();
           fn?.();
         }),
@@ -47,7 +50,9 @@ export class Modal {
   }
 
   close(): void {
+    const cancel = this.current?.onCancel;
     this.current = null;
     this.el.hidden = true;
+    cancel?.();
   }
 }

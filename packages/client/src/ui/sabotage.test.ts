@@ -35,3 +35,18 @@ describe('loot text', () => {
     expect(lootText(undefined, 0)).toBe('nothing');
   });
 });
+
+describe('perfect-centre mark', () => {
+  it('is drawn exactly where the server judges a perfect stop, inside the green band', async () => {
+    const { heistIsPerfect } = await import('@ahoy/shared');
+    const { perfectBand } = await import('./sabotage');
+    for (const cls of ['light_skiff', 'coastal_cutter', 'sovereign'] as const) for (const guards of [0, 6, 12]) {
+      const m = heistMeter(cls, guards, 0.9, 0.62);
+      const pb = perfectBand(m), green = meterBands(m).find(b => b.zone === 'green')!;
+      expect(pb.from).toBeGreaterThan(green.from); expect(pb.to).toBeLessThan(green.to);
+      expect(heistIsPerfect(m, (pb.from + pb.to) / 2)).toBe(true);
+      expect(heistIsPerfect(m, pb.from + 1e-6)).toBe(true);
+      expect(heistIsPerfect(m, pb.from - 1e-3)).toBe(false);
+    }
+  });
+});

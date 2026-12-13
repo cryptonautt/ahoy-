@@ -1,0 +1,331 @@
+/* Lobby hub, menus and modals: responsive layout + clean-layout restyle (lobby/menus lane of the responsive pass).
+ * Loaded after styles.css and theme.css; equal-specificity rules here win. Builds on theme.css (.ui-btn, .ui-icon-btn,
+ * .ui-panel, .ui-stack, .ui-row, --edge/--gap/--inset-*) and the platform API (--vvh, --kb-inset, --safe-*,
+ * html[data-mode|data-kb|data-device|data-orient]).
+ *
+ * Composition (lobby.ts):            landscape / tablet / desktop          portrait (≤ 900 px wide)
+ *   .lobby-top    logo + chips        top row, full width                   over the showcase band
+ *   .lobby-tiles  4 compact tiles     left column                           2-up grid under the band
+ *   .lobby-window the 3D showcase     centre (nothing over it)              band on top
+ *   .lobby-modes  mode buttons        right column (.ui-stack)              2-up grid
+ *   .lobby-dock   icon buttons        bottom-left (.ui-row)                 row under the modes
+ *   .lobby-cta    THE primary action  bottom-right                          sticky full-width bottom bar
+ *   .lobby-sheet  long content        replaces the tiles column (wider)     covers tiles → dock, band shrinks
+ * The 3D view (#world) is shifted so the captain stands in the middle of the showcase area. */
+
+:root {
+  --lobby-left: clamp(176px, 23vw, 300px);
+  --lobby-right: clamp(164px, 19vw, 260px);
+  --lobby-sheet: clamp(300px, 42vw, 500px);
+  /* Where the lobby camera puts your captain on screen (world/camera.ts showcase: centred, ~46 % from the top). */
+  --lobby-subject-y: 46.5%;
+}
+
+/* ═════════════ Hub (all sizes) ═════════════ */
+.ahoy-ui .lobby { overflow: hidden; pointer-events: none; background: none; }
+.ahoy-ui .lobby-hub {
+  position: absolute; left: 0; top: 0; right: 0; height: var(--vvh, 100%);
+  box-sizing: border-box; display: grid; gap: var(--gap);
+  padding: var(--inset-t) var(--inset-r) var(--inset-b) var(--inset-l);
+  pointer-events: none;
+}
+.ahoy-ui .lobby-hub > * { min-width: 0; min-height: 0; }
+.ahoy-ui .lobby-tiles, .ahoy-ui .lobby-modes, .ahoy-ui .lobby-dock, .ahoy-ui .lobby-cta, .ahoy-ui .lobby-sheet, .ahoy-ui .lobby .wardrobe,
+.ahoy-ui .lobby-top > * { pointer-events: auto; }
+.ahoy-ui .lobby-window { grid-area: show; pointer-events: none; }
+
+/* Top bar: logo + resource chips */
+.ahoy-ui .lobby-top { grid-area: top; display: flex; align-items: center; justify-content: space-between; gap: var(--gap); pointer-events: none; }
+.ahoy-ui .lobby-top .logo { font-size: 2.2rem; line-height: 1; }
+.ahoy-ui .lobby-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.ahoy-ui .lobby-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 8px; box-sizing: border-box;
+  color: var(--label); background: var(--surf); border: 1px solid var(--surf-line-dim);
+  font: 700 0.92rem/1 var(--ui-font); font-variant-numeric: tabular-nums;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+.ahoy-ui .lobby-chip .ui-ico { display: inline-flex; width: 16px; height: 16px; }
+.ahoy-ui .lobby-chip .ui-ico svg { width: 100%; height: 100%; }
+.ahoy-ui .lobby-chip.is-gold .ui-ico { color: var(--gold); }
+.ahoy-ui .lobby-chip.is-mat .ui-ico { color: var(--brass); }
+.ahoy-ui .lobby-chip.is-shard .ui-ico { color: var(--foam); }
+
+/* Tiles: the .ui-btn family, two lines of text and a small visual. */
+.ahoy-ui .lobby-tiles { grid-area: tiles; display: flex; flex-direction: column; gap: var(--gap); align-self: start; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ahoy-ui .lobby-tile {
+  width: 100%; height: auto; min-height: 56px; flex: none; padding: 7px 12px 7px 8px; justify-content: flex-start;
+  text-transform: none; letter-spacing: normal; font: inherit; text-align: left;
+}
+.ahoy-ui .lobby-tile-inner { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; }
+.ahoy-ui .lobby-tile-media { flex: none; width: 42px; height: 40px; display: grid; place-items: center; color: var(--accent); }
+.ahoy-ui .lobby-tile-media > svg { width: 24px; height: 24px; }
+.ahoy-ui .lobby-tile.tile-design .lobby-tile-media > svg { width: 42px; height: 28px; border-radius: 3px; background: linear-gradient(#b9dde3, #7db4c2); }
+.ahoy-ui .lobby-tile-media .swatch { width: 18px; height: 18px; }
+.ahoy-ui .lobby-tile-portrait { width: 40px; height: 40px; }
+.ahoy-ui .lobby-tile-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ahoy-ui .lobby-tile-title, .ahoy-ui .lobby-tile-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ahoy-ui .lobby-tile-title { font: 700 0.92rem/1.1 var(--ui-font); letter-spacing: 0.05em; text-transform: uppercase; color: var(--label); }
+.ahoy-ui .lobby-tile-sub { font: 500 0.82rem/1.1 var(--ui-font); color: var(--label-dim); font-variant-numeric: tabular-nums; }
+.ahoy-ui .lobby-tile.is-attn { --b-line: var(--accent); }
+.ahoy-ui .lobby-tile.is-attn .lobby-tile-media { color: var(--primary-a); }
+.ahoy-ui .lobby-tile.tile-war { --b-line: var(--fc, var(--surf-line)); }
+.ahoy-ui .lobby-tile.is-active { --b-bg: var(--surf-hi); --b-line: var(--accent); }
+.ahoy-ui .lobby-tile.is-active .lobby-tile-title { color: var(--accent); }
+
+/* Mode buttons (right edge) */
+.ahoy-ui .lobby-modes { grid-area: modes; align-self: start; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ahoy-ui .lobby-mode { width: 100%; justify-content: flex-start; text-decoration: none; }
+.ahoy-ui .lobby-mode-inner { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; }
+.ahoy-ui .lobby-mode .ui-lbl { flex: 1; min-width: 0; text-align: left; }
+.ahoy-ui .lobby-mode .ui-ico { color: var(--accent); }
+.ahoy-ui .lobby-mode.is-active .ui-ico { color: inherit; }
+.ahoy-ui .lobby-badge { min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: var(--primary-a); color: var(--primary-ink); font: 700 0.74rem/20px var(--ui-font); letter-spacing: 0; text-align: center; }
+.ahoy-ui .lobby-badge:empty { display: none; }
+
+/* Icon buttons (bottom-left) */
+.ahoy-ui .lobby-dock { grid-area: dock; align-self: end; }
+.ahoy-ui .lobby-dock > * { flex: none; }
+html[data-device='phone'] .ahoy-ui .lobby-dock { gap: 6px; }
+.ahoy-ui .lobby-dock .ui-icon-btn.has-dot::after {
+  content: ''; position: absolute; top: 6px; right: 11px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--warn); box-shadow: 0 0 0 2px rgba(7, 18, 30, 0.9);
+}
+.ahoy-ui .lobby-dock .ahoy-fs-btn {
+  display: none; border: 0; border-radius: 0; padding: 0; min-height: var(--ctl-icon); font: inherit; letter-spacing: 0;
+  background: var(--b-line); color: var(--b-ink); box-shadow: none;
+}
+html[data-device='phone'] .ahoy-ui .lobby-dock .ahoy-fs-btn:not([hidden]) { display: inline-flex; }
+
+/* THE primary action (bottom-right) */
+.ahoy-ui .lobby-cta { grid-area: cta; justify-self: end; align-self: end; display: flex; align-items: center; gap: var(--sp-3); }
+.ahoy-ui .lobby-cta:empty { display: none; }
+.ahoy-ui .lobby-cta-info { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+.ahoy-ui .lobby-cta-title, .ahoy-ui .lobby-cta-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ahoy-ui .lobby-cta-title { font: 700 0.95rem/1 var(--ui-font); letter-spacing: 0.05em; text-transform: uppercase; color: var(--label); }
+.ahoy-ui .lobby-cta-sub { font: 500 0.82rem/1 var(--ui-font); color: var(--label-dim); }
+.ahoy-ui .lobby-cta-btn { min-width: 168px; }
+
+/* The sheet: one .ui-panel for every long section (faction, war, shipyard, design, ammo, crews, captain, guide). */
+.ahoy-ui .lobby-sheet { grid-area: tiles; align-self: start; height: auto; max-height: 100%; min-height: 0; z-index: 2; animation: lobby-sheet-in 0.18s ease-out; }
+@keyframes lobby-sheet-in { from { opacity: 0; transform: translateX(-10px); } }
+.ahoy-ui .lobby-sheet .ui-panel-head { flex: none; padding: 6px 6px 6px 12px; font-size: 0.9rem; }
+.ahoy-ui .lobby-sheet .ui-panel-head > .ui-ico { display: inline-flex; width: 18px; height: 18px; }
+.ahoy-ui .lobby-sheet .ui-panel-head > .ui-ico svg { width: 100%; height: 100%; }
+.ahoy-ui .lobby-sheet-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.ahoy-ui .lobby-sheet-body > [data-pane] { display: none; flex: none; box-shadow: none; }
+.ahoy-ui .lobby[data-panel='faction'] .lobby-sheet-body > [data-pane~='faction'],
+.ahoy-ui .lobby[data-panel='war'] .lobby-sheet-body > [data-pane~='war'],
+.ahoy-ui .lobby[data-panel='ships'] .lobby-sheet-body > [data-pane~='ships'],
+.ahoy-ui .lobby[data-panel='design'] .lobby-sheet-body > [data-pane~='design'],
+.ahoy-ui .lobby[data-panel='ammo'] .lobby-sheet-body > [data-pane~='ammo'],
+.ahoy-ui .lobby[data-panel='join'] .lobby-sheet-body > [data-pane~='join'],
+.ahoy-ui .lobby[data-panel='captain'] .lobby-sheet-body > [data-pane~='captain'],
+.ahoy-ui .lobby[data-panel='guide'] .lobby-sheet-body > [data-pane~='guide'] { display: block; }
+.ahoy-ui .lobby.sheet-open .lobby-tiles { display: none; }
+.ahoy-ui .lobby .card { padding: 12px; }
+.ahoy-ui .lobby .card-title { font-size: 1.35rem; }
+.ahoy-ui .name-card .name-field { width: 100%; }
+.ahoy-ui .name-card .name-label { color: var(--ink-soft); }
+.ahoy-ui .lobby .ship-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.ahoy-ui .lobby .faction-grid { grid-template-columns: 1fr 1fr; }
+.ahoy-ui .lobby .keys { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.ahoy-ui .lobby .stat-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
+
+/* Wardrobe: the same slot as the sheet, so the 3D captain stays in view. */
+.ahoy-ui .lobby .wardrobe {
+  grid-area: tiles; position: relative; inset: auto; width: auto; height: 100%; max-height: none; min-height: 0; margin: 0; z-index: 2;
+  border-radius: 0; animation-name: wd-in; padding: 0;
+}
+
+/* Harbor view: only the top bar and the icon buttons stay. */
+.ahoy-ui .lobby.harbor-view .lobby-tiles, .ahoy-ui .lobby.harbor-view .lobby-modes, .ahoy-ui .lobby.harbor-view .lobby-cta,
+.ahoy-ui .lobby.harbor-view .lobby-sheet { display: none; }
+.ahoy-ui .lobby.harbor-view { background: none; }
+
+/* Theme buttons inside parchment cards. */
+.ahoy-ui .card .ui-btn.btn-faction { --b-bg: var(--fc); --b-line: rgba(0, 0, 0, 0.45); --b-ink: #fff; background: var(--b-line); text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5); margin-top: 4px; }
+.ahoy-ui .card .ui-icon-btn.btn-step { --ctl-icon: 34px; background: var(--b-line); font: 700 1.1rem/1 var(--ui-font); }
+.ahoy-ui .card .stepper { background: rgba(43, 29, 14, 0.1); }
+.ahoy-ui .lobby .ship-card .ui-btn.is-wide { margin-top: 2px; }
+.ahoy-ui .lobby .ship-actions { align-items: flex-end; }
+
+/* The floating cast link (main.ts, inline-styled, z 30) is replaced by the MEET THE CAST mode button. */
+body > a[href="/?cast=1"] { display: none !important; }
+
+/* Ship design cards were dark cards with dark-brown text on the parchment panel: unreadable. Light card, ink text. */
+.ahoy-ui .card .ship-design-card {
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
+  padding: 8px; border-radius: 8px; border: 1px solid rgba(43, 29, 14, 0.25); background: rgba(255, 255, 255, 0.42);
+  transition: border-color 0.12s, background 0.12s;
+}
+.ahoy-ui .card .ship-design-card:hover { border-color: var(--brass-lo); background: rgba(255, 255, 255, 0.62); }
+.ahoy-ui .card .ship-design-card.selected { padding: 7px; border: 2px solid var(--brass-lo); background: rgba(236, 201, 110, 0.38); box-shadow: 0 0 0 2px rgba(236, 201, 110, 0.55); }
+.ahoy-ui .card .ship-design-card strong { color: var(--ink); font-size: 0.95rem; }
+.ahoy-ui .card .ship-design-card .muted { color: var(--ink-soft); line-height: 1.25; }
+.ahoy-ui .card .ship-design-body svg { height: 58px; background: linear-gradient(#b9dde3, #7db4c2); border-radius: 5px; }
+.ahoy-ui .card .ship-design-card:focus-visible { outline: 3px solid var(--sea); outline-offset: 2px; }
+.ahoy-ui .lobby .ship-design-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
+.ahoy-ui .how-touch { margin: 0 0 8px !important; color: var(--ink-soft); }
+html:not([data-touch-controls='on']) .ahoy-ui .how-touch { display: none; }
+html[data-touch-controls='on'] .ahoy-ui .lobby .how-to .keys { display: none; }
+
+/* ═════════════ Landscape / tablet / desktop ═════════════ */
+.ahoy-ui .lobby-hub {
+  grid-template-columns: var(--lobby-left) minmax(0, 1fr) var(--lobby-right);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "tiles show modes" "dock cta cta";
+}
+.ahoy-ui .lobby.sheet-open .lobby-hub { grid-template-columns: var(--lobby-sheet) minmax(0, 1fr) var(--lobby-right); }
+html[data-mode='lobby'] #world { transform: translateX(calc((var(--lobby-left) - var(--lobby-right)) / 2)); transition: transform 0.3s ease; }
+html[data-mode='lobby'] body:has(.ahoy-ui .lobby.sheet-open) #world { transform: translateX(calc((var(--lobby-sheet) - var(--lobby-right)) / 2)); }
+html[data-mode='lobby'] body:has(.ahoy-ui .lobby.harbor-view) #world { transform: none; }
+.ahoy-ui[data-mode='lobby'] .feed { top: calc(var(--inset-t) + 40px); width: min(380px, calc(100% - 2 * var(--lobby-right))); z-index: 4; }
+
+/* Short landscape (phones on their side): the sheet also takes the top row; the logo shrinks. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ahoy-ui .lobby-top .logo { font-size: 1.8rem; }
+  .ahoy-ui .lobby-chip { height: 28px; font-size: 0.86rem; }
+  .ahoy-ui .lobby-tile { min-height: 48px; padding-top: 4px; padding-bottom: 4px; }
+  .ahoy-ui .lobby-tile-media { height: 34px; }
+  .ahoy-ui .lobby-tile-portrait { width: 34px; height: 34px; }
+  .ahoy-ui .lobby-tile-sub { font-size: 0.76rem; }
+  .ahoy-ui .lobby-sheet, .ahoy-ui .lobby .wardrobe { grid-row: 1 / 3; }
+  .ahoy-ui .lobby.sheet-open .lobby-top .logo { visibility: hidden; }
+  :root { --lobby-sheet: clamp(300px, 50vw, 460px); }
+  .ahoy-ui .lobby .wd-name, .ahoy-ui .lobby .wd-faction { display: none; }
+  /* Wardrobe on a 390 px tall screen: slimmer head and foot so the pickers get the room. */
+  .ahoy-ui .wd-head { padding: 4px 6px 4px 12px; }
+  .ahoy-ui .wd-head .card-title { font-size: 1.2rem; }
+  .ahoy-ui .wd-foot { flex-wrap: nowrap; padding: 6px 10px calc(6px + var(--safe-b, 0px)); gap: 8px; }
+  .ahoy-ui .wd-status { flex: 1 1 auto; font-size: 0.78rem; }
+  .ahoy-ui .wd-body > p:first-child { padding: 4px 4px 0 !important; font-size: 11.5px !important; line-height: 1.35 !important; }
+  .ahoy-ui .lobby .faction-section > p.muted { display: none; }
+  .ahoy-ui .wd-preview { gap: 10px; }
+}
+/* Big monitors: more room for tiles, sheet and type. */
+@media (min-width: 1800px) {
+  :root { --lobby-left: 320px; --lobby-right: 280px; --lobby-sheet: 540px; }
+  .ahoy-ui .lobby-top .logo { font-size: 3rem; }
+  .ahoy-ui .lobby-tile { min-height: 64px; }
+  .ahoy-ui .lobby { font-size: 16px; }
+}
+@media (min-width: 2400px) {
+  :root { --lobby-left: 380px; --lobby-right: 320px; --lobby-sheet: 620px; }
+  .ahoy-ui .lobby { font-size: 17.5px; }
+  .ahoy-ui .lobby-tile-title { font-size: 1.05rem; }
+  .ahoy-ui .lobby-tile-sub { font-size: 0.92rem; }
+}
+
+/* ═════════════ Portrait (phones, tablets on their end) ═════════════ */
+@media (max-width: 900px) and (orientation: portrait) {
+  /* The band takes what the tiles, modes and bar leave (≈ 440 px on a phone), between 170 px and 60 % of the height. */
+  :root { --lobby-band: clamp(170px, calc(var(--vvh, 100vh) - 440px), calc(var(--vvh, 100vh) * 0.6)); }
+  html:has(.ahoy-ui .lobby.sheet-open) { --lobby-band: calc(var(--vvh, 100vh) * 0.3); }
+  .ahoy-ui .lobby-hub, .ahoy-ui .lobby.sheet-open .lobby-hub {
+    padding-top: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--lobby-band) auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "show" "tiles" "modes" "dock" "." "cta";
+  }
+  .ahoy-ui .lobby-top { grid-area: show; align-self: start; padding-top: var(--inset-t); z-index: 1; }
+  .ahoy-ui .lobby-top .logo { font-size: 2rem; }
+  .ahoy-ui .lobby .faction-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+  .ahoy-ui .lobby-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); overflow: visible; max-height: none; }
+  .ahoy-ui .lobby-tile { min-height: 52px; }
+  .ahoy-ui .lobby-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); overflow: visible; max-height: none; }
+  .ahoy-ui .lobby-cta { justify-self: stretch; }
+  .ahoy-ui .lobby-cta-info { flex: 1; align-items: flex-start; }
+  .ahoy-ui .lobby-cta-btn { flex: 0 1 auto; min-width: 150px; }
+  .ahoy-ui .lobby-sheet, .ahoy-ui .lobby .wardrobe { grid-row: 2 / 6; grid-column: 1; align-self: stretch; height: 100%; max-height: none; animation-name: wd-up; }
+  .ahoy-ui .lobby.sheet-open .lobby-modes, .ahoy-ui .lobby.sheet-open .lobby-dock { visibility: hidden; }
+  html[data-mode='lobby'] #world, html[data-mode='lobby'] body:has(.ahoy-ui .lobby.sheet-open) #world {
+    transform: translateY(calc(var(--lobby-band) / 2 - var(--lobby-subject-y)));
+  }
+  .ahoy-ui[data-mode='lobby'] .feed { top: calc(var(--lobby-band) - 8px); width: min(420px, calc(100% - 24px)); transform: translate(-50%, -100%); }
+}
+@media (max-width: 420px) and (orientation: portrait) {
+  .ahoy-ui .lobby-chip { padding: 0 8px 0 6px; font-size: 0.86rem; }
+}
+
+/* On-screen keyboard up (platform data-kb): the sheet with the form takes the whole visible height. */
+html[data-kb='open'] .ahoy-ui .lobby-sheet { position: fixed; left: 0; right: 0; top: 0; height: var(--vvh, 100%); max-height: none; z-index: 6; clip-path: none; }
+
+/* ═════════════ Menus on phone-sized screens ═════════════ */
+@media (max-width: 760px), (max-height: 500px) {
+  /* Faction picker: compact cards; the strengths are repeated in the pledge confirmation. */
+  .ahoy-ui .lobby .faction-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ahoy-ui .lobby .faction-card { padding: 8px; }
+  .ahoy-ui .lobby .faction-strengths { display: none; }
+  .ahoy-ui .lobby .faction-identity { flex: 1; font-size: 0.82rem; }
+  .ahoy-ui .lobby .ship-design-section > p.muted { display: none; }
+
+  /* Confirm dialog: a bottom sheet with big buttons. */
+  .ahoy-ui .modal-backdrop { align-items: flex-end; padding: 0; }
+  .ahoy-ui .modal-card {
+    width: min(560px, 100%); max-height: 100%; overflow-y: auto; border-radius: 14px 14px 0 0;
+    padding: 18px calc(16px + var(--safe-r, 0px)) calc(14px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  }
+  .ahoy-ui .modal-actions { gap: 10px; }
+  .ahoy-ui .modal-actions .ui-btn { flex: 1; }
+
+  /* Settings: a full-screen sheet; the head with the close button stays put, the body scrolls. */
+  .ahoy-ui .settings-backdrop { padding: 0; align-items: stretch; justify-content: stretch; }
+  .ahoy-ui .settings-card {
+    width: 100%; height: 100%; max-height: none; border: 0; clip-path: none; overflow: hidden;
+    padding: var(--safe-t, 0px) var(--safe-r, 0px) 0 var(--safe-l, 0px);
+  }
+  .ahoy-ui .settings-card .ui-panel-head { flex: none; padding: 6px 6px 6px 16px; font-size: 1rem; }
+  .ahoy-ui .settings-card .set-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px; gap: 20px; }
+  .ahoy-ui .settings-card .set-label { font-size: 1.05rem; }
+  .ahoy-ui .settings-card .set-hint { font-size: 0.88rem; }
+  .ahoy-ui .settings-card .seg { display: flex; width: 100%; }
+  .ahoy-ui .settings-card .seg-btn { flex: 1; min-height: 44px; font-size: 0.95rem; }
+  .ahoy-ui .settings-card .set-vol { min-width: 0; flex-basis: 100%; }
+  .ahoy-ui .settings-card .set-volume { min-height: 44px; }
+  .ahoy-ui .settings-card .set-foot { padding-bottom: calc(10px + var(--safe-b, 0px)); }
+
+  /* War results: a full-screen sheet; the "Later / Choose faction" bar sticks to the bottom. */
+  .ahoy-ui .war-backdrop { padding: 0; align-items: stretch; }
+  .ahoy-ui .war-card {
+    width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0;
+    padding: calc(14px + var(--safe-t, 0px)) calc(14px + var(--safe-r, 0px)) 0 calc(14px + var(--safe-l, 0px));
+  }
+  .ahoy-ui .war-next {
+    position: sticky; bottom: 0; z-index: 1; margin: 12px calc(-14px - var(--safe-r, 0px)) 0 calc(-14px - var(--safe-l, 0px));
+    padding: 10px calc(14px + var(--safe-r, 0px)) calc(10px + var(--safe-b, 0px)) calc(14px + var(--safe-l, 0px));
+    background: var(--parchment-2); box-shadow: 0 -6px 14px rgba(43, 29, 14, 0.18);
+  }
+  .ahoy-ui .war-next .modal-actions { flex: 1 1 260px; }
+  .ahoy-ui .war-next .modal-actions .ui-btn { flex: 1; }
+
+  /* Wardrobe: the live 3D captain is right beside / above, so the 2D portrait medallion only pushed the pickers down. */
+  .ahoy-ui .wd-body { padding: 10px 12px 8px; }
+  .ahoy-ui .lobby .wd-medallion { display: none; }
+
+  /* Connection overlay */
+  .ahoy-ui .conn-overlay { padding: calc(16px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(16px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px)); }
+  .ahoy-ui .conn-title { font-size: 1.9rem; }
+}
+@media (max-width: 480px) {
+  /* Labels above their options so a row of six 44 px swatches fits a 360 px phone. */
+  .ahoy-ui .wd-row { grid-template-columns: 1fr; gap: 4px; }
+  .ahoy-ui .wd-opts { gap: 6px; }
+}
+
+/* ═════════════ Touch: 44 px targets, 16 px inputs (no iOS focus zoom) ═════════════ */
+@media (pointer: coarse) {
+  .ahoy-ui .lobby .tab, .ahoy-ui .lobby summary, .ahoy-ui .settings-card .seg-btn, .ahoy-ui .lobby .ship-design-card { min-height: 44px; }
+  .ahoy-ui .lobby summary { display: flex; align-items: center; }
+  .ahoy-ui .card .ui-icon-btn.btn-step { --ctl-icon: 44px; }
+  .ahoy-ui .wardrobe .wd-swatch { width: 44px; height: 44px; }
+  .ahoy-ui .wardrobe .wd-swatch-dot { width: 30px; height: 30px; }
+  .ahoy-ui .wardrobe .wd-opt { width: 56px; min-height: 52px; }
+  .ahoy-ui .wardrobe .wd-switch { min-height: 44px; }
+  .ahoy-ui .name-input, .ahoy-ui .acct-input { font-size: 16px; min-height: 44px; }
+}
+@media (max-width: 1279.98px) {
+  .ahoy-ui .name-input, .ahoy-ui .acct-input { font-size: 16px; }
+}
+
+/* How to play: restart the step-by-step guide. */
+.ahoy-ui .how-to .how-guide-btn { margin-bottom: 12px; }
