@@ -1,7 +1,8 @@
-// The one interaction prompt (spec §19, §22): shows the winner of the interact registry ("F: Go ashore"). Tap/click performs
-// it (touch has no F). Sits bottom-centre above the HUD, pointer-events only on the pill so it never blocks the camera or
+// The one interaction prompt (spec §19, §22): shows the winner of the interact registry ("F: Go ashore" aboard, "E: Climb aboard" on foot: the key follows the
+// player's bindings). Tap/click performs it (touch has no key). Sits bottom-centre above the HUD, pointer-events only on the pill so it never blocks the camera or
 // the movement stick. DOM only here; the text and winner logic live in world/onfoot.ts + shared/interact.ts.
 import type { OnFootApi } from '../world/onfoot';
+import { keyHint, onControlsChange } from '../state/controls';
 
 const CSS = `
 .interact-prompt{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:30;
@@ -19,7 +20,7 @@ export function mountInteractPrompt(api: OnFootApi, parent: HTMLElement = docume
   el.className = 'interact-prompt';
   el.setAttribute('role', 'button');
   el.setAttribute('aria-live', 'polite');
-  const key = document.createElement('kbd'); key.textContent = 'F';
+  const key = document.createElement('kbd');
   const label = document.createElement('span');
   el.append(key, label);
   const press = (e: Event) => { e.preventDefault(); e.stopPropagation(); api.interact(); };
@@ -28,10 +29,11 @@ export function mountInteractPrompt(api: OnFootApi, parent: HTMLElement = docume
     const p = api.prompt();
     el.classList.toggle('on', !!p);
     el.classList.toggle('busy', !!api.overlay.transition);
-    if (p) label.textContent = p.text;
+    if (p) { label.textContent = p.text; key.textContent = keyHint(api.state === 'on_foot' ? 'onfoot.interact' : 'ship.primary'); }
   };
   const off = api.onChange(render);
+  const offKeys = onControlsChange(render);
   document.head.appendChild(style); parent.appendChild(el);
   render();
-  return () => { off(); el.remove(); style.remove(); };
+  return () => { off(); offKeys(); el.remove(); style.remove(); };
 }

@@ -26,6 +26,7 @@ export function stormWall(): { x: number; z: number; radius: number } {
 export const canPassStormWall = (items: Record<string, number>): boolean => held(items, VOYAGE_ITEM.gearStorm);
 /** Where a ship at (x,z) ends up if the wall stops it: pushed back out to the rim. Null = not inside the wall. */
 export function stormWallPush(x: number, z: number): { x: number; z: number } | null {
+  if (!VOYAGE.stormWall.enabled) return null;
   const w = stormWall();
   const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz);
   if (d >= w.radius) return null;

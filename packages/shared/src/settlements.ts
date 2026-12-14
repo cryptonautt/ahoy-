@@ -9,6 +9,8 @@ import { placePois, type Poi } from './island-pois.js';
 import { scatterRocks, rockSolidR, type Rock } from './island-scatter.js';
 import { ISLANDS, ISLAND_SCALE, groundY, hash, islandRel, keepShoreDistance, noise2, shoreRadius, type IslandDef } from './islands.js';
 import { HUSHWATER_ID, hushwaterTrail, inFallsBasin, waterfallOf } from './hushwater.js';
+import { inSummitPlaza } from './summit.js';
+import { inSaltwickPit, pushOutOfPit, saltwickPit, SALTWICK_ISLAND_ID } from './saltwick-pit.js';
 
 export type BuildingKind =
   | 'house' | 'longhouse' | 'tavern' | 'storehouse' | 'market_stall' | 'watchtower' | 'lighthouse' | 'dock' | 'boat_shed'
@@ -291,7 +293,7 @@ function buildLanding(def: IslandDef, site: { x: number; z: number }, shoreAngle
   b.unshift(shed);
   const door = doorOf(shed), c = Math.cos(shed.yaw), sn = Math.sin(shed.yaw);
   const villagers: Villager[] = [{ x: door.x + c * 1.6 + sn * 0.8, z: door.z - sn * 1.6 + c * 0.8, role: 'merchant', yaw: shed.yaw, home: door }];
-  return { id: `${def.id}.village`, islandId: def.id, name: `${def.name} Landing`, kind: 'landing', x: cx, z: cz, radius: 12, buildings: b, villagers };
+  return { id: `${def.id}.village`, islandId: def.id, name: VILLAGE_NAMES[def.id] ?? `${def.name} Landing`, kind: 'landing', x: cx, z: cz, radius: 12, buildings: b, villagers };
 }
 
 /**
@@ -388,6 +390,7 @@ export function islandLayout(def: IslandDef): IslandLayout {
   // Hushwater's mountains and waterfall take up much of the island: its landing keeps well clear of them.
   const keepOut: { x: number; z: number; r: number }[] = [];
   if (def.id === HUSHWATER_ID) { const f = waterfallOf(def); keepOut.push({ x: f.x, z: f.z, r: 70 }); const tr = hushwaterTrail(def, 8); keepOut.push({ x: tr.points[0]!.x, z: tr.points[0]!.z, r: 30 }); }
+  if (def.id === SALTWICK_ISLAND_ID) { const pit = saltwickPit(); keepOut.push({ x: pit.x, z: pit.z, r: pit.r + 34 }); }   // the Mound (saltwick-pit.ts)
   const site = isVillage
     ? findSite(def, 100, R, keepShoreDistance(0.38), keepShoreDistance(0.62), []) ?? polar(def, 0, 0.4)
     : findSite(def, 100, 9, keepShoreDistance(0.5), keepShoreDistance(0.7), keepOut) ?? findSite(def, 100, 9, keepShoreDistance(0.38), keepShoreDistance(0.8), []) ?? polar(def, 0, 0.6);
@@ -430,6 +433,8 @@ export function islandLayout(def: IslandDef): IslandLayout {
     const nearest = settlements.reduce((b, s) => (Math.hypot(s.x - p.x, s.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z) ? s : b), settlements[0]);
     paths.push(trailTo(def, nearest, p, 40 + i));
   });
+  // Saltwick: the worn way from the village to the Mound's gate (saltwick-pit.ts).
+  if (def.id === SALTWICK_ISLAND_ID) { const pit = saltwickPit(); paths.push(trailTo(def, village, { x: pit.gate.x + Math.sin(pit.yaw) * 6, z: pit.gate.z + Math.cos(pit.yaw) * 6 }, 77)); }
   // Hushwater: the trail that winds up the mountain, joined to the landing.
   if (def.id === HUSHWATER_ID) {
     const tr = hushwaterTrail(def, 72);
@@ -515,6 +520,8 @@ function growForest(def: IslandDef, settlements: Settlement[], paths: Path[], po
     if (def.id === HUSHWATER_ID && (steepAt(x, z) || inFallsBasin(def, x, z, 2))) return null;   // nothing grows on the mountain's rock faces or in the waterfall's basin
     const r = kind === 'bush' ? 0.3 + 0.12 * w : (kind === 'palm' ? 0.26 : 0.36) * (0.75 + 0.25 * w);
     if (clear.some(c => Math.hypot(x - c.x, z - c.z) < c.r)) return null;
+    if (inSummitPlaza(def, x, z, 4)) return null;   // the boss cave's plaza (summit.ts)
+    if (inSaltwickPit(def, x, z, 3)) return null;   // the Mound (saltwick-pit.ts)
     if (paths.some(pa => distToPath(x, z, pa) < pa.width + (kind === 'bush' ? 0.9 : 1.8))) return null;
     for (const c of settlements) {
       if (Math.hypot(x - c.x, z - c.z) > c.radius + 12) continue;
@@ -697,6 +704,37 @@ export const FENCE_HALF = 0.3;
 const SOLID: ReadonlySet<BuildingKind> = new Set(['house', 'longhouse', 'tavern', 'storehouse', 'market_stall', 'watchtower', 'lighthouse', 'boat_shed', 'hut']);
 
 /**
+ * Where the level floor of a cave entrance's recess is (set by caves.ts, which depends on this file): trees, rocks and ruins of the
+ * island's scatter that happen to stand under the hill there are hidden inside the rock and never stop a walker in the recess.
+ */
+let recessProbe: ((x: number, z: number) => boolean) | null = null;
+export function setRecessProbe(fn: ((x: number, z: number) => boolean) | null): void { recessProbe = fn; }
+
+/** Rocks up to this high (m) are not obstacles: a walker steps over them, and the player's figure hops. Anything taller blocks. */
+export const HOP_MAX_H = 0.7;
+
+/**
+ * The nearest low rock (see HOP_MAX_H) in front of a walker at (x, z) heading (dx, dz): within `ahead` m along the heading and no more than half its footprint
+ * off to the side. The client starts the hop when this finds one. null when the way is clear.
+ */
+export function lowRockAhead(x: number, z: number, dx: number, dz: number, ahead = 1.5): { x: number; z: number; h: number; dist: number } | null {
+  const len = Math.hypot(dx, dz); if (len < 1e-6) return null;
+  const ux = dx / len, uz = dz / len;
+  let best: { x: number; z: number; h: number; dist: number } | null = null;
+  for (const def of ISLANDS) {
+    if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
+    for (const k of islandLayout(def).rocks) {
+      if (!k.solid || k.h > HOP_MAX_H) continue;
+      const rx = k.x - x, rz = k.z - z, along = rx * ux + rz * uz, side = Math.abs(rx * uz - rz * ux), r = rockSolidR(k);
+      if (along < -r || along - r > ahead || side > r + 0.35) continue;
+      const dist = Math.max(0, along - r);
+      if (!best || dist < best.dist) best = { x: k.x, z: k.z, h: k.h, dist };
+    }
+  }
+  return best;
+}
+
+/**
  * Push a walker of the given body radius out of any building footprint or tree trunk. Returns the corrected position and
  * whether anything was in the way. Buildings are oriented rectangles; trees are circles.
  */
@@ -706,6 +744,7 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
     for (const def of ISLANDS) {
       if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
       const lay = islandLayout(def);
+      const hollow = !!recessProbe && recessProbe(x, z);
       for (const s of lay.settlements) {
         if (Math.hypot(x - s.x, z - s.z) > s.radius + 14) continue;
         // The palisade: a wall of logs 0.35 m thick; its gates are the gaps between runs.
@@ -733,6 +772,7 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
           }
         }
       }
+      { const q = pushOutOfPit(def.id, x, z, radius); if (q.blocked) { blocked = true; x = q.x; z = q.z; } }   // the Mound's standing stones (saltwick-pit.ts)
       for (const poi of lay.pois) {
         if (Math.hypot(x - poi.x, z - poi.z) > poi.radius + 6) continue;
         for (const o of poi.solids) {
@@ -740,14 +780,14 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
           if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }
         }
       }
-      for (const k of lay.rocks) {
-        if (!k.solid) continue;
+      for (const k of hollow ? [] : lay.rocks) {
+        if (!k.solid || k.h <= HOP_MAX_H) continue;     // a low rock is stepped over (the figure hops it, see lowRockAhead)
         const dx = x - k.x, dz = z - k.z;
         if (Math.abs(dx) > k.r + radius + 0.5 || Math.abs(dz) > k.r + radius + 0.5) continue;
         const r = rockSolidR(k) + radius, d = Math.hypot(dx, dz);
         if (d < r) { blocked = true; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = k.x + ux * r; z = k.z + uz * r; }
       }
-      for (const t of lay.trees) {
+      for (const t of hollow ? [] : lay.trees) {
         const dx = x - t.x, dz = z - t.z;
         if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
         const r = t.r + radius, d = Math.hypot(dx, dz);

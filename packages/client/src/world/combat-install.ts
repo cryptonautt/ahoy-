@@ -7,7 +7,7 @@
 // listeners and the HUD/touch weapon buttons, and asks `stance()` (combat-context.ts) whether weapons are usable, so a
 // player at the helm or in the water never reaches the combat controller. Touch and the desktop HUD get a hold button
 // via registerContextAction; keyboard/mouse use the same controller methods, so every input triggers the same logic.
-import { WEAPONS, type WeaponFamily, type WeaponId } from '@ahoy/shared';
+import { weaponDef, type WeaponFamily, type WeaponId } from '@ahoy/shared';
 import type { Character } from './characters';
 import type { Quality } from '../state/store';
 import type { CombatIntent } from '@ahoy/shared';
@@ -15,6 +15,8 @@ import { CombatClient } from './combat-client';
 import type { Project } from './combat-hud';
 import { getOnFoot } from './onfoot';
 import { stanceCanFight, stanceNote, type CombatStance } from './combat-context';
+import { fightView, fightLabelWithKey } from './fight-button';
+import { SlashFx } from './slash-fx';
 import { registerContextAction } from '../ui/context-actions';
 
 export interface InstallOpts {
@@ -64,18 +66,26 @@ export function installCombatClient(o: InstallOpts): InstalledCombat {
     active: live,
     mode: () => (stance() === 'deck' ? 'deck' : 'island'),
   });
+  // Bright slash trails for every melee swing (the local player's and remote players'); the ribbons live in the enemies' group so the scene mounts them with it.
+  const slash = new SlashFx(o.quality);
+  client.enemies.group.add(slash.group);
+  client.onAttackClip = (ch, w, combo, clip) => slash.start(ch, w, combo, clip);
   client.controller.setToggleEquipment(() => o.toggleEquipment?.());
   const c = client.controller;
-  const weapon = () => (c.weapon ? WEAPONS[c.weapon] : null);
-  const armed = () => !!weapon() && c.owned().length > 0;
+  const weapon = () => (c.weapon ? weaponDef(c.weapon) ?? null : null);
   const fighting = () => live();
+  const view = () => fightView({ live: fighting(), owned: c.owned(), weapon: c.activeWeapon, drawn: c.drawn });
+  // The FIGHT button changes with what the player carries (see fight-button.ts). The label is read on every HUD refresh.
+  const fightAction = { id: 'combat-attack', icon: ICONS.sword, cls: 'ctx-weapon ctx-round', onPress: () => c.fightDown(), onRelease: () => c.fightUp(), visible: () => view().visible };
+  Object.defineProperty(fightAction, 'label', { get: () => fightLabelWithKey(view()), enumerable: true });
   const offs = [
-    // The one weapon-action button. It only exists while weapons are usable, so at the helm / in the water it is gone.
-    registerContextAction({ id: 'combat-attack', label: 'Attack', icon: ICONS.sword, cls: 'ctx-weapon', onPress: () => c.attackDown(), onRelease: () => c.attackUp(), visible: () => fighting() && armed() }),
-    registerContextAction({ id: 'combat-guard', label: 'Guard', icon: ICONS.guard, onPress: () => c.guardDown(), onRelease: () => c.guardUp(), visible: () => fighting() && (weapon()?.blockStaminaCost ?? 0) > 0 }),
-    registerContextAction({ id: 'combat-reload', label: 'Reload', icon: ICONS.reload, onPress: () => c.reload(), visible: () => fighting() && weapon()?.kind === 'ranged' }),
-    registerContextAction({ id: 'combat-equipment', label: 'Gear', icon: ICONS.gear, onPress: () => o.toggleEquipment?.(), visible: () => fighting() && stance() === 'island' }),
-    registerContextAction({ id: 'combat-swap', label: 'Swap', icon: ICONS.swap, onPress: () => c.cycle(1), visible: () => fighting() && c.owned().length > 1 }),
+    // Only exists while weapons are usable, so at the helm / in the water / in a dialogue it is gone.
+    registerContextAction(fightAction as never),
+    registerContextAction({ id: 'combat-sheathe', label: 'Sheathe', cls: 'ctx-round', icon: ICONS.swap, onPress: () => c.sheathe(), visible: () => view().canSheathe }),
+    registerContextAction({ id: 'combat-guard', label: 'Guard', cls: 'ctx-round', icon: ICONS.guard, onPress: () => c.guardDown(), onRelease: () => c.guardUp(), visible: () => fighting() && (weapon()?.blockStaminaCost ?? 0) > 0 }),
+    registerContextAction({ id: 'combat-reload', label: 'Reload', cls: 'ctx-round', icon: ICONS.reload, onPress: () => c.reload(), visible: () => fighting() && weapon()?.kind === 'ranged' }),
+    registerContextAction({ id: 'combat-equipment', label: 'Gear', cls: 'ctx-round', icon: ICONS.gear, onPress: () => o.toggleEquipment?.(), visible: () => fighting() && stance() === 'island' }),
+    registerContextAction({ id: 'combat-swap', label: 'Swap', cls: 'ctx-round', icon: ICONS.swap, onPress: () => c.cycle(1), visible: () => view().canSwap }),
   ];
   // Window listeners (capture, so a handled key never also fires a ship control such as the bow cannon on Space).
   const down = (e: KeyboardEvent) => {
@@ -92,11 +102,12 @@ export function installCombatClient(o: InstallOpts): InstalledCombat {
   win?.addEventListener('mousedown', pdown as EventListener); win?.addEventListener('mouseup', pup as EventListener); win?.addEventListener('contextmenu', ctx); win?.addEventListener('blur', blur);
   return {
     client, stance,
-    update(dt, t) { client.update(dt, t); },
+    update(dt, t) { client.update(dt, t); slash.update(dt); },
     dispose() {
       for (const off of offs) off();
       win?.removeEventListener('keydown', down as EventListener, { capture: true }); win?.removeEventListener('keyup', up as EventListener);
       win?.removeEventListener('mousedown', pdown as EventListener); win?.removeEventListener('mouseup', pup as EventListener); win?.removeEventListener('contextmenu', ctx); win?.removeEventListener('blur', blur);
+      client.onAttackClip = undefined; client.enemies.group.remove(slash.group); slash.dispose();
       client.dispose();
     },
   };

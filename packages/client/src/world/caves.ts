@@ -11,14 +11,25 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, noise2,
+  ALTAR_CAVE_ID, MOONFANG_CAVE_ID, ECHO_HOLLOW_ID, allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, laneDist, noise2,
   type CaveContainer, type CaveCreature, type CaveDef,
 } from '@ahoy/shared';
 import { getQuestWorld } from './quest-world';
 import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
 import { applySurfaceDetail } from './surface-detail';
 import { buildMouthShell, columnGeometry, fernGeometry, speleothemGeometry, vineGeometry } from './cave-geometry';
+import { ArenaDressing } from './cave-arena';
+import { AltarDressing } from './altar-dressing';
+import { TORCH_CAPS, TorchSet, interiorFloor, planEntranceTorches, planInteriorTorches, torchLit } from './cave-torches';
+import { ExitOpening, exitLight } from './cave-exit';
+import { CaveDetail } from './cave-detail';
+import { CaveLandmarks } from './cave-landmarks';
+import { readSky, sm as smooth01 } from './cave-fx';
 import type { Quality } from '../state/store';
+import { EmpressView } from './empress-view';
+import { GorgathView } from './gorgath-view';
+import { MoonfangView } from './moonfang-view';
+import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
 const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
 const TORCH_COLOR = 0xffc98a;
@@ -33,10 +44,26 @@ function glowTexture(): THREE.CanvasTexture {
 
 interface Interior {
   cave: CaveDef; group: THREE.Group;
-  chests: { c: CaveContainer; root: THREE.Object3D; lid?: THREE.Object3D; glint?: THREE.Sprite; sword?: boolean }[];
-  creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[] }[];
+  chests: { c: CaveContainer; root: THREE.Object3D; lid?: THREE.Object3D; glint?: THREE.Sprite; sword?: boolean; coins?: THREE.Object3D }[];
+  creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[]; rig?: CaveRig }[];
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
+  /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
+  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView; moonfang?: MoonfangView;
+  /** Burning torches on the walls (cave-torches.ts), the daylight opening of the exit (cave-exit.ts) and the extra detail (cave-detail.ts). */
+  /** The resumable shell-building task (see buildShell). */
+  shell?: () => boolean; formations?: () => boolean;
+  torches?: TorchSet; exit?: ExitOpening; detail?: CaveDetail; landmarks?: CaveLandmarks;
 }
+
+/** How close (m) you must be to an entrance for its interior to start building in the background, a step or two per frame. */
+export const PREBUILD_RADIUS = 170;
+/** Soft per-frame budget (ms) for those background build steps (one step always runs, so the build always finishes). */
+export const PREBUILD_BUDGET_MS = 5;
+/** The fade overlay: fully black for HOLD ms (the world swap and any residual work hide behind it), then clears over FADE ms. */
+const FADE_HOLD_MS = 140, FADE_MS = 600;
+
+/** A cave whose interior is being built in steps (see CaveLayer.prepare). */
+interface Pending { it: Interior; steps: (() => boolean | void)[]; i: number }
 
 export interface CaveFrame { t: number; dt: number; camera: THREE.PerspectiveCamera; own: { x: number; y: number; z: number } | null }
 
@@ -48,14 +75,32 @@ export class CaveLayer {
   /** The cave the local player is in, or null. */
   current: CaveDef | null = null;
   private interiors = new Map<string, Interior>();
+  /** Where the Empress listens for `isl_boss` messages (set by the world: store.onMessage). */
+  subscribe?: (cb: (m: unknown) => void) => () => void;
+  /** Camera shake from Gorgath's blows (amplitude 0..1 at the viewer); set by the world. */
+  onShake?: (amp: number) => void;
   private tex = glowTexture();
   private ambient = new THREE.AmbientLight(0x6a6c80, 0.9);
   private torch = new THREE.PointLight(TORCH_COLOR, 11, 18, 1.7);
   private mouth = new THREE.PointLight(0xd8ecff, 12, 18, 1.8);
-  private lantern = [new THREE.PointLight(0xffa24a, 7, 11, 1.8), new THREE.PointLight(0xffa24a, 7, 11, 1.8)];
+  /** Outside: the glow of daylight (or firelight at night) inside the nearest entrance, so the recess reads as a hollow you can see into. */
+  // THE LIGHT SET NEVER CHANGES (this is the cure for the enter/leave freeze). three.js keys every material's shader program on the
+  // number of lights, so adding/removing/hiding a light recompiled every material in the world on each transition, and released
+  // (destroyed) the old programs. All of these stay `visible` for the layer's whole life; outside the caves they sit at intensity 0
+  // (the mouth light doubles as the daylight glow in the nearest entrance's recess), and inside the sun, hemisphere and fill go to 0.
+  // The pooled real lights: the nearest lanterns, braziers and torches light themselves (2 on low, up to 4 on high).
+  private lantern: THREE.PointLight[];
+  private pickIdx = [-1, -1, -1, -1]; private pickD = [0, 0, 0, 0];
+  /** Interiors being built in the background, and the ones whose shaders were pre-compiled. */
+  private pending = new Map<string, Pending>();
+  private compiled = new Set<string>();
+  /** The renderer and camera, learnt from a zero-size probe mesh's onBeforeRender (the layer is not handed them). */
+  private gl: THREE.WebGLRenderer | null = null; private glCam: THREE.Camera | null = null;
+  /** Outside: the torches of every entrance (lit from dusk to dawn). */
+  private outerTorches: TorchSet | null = null;
   private hidden = new Map<THREE.Object3D, boolean>();
   private fade = document.createElement('div');
-  private fadeStart = -1e9;
+  private fadeStart = -1e9; private fadeShown = '';
   private savedEnv = 0.45;
   private wasIn = false;
 
@@ -63,16 +108,30 @@ export class CaveLayer {
 
   constructor(private scene: THREE.Scene, quality: () => Quality = () => 'medium') {
     this.quality = quality;
-    this.outer.name = 'caves-outer'; this.inner.name = 'caves-inner'; this.inner.visible = false;
+    this.lantern = Array.from({ length: Math.max(2, TORCH_CAPS[quality()].lights) }, () => new THREE.PointLight(0xffa24a, 0, 11, 1.8));
+    this.outer.name = 'caves-outer'; this.inner.name = 'caves-inner';   // `inner` stays visible: it carries the always-on lights (interiors hide themselves)
     this.buildEntrances();
-    for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) { l.visible = false; this.inner.add(l); }
+    this.buildEntranceTorches();
+    for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) { l.intensity = 0; this.inner.add(l); }
+    this.mouth.distance = 18; this.mouth.decay = 1.8;
+    // A degenerate, colourless triangle that is always drawn: its onBeforeRender hands us the renderer for warm().
+    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    const probe = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    probe.frustumCulled = false; probe.name = 'cave-probe'; probe.userData.skipAutoShadow = true;
+    probe.onBeforeRender = (r, _s, cam) => { this.gl = r; this.glCam = cam; };
+    this.outer.add(probe);
     scene.add(this.outer, this.inner);
     Object.assign(this.fade.style, { position: 'fixed', inset: '0', background: '#000', opacity: '0', pointerEvents: 'none', zIndex: '5', transition: 'none' } satisfies Partial<CSSStyleDeclaration>);
     document.body.appendChild(this.fade);
   }
 
   /** Cross-fade when the server says you went in or out. */
-  flash(): void { this.fadeStart = performance.now(); this.fade.style.opacity = '1'; }
+  flash(): void {
+    const now = performance.now();
+    if (now - this.fadeStart < 350) return;   // the transition already started its own fade: do not blink twice
+    this.fadeStart = now; this.setFade('1');
+  }
+  private setFade(v: string): void { if (v !== this.fadeShown) { this.fadeShown = v; this.fade.style.opacity = v; } }
 
   // ───────── Entrances (on the islands) ─────────
 
@@ -91,7 +150,7 @@ export class CaveLayer {
     const shells = caves.map(c => buildMouthShell(c));
     const shell = new THREE.Mesh(mergeGeometries(shells)!, this.rockMaterial(THREE.DoubleSide));
     shells.forEach(g => g.dispose());
-    shell.frustumCulled = false; shell.castShadow = true; shell.receiveShadow = true; shell.userData.skipAutoShadow = true; shell.name = 'cave-entrances';
+    shell.frustumCulled = false; shell.castShadow = true; shell.receiveShadow = false; shell.userData.skipAutoShadow = true; shell.name = 'cave-entrances';   // the recess is lit by daylight, not shadowed black by its own skin
     this.outer.add(shell);
     // 2. The face: fractured rocks (the same generator as the island rocks), instanced per shape.
     const detail = q === 'low' ? 1 : 0;
@@ -126,6 +185,14 @@ export class CaveLayer {
     }
     // 3. Lip: stalactite fangs, hanging roots, ferns.
     this.buildLip(caves);
+  }
+
+  /** Two posts and one wall torch at every entrance, burning from dusk to dawn (no real lights: glow, pools and flames only). */
+  private buildEntranceTorches(): void {
+    const sites = allCaves().flatMap(c => planEntranceTorches(c));
+    if (!sites.length) return;
+    this.outerTorches = new TorchSet(sites, this.quality(), (x, z) => groundY(x, z), 'cave-entrance-torches');
+    this.outer.add(this.outerTorches.group);
   }
 
   /** Roof height (above the pad) of a mouth at local (u, w): the arch of the opening, lowered toward the back. */
@@ -173,79 +240,171 @@ export class CaveLayer {
 
   // ───────── Interiors ─────────
 
-  private interior(c: CaveDef): Interior {
-    let it = this.interiors.get(c.id);
-    if (it) return it;
-    const group = new THREE.Group(); group.name = `cave:${c.id}`; group.visible = false;
-    it = { cave: c, group, chests: [], creatures: [], water: null, lanterns: [], glows: [] };
-    this.buildShell(it);
-    this.buildFormations(it);
-    this.buildDecor(it);
-    this.buildContainers(it);
-    this.buildCreatures(it);
-    this.inner.add(group);
-    this.interiors.set(c.id, it);
-    return it;
+  /** Is the interior of this cave completely built (so stepping in costs nothing)? */
+  isReady(id: string): boolean { const it = this.interiors.get(id); return !!it && !this.pending.has(id); }
+  /** Has the shader warm-up of this interior been done (or is it running)? */
+  isWarm(id: string): boolean { return this.compiled.has(id); }
+
+  /** The build, cut into steps so that no single frame has to pay for a whole interior. */
+  private stepsFor(it: Interior): (() => boolean | void)[] {
+    const steps: (() => boolean | void)[] = [() => this.buildShell(it), () => this.buildFormations(it), () => this.buildDecor(it),
+      () => this.buildTorches(it), () => this.buildExit(it), () => this.buildDetail(it), () => this.buildLandmarks(it)];
+    if (it.cave.arena) steps.push(() => this.buildArena(it), () => this.buildBoss(it));   // BOSS HOOK: the boss views mount into `it.group` in buildBoss (their GLBs start loading before you arrive)
+    steps.push(() => this.buildContainers(it), () => this.buildCreatures(it));
+    return steps;
   }
 
-  private buildShell(it: Interior): void {
+  /** Create the (hidden) interior and queue its build steps. Idempotent. */
+  private begin(c: CaveDef): Pending | null {
+    if (this.interiors.has(c.id)) return this.pending.get(c.id) ?? null;
+    const group = new THREE.Group(); group.name = `cave:${c.id}`; group.visible = false;
+    const it: Interior = { cave: c, group, chests: [], creatures: [], water: null, lanterns: [], glows: [] };
+    this.inner.add(group); this.interiors.set(c.id, it);
+    const p: Pending = { it, steps: this.stepsFor(it), i: 0 };
+    this.pending.set(c.id, p);
+    return p;
+  }
+
+  /**
+   * Run build steps of a cave's interior until `budgetMs` has been spent (at least one step per call). Returns true when it is complete.
+   * The world calls this a few metres at a time while you approach; update() finishes whatever is left if you are already inside.
+   */
+  prepare(c: CaveDef, budgetMs = PREBUILD_BUDGET_MS): boolean {
+    const p = this.begin(c);
+    if (!p) return true;
+    const t0 = performance.now();
+    do { if (p.steps[p.i]!() !== true) p.i++; } while (p.i < p.steps.length && performance.now() - t0 < budgetMs);
+    if (p.i >= p.steps.length) this.pending.delete(c.id);
+    return p.i >= p.steps.length;
+  }
+
+  private interior(c: CaveDef): Interior {
+    while (!this.prepare(c, Infinity)) { /* finish synchronously (only when you arrive before the background build is done) */ }
+    return this.interiors.get(c.id)!;
+  }
+
+  /**
+   * Compile this interior's shaders ahead of time with the live (constant) light set, so the first frame inside needs no program build.
+   * Called by update() once the renderer is known; also public for a loading screen / tests.
+   */
+  warm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, id: string): void {
+    const it = this.interiors.get(id); if (!it || this.pending.has(id) || this.compiled.has(id)) return;
+    this.compiled.add(id);
+    try { void (renderer.compileAsync ? renderer.compileAsync(it.group, camera, this.scene) : Promise.resolve(renderer.compile(it.group, camera, this.scene))).catch(() => { /* a failed warm-up only costs the old hitch */ }); } catch { /* ditto */ }
+  }
+
+  /**
+   * The rock shell as a resumable task: each call works for ~3 ms and returns true while there is more to do (the depth grid, the
+   * vertices, the index buffer, the normals and the colours are the heavy parts of the whole interior, so they are time-sliced).
+   */
+  private buildShell(it: Interior): boolean {
+    const task = it.shell ??= this.shellTask(it);
+    return task();
+  }
+
+  private shellTask(it: Interior): () => boolean {
     const c = it.cave, { x0, z0, x1, z1 } = c.bounds, q = this.quality();
-    const STEP = q === 'low' ? 0.75 : q === 'medium' ? 0.55 : 0.45, sd = c.seed;
-    const nx = Math.ceil((x1 - x0) / STEP) + 1, nz = Math.ceil((z1 - z0) / STEP) + 1, N = nx * nz;
-    const pos = new Float32Array(N * 2 * 3), dep = new Float32Array(N), fl = new Float32Array(N), rf = new Float32Array(N);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-      const x = x0 + i * STEP, z = z0 + j * STEP, k = j * nx + i;
-      const { d } = caveDepth(c, x, z);
-      dep[k] = d;
-      let fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z);
-      // Real rock is never smooth: gentle undulation underfoot (the walk height is unchanged where you stand), heavy
-      // lumps and ledges where the floor climbs into the wall, a rough roof with stepped beds.
-      const wallW = 1 - sm(-0.3, 0.45, d);
-      fy += (fbm3(x * 0.9, 1, z * 0.9, sd + 3, 3) - 0.5) * 0.09 * (1 - wallW) + (fbm3(x * 0.55, fy * 0.55, z * 0.55, sd + 5, 4) - 0.5) * 1.3 * wallW;
-      ry += (fbm3(x * 0.5, ry * 0.5, z * 0.5, sd + 7, 4) - 0.5) * 0.9 + Math.sin(ry * 3.2 + fbm3(x * 0.4, 0, z * 0.4, sd + 9, 2) * 5) * 0.06;
-      if (ry < fy + 0.15) ry = fy + 0.15;
-      fl[k] = fy; rf[k] = ry;
-      pos.set([x, fy, z], k * 3); pos.set([x, ry, z], (N + k) * 3);
-    }
+    // The grid only needs the open space and the rock skin round it: cells whose corners are all deep in the rock are skipped, and
+    // the cell size grows (bounded vertex count per quality tier) for the very big interiors, so a 300 m cave costs what a small one did.
+    const base = q === 'low' ? 0.75 : q === 'medium' ? 0.55 : 0.45, maxV = q === 'low' ? 60000 : q === 'medium' ? 100000 : 150000, sd = c.seed;
+    let STEP = base, nx = 0, nz = 0, M = 0, N = 0, dep!: Float32Array, vid!: Int32Array, all!: Float32Array, pos!: Float32Array, col!: Float32Array;
+    let phase = 0, attempt = 0, j = 0, v = 0, geo!: THREE.BufferGeometry, nor!: THREE.BufferAttribute;
     const idx: number[] = [];
-    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i, b = a + 1, cc = a + nx, d = cc + 1;
-      if (Math.max(dep[a]!, dep[b]!, dep[cc]!, dep[d]!) < -1.9) continue;
-      idx.push(a, cc, b, b, cc, d);                       // floor, facing up
-      idx.push(N + a, N + b, N + cc, N + b, N + d, N + cc); // roof, facing down
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setIndex(idx); geo.computeVertexNormals();
-    // Colour: strata and mineral veins, flowstone streaks down the walls, damp and algae by the water, occlusion in the
-    // corners where wall meets floor and roof, daylight tint at the mouth.
-    const nor = geo.getAttribute('normal') as THREE.BufferAttribute, col = new Float32Array(N * 2 * 3);
     const mouth = c.nodes[0]!, t = new THREE.Color(), warm = new THREE.Color('#c4b48e'), STREAK = new THREE.Color('#b3a584'), ALGAE = new THREE.Color('#3f5a3a'), SILT = new THREE.Color('#463d33');
     const floorBase = new THREE.Color('#857d6e'), wallBase = new THREE.Color('#948c7a'), roofBase = new THREE.Color('#726e66');
-    for (let L = 0; L < 2; L++) for (let k = 0; k < N; k++) {
-      const v = L * N + k, x = pos[v * 3]!, y = pos[v * 3 + 1]!, z = pos[v * 3 + 2]!, d = dep[k]!;
-      const wallness = 1 - sm(0.2, 1.5, d) * (L === 0 ? 1 : 0.75);          // on the walls (both layers reach them)
-      const ny = nor.getY(v) * (L === 0 ? 1 : -1);
-      const vein = fbm3(x * 0.9, y * 1.8, z * 0.9, sd + 51, 3);
-      const band = Math.sin(y * 4.4 + fbm3(x * 0.3, y * 0.3, z * 0.3, sd + 57, 2) * 6) * 0.5 + 0.5;
-      t.copy(L === 0 ? floorBase : roofBase).lerp(wallBase, wallness * 0.8).multiplyScalar(0.72 + vein * 0.5 + (band - 0.5) * 0.14 * wallness);
-      // Flowstone: pale vertical drip streaks (stretched noise) on the walls and under the roof.
-      const streak = fbm3(x * 2.4, y * 0.28, z * 2.4, sd + 61, 3);
-      t.lerp(STREAK, sm(0.56, 0.72, streak) * Math.max(wallness, L === 1 ? 0.5 : 0) * 0.5);
-      if (L === 0) {
-        // Silt in the low places, damp and algae by the water.
-        t.lerp(SILT, sm(0.55, 0.3, fbm3(x * 0.4, 0, z * 0.4, sd + 71, 3)) * (1 - wallness) * 0.5);
-        if (c.pool) {
-          const wet = Math.max(0, 1 - Math.hypot(x - c.pool.x, z - c.pool.z) / (c.pool.r + 2.6));
-          t.multiplyScalar(1 - wet * 0.38); t.lerp(ALGAE, wet * wet * sm(0.4, 0.62, fbm3(x * 0.8, 0, z * 0.8, sd + 73, 2)) * 0.6);
+    return (): boolean => {
+      const end = performance.now() + 3;
+      for (;;) {
+        switch (phase) {
+          case 0: nx = Math.ceil((x1 - x0) / STEP) + 1; nz = Math.ceil((z1 - z0) / STEP) + 1; all = new Float32Array(nx * nz); j = 0; phase = 1; break;
+          case 1:   // the depth field on the grid
+            while (j < nz) {
+              for (let i = 0; i < nx; i++) all[j * nx + i] = caveDepth(c, x0 + i * STEP, z0 + j * STEP).d;
+              j++; if (performance.now() > end && j < nz) return true;
+            }
+            phase = 2; return true;
+          case 2: {   // which cells are kept
+            vid = new Int32Array(nx * nz).fill(-1); M = 0;
+            for (let jj = 0; jj < nz - 1; jj++) for (let i = 0; i < nx - 1; i++) {
+              const a0 = jj * nx + i;
+              if (Math.max(all[a0]!, all[a0 + 1]!, all[a0 + nx]!, all[a0 + nx + 1]!) < -1.9) continue;
+              for (const k of [a0, a0 + 1, a0 + nx, a0 + nx + 1]) if (vid[k]! < 0) vid[k] = M++;
+            }
+            dep = new Float32Array(M);
+            for (let k = 0; k < nx * nz; k++) if (vid[k]! >= 0) dep[vid[k]!] = all[k]!;
+            if (M * 2 > maxV && attempt < 3) { STEP *= Math.sqrt((M * 2) / maxV) * 1.02; attempt++; phase = 0; return true; }
+            N = M; pos = new Float32Array(N * 2 * 3); j = 0; phase = 3; return true;
+          }
+          case 3:   // vertex positions: floor and roof
+            while (j < nz) {
+              for (let i = 0; i < nx; i++) {
+                const k = vid[j * nx + i]!;
+                if (k < 0) continue;
+                const x = x0 + i * STEP, z = z0 + j * STEP, d = dep[k]!;
+                let fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z);
+                // Real rock is never smooth: gentle undulation underfoot (the walk height is unchanged where you stand), heavy
+                // lumps and ledges where the floor climbs into the wall, a rough roof with stepped beds.
+                const wallW = 1 - sm(-0.3, 0.45, d);
+                fy += (fbm3(x * 0.9, 1, z * 0.9, sd + 3, 3) - 0.5) * 0.09 * (1 - wallW) + (fbm3(x * 0.55, fy * 0.55, z * 0.55, sd + 5, 4) - 0.5) * 1.3 * wallW;
+                ry += (fbm3(x * 0.5, ry * 0.5, z * 0.5, sd + 7, 4) - 0.5) * 0.9 + Math.sin(ry * 3.2 + fbm3(x * 0.4, 0, z * 0.4, sd + 9, 2) * 5) * 0.06;
+                if (ry < fy + 0.15) ry = fy + 0.15;
+                pos.set([x, fy, z], k * 3); pos.set([x, ry, z], (N + k) * 3);
+              }
+              j++; if (performance.now() > end && j < nz) return true;
+            }
+            j = 0; phase = 4; return true;
+          case 4:   // triangles
+            while (j < nz - 1) {
+              for (let i = 0; i < nx - 1; i++) {
+                const a = vid[j * nx + i]!, b = vid[j * nx + i + 1]!, cc = vid[(j + 1) * nx + i]!, d = vid[(j + 1) * nx + i + 1]!;
+                if (a < 0 || b < 0 || cc < 0 || d < 0) continue;
+                if (Math.max(dep[a]!, dep[b]!, dep[cc]!, dep[d]!) < -1.9) continue;
+                idx.push(a, cc, b, b, cc, d);                       // floor, facing up
+                idx.push(N + a, N + b, N + cc, N + b, N + d, N + cc); // roof, facing down
+              }
+              j++; if (performance.now() > end && j < nz - 1) return true;
+            }
+            phase = 5; return true;
+          case 5:
+            geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setIndex(idx); phase = 6; return true;
+          case 6:
+            geo.computeVertexNormals(); nor = geo.getAttribute('normal') as THREE.BufferAttribute; col = new Float32Array(N * 2 * 3); v = 0; all = null as unknown as Float32Array; phase = 7; return true;
+          case 7:   // colour: strata and mineral veins, flowstone streaks down the walls, damp and algae by the water, occlusion in the corners, daylight tint at the mouth
+            while (v < N * 2) {
+              const L = v < N ? 0 : 1, k = v - L * N, x = pos[v * 3]!, y = pos[v * 3 + 1]!, z = pos[v * 3 + 2]!, d = dep[k]!;
+              const wallness = 1 - sm(0.2, 1.5, d) * (L === 0 ? 1 : 0.75);          // on the walls (both layers reach them)
+              const ny = nor.getY(v) * (L === 0 ? 1 : -1);
+              const vein = fbm3(x * 0.9, y * 1.8, z * 0.9, sd + 51, 3);
+              const band = Math.sin(y * 4.4 + fbm3(x * 0.3, y * 0.3, z * 0.3, sd + 57, 2) * 6) * 0.5 + 0.5;
+              t.copy(L === 0 ? floorBase : roofBase).lerp(wallBase, wallness * 0.8).multiplyScalar(0.72 + vein * 0.5 + (band - 0.5) * 0.14 * wallness);
+              // Flowstone: pale vertical drip streaks (stretched noise) on the walls and under the roof.
+              const streak = fbm3(x * 2.4, y * 0.28, z * 2.4, sd + 61, 3);
+              t.lerp(STREAK, sm(0.56, 0.72, streak) * Math.max(wallness, L === 1 ? 0.5 : 0) * 0.5);
+              if (L === 0) {
+                // Silt in the low places, damp and algae by the water.
+                t.lerp(SILT, sm(0.55, 0.3, fbm3(x * 0.4, 0, z * 0.4, sd + 71, 3)) * (1 - wallness) * 0.5);
+                if (c.pool) {
+                  const wet = Math.max(0, 1 - Math.hypot(x - c.pool.x, z - c.pool.z) / (c.pool.r + 2.6));
+                  t.multiplyScalar(1 - wet * 0.38); t.lerp(ALGAE, wet * wet * sm(0.4, 0.62, fbm3(x * 0.8, 0, z * 0.8, sd + 73, 2)) * 0.6);
+                }
+              }
+              // Occlusion: darker where the wall meets floor/roof, deeper into the narrow reaches.
+              t.multiplyScalar(THREE.MathUtils.lerp(0.62, 1, sm(-0.9, 1.7, d)) * (0.9 + 0.1 * ny));
+              t.lerp(warm, Math.exp(-Math.hypot(x - mouth.x, z - mouth.z) / 7) * (L === 0 ? 0.3 : 0.2));
+              col[v * 3] = t.r; col[v * 3 + 1] = t.g; col[v * 3 + 2] = t.b;
+              v++; if ((v & 255) === 0 && performance.now() > end && v < N * 2) return true;
+            }
+            geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            this.finishShell(it, geo); return false;
         }
       }
-      // Occlusion: darker where the wall meets floor/roof, deeper into the narrow reaches.
-      t.multiplyScalar(THREE.MathUtils.lerp(0.62, 1, sm(-0.9, 1.7, d)) * (0.9 + 0.1 * ny));
-      t.lerp(warm, Math.exp(-Math.hypot(x - mouth.x, z - mouth.z) / 7) * (L === 0 ? 0.3 : 0.2));
-      col[v * 3] = t.r; col[v * 3 + 1] = t.g; col[v * 3 + 2] = t.b;
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    };
+  }
+
+  private finishShell(it: Interior, geo: THREE.BufferGeometry): void {
+    const c = it.cave, mouth = c.nodes[0]!;
     const mesh = new THREE.Mesh(geo, this.rockMaterial(THREE.DoubleSide, 'cave'));
     mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
     it.group.add(mesh);
@@ -261,26 +420,35 @@ export class CaveLayer {
     it.group.add(g); it.glows.push(g);
   }
 
-  /** Stalactites, stalagmites, columns, wall boulders, rubble and pool stones, placed by the shared depth field so they never block the way. */
-  private buildFormations(it: Interior): void {
+  /**
+   * Stalactites and rubble are scattered here (soft: nothing to stop you); the SOLID formations (stalagmites, columns, breakdown
+   * boulders) come from the shared plan (`cave.features`), the very positions the server collides with.
+   */
+  private buildFormations(it: Interior): boolean {
+    const task = it.formations ??= this.formationsTask(it);
+    return task();
+  }
+
+  private formationsTask(it: Interior): () => boolean {
     const c = it.cave, { x0, z0, x1, z1 } = c.bounds, sd = c.seed;
     type P = [number, number, number];
-    const spots = { tite: [] as P[], mite: [] as P[], col: [] as P[], wall: [] as P[], rock: [] as P[] };
+    const spots = { tite: [] as P[], rock: [] as P[] };
     const area = (x1 - x0) * (z1 - z0);
-    const tries = Math.min(4200, Math.round(area * 0.9));
-    for (let k = 0; k < tries; k++) {
+    const tries = Math.min(12000, Math.round(area * 0.9));
+    let phase = 0, kk = 0;
+    const scatter = (end: number): boolean => {
+    for (let k = kk; k < tries; k++) {
+      if ((k & 255) === 255 && performance.now() > end) { kk = k + 1; return true; }
       const x = x0 + hash(k, 1, sd) * (x1 - x0), z = z0 + hash(k, 2, sd) * (z1 - z0);
       const { d } = caveDepth(c, x, z);
-      if (d < -0.9) continue;
+      if (d < 0.1) continue;
       const near = Math.hypot(x - c.nodes[0]!.x, z - c.nodes[0]!.z) < 5 || Math.hypot(x - c.spawn.x, z - c.spawn.z) < 2.4;
       const roll = hash(k, 3, sd), r = hash(k, 4, sd);
-      const gap = caveRoofY(c, x, z) - caveFloorY(c, x, z);
-      if (d < 0.1) { if (roll < 0.34 && !near) spots.wall.push([x, z, r]); continue; }           // right at the wall: boulders half sunk in it
       if (roll < 0.4) spots.tite.push([x, z, r]);
-      else if (roll < 0.5 && d > 0.95 && d < 1.7 && gap < 5.2 && gap > 1.8 && !near && spots.col.length < 8) spots.col.push([x, z, r]);   // wall-hugging columns
-      else if (roll < 0.62 && d > 1.15 && d < 3.6 && !near) spots.mite.push([x, z, r]);           // along the sides, clear of the path's centre
-      else if (roll < 0.92 && !near) spots.rock.push([x, z, r]);
+      else if (roll > 0.62 && roll < 0.92 && !near && laneDist(c, x, z) > 1.2) spots.rock.push([x, z, r]);
     }
+    return false;
+    };
     const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
     const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI), yaw = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]): void => {
@@ -290,6 +458,7 @@ export class CaveLayer {
       mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
       it.group.add(mesh);
     };
+    const spele = (): void => {
     const limestone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
     // Speleothems: three shapes each, so no two neighbours are twins.
     const tites: THREE.Matrix4[][] = [[], [], []], mites: THREE.Matrix4[][] = [[], [], []], cols: THREE.Matrix4[] = [];
@@ -299,26 +468,29 @@ export class CaveLayer {
       ps.set(x, ry + 0.25, z); sc.set(w, h, w); qn.copy(flip).premultiply(yaw.setFromAxisAngle(up, r * 40));
       tites[Math.floor(r * 3.99) % 3]!.push(m4.clone().compose(ps, qn, sc));
     }
-    for (const [x, z, r] of spots.mite) {
-      const h = 0.3 + Math.pow(r, 1.6) * 1.6, w = 0.55 + r * 0.9;
-      ps.set(x, caveFloorY(c, x, z) - 0.12, z); sc.set(w, h, w); qn.setFromAxisAngle(up, r * 30);
-      mites[Math.floor(r * 5.1) % 3]!.push(m4.clone().compose(ps, qn, sc));
-    }
-    for (const [x, z, r] of spots.col) {
-      const fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z), w = 0.4 + r * 0.3;
-      ps.set(x, fy - 0.2, z); sc.set(w, ry - fy + 0.45, w); qn.setFromAxisAngle(up, r * 20);
-      cols.push(m4.clone().compose(ps, qn, sc));
+    // The solid ones, at the shared plan's positions: a stalagmite (with its smaller neighbours) or a column from floor to roof.
+    for (const f of c.features) {
+      if (f.kind === 'mite') {
+        ps.set(f.x, caveFloorY(c, f.x, f.z) - 0.12, f.z); sc.set(f.w, f.h, f.w); qn.setFromAxisAngle(up, f.yaw);
+        mites[Math.floor(f.seed * 5.1) % 3]!.push(m4.clone().compose(ps, qn, sc));
+      } else if (f.kind === 'column') {
+        ps.set(f.x, caveFloorY(c, f.x, f.z) - 0.2, f.z); sc.set(f.w, f.h, f.w); qn.setFromAxisAngle(up, f.yaw);
+        cols.push(m4.clone().compose(ps, qn, sc));
+      }
     }
     for (let v = 0; v < 3; v++) { mk(speleothemGeometry(sd % 97 + v * 13, false), limestone, tites[v]!); mk(speleothemGeometry(sd % 89 + v * 17 + 3, true), limestone, mites[v]!); }
     mk(columnGeometry(sd % 53), limestone, cols);
+    };
+    const rocks = (): void => {
     // Rocks: the same fractured generator as the island rocks. Wall boulders swell out of the walls; rubble litters the floor;
     // a ring of stones rims the pool.
     const rockMat = this.rockMaterial(), cave = new THREE.Color('#8a8478'), dark = new THREE.Color('#5a554d'), col = new THREE.Color();
     const boulders: THREE.Matrix4[][] = [[], []], boulderCol: THREE.Color[][] = [[], []], rubble: THREE.Matrix4[][] = [[], []], rubbleCol: THREE.Color[][] = [[], []];
-    for (const [x, z, r] of spots.wall) {
-      const s = 0.7 + r * 1.2, fy = caveFloorY(c, x, z);
-      e.set(r * 0.4, r * 40, r * 0.3); qn.setFromEuler(e); ps.set(x, fy + s * 0.15, z); sc.set(s, s * 0.9, s * (0.8 + r * 0.5));
-      const b = r < 0.5 ? 0 : 1; boulders[b]!.push(m4.clone().compose(ps, qn, sc)); boulderCol[b]!.push(col.clone().lerpColors(dark, cave, hash(Math.floor(x * 7), Math.floor(z * 7), sd)));
+    for (const f of c.features) {
+      if (f.kind !== 'boulder') continue;
+      const s = f.w, r = f.seed, fy = caveFloorY(c, f.x, f.z);
+      e.set(r * 0.4, f.yaw, r * 0.3); qn.setFromEuler(e); ps.set(f.x, fy + s * 0.15, f.z); sc.set(s, s * 0.9, s * (0.8 + r * 0.5));
+      const b = r < 0.5 ? 0 : 1; boulders[b]!.push(m4.clone().compose(ps, qn, sc)); boulderCol[b]!.push(col.clone().lerpColors(dark, cave, hash(Math.floor(f.x * 7), Math.floor(f.z * 7), sd)));
     }
     spots.rock.forEach(([x, z, r], i) => {
       const s = 0.1 + Math.pow(r, 2) * 0.5, b = i % 2;
@@ -335,13 +507,22 @@ export class CaveLayer {
         rubble[i % 2]!.push(m4.clone().compose(ps, qn, sc)); rubbleCol[i % 2]!.push(col.clone().lerpColors(dark, cave, 0.2 + hash(i, 9, sd) * 0.4));
       }
     }
+    rocksMeshes = (): void => {
     const rubbleStyles = [ROCK_STYLES.pebble, ROCK_STYLES.rock], boulderStyles = [ROCK_STYLES.rock, { ...ROCK_STYLES.boulder, detail: this.quality() === 'low' ? 2 : 3 }];
     for (let b = 0; b < 2; b++) {
       mk(realisticRock(sd % 211 + b * 31 + 400, boulderStyles[b]!), rockMat, boulders[b]!, boulderCol[b]!);
       mk(realisticRock(sd % 173 + b * 29 + 460, rubbleStyles[b]!), rockMat, rubble[b]!, rubbleCol[b]!);
     }
+    };
+    };
+    let rocksMeshes: () => void = () => {};
+    return (): boolean => {
+      if (phase === 0) { if (scatter(performance.now() + 3)) return true; phase = 1; return true; }
+      if (phase === 1) { spele(); phase = 2; return true; }
+      if (phase === 2) { rocks(); phase = 3; return true; }
+      rocksMeshes(); return false;
+    };
   }
-
   private buildDecor(it: Interior): void {
     const c = it.cave;
     const lit = (x: number, y: number, z: number): void => {
@@ -389,6 +570,27 @@ export class CaveLayer {
     }
   }
 
+  // Torches along the walls, the daylight opening of the exit and the extra detail of the cave: one step each.
+  private buildTorches(it: Interior): void {
+    const q = this.quality(), c = it.cave;
+    it.torches = new TorchSet(planInteriorTorches(c, q), q, interiorFloor(c), 'cave-torches');
+    it.group.add(it.torches.group); it.lanterns.push(...it.torches.flames);
+  }
+  private buildExit(it: Interior): void { it.exit = new ExitOpening(it.cave, this.quality()); it.group.add(it.exit.group); }
+  private buildDetail(it: Interior): void { it.detail = new CaveDetail(it.cave, this.quality()); it.group.add(it.detail.group); }
+  private buildLandmarks(it: Interior): void { it.landmarks = new CaveLandmarks(it.cave, this.quality()); it.group.add(it.landmarks.group); it.lanterns.push(...it.landmarks.fires); }
+
+  private buildArena(it: Interior): void {
+    if (!it.cave.arena) return;
+    const a = it.cave.arena.style === 'altar' ? new AltarDressing(it.cave, this.quality(), this.tex) : new ArenaDressing(it.cave, this.quality(), this.tex);
+    it.arena = a; it.group.add(a.group); it.lanterns.push(...a.lights);   // the braziers join the pooled lantern lights
+  }
+  private buildBoss(it: Interior): void {
+    if (it.cave.id === ALTAR_CAVE_ID) { it.empress = new EmpressView(it.cave, this.quality(), this.subscribe); it.group.add(it.empress.group); }   // the boss of Whisper Steps
+    if (it.cave.id === ECHO_HOLLOW_ID) { it.gorgath = new GorgathView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.gorgath.group); }   // Gorgath, the Killer Croc of Hushwater
+    if (it.cave.id === MOONFANG_CAVE_ID) { it.moonfang = new MoonfangView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.moonfang.group); }   // Fenrath the Moonfang of Turtle Cove
+  }
+
   private buildContainers(it: Interior): void {
     const c = it.cave;
     for (const k of c.containers) {
@@ -430,35 +632,30 @@ export class CaveLayer {
         root.rotation.y += 0.4;
       }
       it.group.add(root);
-      it.chests.push({ c: k, root, lid, glint, sword: k.tier === 'sword' });
+      it.chests.push({ c: k, root, lid, glint, sword: k.tier === 'sword', coins: root.getObjectByName('coins') ?? undefined });
     }
   }
 
-  private buildCreatures(it: Interior): void {
-    for (const cr of it.cave.creatures) {
-      const root = new THREE.Group();
-      if (cr.kind === 'bat') {
-        const dark = new THREE.MeshLambertMaterial({ color: 0x2a2227, side: THREE.DoubleSide });
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), dark); body.scale.set(1, 0.9, 1.5); root.add(body);
-        const wings: THREE.Object3D[] = [];
-        for (const s of [-1, 1]) {
-          const pivot = new THREE.Group(); pivot.position.set(s * 0.05, 0.02, 0);
-          const w = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.2), dark); w.rotation.x = -Math.PI / 2; w.position.x = s * 0.17; pivot.add(w);
-          root.add(pivot); wings.push(pivot);
-        }
-        const ears = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 4), dark); ears.position.set(0, 0.08, 0.1); root.add(ears);
-        it.creatures.push({ c: cr, root, wings, flee: new THREE.Vector2() });
-      } else {
-        const shell = new THREE.MeshLambertMaterial({ color: 0xc4532c }), legMat = new THREE.MeshLambertMaterial({ color: 0x9c3e22 });
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), shell); body.scale.set(1.15, 0.5, 0.85); body.position.y = 0.12; root.add(body);
-        for (const s of [-1, 1]) { const claw = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 5), shell); claw.scale.set(1, 0.7, 1.3); claw.position.set(s * 0.26, 0.14, 0.2); root.add(claw); }
-        for (const s of [-1, 1]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 4, 4), new THREE.MeshBasicMaterial({ color: 0x111111 })); eye.position.set(s * 0.07, 0.24, 0.14); root.add(eye); }
-        const legs: THREE.Object3D[] = [];
-        for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.02), legMat); l.position.set(s * 0.26, 0.05, -0.08 + i * 0.08); l.rotation.z = s * 0.4; root.add(l); legs.push(l); }
-        it.creatures.push({ c: cr, root, flee: new THREE.Vector2(), legs });
-      }
-      it.group.add(root);
-    }
+  /** One creature per call (each is a sculpted, jointed rig): returns true while there are more. */
+  private buildCreatures(it: Interior): boolean {
+    const cr = it.cave.creatures[it.creatures.length];
+    if (!cr) return false;
+    const root = new THREE.Group();
+    // Sculpted models shared with the island animals (world/animal-cave.ts): a fruit bat on finger-bone wings, a jointed crab.
+    const rig = cr.kind === 'bat' ? createCaveBat(cr.phase) : createCaveCrab(cr.phase);
+    root.add(rig.node);
+    it.creatures.push({ c: cr, root, flee: new THREE.Vector2(), rig });
+    it.group.add(root);
+    return it.creatures.length < it.cave.creatures.length;
+  }
+
+  /** Free everything the layer built (interior dressing, entrance torches, lights, the fade overlay). */
+  dispose(): void {
+    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.moonfang?.dispose(); it.group.removeFromParent(); }
+    this.interiors.clear(); this.pending.clear(); this.compiled.clear(); this.outerTorches?.dispose(); this.outerTorches = null;
+    this.tex.dispose(); this.fade.remove();
+    for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.removeFromParent();
+    this.outer.removeFromParent(); this.inner.removeFromParent();
   }
 
   // ───────── Per frame ─────────
@@ -481,16 +678,48 @@ export class CaveLayer {
   update(f: CaveFrame): boolean {
     const c = f.own ? caveAt(f.own.x, f.own.z) : null;
     this.current = c;
-    { const k = Math.max(0, 1 - (performance.now() - this.fadeStart) / 650); this.fade.style.opacity = k > 0 ? String(k * k) : '0'; }   // real time: independent of the frame rate
-    if (!c) { if (this.wasIn) this.leave(); return false; }
-    if (!this.wasIn) { this.wasIn = true; this.savedEnv = this.scene.environmentIntensity; }
+    { const t = performance.now() - this.fadeStart, k = t < FADE_HOLD_MS ? 1 : Math.max(0, 1 - (t - FADE_HOLD_MS) / FADE_MS); this.setFade(k > 0 ? String(Math.round(k * k * 1000) / 1000) : '0'); }   // real time: independent of the frame rate
+    if (!c) {
+      if (this.wasIn) this.leave();
+      const day = readSky().daylight;
+      this.outerTorches?.update(f.t, f.camera, torchLit(false, day));
+      this.outsideLights(f.own, day);
+      return false;
+    }
+    if (!this.wasIn) { this.wasIn = true; this.savedEnv = this.scene.environmentIntensity; this.flash(); }   // the swap happens behind the (already black) fade
     const it = this.interior(c);
     for (const i of this.interiors.values()) i.group.visible = i === it;
-    this.inner.visible = true;
     this.hideWorld();
     this.light(f, it);
     this.animate(f, it);
     return true;
+  }
+
+  /** The nearest cave entrance to a point, with its squared distance. */
+  private nearest(own: { x: number; z: number }): { c: CaveDef; d2: number } | null {
+    let best: CaveDef | null = null, bd = Infinity;
+    for (const c of allCaves()) { const d = (c.x - own.x) ** 2 + (c.z - own.z) ** 2; if (d < bd) { bd = d; best = c; } }
+    return best ? { c: best, d2: bd } : null;
+  }
+
+  /**
+   * Outside: every cave light stays on at intensity 0 (see the note on the light pool), the mouth light is parked a few metres inside the
+   * nearest entrance (within 70 m: strong by day, warm at night), and the nearest interior within PREBUILD_RADIUS is built and its shaders
+   * compiled in the background, a step or two per frame, so that stepping in is just a swap.
+   */
+  private outsideLights(own: { x: number; y: number; z: number } | null, day: number): void {
+    this.ambient.intensity = this.torch.intensity = 0; for (const l of this.lantern) l.intensity = 0;
+    const n = own ? this.nearest(own) : null;
+    if (!n || n.d2 > 70 * 70) { this.mouth.intensity = 0; } else {
+      const c = n.c, k = 1 - sm(40, 70, Math.sqrt(n.d2));
+      this.mouth.position.set(c.x - Math.sin(c.yaw) * Math.min(7, c.mouth.depth * 0.4), c.padY + c.mouth.height * 0.45, c.z - Math.cos(c.yaw) * Math.min(7, c.mouth.depth * 0.4));
+      this.mouth.distance = 14 + c.mouth.depth * 1.2; this.mouth.decay = 1.5; this.mouth.color.setHex(day > 0.4 ? 0xffe9c8 : 0xffa860);
+      this.mouth.intensity = k * (day > 0.4 ? 9 + 12 * day : 5);
+    }
+    if (n && n.d2 < PREBUILD_RADIUS * PREBUILD_RADIUS) {
+      if (!this.prepare(n.c)) return;
+      if (this.gl && this.glCam) this.warm(this.gl, this.glCam, n.c.id);
+    }
   }
 
   private hideWorld(): void {
@@ -502,40 +731,76 @@ export class CaveLayer {
   }
   private leave(): void {
     this.wasIn = false;
+    this.flash();
     for (const [o, v] of this.hidden) o.visible = v;
     this.hidden.clear();
-    this.inner.visible = false;
-    for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.visible = false;
     this.scene.environmentIntensity = this.savedEnv;
     for (const i of this.interiors.values()) i.group.visible = false;
+    // The cave lights are zeroed by outsideLights() (they are never hidden); the sun, hemisphere and fill were only dimmed, and the atmosphere rewrites them every frame.
   }
 
   private light(f: CaveFrame, it: Interior): void {
     const sc = this.scene, c = it.cave;
-    for (const o of sc.children) if ((o as THREE.Light).isLight && !this.inner.children.includes(o)) o.visible = false;   // the sun means nothing down here
-    if (sc.fog) { const fog = sc.fog as THREE.Fog; fog.color.set(0x14110f); fog.near = 6; fog.far = 46; }
-    if (sc.background instanceof THREE.Color) sc.background.set(0x0b0a09); else sc.background = new THREE.Color(0x0b0a09);
-    sc.environmentIntensity = 0.12;
-    this.ambient.visible = this.torch.visible = this.mouth.visible = true;
+    for (const o of sc.children) if ((o as THREE.Light).isLight) (o as THREE.Light).intensity = 0;   // the sun means nothing down here (dimmed, never hidden: a changed light count would rebuild every shader)
+    // Fenrath's den is lit well enough to read the way in and fight in (a cool, natural grey-blue, not daylight); every other cave stays dark.
+    const bright = it.cave.id === MOONFANG_CAVE_ID;
+    this.ambient.color.set(bright ? 0x9aa6c4 : 0x6a6c80); this.ambient.intensity = bright ? 2.3 : 0.9;
+    if (sc.fog) { const fog = sc.fog as THREE.Fog; fog.color.set(bright ? 0x262a38 : 0x14110f); fog.near = bright ? 16 : 6; fog.far = bright ? 150 : 58; }
+    if (sc.background instanceof THREE.Color) sc.background.set(bright ? 0x14161e : 0x0b0a09); else sc.background = new THREE.Color(bright ? 0x14161e : 0x0b0a09);
+    if (sc.fog && it.arena && !bright) it.arena.applyFog(sc.fog as THREE.Fog, f.own!);
+    sc.environmentIntensity = bright ? 0.55 : 0.12;
     const own = f.own!;
     this.torch.position.set(own.x, own.y + 1.9, own.z);
     const m = c.nodes[0]!;
-    this.mouth.position.set(m.x, caveFloorY(c, m.x, m.z) + 1.6, m.z + 1.2);
-    // The two nearest lanterns light themselves.
-    const near = [...it.lanterns].sort((a, b) => Math.hypot(a.x - own.x, a.z - own.z) - Math.hypot(b.x - own.x, b.z - own.z));
-    this.lantern.forEach((l, i) => { const p = near[i]; l.visible = !!p; if (p) l.position.copy(p); });
-    this.torch.intensity = 11 * (1 + Math.sin(f.t * 7.3) * 0.03 + Math.sin(f.t * 3.1) * 0.03);
+    // Daylight pours in at the exit: warm and strong by day, a pale blue glow at night (the opening itself is cave-exit.ts).
+    const sky = readSky(), xp = it.exit?.plan, xl = exitLight(sky);
+    if (xp) this.mouth.position.set(xp.x - xp.out.x * 1.2, xp.y + xp.height * 0.4, xp.z - xp.out.z * 1.2); else this.mouth.position.set(m.x, caveFloorY(c, m.x, m.z) + 1.6, m.z + 1.2);
+    this.mouth.distance = 18; this.mouth.decay = 1.8; this.mouth.color.copy(xl.color); this.mouth.intensity = xl.intensity;
+    // The nearest lanterns, braziers and torches light themselves (a few flicker-pooled real lights, by quality). A tiny insertion
+    // selection by squared distance: no array copy, no sort, no hypot per lantern per frame.
+    const nLights = Math.max(2, Math.min(this.lantern.length, TORCH_CAPS[this.quality()].lights)), pi = this.pickIdx, pd = this.pickD;
+    for (let i = 0; i < nLights; i++) { pi[i] = -1; pd[i] = Infinity; }
+    const ls = it.lanterns;
+    for (let k = 0; k < ls.length; k++) {
+      const l = ls[k]!, d = (l.x - own.x) ** 2 + (l.z - own.z) ** 2;
+      if (d >= pd[nLights - 1]!) continue;
+      let j = nLights - 1;
+      while (j > 0 && pd[j - 1]! > d) { pd[j] = pd[j - 1]!; pi[j] = pi[j - 1]!; j--; }
+      pd[j] = d; pi[j] = k;
+    }
+    for (let i = 0; i < this.lantern.length; i++) {
+      const l = this.lantern[i]!, k = i < nLights ? pi[i]! : -1;
+      if (k < 0) { l.intensity = 0; continue; }
+      l.position.copy(ls[k]!); l.intensity = (bright ? 11 : 7) * (1 + Math.sin(f.t * 9 + i * 2.1) * 0.05 + Math.sin(f.t * 23 + i) * 0.03);
+    }
+    // A darkness vignette: the further from any light (torch, lantern, the exit by day), the closer the fog draws in.
+    if (sc.fog) {
+      let dn = pi[0]! >= 0 ? Math.sqrt(pd[0]!) : 99;
+      if (xp) dn = Math.min(dn, Math.hypot(xp.x - own.x, xp.z - own.z) * (1.6 - 0.6 * sky.daylight));
+      const k = 1 - smooth01(4, 20, dn), fog = sc.fog as THREE.Fog;
+      if (!bright) { fog.near = 6 + 4 * k; fog.far = 56 + 28 * k; }
+    }
+    this.torch.intensity = (bright ? 20 : 11) * (1 + Math.sin(f.t * 7.3) * 0.03 + Math.sin(f.t * 3.1) * 0.03);
   }
 
   private animate(f: CaveFrame, it: Interior): void {
+    const sky = readSky();
+    it.arena?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.empress?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.gorgath?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.moonfang?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.torches?.update(f.t, f.camera, 1);
+    it.exit?.update(f.t, f.camera, sky, torchLit(false, sky.daylight));
+    it.detail?.update(f.t, f.camera);
+    it.landmarks?.update(f.t, f.camera);
     const own = f.own!, claimed = getQuestWorld()?.progress.claimedRewards ?? [];
     if (it.water) { (it.water.material as THREE.MeshPhongMaterial).opacity = 0.7 + Math.sin(f.t * 1.3) * 0.04; it.water.position.y = it.cave.pool!.waterY + Math.sin(f.t * 0.9) * 0.012; }
-    it.glows.forEach((g, i) => { (g.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.8 : 0.7) + Math.sin(f.t * 5 + i * 2) * 0.05; });
+    it.glows.forEach((g, i) => { (g.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.25 + 0.55 * sky.daylight : 0.7) + Math.sin(f.t * 5 + i * 2) * 0.05; });
     for (const ch of it.chests) {
       const open = claimed.includes(`container:${ch.c.id}`);
       if (ch.sword) ch.root.visible = !open;
       if (ch.lid) ch.lid.rotation.x = open ? -1.9 : 0;
-      const coins = ch.root.getObjectByName('coins'); if (coins) coins.visible = open && false;
+      if (ch.coins) ch.coins.visible = false;
       if (ch.glint) ch.glint.visible = !open;
     }
     for (const cr of it.creatures) {
@@ -552,13 +817,12 @@ export class CaveLayer {
         const lift = p.lift + (scared ? 0.5 : 0), fy = caveFloorY(it.cave, x, z), ry = caveRoofY(it.cave, x, z);
         cr.root.position.set(x, Math.min(ry - 0.35, fy + lift), z);
         cr.root.rotation.y = p.heading;
-        const flap = Math.sin(f.t * (scared ? 26 : 16) + cr.c.phase * 9) * 0.9;
-        cr.wings![0]!.rotation.z = flap; cr.wings![1]!.rotation.z = -flap;
+        cr.rig!.pose(f.t, true, scared, cr.c.phase);
       } else {
         cr.root.position.set(x, caveFloorY(it.cave, x, z) + (caveFloorY(it.cave, x, z) < y0 ? 0 : 0), z);
         cr.root.rotation.y = scared ? Math.atan2(dx, dz) : p.heading;
         const moving = p.moving || scared;
-        cr.legs!.forEach((l, i) => { l.rotation.y = moving ? Math.sin(f.t * 22 + i) * 0.5 : 0; });
+        cr.rig!.pose(f.t, moving, scared, cr.c.phase);
       }
     }
   }

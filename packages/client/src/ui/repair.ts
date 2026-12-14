@@ -3,11 +3,14 @@
 // (world/hull-repair.ts); these checks only mirror it for the UI. Keys: H = Patch, Shift+H = Overhaul.
 import { REPAIR, type RepairKind, type ShipPrivate, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
+import { keyHint } from '../state/controls';
 import { Bar, button, h, setDisabled, setHidden, setText, setTitle, toggleClass } from './dom';
+
 
 /** Display order (REPAIR also holds tuning keys, so never Object.keys(REPAIR)). */
 export const REPAIR_KINDS: readonly RepairKind[] = ['patch', 'overhaul'];
-export const REPAIR_KEYS: Record<RepairKind, string> = { patch: 'H', overhaul: 'Shift+H' };
+/** Key hints (the repair key is rebindable: Settings > Controls). */
+export const REPAIR_KEYS: Record<RepairKind, string> = { get patch() { return keyHint('ship.repair'); }, get overhaul() { return `Shift+${keyHint('ship.repair')}`; } };
 
 type HullView = Pick<ShipPublic, 'hullHealth' | 'maxHullHealth' | 'sinking'>;
 
@@ -111,6 +114,7 @@ export class RepairPanel {
       setText(els.gain, ` → +${o.gain} hull${o.effective < o.gain && !o.reason ? ` (+${o.effective} to full)` : ''}`);
       setText(els.why, o.reason ?? '');
       setHidden(els.why, !o.reason);
+      const keyEl = els.btn.querySelector('.repair-key'); if (keyEl) keyEl.textContent = REPAIR_KEYS[kind];
       setDisabled(els.btn, !!o.reason);
       toggleClass(els.btn, 'is-primary', !o.reason);
       const r = REPAIR[kind];

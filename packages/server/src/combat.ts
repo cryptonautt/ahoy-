@@ -3,7 +3,7 @@
 // stepSwimmers) is the only place that touches swimmers/LandStore. Runs from the same tick as stepSwimmers, after it.
 // Nothing here is persisted except what the host writes back (equipped weapon, spent ammo).
 import {
-  ENEMIES, WEAPONS, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
+  ENEMIES, WEAPONS, scaleEnemyDamage, weaponDef, FISTS_ID, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
   parryStagger, resolveHit, setGuard, weaponTiming, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
@@ -56,8 +56,9 @@ export interface CombatHost {
   standable(x: number, z: number): boolean;
 }
 
+export interface BossTarget { pos(): Vec2 | null; hit(attackerId: string, damage: number): number; /** Body radius (m) of a huge boss: added to the weapon's reach / aim tolerance (default: a person-sized target). */ radius?(): number | undefined }
 interface PlayerCombat { def: Defender; ws: WeaponState; states: Map<WeaponId, WeaponState>; weapon: WeaponDef; magKind: string; riposteLeft: number; intentWindow: number[]; hpSeen: number }
-export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number; /** Leash: enemies drop a target farther than this from their home and walk back. */ radius?: number; /** Groups enemies into an encounter for the cleared hook. */ encounterId?: string; /** Flag the encounter sets when cleared (passed through to the hook). */ flag?: string }
+export interface EnemySpawn { id: string; archetype: EnemyArchetypeId; x: number; z: number; heading?: number; variant?: Partial<EnemyDef>; respawnSec?: number; /** Leash: enemies drop a target farther than this from their home and walk back. */ radius?: number; /** Groups enemies into an encounter for the cleared hook. */ encounterId?: string; /** While this world flag is set the enemy does not respawn after dying (Gorgath down: the cave guards stay down). */ noRespawnFlag?: string; /** Flag the encounter sets when cleared (passed through to the hook). */ flag?: string }
 /** Optional callbacks so quests/progression can react without combat importing them. */
 export interface CombatHooks {
   /** An enemy died; `killerId` is the last player to damage it (null: status/unknown). `participants` = every player who hurt it. */
@@ -65,7 +66,7 @@ export interface CombatHooks {
   /** The last living enemy of an encounter died. */
   onEncounterCleared?(participants: string[], encounterId: string, flag: string | undefined): void;
 }
-interface Enemy { participants: Set<string>; id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
+interface Enemy { roam: { to: Vec2 | null; wait: number }; participants: Set<string>; id: string; def: EnemyDef; ai: EnemyAi; self: Defender; spawn: EnemySpawn; deadFor: number; lastAttacker: string | null; windupLeft: number; target: string | null }
 
 /** Ranged weapons start empty: every round must come from the item store, so ammo accounting stays exact. */
 const freshState = (w: WeaponDef): WeaponState => { const s = newWeaponState(w); if (w.kind === 'ranged') s.mag = 0; return s; };
@@ -74,12 +75,23 @@ const starter: WeaponId = 'cutlass_t1';
 
 export class CombatSystem {
   /** Optional non-enemy target (the island boss): combat resolves reach/arc/occlusion, the owner applies the damage. */
-  bossTarget: { pos(): Vec2 | null; hit(attackerId: string, damage: number): number } | null = null;
+  bossTarget: BossTarget | null = null;
+  /** More bosses (Whisper Steps' Empress): each is resolved exactly like `bossTarget`; a ranged shot takes the nearest one. */
+  bossTargets: BossTarget[] = [];
+  /** Optional world-flag lookup (island-mod wires LandStore's world flags): gates `EnemySpawn.noRespawnFlag`. */
+  worldFlag: ((flag: string) => boolean) | null = null;
+  private bosses(): { t: BossTarget; pos: Vec2 }[] {
+    const out: { t: BossTarget; pos: Vec2 }[] = [];
+    for (const t of this.bossTarget ? [this.bossTarget, ...this.bossTargets] : this.bossTargets) { const pos = t.pos(); if (pos) out.push({ t, pos }); }
+    return out;
+  }
   private players = new Map<string, PlayerCombat>();
   private enemies = new Map<string, Enemy>();
   private events: CombatEvent[] = [];
   private noises: { x: number; z: number; r: number }[] = [];
   private rng: Rng;
+  /** Idle roaming has its own stream so wandering never shifts the combat dice. */
+  private roamRng: Rng = makeRng(0x20a1);
   private clock = 0;
   constructor(private host: CombatHost, seed = 1, private hooks: CombatHooks = {}) { this.rng = makeRng(seed); }
   private cleared = new Set<string>();
@@ -92,7 +104,7 @@ export class CombatSystem {
     const def = { ...base, ...s.variant, id: base.id, perception: { ...base.perception, ...s.variant?.perception } };
     const ai = newEnemyAi({ x: s.x, z: s.z }, s.heading ?? 0);
     const self = newDefender({ maxHp: def.hp, armor: def.armor, poise: def.poise, shielded: def.shielded, pos: ai.pos, heading: ai.heading });
-    this.enemies.set(s.id, { participants: new Set(), id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
+    this.enemies.set(s.id, { roam: { to: null, wait: 1 + this.roamRng() * 3 }, participants: new Set(), id: s.id, def, ai, self, spawn: s, deadFor: 0, lastAttacker: null, windupLeft: 0, target: null });
   }
   enemyCount(): number { return this.enemies.size; }
   enemy(id: string): Enemy | undefined { return this.enemies.get(id); }
@@ -122,7 +134,7 @@ export class CombatSystem {
     }
     return p;
   }
-  private unlocked(id: string, w: WeaponDef): boolean { return isFoundWeapon(w.id) ? !!this.host.ownsFound?.(id, w.id) : this.host.unlockedTier(id, w.family) >= w.tier; }
+  private unlocked(id: string, w: WeaponDef): boolean { if (w.id === FISTS_ID) return true; return isFoundWeapon(w.id) ? !!this.host.ownsFound?.(id, w.id) : this.host.unlockedTier(id, w.family) >= w.tier; }
   /** Position + stance of a player for event interest and enemy views (deck players are not swimmers). */
   where(id: string): CombatantView | null { return this.host.getCombatant(id); }
   /** Mirror authoritative hp/pos into the Defender before resolving anything against the player. */
@@ -146,10 +158,10 @@ export class CombatSystem {
 
     switch (intent.t) {
       case 'combat_switch': {
-        const w = WEAPONS[intent.weapon]; if (!w) return deny(intent.seq, 'unknown_weapon');
+        const w = weaponDef(intent.weapon); if (!w) return deny(intent.seq, 'unknown_weapon');
         if (!this.unlocked(id, w)) return deny(intent.seq, 'locked');
         if (p.ws.reloadLeft > 0) return deny(intent.seq, 'reloading');
-        if (w.id !== p.weapon.id) { p.states.set(p.weapon.id, p.ws); p.weapon = w; p.ws = p.states.get(w.id) ?? freshState(w); p.magKind = 'standard'; setGuard(p.def, false); this.host.setEquipped(id, w.id); }
+        if (w.id !== p.weapon.id) { p.states.set(p.weapon.id, p.ws); p.weapon = w; p.ws = p.states.get(w.id) ?? freshState(w); p.magKind = 'standard'; setGuard(p.def, false); if (w.id !== FISTS_ID) this.host.setEquipped(id, w.id); }
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
       }
       case 'combat_guard': {
@@ -172,7 +184,7 @@ export class CombatSystem {
         return { t: 'combat_result', seq: intent.seq, ok: true, weapon: w.id };
       }
       case 'combat_attack': {
-        if (intent.weapon !== p.weapon.id) return deny(intent.seq, WEAPONS[intent.weapon] ? 'locked' : 'unknown_weapon');
+        if (intent.weapon !== p.weapon.id) return deny(intent.seq, weaponDef(intent.weapon) ? 'locked' : 'unknown_weapon');
         // The fallback starter weapon is only usable if it is really owned (a new player with an empty loadout is unarmed).
         if (!this.unlocked(id, p.weapon)) return deny(intent.seq, 'locked');
         const w = p.weapon;
@@ -222,11 +234,10 @@ export class CombatSystem {
   private meleeStrike(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {
     for (const e of this.enemies.values()) {
       if (e.self.hp <= 0) continue;
-      if (!inMeleeArc(p.weapon, from, aim, e.ai.pos) || this.host.occluded(from, e.ai.pos)) continue;
+      if (!inMeleeArc(p.weapon, from, aim, e.ai.pos, e.def.bodyRadius ?? 0.4) || this.host.occluded(from, e.ai.pos)) continue;
       this.hitEnemy(id, e, hit, p.weapon);
     }
-    const bp = this.bossTarget?.pos();
-    if (bp && inMeleeArc(p.weapon, from, aim, bp) && !this.host.occluded(from, bp)) this.bossTarget!.hit(id, hit.damage);
+    for (const b of this.bosses()) if (inMeleeArc(p.weapon, from, aim, b.pos, b.t.radius?.() ?? 0.4) && !this.host.occluded(from, b.pos)) b.t.hit(id, hit.damage);
   }
   /** Hitscan: nearest un-occluded enemy inside the spread cone, within range. */
   private shoot(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {
@@ -240,12 +251,13 @@ export class CombatSystem {
       if (this.host.occluded(from, e.ai.pos)) continue;
       best = e; bestD = d;
     }
-    const bp = this.bossTarget?.pos();
-    if (bp) {
-      const d = Math.hypot(bp.x - from.x, bp.z - from.z);
-      const off = Math.abs(wrap(bearing(from, bp) - aim));
-      if (d <= p.weapon.reach && d < bestD && off <= p.weapon.arc / 2 + Math.atan2(2, Math.max(d, 0.5)) && !this.host.occluded(from, bp)) { this.bossTarget!.hit(id, hit.damage); return; }
+    let bossBest: { t: BossTarget; d: number } | null = null;
+    for (const b of this.bosses()) {
+      const d = Math.hypot(b.pos.x - from.x, b.pos.z - from.z), body = b.t.radius?.() ?? 0;
+      const off = Math.abs(wrap(bearing(from, b.pos) - aim));
+      if (d <= p.weapon.reach + body && d < bestD && (!bossBest || d < bossBest.d) && off <= p.weapon.arc / 2 + Math.atan2(Math.max(2, body), Math.max(d, 0.5)) && !this.host.occluded(from, b.pos)) bossBest = { t: b.t, d };
     }
+    if (bossBest) { bossBest.t.hit(id, hit.damage); return; }
     if (best) this.hitEnemy(id, best, hit, p.weapon);
     // piercing rounds also hit the next target in line (kept simple: none for standard)
   }
@@ -280,7 +292,7 @@ export class CombatSystem {
       e.deadFor += dt;
       if (e.deadFor >= (e.spawn.respawnSec ?? COMBAT_SERVER.corpseSec)) {
         this.enemies.delete(e.id);
-        if (e.spawn.respawnSec) this.spawn(e.spawn);
+        if (e.spawn.respawnSec && !(e.spawn.noRespawnFlag && this.worldFlag?.(e.spawn.noRespawnFlag))) this.spawn(e.spawn);
       }
       return;
     }
@@ -294,16 +306,34 @@ export class CombatSystem {
       if (leash !== undefined && Math.hypot(c.x - e.ai.home.x, c.z - e.ai.home.z) > leash) continue;
       if (d < td && d <= COMBAT_SERVER.interestRadius) { tgt = c; td = d; }
     }
-    if (leash !== undefined && !tgt && Math.hypot(e.ai.pos.x - e.ai.home.x, e.ai.pos.z - e.ai.home.z) > leash * 1.2 && ['approach', 'reposition', 'alert', 'investigate', 'block', 'retreat'].includes(e.ai.state)) { e.ai.state = 'return'; e.ai.timer = 0; e.ai.lastKnown = null; setGuard(e.self, false); }
+    if (leash !== undefined && !tgt && Math.hypot(e.ai.pos.x - e.ai.home.x, e.ai.pos.z - e.ai.home.z) > leash * (e.def.pursue ? 1 : 1.2) && ['approach', 'reposition', 'alert', 'investigate', 'block', 'retreat'].includes(e.ai.state)) { e.ai.state = 'return'; e.ai.timer = 0; e.ai.lastKnown = null; setGuard(e.self, false); }
     const prev = { x: e.ai.pos.x, z: e.ai.pos.z };
     const occluded = tgt ? this.host.occluded(e.ai.pos, tgt) : false;
     const heard = noises.filter((n) => Math.hypot(n.x - e.ai.pos.x, n.z - e.ai.pos.z) <= Math.min(n.r, e.def.perception.hearRange * 1.5)).map((n) => ({ x: n.x, z: n.z }));
     const ev = stepEnemy(e.ai, e.def, e.self, dt, { target: tgt ? { x: tgt.x, z: tgt.z } : null, occluded, noises: heard }, this.rng);
+    if (e.def.wander && e.ai.state === 'idle' && !ev.startedAttack) this.roam(e, dt);
     this.keepOnGround(e, prev);
     e.target = tgt?.id ?? null;
     if (ev.calledAllies) this.alertAllies(e, ev.calledAllies);
     if (ev.startedAttack) this.events.push({ t: 'combat_telegraph', enemyId: e.id, attackId: ev.startedAttack.id, kind: ev.startedAttack.kind, windupSec: ev.startedAttack.windupSec, reach: ev.startedAttack.reach, halfArc: ev.startedAttack.halfArc });
     if (ev.strike) this.enemyStrike(e, ev.strike, all);
+  }
+  /** Idle roaming for enemies with `def.wander`: drift to a random standable spot near home, pause, repeat. Never leaves the leash. */
+  private roam(e: Enemy, dt: number): void {
+    const r = e.roam, ai = e.ai;
+    if (r.wait > 0) { r.wait -= dt; return; }
+    if (!r.to) {
+      const a = this.roamRng() * Math.PI * 2, d = (0.35 + 0.65 * this.roamRng()) * e.def.wander!;
+      const to = { x: ai.home.x + Math.sin(a) * d, z: ai.home.z + Math.cos(a) * d };
+      if (!this.host.standable(to.x, to.z) || this.host.occluded(ai.pos, to)) { r.wait = 0.5; return; }
+      r.to = to;
+    }
+    const dx = r.to.x - ai.pos.x, dz = r.to.z - ai.pos.z, dist = Math.hypot(dx, dz);
+    if (dist < 0.4) { r.to = null; r.wait = 2 + this.roamRng() * 4; return; }
+    const step = Math.min(dist, e.def.moveSpeed * 0.6 * dt);
+    ai.pos.x += (dx / dist) * step; ai.pos.z += (dz / dist) * step;
+    const want = Math.atan2(dx, dz); let dh = want - ai.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    ai.heading += Math.max(-3 * dt, Math.min(3 * dt, dh));
   }
   private afterDeath(e: Enemy): void {
     const who = [...e.participants];
@@ -345,7 +375,8 @@ export class CombatSystem {
       const w = p.weapon;
       const r = resolveHit(p.def, hit, this.rng, w.blockStaminaCost || 12, w.parryWindowSec);
       if (!r.hit) continue;
-      const dmg = r.damage * COMBAT_SERVER.playerDamageScale;
+      // ENEMY_DAMAGE_SCALE (rules.ts): the testing-phase dial on everything an enemy deals; boss strikes are scaled in IslandMod's host.damage.
+      const dmg = scaleEnemyDamage(r.damage * COMBAT_SERVER.playerDamageScale);
       if (dmg > 0) this.host.damagePlayer(c.id, dmg);
       if (r.parried) { parryStagger(e.self); e.ai.attack = null; p.riposteLeft = COMBAT_SERVER.riposteSec; }
       this.events.push({ t: 'combat_hit', attackerId: e.id, targetId: c.id, targetKind: 'player', damage: round1(dmg), crit: false, blocked: r.blocked, parried: r.parried, guardBroken: r.guardBroken, staggered: r.staggered, knockback: r.knockback, killed: false, attackId: a.id });

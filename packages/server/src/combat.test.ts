@@ -96,6 +96,21 @@ describe('CombatSystem intents', () => {
   });
 });
 
+describe('bare-handed fists', () => {
+  it('are accepted without any owned weapon, never persisted as equipped, and deal the lowest damage', () => {
+    const f = fake(); f.unlocked.cutlass = 0; f.unlocked.dagger = 0; f.unlocked.deagle = 0;
+    const c = new CombatSystem(f.host); f.add('p', 0, 0);
+    c.spawn({ id: 'e', archetype: 'scavenger', x: 0, z: 0.9 });
+    expect(c.handle('p', atk('fists'))).toMatchObject({ ok: false, reason: 'locked' });   // not switched yet
+    expect(c.handle('p', { t: 'combat_switch', seq: 900, weapon: 'fists' })).toMatchObject({ ok: true });
+    expect(f.equipped).toBeUndefined();
+    expect(c.handle('p', atk('fists'))).toMatchObject({ ok: true, weapon: 'fists' });
+    const ev = tick(c, 0.5); const hit = ev.find((e) => e.t === 'combat_hit');
+    expect(hit).toBeTruthy(); expect((hit as { damage: number }).damage).toBeLessThanOrEqual(WEAPONS.dagger_t1.damage);
+    expect(c.handle('p', { t: 'combat_guard', seq: 901, on: true, aim: 0 })).toMatchObject({ ok: false, reason: 'cannot_guard' });
+  });
+});
+
 describe('enemies hurt players through the host', () => {
   it('telegraphs first, then damages via damagePlayer (scaled), and a vanished player is tolerated', () => {
     const f = fake(); const c = new CombatSystem(f.host); f.add('p', 0, 2);

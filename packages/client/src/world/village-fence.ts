@@ -188,7 +188,7 @@ export function buildVillageFence(def: IslandDef, quality: Quality): IslandExtra
         const x = r.x1 + ux * t + nx * off, z = r.z1 + uz * t + nz * off;
         const stone = hash(k, 57, sc2) < 0.62;
         const sz = stone ? 0.2 + hash(k, 59, sc2) * 0.34 : 0.35 + hash(k, 61, sc2) * 0.35;
-        const g = new THREE.IcosahedronGeometry(1, quality === 'high' && stone ? 1 : 0).toNonIndexed();
+        const g = new THREE.IcosahedronGeometry(1, quality === 'high' && stone ? 1 : 0);
         const gp = g.getAttribute('position');
         const col = pal[stone ? Math.floor(hash(k, 63, sc2) * 3) : 3 + Math.floor(hash(k, 65, sc2) * 2)]!;
         const shade = 0.85 + hash(k, 67, sc2) * 0.3, cols: number[] = [];

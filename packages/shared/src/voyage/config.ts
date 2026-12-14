@@ -19,6 +19,8 @@ export const VOYAGE = {
   starterDiveFreeRadiusM: 30,
   /** Storm wall: a disc of storm around Lone Palm that ships cannot cross without the Stormcaller's sail. */
   stormWall: {
+    /** Switched off for testing: Lone Palm is open to every ship. Set true to bring the storm wall back. */
+    enabled: false,
     /** Metres of storm beyond the island's own radius. tunable starting value */
     padM: 150,
     /** Seconds between "the storm turns you back" notices per player. tunable starting value */

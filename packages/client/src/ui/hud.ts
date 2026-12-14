@@ -23,6 +23,8 @@ import { autoFireState, canToggleAutoFire, toggleAutoFire } from './autofire';
 import { createFullscreenButton } from '../platform/fullscreen';
 import { contextActions, onContextActionsChange, visibleContextActions } from './context-actions';
 import { createCenterLayer } from './center-layer';
+import { keyKbd, keyKbds } from './key-hint';
+import { keyHint } from '../state/controls';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -203,13 +205,13 @@ export class Hud {
         row('Sail', sailWrap),
         row('Sails', this.sailsEl, 'sails-row'),
         this.ammoRow),
-      h('div', 'reload-row', { title: 'Cannon reload — Q port · Space bow · E starboard' },
+      h('div', 'reload-row', { title: `Cannon reload — ${keyHint('ship.port')} port · ${keyHint('ship.bow')} bow · ${keyHint('ship.starboard')} starboard` },
         this.reloadBars.port.el, this.reloadBars.bow.el, this.reloadBars.starboard.el),
       this.sabList);
     this.shipTitle = ship.titleEl;
 
     const batteryControls = h('div', 'battery-controls interactive', { role: 'toolbar', 'aria-label': 'Fire cannons' });
-    for (const [side, label, key] of [['port', 'Port', 'Q'], ['bow', 'Bow', 'Space'], ['starboard', 'Starboard', 'E']] as const) {
+    for (const [side, label, key] of [['port', 'Port', keyHint('ship.port')], ['bow', 'Bow', keyHint('ship.bow')], ['starboard', 'Starboard', keyHint('ship.starboard')]] as const) {
       const btn = button(label + ' · ' + key, 'ui-btn is-sm btn-fire', () => {
         if (this.you && !this.you.swimmer) this.net.send({ t: 'fire', side });
       }, { 'data-ctl': 'fire', 'data-side': side });
@@ -220,7 +222,7 @@ export class Hud {
 
     this.repairs = new RepairPanel(net);
     // ── Auto-fire toggle (spec §4): NPC gunners shoot on their own while ON; manual fire always works.
-    this.autoFireBtn = button(frag(h('span', 'ui-lbl hud-autofire-inner', null, 'Auto-fire ', this.autoFireVal), h('kbd', 'ui-kbd hud-autofire-key', null, 'G')),
+    this.autoFireBtn = button(frag(h('span', 'ui-lbl hud-autofire-inner', null, 'Auto-fire ', this.autoFireVal), keyKbd('ship.autofire', 'ui-kbd hud-autofire-key')),
       'ui-btn is-sm is-wide hud-autofire on interactive', () => this.toggleAutoFire(), { 'aria-pressed': 'true' });
     batteryControls.append(this.autoFireBtn);
     // Abandon lives at the foot of the Ship panel (rarely used; keeps the bottom of the screen clear).
@@ -228,8 +230,8 @@ export class Hud {
     ship.el.querySelector('.panel-body')!.append(this.abandonBtn);
 
     // ── Crew panel
-    this.npcBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.npc)), h('span', 'ui-lbl', null, 'NPC crew', this.npcBtnCount), h('kbd', 'ui-kbd', null, 'N')),
-      'ui-btn is-sm btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
+    this.npcBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.npc)), h('span', 'ui-lbl', null, 'NPC crew', this.npcBtnCount), keyKbd('ship.crew', 'ui-kbd')),
+      'ui-btn is-sm btn-npc', () => extras.tools.npc(), { title: `NPC crew assignments (${keyHint('ship.crew')})` });
     const crew = panel('crew', 'crew-panel', 'Crew', ICONS.crew,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.food), 'Hunger'), this.hungerBar.el),
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.fishing), 'Food'), this.foodBar.el),
@@ -281,18 +283,24 @@ export class Hud {
     }
 
     // ── The one primary action (bottom-right on keyboard screens; above the station bar on touch), in extraction zones.
-    this.extractBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.anchor)), h('span', 'ui-lbl', null, 'Extract'), h('kbd', 'ui-kbd', null, 'X')),
+    this.extractBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.anchor)), h('span', 'ui-lbl', null, 'Extract'), keyKbd('ship.extract', 'ui-kbd')),
       'ui-btn is-primary is-lg btn-extract', () => this.tryExtract());
     this.actionCol = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint);
 
     // ── Keyboard controls: a "?" card instead of the always-on strip.
     this.controlsExternal = h('div', 'controls-strip', null,
-      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['H', 'Repair'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['G', 'Auto-fire'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
-        .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
+      ...([
+        [keyKbds(['move.forward', 'move.back']), 'Sail'], [keyKbds(['move.left', 'move.right']), 'Steer'], [keyKbds(['ship.port', 'ship.starboard']), 'Broadsides'],
+        [keyKbds(['ship.bow']), 'Bow gun'], [keyKbds(['ui.camera']), 'Camera'], [['1–5'], 'Stations'], [keyKbds(['ship.extract']), 'Extract'], [keyKbds(['ship.trade']), 'Trade'],
+        [keyKbds(['ship.repair']), 'Repair'], [keyKbds(['ship.primary']), 'Jump / climb'], [keyKbds(['ship.crew']), 'NPC crew'], [keyKbds(['ship.autofire']), 'Auto-fire'],
+        [keyKbds(['ui.skills']), 'Skills'], [['Enter'], 'Chat'],
+      ] as const).map(([k, d]) => h('span', 'ctl', null, ...k.map((n) => (typeof n === 'string' ? h('kbd', null, null, n) : n)), d)));
 
     this.controlsOnboard = h('div', 'controls-strip', null,
-      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['H', 'Repair'], ['1–5', 'Stations'], ['G', 'Auto-fire'], ['Enter', 'Chat']] as const)
-        .map(([key, label]) => h('span', 'ctl', null, h('kbd', null, null, key), label)));
+      ...([
+        [keyKbds(['move.forward', 'move.left', 'move.back', 'move.right'], ''), 'Walk / steer at helm'], [keyKbds(['onfoot.sprint']), 'Run'], [keyKbds(['ship.primary']), 'Interact'],
+        [keyKbds(['ship.view']), 'External view'], [keyKbds(['ship.repair']), 'Repair'], [['1–5'], 'Stations'], [keyKbds(['ship.autofire']), 'Auto-fire'], [['Enter'], 'Chat'],
+      ] as const).map(([k, d]) => h('span', 'ctl', null, ...k.map((n) => (typeof n === 'string' ? h('kbd', null, null, n) : n)), d)));
     this.controlsOnboard.hidden = true;
     this.keysCard = h('section', 'hud-keys ui-panel interactive', { role: 'dialog', 'aria-label': 'Keyboard controls' },
       h('div', 'ui-panel-head', null, h('span', 'ui-panel-title', null, 'Controls'),
@@ -503,7 +511,7 @@ export class Hud {
     const q = extras.quests;
     if (!q) return [];
     this.journalBtn = dockButton(JOURNAL_SVG, 'Journal', 'tool-journal', () => q.toggleJournal(),
-      { 'aria-expanded': 'false', 'aria-label': 'Quest journal (J)', title: 'Quest journal (J)' });
+      { 'aria-expanded': 'false', 'aria-label': `Quest journal (${keyHint('ui.journal')})`, title: `Quest journal (${keyHint('ui.journal')})` });
     return [h('div', 'hud-quest-row ui-row interactive', null, q.tracker, this.journalBtn)];
   }
 
@@ -804,12 +812,12 @@ export class Hud {
     const onboard = view === 'onboard';
     const touch = document.documentElement.dataset.touchControls === 'on';
     let hint = STATION_INFO[you.station]?.hint ?? '';
-    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : 'S'})`;
+    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : keyHint('move.back')})`;
     const deckHint = you.swimmer ? null : deckStatusHint(status ?? (holding ? null : { kind: 'off_station' }), you.station, view);
     let line = deckHint ?? `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`;
     // The V-view hint, only while the on-board view can be entered (or you are in it).
     // (Touch play has the VIEW button instead.)
-    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
+    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ` · ${keyHint('ship.view')}: ship view` : ` · ${keyHint('ship.view')}: walk the deck`;
     setText(this.stationHint, line);
     toggleClass(this.stationHint, 'off-station', !!deckHint && !enRoute);
     toggleClass(this.stationHint, 'en-route', enRoute);

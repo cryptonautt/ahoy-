@@ -11,6 +11,8 @@
 import { groundY, hash, islandRel, landDetail, noise2, shoreRadius, type IslandDef } from './islands.js';
 import type { Path, Settlement } from './settlements.js';
 import type { Poi } from './island-pois.js';
+import { inSummitPlaza } from './summit.js';
+import { inSaltwickPit } from './saltwick-pit.js';
 
 /** `crag`: a small rocky mountain, a tor several metres high that stands out of the hills (Update 04). */
 export type RockClass = 'pebble' | 'stone' | 'rock' | 'boulder' | 'crag';
@@ -71,6 +73,8 @@ export function slopeAt(x: number, z: number, e = 1.5): number {
 function free(c: Ctx, x: number, z: number, r: number, opts: { solid: boolean; allowPoi?: boolean; minY?: number }): boolean {
   const y = groundY(x, z);
   if (y < (opts.minY ?? 0.5)) return false;
+  if (inSummitPlaza(c.def, x, z, r + 1)) return false;   // the boss cave's plaza (summit.ts)
+  if (inSaltwickPit(c.def, x, z, r + 1)) return false;   // the Mound (saltwick-pit.ts)
   for (const s of c.settlements) {
     if (Math.hypot(x - s.x, z - s.z) < s.radius * (opts.solid ? 1.0 : 0.7)) return false;
     // Every building, also those outside the settlement circle (the pier, boat shed and lighthouse on the beach).

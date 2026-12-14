@@ -2,6 +2,8 @@
 // war results, connection overlay and the UI hotkeys (1–5, X, T, Enter, Esc, N, K, G — see docs/TASKS.md seam 7).
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
+import { keyMatches } from '../state/controls';
+import { getOnFoot } from '../world/onfoot';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { BoardingPanel } from './boarding';
 import { CampaignUI } from './campaign';
@@ -191,20 +193,20 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
       else if (!boarding.active) hud.stationByIndex(Number(digit) - 1);
       return;
     }
-    const k = e.key.toLowerCase();
-    if (e.code === 'KeyN' || k === 'n') { npc.toggle(); return; }
-    if (e.code === 'KeyK' || k === 'k') { skills.toggle(); return; }
-    if (e.code === 'KeyG' || k === 'g') { hud.toggleAutoFire(); return; }
-    if (e.code === 'KeyX' || k === 'x') {
+    if (keyMatches('ui.skills', e.code)) { skills.toggle(); return; }
+    if (keyMatches('ship.crew', e.code)) { npc.toggle(); return; }
+    if (keyMatches('ship.autofire', e.code)) { hud.toggleAutoFire(); return; }
+    if (keyMatches('ship.extract', e.code)) {
+      if (getOnFoot()?.state === 'on_foot') return;   // on land the same key (X) draws the weapon
       hud.tryExtract();
       return;
     }
-    if (e.code === 'KeyH') { // spec §2: H = Patch, Shift+H = Overhaul
+    if (keyMatches('ship.repair', e.code)) { // spec §2: H = Patch, Shift+H = Overhaul
       const why = hud.tryRepair(e.shiftKey ? 'overhaul' : 'patch');
       if (why) feed.push(why, 'warn');
       return;
     }
-    if (e.code === 'KeyT' || k === 't') {
+    if (keyMatches('ship.trade', e.code)) {
       if (store.snapshot?.you?.nearMerchantId) trade.toggle();
       else if (performance.now() - lastNoMerchant > 2000) {
         lastNoMerchant = performance.now();

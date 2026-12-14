@@ -19,7 +19,8 @@ function setup() {
   const pid = msgs.find(m => m.t === 'welcome').playerId;
   send({ t: 'launch', shipClass: 'light_skiff' });
   // A cave walk takes minutes of game time: keep NPC raiders away from the parked ship (this test is about the caves).
-  const tick = () => { now += 1000 / TICK_RATE; game.step(); for (const s of [...game.world.ships.values()]) if (s.isNpc) game.world.ships.delete(s.id); };
+  let immortal = false;   // set by the walking tests: they are about walls and reach, so a boss waking in its arena must not kill the walker mid-route
+  const tick = () => { now += 1000 / TICK_RATE; game.step(); if (immortal) { const w = game.world.swimmers.get(pid); if (w) w.state.hp = 100; } for (const s of [...game.world.ships.values()]) if (s.isNpc) game.world.ships.delete(s.id); };
   const goAshore = (x: number, z: number) => {
     const ship = [...game.world.ships.values()].find(s => s.captainId === pid)!;
     ship.x = x; ship.z = z; ship.speed = 0; ship.sail = 0; // parked: an unattended ship under sail would keep running aground
@@ -42,12 +43,12 @@ function setup() {
     sw.dir = { x: 0, z: 0 };
     return false;
   };
-  return { game, send, pid, msgs, goAshore, last, tick, walkTo, sw: () => game.world.swimmers.get(pid)! };
+  return { game, send, pid, msgs, goAshore, last, tick, walkTo, setImmortal: (v: boolean) => { immortal = v; }, sw: () => game.world.swimmers.get(pid)! };
 }
 
-/** Node path from the mouth to a node (breadth first over the cave graph). */
-function pathTo(c: CaveDef, target: number): number[] {
-  const prev = new Map<number, number>([[0, -1]]), q = [0];
+/** Node path from a node (default: the mouth) to another node (breadth first over the cave graph). */
+function pathTo(c: CaveDef, target: number, from = 0): number[] {
+  const prev = new Map<number, number>([[from, -1]]), q = [from];
   while (q.length) { const n = q.shift()!; for (const [a, b] of c.edges) for (const [u, v] of [[a, b], [b, a]] as const) if (u === n && !prev.has(v)) { prev.set(v, n); q.push(v); } }
   const out: number[] = []; for (let n = target; n !== -1; n = prev.get(n)!) out.unshift(n);
   return out;
@@ -93,32 +94,34 @@ describe('cave layout', () => {
 describe('walking into caves on the real server', () => {
   for (const cave of allCaves()) {
     it(`${cave.id}: walk in, reach every chamber, come back out`, () => {
-      const t = setup();
+      const t = setup(); t.setImmortal(true);
       const ox = Math.sin(cave.yaw), oz = Math.cos(cave.yaw);
-      // Start in front of the mouth and just walk at it (the recess is solid on both sides, so the way in is the only way).
+      // Start in front of the mouth and just walk at it (the recess is solid on both sides, so the way in is the only way). The recess is a
+      // long, roomy tunnel now (about 20 m), so the walk in has a 40 s budget (it was 25 s for the old 10 m recess).
       t.goAshore(cave.x + ox * 9, cave.z + oz * 9);
       for (let i = 0; i < TICK_RATE; i++) t.tick();
       expect(t.sw().state.x).toBeCloseTo(cave.x + ox * 9, 0);
-      expect(t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
+      expect(t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       expect(t.sw().ashore).toBe(true);
-      // Visit every node: the walls hold, nothing is unreachable.
-      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n).filter(k => k !== 0)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3), `${cave.id} node ${k}`).toBe(true);
+      // Visit every node: the walls hold, nothing is unreachable. The caves are long and branch, so each leg follows the passages
+      // from wherever you stand (node to node through the graph), never a straight line through the rock to a far node.
+      for (let n = 1; n < cave.nodes.length; n++) for (const k of pathTo(cave, n, nodeNear(cave, t.sw().state)).slice(1)) expect(t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3, 70), `${cave.id} node ${k}`).toBe(true);
       expect(caveAt(t.sw().state.x, t.sw().state.z)?.id).toBe(cave.id);
       // Back out through the mouth.
       for (const k of [...pathTo(cave, nodeNear(cave, t.sw().state))].reverse().filter(k => k !== 0)) t.walkTo(cave.nodes[k]!.x, cave.nodes[k]!.z, 1.3);
-      expect(t.walkTo(cave.exit.x, cave.exit.z, 0.05, 25, () => !caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
+      expect(t.walkTo(cave.exit.x, cave.exit.z, 0.05, 70, () => !caveAt(t.sw().state.x, t.sw().state.z))).toBe(true);
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)).toBeNull();
       expect(Math.hypot(t.sw().state.x - cave.outside.x, t.sw().state.z - cave.outside.z)).toBeLessThan(2);
-    });
+}, 120000);
   }
 
   it('walls hold: pushing straight into the rock does not leave the cave', () => {
     const t = setup(), cave = caveById(SWORD_CAVE_ID)!;
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
-    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z));
+    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
     for (const dir of [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: -1 }]) {
       for (let i = 0; i < 4 * TICK_RATE; i++) { t.sw().dir = dir; t.tick(); }
@@ -138,13 +141,15 @@ describe('walking into caves on the real server', () => {
 });
 
 describe('treasure, the sword and the trainer', () => {
+  // Every new player now starts with the Old Rusty Sword (default gear); these tests are about *finding* it, so take it away first.
+  const noStarterSword = (t: ReturnType<typeof setup>) => { const p = t.game.land.progress(t.pid); delete p.items['old_rusty_sword']; if (p.equipped === 'old_rusty_sword') delete p.equipped; };
   const inside = (t: ReturnType<typeof setup>, cave: CaveDef) => {
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
-    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 25, () => !!caveAt(t.sw().state.x, t.sw().state.z));
+    t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
   };
   it('finding the sword: search it deep in Tidewatch Hollow, it lands in the inventory once', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     inside(t, cave);
     // Too far from it at the mouth.
     t.send({ t: 'search_container', id: k.id });
@@ -168,13 +173,13 @@ describe('treasure, the sword and the trainer', () => {
     for (const l of k.loot) expect(t.game.land.progress(t.pid).items[l.item]).toBeGreaterThanOrEqual(l.qty);
   });
   it('cave treasure cannot be searched from the island above it', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     t.goAshore(cave.x, cave.z);
     t.send({ t: 'search_container', id: k.id });
     expect(t.game.land.progress(t.pid).items['old_rusty_sword'] ?? 0).toBe(0);
   });
   it('the trainer hints at the cave, and stops once you hold the sword', () => {
-    const t = setup(), kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
+    const t = setup(); noStarterSword(t); const kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
     t.goAshore(p.x, p.z);
     t.send({ t: 'npc_talk', npc: kest.id });
     let view = t.last('dialogue').view;

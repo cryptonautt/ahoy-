@@ -51,7 +51,7 @@ describe('island animal log helpers', () => {
   });
   it('has a place hint for every habitat any animal lives in', () => {
     for (const id of ANIMAL_IDS) expect(ANIMAL_HABITAT[ANIMALS[id].habitat], id).toBeTruthy();
-    expect(Object.keys(ANIMAL_HABITAT).sort()).toEqual(['beach', 'coast_air', 'forest', 'highland', 'village']);
+    expect(Object.keys(ANIMAL_HABITAT).sort()).toEqual(['beach', 'coast_air', 'forest', 'highland', 'village', 'wilds']);
   });
 });
 
@@ -61,3 +61,4 @@ describe('campaign tracker', () => {
     expect(objectiveLabel({ kind: 'observe', n: 4, text: 'Watch ({n} kinds)' }, 2, 4)).toBe('Watch (2 / 4 kinds)');
   });
 });
+

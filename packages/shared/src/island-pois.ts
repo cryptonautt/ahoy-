@@ -7,6 +7,8 @@
 
 import { groundY, hash, shoreRadius, type IslandDef } from './islands.js';
 import { ZONE_OFFSETS } from './islands-mod/biomes.js';
+import { inSummitPlaza } from './summit.js';
+import { inSaltwickPit } from './saltwick-pit.js';
 import type { Settlement } from './settlements.js';
 
 export type PoiKind = 'ruin' | 'graves' | 'wreckage' | 'camp' | 'lookout' | 'cave' | 'cliff' | 'cove' | 'resource' | 'ridge';
@@ -311,6 +313,8 @@ export function placePois(def: IslandDef, settlements: Settlement[]): Poi[] {
       if (inSettlement(x, z, settlements, sp.radius + 8)) continue;
       if (pier && dist(pier, { x, z }) < sp.radius + 18) continue;
       if (avoid.some(c => dist(c, { x, z }) < c.r + sp.radius + 6)) continue;
+      if (inSummitPlaza(def, x, z, sp.radius + 8)) continue;   // the boss cave's plaza (summit.ts)
+      if (inSaltwickPit(def, x, z, sp.radius + 12)) continue;   // the Mound (saltwick-pit.ts)
       if (out.some(o => dist(o, { x, z }) < o.radius + sp.radius + 14)) continue;
       const rg = roughness(x, z, sp.radius * 0.6);
       if (rg.min < (sp.prefer === 'coast' ? 0.5 : 0.8)) continue; // every part of the site is dry

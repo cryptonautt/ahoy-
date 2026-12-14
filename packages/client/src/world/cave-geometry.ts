@@ -14,7 +14,14 @@ function arch(a: number, halfW: number, H: number, n: number): { u: number; y: n
   return { u: halfW * Math.sign(cu) * Math.pow(Math.abs(cu), e), y: H * Math.pow(Math.max(0, sa), e) };
 }
 
+/**
+ * How much daylight reaches a point of the recess, by how far in it is (0 at the lip, 1 at the back): full light at the mouth, a
+ * believable falloff over the first 15 to 25 m, and still readable rock (never black) at the far end.
+ */
+export function daylightFall(depth01: number): number { return lerp(1, 0.2, Math.pow(sm(0, 1, depth01), 0.85)); }
+
 const INNER = new THREE.Color('#756f63'), OUTER = new THREE.Color('#948d80'), SOIL = new THREE.Color('#4a4036'), GRAVEL = new THREE.Color('#554b40');
+const BOSS_TINT = new THREE.Color('#8e9d9c');
 const LICHEN = new THREE.Color('#a3a374'), MOSS = new THREE.Color('#566c3a'), DAMP = new THREE.Color('#2f2c28');
 
 /**
@@ -24,7 +31,7 @@ const LICHEN = new THREE.Color('#a3a374'), MOSS = new THREE.Color('#566c3a'), DA
  * with depth, occlusion, moss on top, soil at the foot).
  */
 export function buildMouthShell(c: CaveDef): THREE.BufferGeometry {
-  const m = c.mouth, seed = c.seed + 4001;
+  const m = c.mouth, seed = c.seed + 4001, boss = c.id.endsWith('.altar_cave');
   const K = 34, S = 30, F = 10;                         // points per ring, sections along the tunnel, floor columns
   const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
   const world = (u: number, w: number, y: number): [number, number, number] => [c.x + u * cy + w * sy, c.padY + y, c.z - u * sy + w * cy];
@@ -85,8 +92,9 @@ export function buildMouthShell(c: CaveDef): THREE.BufferGeometry {
     for (let i = 0; i < ring.length - 1; i++) idx.push(ring[i]!, ring[i + 1]!, mid);
     idx.push(ring[ring.length - 1]!, ring[0]!, mid);
   };
-  cap(innerRings[S]!, 0, m.height * 0.2, -m.depth - 0.3, 3);
-  cap(outerRings[S]!, 0, m.height * 0.3, -m.depth - 0.6, 1);
+  // The end of the recess narrows into a long dark funnel (not a flat wall): it reads as the tunnel carrying on into the hill.
+  cap(innerRings[S]!, 0, m.height * 0.2, -m.depth - 4, 3);
+  cap(outerRings[S]!, 0, m.height * 0.3, -m.depth - 4.8, 1);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setIndex(idx);
@@ -106,11 +114,12 @@ export function buildMouthShell(c: CaveDef): THREE.BufferGeometry {
     } else if (k === 0) {
       t.copy(INNER).multiplyScalar(0.72 + vein * 0.44 + (band - 0.5) * 0.16);
       t.lerp(DAMP, 0.35 * (1 - sm(0, 2.2, ly)));                                        // wet darker rock near the floor
-      t.multiplyScalar(lerp(1, 0.07, sm(0.12, 0.95, dp)));                              // swallowed by darkness
+      t.multiplyScalar(daylightFall(dp));                                                 // daylight fading with depth
     } else if (k === 2) {
       t.copy(GRAVEL).multiplyScalar(0.7 + vein * 0.5);
-      t.multiplyScalar(lerp(1, 0.1, sm(0.1, 0.95, dp)));
-    } else t.setRGB(0.012, 0.011, 0.01);
+      t.multiplyScalar(daylightFall(dp));
+    } else t.setRGB(0.05, 0.045, 0.04).multiplyScalar(0.18 + 0.82 * sm(0.0, 1.0, 1 - Math.min(1, Math.hypot(x - c.x, z - c.z) / (m.depth + 6))));   // the dark depth: a gradient into black, never a flat plug
+    if (boss) t.multiply(BOSS_TINT).multiplyScalar(0.72 + 0.2 * sm(0, m.height * 1.2, y - c.padY));   // the boss cave: dark, cold, ashen rock, paler toward the crown
     col[v * 3] = t.r; col[v * 3 + 1] = t.g; col[v * 3 + 2] = t.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));

@@ -12,7 +12,7 @@ for one year; HTML is revalidated. Run one server instance per data directory.
 | PORT | 8787 | HTTP and WebSocket listener |
 | AHOY_DATA_DIR | repository `.data` | Durable state directory; alternate ports get isolated subdirectories unless explicitly set |
 | AHOY_PERSIST | enabled | `0` disables all persistence for tests |
-| AHOY_ALLOWED_ORIGINS | unset | Comma-separated exact browser origins; when set, missing/other origins are rejected |
+| AHOY_ALLOWED_ORIGINS | unset | Comma-separated browser origins; when set, missing/other origins are rejected. An entry may use `*` in the host for one DNS label (letters, digits, hyphens), e.g. `https://ahoy-*-team.vercel.app` for every preview deployment |
 | AHOY_TRUST_PROXY | `0` | `1` trusts the first X-Forwarded-For value; enable ONLY behind a trusted proxy which overwrites the header and blocks direct access |
 | AHOY_WAR_SECONDS | 21 days | Positive duration override for test wars; do not use a short value in production |
 

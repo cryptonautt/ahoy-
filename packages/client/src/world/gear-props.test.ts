@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { GATES, VOYAGE_GATE, VOYAGE_GATE_FLAG, VOYAGE_ITEM, emptyLandProgress, gatePos, stormWall } from '@ahoy/shared';
+import { GATES, VOYAGE_GATE, VOYAGE_GATE_FLAG, VOYAGE_ITEM, emptyLandProgress, gatePos, stormWall, VOYAGE } from '@ahoy/shared';
 import { QuestWorld } from './quest-world';
 import { GearPropsLayer } from './gear-props';
 
@@ -11,12 +11,18 @@ const mk = () => {
 };
 
 describe('GearPropsLayer', () => {
-  it('draws the storm wall near Lone Palm only for ships without the sail', () => {
+  it.skipIf(!VOYAGE.stormWall.enabled)('draws the storm wall near Lone Palm only for ships without the sail', () => {
     const { world, layer } = mk();
     const w = stormWall();
     layer.update(0.016, { x: w.x + w.radius + 100, z: w.z }, 'medium');
     expect(layer.wallVisible).toBe(true);
     world.progress = { ...emptyLandProgress(), items: { [VOYAGE_ITEM.gearStorm]: 1 } };
+    layer.update(0.016, { x: w.x + w.radius + 100, z: w.z }, 'medium');
+    expect(layer.wallVisible).toBe(false);
+  });
+  it('draws no storm wall while it is switched off', () => {
+    const { layer } = mk();
+    const w = stormWall();
     layer.update(0.016, { x: w.x + w.radius + 100, z: w.z }, 'medium');
     expect(layer.wallVisible).toBe(false);
   });

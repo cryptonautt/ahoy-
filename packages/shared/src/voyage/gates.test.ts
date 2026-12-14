@@ -67,11 +67,15 @@ describe('stormcaller sail: storm wall', () => {
     expect(w.radius).toBe(isle.radius + VOYAGE.stormWall.padM);
     expect(w.x).toBe(isle.x);
   });
-  it('pushes a ship inside back to the rim, and ignores ships outside', () => {
+  it.skipIf(!VOYAGE.stormWall.enabled)('pushes a ship inside back to the rim, and ignores ships outside', () => {
     const p = stormWallPush(w.x + w.radius * 0.5, w.z)!;
     expect(Math.hypot(p.x - w.x, p.z - w.z)).toBeGreaterThan(w.radius);
     expect(stormWallPush(w.x + w.radius + 5, w.z)).toBeNull();
     expect(stormWallPush(w.x, w.z)).not.toBeNull();            // dead centre does not divide by zero
+  });
+  it('the storm wall is switched off for testing: nothing pushes a ship', () => {
+    expect(VOYAGE.stormWall.enabled).toBe(false);
+    expect(stormWallPush(w.x, w.z)).toBeNull();
   });
   it('only the sail passes', () => {
     expect(canPassStormWall({})).toBe(false);

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
-import { NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
+import { FISTS, FISTS_ID, weaponDef as lookupDef, NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
 
 describe('weapon table', () => {
-  it('has 12 tiered weapons plus the Old Rusty Sword, all valid', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(13);
-    expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 0 });
+  it('has 12 tiered weapons plus the Old Rusty Sword and the Old Rifle, all valid', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(14);
+    expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 8, parryWindowSec: 0.1, riposteMult: 1.1 });
+    expect(WEAPONS.old_rifle).toMatchObject({ kind: 'ranged', family: 'rifle', damage: 55, attackInterval: 1.4, reach: 40, magazine: 1, reloadSec: 3.8, ammoItem: 'ammo_pistol' });
+    expect(WEAPONS.old_rifle.damage).toBeGreaterThan(WEAPONS.deagle_t1.damage);
+    expect(WEAPONS.old_rifle.reach).toBeGreaterThan(WEAPONS.deagle_t1.reach);
+    expect(WEAPONS.old_rifle.attackInterval).toBeGreaterThan(WEAPONS.deagle_t1.attackInterval);
+    expect(validateWeapon(WEAPONS.old_rifle)).toEqual([]);
+    expect(WEAPON_FAMILIES).toEqual(['dagger', 'cutlass', 'deagle']);   // found families are never forgeable
     expect(validateWeaponTable()).toEqual([]);
     for (const f of WEAPON_FAMILIES) for (const t of WEAPON_TIERS) expect(WEAPONS[weaponId(f, t)].tier).toBe(t);
   });
@@ -43,5 +49,13 @@ describe('weapon table', () => {
     expect(validateWeapon({ ...WEAPONS.dagger_t1, id: 'x' })).not.toEqual([]);
     expect(validateWeapon({ ...WEAPONS.dagger_t1, damage: NaN })).not.toEqual([]);
     expect(validateWeaponTable({ dagger_t1: WEAPONS.dagger_t1 }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('built-in fists', () => {
+  it('are valid, outside WEAPONS, and the weakest, shortest, fastest, no pierce', () => {
+    expect(validateWeapon(FISTS)).toEqual([]); expect(WEAPONS[FISTS_ID]).toBeUndefined(); expect(lookupDef(FISTS_ID)).toBe(FISTS);
+    for (const w of Object.values(WEAPONS)) { expect(FISTS.damage).toBeLessThan(w.damage); expect(FISTS.reach).toBeLessThanOrEqual(w.reach); expect(FISTS.armorPierce).toBe(0); }
+    expect(FISTS.blockStaminaCost).toBe(0);
   });
 });
