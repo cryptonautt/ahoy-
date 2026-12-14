@@ -6,19 +6,30 @@ import {
   type FactionId, type HarborPublic, type ShipClassId,
 } from '@ahoy/shared';
 import type { Store } from '../state/store';
-import { createCharacter, type Character, type Pose } from './characters';
+import type { Character, Pose } from './characters';
+import { createCrewCharacter, crewModel } from './characters/model-character';
 import { referenceFor, referenceSpec, useReferenceCast, type ReferenceId } from './characters/reference-cast';
+import type { WorldModelId } from './model-library';
 import { DeckCrew, type CrewSpec } from './crew';
 import { HarborVisual } from './props';
+import { NPC_TRADE, walkPlaceAt, type Stops } from '@ahoy/shared';
+import { npcNowMs } from './npc-clock';
 import { ShipVisual } from './ships';
 
 function defaultHarbors(): HarborPublic[] {
   return FACTION_IDS.map((f) => ({ faction: f, x: HARBOR_POSITIONS[f].x, z: HARBOR_POSITIONS[f].z, radius: HARBOR_RADIUS }));
 }
 
+/** Stops on a faction pier for a harbor hand whose post is (x, z): two errands up the boards, the shore end to eat and sleep. */
+function pierStops(id: string, x: number, z: number): Stops {
+  const post = { x, z };
+  const along = (zz: number) => ({ x: x * 0.4, z: zz });
+  return { post, errands: [along(Math.min(-14, z + 12)), along(Math.max(-52, z - 11))], social: { x: 2.2, z: -9 }, home: { x: -2.2 - (id.length % 3), z: -7 }, face: { x: 0, z: 0 } };
+}
+
 export class HarborLayer {
   private visuals = new Map<FactionId, HarborVisual>();
-  private cast: { character: Character; harbor: HarborVisual }[] = [];
+  private cast: { character: Character; harbor: HarborVisual; id: string; stops: Stops; pose: string }[] = [];
   private sig = '';
 
   constructor(private scene: THREE.Scene) {}
@@ -39,21 +50,23 @@ export class HarborLayer {
       if (useReferenceCast()) {
         // Harbor folk on the pier (site space: pier along -Z at x = 0, deck top y = 1.85, T-head at z ≈ -56 spanning
         // x ±7; the lobby ship moors to the T-head's +X side and the lobby camera looks in from about (20, -62)).
-        const cast: { id: ReferenceId; x: number; z: number; yaw: number; pose: Pose }[] = [
-          { id: 'harbor-quartermaster', x: 5.2, z: -55.3, yaw: 2.0, pose: 'idle' },        // T-head by the moored ship
-          { id: 'shipwright-repair-master', x: 1.6, z: -45, yaw: Math.PI / 2, pose: 'repair' }, // pier edge (kneeling body stays on the 2.5 m half-width planks), facing the hull
-          { id: 'fisher-deckhand', x: -4.6, z: -57.3, yaw: Math.PI, pose: 'fishing' },    // T-head seaward edge, rod out
-          { id: 'tavern-guide', x: -1.0, z: -38, yaw: 2.4, pose: 'wave' },                // greeting arrivals mid-pier
-          { id: referenceFor('crew', h.faction, 0), x: -1.2, z: -27, yaw: 2.4, pose: 'idle' }, // a faction hand by the crates
+        // Each is played by a rigged world model (incoming-models/characters-animated) once it has loaded; the
+        // code-built reference figure shows until then and wherever models cannot load.
+        const cast: { id: ReferenceId; model: WorldModelId; x: number; z: number; yaw: number; pose: Pose }[] = [
+          { id: 'harbor-quartermaster', model: 'mercenary_captain', x: 5.2, z: -55.3, yaw: 2.0, pose: 'idle' },        // T-head by the moored ship
+          { id: 'shipwright-repair-master', model: 'dwarf_runesmith', x: 1.6, z: -45, yaw: Math.PI / 2, pose: 'repair' }, // pier edge, facing the hull
+          { id: 'fisher-deckhand', model: 'harbour_cutthroat', x: -4.6, z: -57.3, yaw: Math.PI, pose: 'fishing' },    // T-head seaward edge
+          { id: 'tavern-guide', model: 'sellsword', x: -1.0, z: -38, yaw: 2.4, pose: 'wave' },                // greeting arrivals mid-pier
+          { id: referenceFor('crew', h.faction, 0), model: crewModel('crew', h.faction, 0), x: -1.2, z: -27, yaw: 2.4, pose: 'idle' }, // a faction hand by the crates
         ];
-        cast.forEach(({ id, x, z, yaw, pose }) => {
+        cast.forEach(({ id, model, x, z, yaw, pose }) => {
           const spec = referenceSpec(id);
-          const character = createCharacter({ look: 0, role: spec.role, owner: spec.owner, quality: 'medium', referenceId: id });
+          const character = createCrewCharacter({ look: 0, role: spec.role, owner: spec.owner, quality: 'medium', referenceId: id }, model);
           character.root.position.set(x, 1.85, z);
           character.root.rotation.y = yaw;
           character.setPose(pose);
           v.characterSite.add(character.root);
-          this.cast.push({ character, harbor: v });
+          this.cast.push({ character, harbor: v, id: `${h.faction}:${id}`, stops: pierStops(id, x, z), pose: '' });
         });
       }
     }
@@ -66,6 +79,16 @@ export class HarborLayer {
     for (const c of this.cast) {
       const near = !focus || Math.hypot(c.harbor.mooring.x-focus.x, c.harbor.mooring.z-focus.z) < 220;
       c.character.root.visible = near;
+      if (near) {
+        // A working day on the pier: errands up and down the boards, lunch and the evening at the pier's shore end,
+        // the night ashore (the pier is site space: along -Z from the island).
+        const trade = NPC_TRADE[c.id.slice(c.id.indexOf(':') + 1)] ?? 'quartermaster';
+        const w = walkPlaceAt(c.id, trade, c.stops, npcNowMs());
+        c.character.root.position.set(w.x, 1.85, w.z);
+        c.character.root.rotation.y = w.yaw;
+        const pose: Pose = w.moving ? 'walk' : (w.doing as Pose);
+        if (pose !== c.pose) { c.pose = pose; c.character.setPose(pose); }
+      }
       if (near) c.character.update(dt,t);
     }
   }

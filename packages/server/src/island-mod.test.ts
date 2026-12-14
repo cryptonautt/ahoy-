@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, SALTBORN_NPCS, WEAPON_ECONOMY, TICK_RATE, npcPosition, saltbornLayout } from '@ahoy/shared';
+import { PROTOCOL_VERSION, SALTBORN_NPCS, WEAPON_ECONOMY, TICK_RATE, npcPosition, npcPlaceAt, saltbornLayout } from '@ahoy/shared';
 import { Game } from './game.js';
 
 function setup() {
@@ -47,7 +47,7 @@ describe('IslandMod wiring', () => {
   });
   it('talks to a Saltborn NPC only when ashore and in range', () => {
     const t = setup();
-    const npc = SALTBORN_NPCS[0]; const p = npcPosition(npc);
+    const npc = SALTBORN_NPCS[0]; const p = npcPlaceAt(npc, t.game.now());   // NPCs walk about by the clock
     t.send({ t: 'npc_talk', npc: npc.id });
     expect(t.last('dialogue')).toBeUndefined();               // aboard at the port: nothing
     t.goAshore(p.x, p.z);

@@ -23,7 +23,7 @@ export interface QuestCtx {
   onEffects?(pid: string, effects: QuestEffect[]): void;
 }
 
-export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number }; /** Extra visit/discover zones beyond Saltborn's own. */ zones?: { id: string; x: number; z: number; radius: number }[] }
+export interface QuestContent { quests: QuestDef[]; npcs: NpcDef[]; dialogues: DialogueDef[]; positions?: (n: NpcDef) => { x: number; z: number }; /** Where an NPC is at server time `ms` when they walk about (range checks use this instead of the fixed post). */ livePositions?: (n: NpcDef, ms: number) => { x: number; z: number }; /** Extra visit/discover zones beyond Saltborn's own. */ zones?: { id: string; x: number; z: number; radius: number }[] }
 
 const CONTAINER_RANGE = 3.2, GATHER_RANGE = 2.8, STRUCT_RANGE = 4, NPC_SLACK = 1.5, ZONE_SLACK = 4;
 const GATHER_RESPAWN_MS = 90_000;
@@ -31,6 +31,9 @@ const GATHER_RESPAWN_MS = 90_000;
 export class QuestService {
   readonly defs; private readonly npcs = new Map<string, NpcDef>(); private readonly dialogues = new Map<string, DialogueDef>();
   private readonly npcPos = new Map<string, { x: number; z: number }>();
+  private readonly live?: (n: NpcDef, ms: number) => { x: number; z: number };
+  /** Current position of an NPC: walking NPCs move with the clock, the rest stand at their post. */
+  private npcAt(id: string): { x: number; z: number } { const n = this.npcs.get(id)!; return this.live ? this.live(n, this.ctx.now()) : this.npcPos.get(id)!; }
   private readonly gatherReady = new Map<string, number>();   // `${pid}|${gatherable}` -> time it regrows (not persisted)
   private readonly container = new Map<string, Container>([...saltbornLayout().containers, ...allCaveContainers()].map(c => [c.id, c as Container]));
   private readonly gather = new Map(saltbornLayout().gatherables.map(g => [g.id, g]));
@@ -40,6 +43,7 @@ export class QuestService {
   constructor(private readonly ctx: QuestCtx, content?: QuestContent) {
     const c = content ?? { quests: SALTBORN_QUESTS, npcs: SALTBORN_NPCS, dialogues: SALTBORN_DIALOGUE };
     this.defs = indexQuests(c.quests);
+    this.live = c.livePositions;
     const pos = c.positions ?? npcPosition;
     for (const n of c.npcs) { this.npcs.set(n.id, n); this.npcPos.set(n.id, pos(n)); }
     for (const d of c.dialogues) this.dialogues.set(d.id, d);
@@ -93,14 +97,14 @@ export class QuestService {
     switch (m.t) {
       case 'npc_talk': {
         const n = this.npcs.get(m.npc);
-        if (!n || !near(this.npcPos.get(n.id)!, n.range + NPC_SLACK)) return reply(false, 'Too far away.');
+        if (!n || !near(this.npcAt(n.id), n.range + NPC_SLACK)) return reply(false, 'Too far away.');
         const r = beginTalk(this.defs, this.ctx.progress(pid), n);
         this.commit(pid, r.state, r.effects);
         return this.showDialogue(pid, n, this.dialogues.get(n.dialogue)!.start, []);
       }
       case 'npc_choose': {
         const n = this.npcs.get(m.npc), d = n && this.dialogues.get(n.dialogue);
-        if (!n || !d || !near(this.npcPos.get(n.id)!, n.range + NPC_SLACK)) return reply(false, 'Too far away.');
+        if (!n || !d || !near(this.npcAt(n.id), n.range + NPC_SLACK)) return reply(false, 'Too far away.');
         const r = choose(this.defs, this.ctx.progress(pid), d, m.node, m.index);
         this.commit(pid, r.state, r.effects);
         if (r.effects.some(e => e.t === 'rejected')) return reply(false, 'That is not on offer.');

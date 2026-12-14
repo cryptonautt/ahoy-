@@ -3,7 +3,7 @@
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
   islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, wraithVariant, tigerSpawnPlan, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
-  CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
+  npcPlaceAt, tradeOfNpc, CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
 import type { Game, Player } from './game.js';
@@ -47,6 +47,7 @@ export class IslandMod {
       npcs: [...SALTBORN_NPCS, ...VOYAGE_NPCS, ...CASTAWAY_NPCS],
       dialogues: [...SALTBORN_DIALOGUE, ...VOYAGE_DIALOGUES, ...CASTAWAY_DIALOGUE],
       positions: n => (castawayOf(n.id) ? castawayPosition(n.id) : VOYAGE_NPCS.some(v => v.id === n.id) ? voyageNpcPosition(n.id) : npcPosition(n)),
+      livePositions: (n, ms) => (tradeOfNpc(n) ? npcPlaceAt(n, ms) : npcPosition(n)),
       zones: [{ id: VOYAGE_ZONE.anchorage, x: anchorage.x, z: anchorage.z, radius: anchorage.radius }],
     });
     this.combat = new CombatSystem(worldCombatHost(game.world, game.land));

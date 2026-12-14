@@ -5,9 +5,14 @@
 // handful of boxes sharing two materials; figures are one skinned draw call each (6 NPCs). The whole group is built
 // lazily when the camera first nears the cay and hidden when far, so open sea pays nothing.
 import * as THREE from 'three';
-import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
+import { npcPlaceAt, FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
 import type { Quality } from '../state/store';
-import { createCharacter, type Character } from './characters';
+import type { Character } from './characters';
+import { createCrewCharacter } from './characters/model-character';
+import type { WorldModelId } from './model-library';
+import { hashStr } from './mesher';
+import { npcNowMs } from './npc-clock';
+import type { Pose } from './characters';
 import { archetypeForQuestNpc } from './characters/archetypes';
 import type { QuestWorld } from './quest-world';
 
@@ -15,12 +20,22 @@ const SHOW_DIST = 260;     // m from the cay centre (focus) before anything is b
 const NPC_DIST = 110;      // figures animate only when the focus is this close to them
 const def = ISLANDS.find(i => i.id === SALTBORN)!;
 
+/** The rigged incoming character playing each voyage NPC (same casting as the harbor pier folk in harbors.ts). */
+const VOYAGE_MODEL: Record<string, WorldModelId> = { 'tavern-guide': 'sellsword', 'fisher-deckhand': 'harbour_cutthroat', 'harbor-quartermaster': 'mercenary_captain', 'shipwright-repair-master': 'dwarf_runesmith' };
+const TOWN_FOLK: readonly WorldModelId[] = ['sellsword', 'bounty_hunter', 'harbour_cutthroat', 'crimson_pirate', 'dwarf_runesmith'];
+/** Model for a Saltborn quest NPC: merchants and trainers keep a fitting look, everyone else is cast by id. */
+function questNpcModel(n: (typeof SALTBORN_NPCS)[number]): WorldModelId {
+  if (n.services.includes('merchant')) return 'mercenary_captain';
+  if (n.services.includes('training')) return 'crimson_warlord';
+  return TOWN_FOLK[Math.floor(hashStr(n.id, 3) * TOWN_FOLK.length)];
+}
+
 const mat = (c: number, rough = 0.9) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, flatShading: true });
 
 export class QuestPropsLayer {
   readonly group = new THREE.Group();
   private built = false;
-  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number }[] = [];
+  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number; doing: string }[] = [];
   private containers!: THREE.InstancedMesh;
   private containerData: Container[] = [];
   private gather!: THREE.InstancedMesh;
@@ -49,7 +64,16 @@ export class QuestPropsLayer {
     if (!this.group.visible) return;
     this.syncWorld();
     for (const o of this.npcs) {
-      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) o.ch.update(dt, t);
+      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) {
+        // Their day: they walk between post, errands, tavern and home by the server's clock (shared/npc-walk.ts).
+        const w = npcPlaceAt(o.n, npcNowMs());
+        o.x = w.x; o.z = w.z;
+        o.ch.root.position.set(w.x, groundY(w.x, w.z), w.z);
+        o.ch.root.rotation.y = w.yaw;
+        const pose: Pose = w.moving ? 'walk' : w.doing;
+        if (pose !== o.doing) { o.doing = pose; o.ch.setPose(pose); }
+        o.ch.update(dt, t);
+      }
     }
   }
 
@@ -68,23 +92,23 @@ export class QuestPropsLayer {
     for (const n of SALTBORN_NPCS) {
       if (n.services.length === 1 && n.services[0] === 'board') continue;       // the contract board is a prop, below
       const p = npcPosition(n);
-      const ch = createCharacter({ look: npcLook(n.id, n.services.includes('merchant') ? 'merchant' : 'npc_sailor'), role: n.services.includes('merchant') ? 'merchant' : 'npc_sailor', owner: n.services.includes('merchant') ? 'merchant' : 'npc', quality, archetype: archetypeForQuestNpc(n), npcId: n.id });
+      const ch = createCrewCharacter({ look: npcLook(n.id, n.services.includes('merchant') ? 'merchant' : 'npc_sailor'), role: n.services.includes('merchant') ? 'merchant' : 'npc_sailor', owner: n.services.includes('merchant') ? 'merchant' : 'npc', quality, archetype: archetypeForQuestNpc(n), npcId: n.id }, questNpcModel(n));
       ch.root.position.set(p.x, groundY(p.x, p.z), p.z);
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(n.services.includes('merchant') ? 'trade' : n.services.includes('training') ? 'attack' : 'idle');
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, doing: '' });
       this.owned.push(ch);
     }
     // Voyage-loop NPCs (Tavern Guide, Old Marrow, Quartermaster Vess) reuse the existing cast reference models.
     for (const n of VOYAGE_NPCS) {
       const p = voyageNpcPosition(n.id), style = VOYAGE_NPC_STYLE[n.id]!;
-      const ch = createCharacter({ look: 0, role: 'npc_sailor', owner: 'npc', quality, referenceId: style.model });
+      const ch = createCrewCharacter({ look: 0, role: 'npc_sailor', owner: 'npc', quality, referenceId: style.model }, VOYAGE_MODEL[style.model]);
       ch.root.position.set(p.x, groundY(p.x, p.z), p.z);
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(style.pose);
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, doing: '' });
       this.owned.push(ch);
     }
     const board = SALTBORN_NPCS.find(n => n.services.includes('board'));

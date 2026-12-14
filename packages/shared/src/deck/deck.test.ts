@@ -66,7 +66,8 @@ describe.each(SHIP_CLASS_ORDER)('deck anchors: %s', (cls: ShipClassId) => {
     for (const p of [props.ammoCrate, props.cargoHatch, props.foodStore]) {
       if (!p) continue;
       expect(Math.abs(p.x)).toBeLessThanOrEqual(l.maxX(p.z) + 0.3);
-      for (const a of anchors(l)) expect(d(p, a)).toBeGreaterThanOrEqual(0.9);
+      // A crowded deck (the skiff) falls back to the tight anchor clearance (spots.ts PROP_ANCHOR_CLEAR_TIGHT).
+      for (const a of anchors(l)) expect(d(p, a)).toBeGreaterThanOrEqual(cls === 'light_skiff' ? 0.6 : 0.9);
       for (const o of l.obstacles) expect(d(p, o)).toBeGreaterThanOrEqual(o.r + p.r);
     }
     expect(props.walkObstacles.length).toBe(tier2 ? 3 : 1);

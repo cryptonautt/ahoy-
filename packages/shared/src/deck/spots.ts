@@ -147,6 +147,15 @@ export function deckPropsFor(shipClass: ShipClassId): DeckProps {
       foodStore = tryAt(cands, 0.4, 0) ?? tryAt(around(cands[0].x, cands[0].z), 0.4, 0);
     }
   }
+  if (tier2 && (!cargoHatch || !foodStore)) {
+    // A crowded deck (the true hull sizes): retry the missing props with the tight anchor clearance, as the crate does.
+    clear = PROP_ANCHOR_CLEAR_TIGHT;
+    const mids = [...h.masts].sort((x, y) => y.z - x.z);
+    const zc = mids.length >= 2 ? (mids[0].z + mids[1].z) / 2 : mids[0].z + 1.5;
+    cargoHatch = cargoHatch ?? tryAt(around(0, zc), 0.55, 0);
+    foodStore = foodStore ?? tryAt(around(0, mids[mids.length - 1].z - 1.5), 0.4, 0);
+    clear = PROP_ANCHOR_CLEAR;
+  }
   const walkObstacles: DeckObstacle[] = placed.map((p) => ({ x: p.x, z: p.z, r: p.r }));
   const props: DeckProps = { ammoCrate, cargoHatch, foodStore, walkObstacles };
   propsCache.set(shipClass, props);

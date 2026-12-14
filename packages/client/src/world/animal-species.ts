@@ -528,8 +528,66 @@ function iguana(): Spec {
   return { parts, scale: 1, yawOffset: 0, amp: 0.55, family: 'lizard', gait: 'sprawl', legLen: 0.075, halfLen: 0.2, halfWid: 0.08 };
 }
 
+// ───────── Stand-ins for the big game and the creatures ─────────
+// These species are drawn from their rigged / sculpted world models (WORLD_ANIMALS in animals.ts) in the browser; the plain
+// shapes below are what shows until the model has loaded, and what tests and a failed download see.
+
+/** A plain four-legged stand-in (body, head, tail, four legs) `h` tall at the shoulder. */
+function standInQuad(id: AnimalId, o: { h: number; len: number; wid: number; neck: number; head: number; horn?: string; trunk?: boolean }): () => Spec {
+  return () => {
+    const base = C(id), fur = coat(base, { belly: shade(base, 1.2), bellyAmt: 0.5, seed: 7 }), hooves = R('#2b221b');
+    const legLen = o.h * 0.55, hl = o.len / 2, hw = o.wid / 2, bodyY = legLen + (o.h - legLen) / 2, br = (o.h - legLen) / 2;
+    const parts: PartSpec[] = [];
+    const add: Add = p => parts.push(p) - 1;
+    add({ anim: 'body', pos: [0, bodyY, 0], skin: 'fur', build: c => make(mb => body(mb, [st(0, 0, hl, hw * 0.6, br * 0.7), st(0, 0, hl * 0.4, hw, br), st(0, 0, -hl * 0.4, hw, br), st(0, 0, -hl, hw * 0.6, br * 0.7)], c, fur, { rings: 8 })) });
+    const hr = o.head / 2;
+    const head = add({ anim: 'head', pos: [0, o.h + o.neck * 0.5, hl], skin: 'fur', build: c => make(mb => {
+      body(mb, [st(0, -o.neck - br * 0.3, -hr * 0.6, hw * 0.45, hw * 0.5), st(0, 0, hr * 0.2, hr * 0.8, hr * 0.85), st(0, -hr * 0.2, hr * 1.4, hr * 0.5, hr * 0.5)], c, fur, { rings: 6 });
+      if (o.horn) for (const s of [-1, 1]) body(mb, [st(s * hr * 0.5, hr * 0.6, 0, hr * 0.12, hr * 0.12), st(s * hr * 1.2, hr * 1.4, -hr * 0.3, hr * 0.04, hr * 0.04)], c, flat(R(o.horn)), { rings: 4, sides: 5 });
+      if (o.trunk) body(mb, [st(0, -hr * 0.2, hr * 1.4, hr * 0.3, hr * 0.3), st(0, -hr * 1.6, hr * 1.8, hr * 0.15, hr * 0.15)], c, fur, { rings: 5, sides: 6 });
+    }) });
+    add({ anim: 'eyes', pos: [0, o.h + o.neck * 0.5, hl], skin: 'eye', attach: { to: head, offset: [0, 0, 0] }, build: eyesPart(hr * 0.55, hr * 0.25, hr * 0.7, hr * 0.12) });
+    add({ anim: 'tail', pos: [0, bodyY + br * 0.5, -hl], skin: 'fur', build: c => make(mb => body(mb, [st(0, 0, 0, br * 0.15, br * 0.15), st(0, -br * 0.9, -br * 0.3, br * 0.08, br * 0.08)], c, fur, { rings: 4, sides: 5 })) });
+    const r = Math.max(0.02, o.wid * 0.1), half = legLen / 2;
+    const leg = (z: number) => ({ pos: [0, legLen + r * 0.6, z] as V3, // the hoof sits below the shin's end: lift the joint so the feet stand on y = 0
+       stance: hw * 0.65, len: legLen, knee: [0, -half, 0] as V3,
+      up: (c: BuildCtx) => legUpper(c, { len: half, rx0: r * 1.5, ry0: r * 1.7, rx1: r, ry1: r, col: fur }),
+      low: (c: BuildCtx) => legLower(c, { len: half, r: r * 0.85, col: fur, end: 'hoof', endCol: hooves, w: r * 2.2 }) });
+    quadLegs(add, { fl: 0, hr: 0, fr: 0.5, hl: 0.5 }, { skin: 'fur', fore: leg(hl * 0.7), hind: leg(-hl * 0.7) });
+    return { parts, scale: 1, yawOffset: 0, amp: 0.45, family: 'quad', gait: 'trot', quad: 'trot', legLen, halfLen: hl, halfWid: hw };
+  };
+}
+
+/** A plain upright stand-in (legs, body, head) for the creatures, `h` tall. */
+function standInBiped(id: AnimalId, h: number, wide = 0.26): () => Spec {
+  return () => {
+    const base = C(id), skin = coat(base, { seed: 11 }), w = h * wide, legH = h * 0.45, bodyH = h * 0.36, hr = h * 0.095;
+    const parts: PartSpec[] = [];
+    const add: Add = p => parts.push(p) - 1;
+    add({ anim: 'body', pos: [0, legH + bodyH / 2, 0], skin: 'hide', build: c => make(mb => body(mb, [st(0, -bodyH / 2, 0, w * 0.4, w * 0.28), st(0, 0, 0, w * 0.5, w * 0.32), st(0, bodyH / 2, 0, w * 0.55, w * 0.3)], c, skin, { rings: 6, up: [0, 0, 1] })) });
+    const head = add({ anim: 'head', pos: [0, legH + bodyH, 0], skin: 'hide', build: c => make(mb => body(mb, [st(0, 0, 0, hr * 0.6, hr * 0.6), st(0, hr, 0, hr, hr), st(0, hr * 2, 0, hr * 0.6, hr * 0.6)], c, skin, { rings: 5, up: [0, 0, 1] })) });
+    add({ anim: 'eyes', pos: [0, legH + bodyH, 0], skin: 'eye', attach: { to: head, offset: [0, 0, 0] }, build: eyesPart(hr * 0.4, hr * 1.1, hr * 0.85, hr * 0.15) });
+    const r = w * 0.15, half = legH / 2, TAU = Math.PI * 2;
+    for (const s of [-1, 1]) {
+      const phase = (s < 0 ? 0 : 0.5) * TAU;
+      const i = add({ anim: 'leg', pos: [s * w * 0.25, legH, 0], phase, side: s, len: legH, skin: 'hide', build: c => legUpper(c, { len: half, rx0: r * 1.3, ry0: r * 1.3, rx1: r, ry1: r, col: skin }) });
+      add({ anim: 'shin', pos: [s * w * 0.25, legH, 0], phase, side: s, len: legH, skin: 'hide', attach: { to: i, offset: [0, -half, 0] }, build: c => legLower(c, { len: half, r: r * 0.9, col: skin, end: 'paw', endCol: shade(base, 0.6), w: r * 2.4 }) });
+    }
+    return { parts, scale: 1, yawOffset: 0, amp: 0.5, family: 'biped', gait: 'walk', legLen: legH, halfLen: w * 0.3, halfWid: w * 0.5 };
+  };
+}
+
 const BUILDERS: Record<AnimalId, () => Spec> = {
   chicken, pig, dog, goat, boar, monkey, parrot, crab, tortoise, seagull, iguana, flamingo, hermit_crab: hermitCrab, pelican, fruit_bat: fruitBat,
+  goblin: standInBiped('goblin', 1.4, 0.4), orc_brute: standInBiped('orc_brute', 2.7, 0.36), orc_warchief: standInBiped('orc_warchief', 2.8, 0.36),
+  minotaur: standInBiped('minotaur', 2.9, 0.4), houndfolk: standInBiped('houndfolk', 2.2), huntress: standInBiped('huntress', 2.4),
+  oathbreaker: standInBiped('oathbreaker', 3.0, 0.32), guardian: standInBiped('guardian', 3.6, 0.3),
+  deer: standInQuad('deer', { h: 1.15, len: 1.3, wid: 0.36, neck: 0.4, head: 0.3, horn: '#d8c9a8' }),
+  chital: standInQuad('chital', { h: 0.85, len: 1.05, wid: 0.3, neck: 0.3, head: 0.24 }),
+  wolf: standInQuad('wolf', { h: 0.75, len: 1.15, wid: 0.32, neck: 0.1, head: 0.3 }),
+  donkey: standInQuad('donkey', { h: 1.0, len: 1.2, wid: 0.36, neck: 0.25, head: 0.34 }),
+  highland_cattle: standInQuad('highland_cattle', { h: 1.15, len: 1.7, wid: 0.62, neck: 0.05, head: 0.42, horn: '#e6dcc4' }),
+  elephant: standInQuad('elephant', { h: 2.5, len: 3.2, wid: 1.4, neck: 0.1, head: 0.95, horn: '#efe6d2', trunk: true }),
 };
 
 const specCache = new Map<AnimalId, Spec>();
