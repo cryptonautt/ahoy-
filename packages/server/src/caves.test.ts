@@ -2,7 +2,7 @@
 // chest, search them, find the Old Rusty Sword, come out again. Plus the trainer's hint through the real dialogue engine.
 import { describe, expect, it } from 'vitest';
 import {
-  ISLANDS, PROTOCOL_VERSION, SALTBORN_NPCS, SWORD_CAVE_ID, SWORD_CONTAINER_ID, TICK_RATE, allCaves, caveAt, caveById, caveDepth, caveFloorY, cavesOf, npcPosition, validateCaves,
+  ISLANDS, PROTOCOL_VERSION, SALTBORN_NPCS, SWORD_CAVE_ID, SWORD_CONTAINER_ID, TICK_RATE, allCaves, caveAt, caveById, caveDepth, caveFloorY, cavesOf, npcPosition, npcPlaceAt, validateCaves,
   type CaveDef,
 } from '@ahoy/shared';
 import { Game } from './game.js';
@@ -179,7 +179,7 @@ describe('treasure, the sword and the trainer', () => {
     expect(t.game.land.progress(t.pid).items['old_rusty_sword'] ?? 0).toBe(0);
   });
   it('the trainer hints at the cave, and stops once you hold the sword', () => {
-    const t = setup(); noStarterSword(t); const kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
+    const t = setup(); noStarterSword(t); const kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPlaceAt(kest, t.game.now());
     t.goAshore(p.x, p.z);
     t.send({ t: 'npc_talk', npc: kest.id });
     let view = t.last('dialogue').view;

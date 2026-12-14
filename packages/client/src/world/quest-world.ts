@@ -1,8 +1,9 @@
 // Client side of Goal 3: keeps the authoritative LandProgress/world flags the server sends, and registers every NPC,
 // container, gatherable and structure of Saltborn Cay with the shared interaction registry (ahoy-eb's InteractRegistry),
 // so exactly one prompt ever wins. All actions go out as QuestC2S requests; the server decides.
+import { npcNowMs } from './npc-clock';
 import {
-  CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_NPCS, SALTBORN_QUEST_DEFS, VOYAGE_NPCS, allCaveContainers, VOYAGE_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, voyageNpcPosition, saltbornLayout,
+  CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_NPCS, SALTBORN_QUEST_DEFS, VOYAGE_NPCS, allCaveContainers, VOYAGE_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, voyageNpcPosition, saltbornLayout, npcPlaceAt, tradeOfNpc,
   type InteractRegistry, type LandProgress, type QuestC2S, type QuestDefs, type QuestEffect, type QuestS2C,
 } from '@ahoy/shared';
 
@@ -44,7 +45,9 @@ export class QuestWorld {
     this.dispose();
     const L = saltbornLayout();
     for (const n of [...SALTBORN_NPCS, ...VOYAGE_NPCS, ...CASTAWAY_NPCS]) {
-      const pos = castawayOf(n.id) ? castawayPosition(n.id) : VOYAGE_NPCS.includes(n) ? voyageNpcPosition(n.id) : npcPosition(n);
+      // Walking NPCs: the prompt follows them (pos is read each time the registry resolves the winner).
+      const fixed = castawayOf(n.id) ? castawayPosition(n.id) : VOYAGE_NPCS.includes(n) ? voyageNpcPosition(n.id) : npcPosition(n);
+      const pos = tradeOfNpc(n) ? { get x() { return npcPlaceAt(n, npcNowMs()).x; }, get z() { return npcPlaceAt(n, npcNowMs()).z; } } : fixed;
       this.off.push(reg.register({
         id: n.id, kind: n.services.includes('merchant') ? 'merchant' : 'npc', pos, range: n.range, priority: 20,
         prompt: `Talk to ${n.name}`, valid: () => true, activate: () => this.send({ t: 'npc_talk', npc: n.id }),

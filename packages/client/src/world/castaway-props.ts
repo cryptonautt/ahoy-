@@ -2,7 +2,10 @@
 // village. Built lazily when the camera first nears an island and hidden when far, so open sea pays nothing. The figures are
 // the same skinned characters as every other NPC; the interaction prompts live in quest-world.ts.
 import * as THREE from 'three';
-import { CASTAWAY_NPCS, castawayPosition, groundY, islandById, islandLayout, npcLook } from '@ahoy/shared';
+import { CASTAWAY_NPCS, castawayPosition, groundY, islandById, islandLayout, npcLook, npcPlaceAt } from '@ahoy/shared';
+import { createCrewCharacter } from './characters/model-character';
+import { npcNowMs } from './npc-clock';
+import type { Pose } from './characters';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character } from './characters';
 import { archetypeForQuestNpc } from './characters/archetypes';
@@ -10,7 +13,7 @@ import { archetypeForQuestNpc } from './characters/archetypes';
 const SHOW_DIST = 240;     // m beyond an island's shore before its castaway is built / shown
 const NPC_DIST = 110;      // a figure animates only when the focus is this close
 
-interface Figure { npc: (typeof CASTAWAY_NPCS)[number]; ch: Character | null; x: number; z: number; r: number; cx: number; cz: number }
+interface Figure { npc: (typeof CASTAWAY_NPCS)[number]; ch: Character | null; x: number; z: number; r: number; cx: number; cz: number; pose?: string }
 
 export class CastawayLayer {
   readonly group = new THREE.Group();
@@ -31,7 +34,7 @@ export class CastawayLayer {
     for (const f of this.figs) {
       const near = Math.hypot(focus.x - f.cx, focus.z - f.cz) < f.r + SHOW_DIST;
       if (near && !f.ch) {
-        const ch = createCharacter({ look: npcLook(f.npc.id, 'npc_sailor'), role: 'npc_sailor', owner: 'npc', quality, archetype: archetypeForQuestNpc(f.npc), npcId: f.npc.id });
+        const ch = createCrewCharacter({ look: npcLook(f.npc.id, 'npc_sailor'), role: 'npc_sailor', owner: 'npc', quality, archetype: archetypeForQuestNpc(f.npc), npcId: f.npc.id }, 'bounty_hunter');
         const fire = islandLayout(islandById(f.npc.island)!).settlements[0]!;
         ch.root.position.set(f.x, groundY(f.x, f.z), f.z);
         ch.root.rotation.y = Math.atan2(fire.x - f.x, fire.z - f.z);   // facing the fire
@@ -41,7 +44,16 @@ export class CastawayLayer {
       }
       if (f.ch) {
         f.ch.root.visible = near;
-        if (near && Math.hypot(focus.x - f.x, focus.z - f.z) < NPC_DIST) f.ch.update(dt, t);
+        if (near && Math.hypot(focus.x - f.x, focus.z - f.z) < NPC_DIST) {
+          // The castaway's day: fishing the shallows, foraging, a rest by the fire (shared/npc-walk.ts).
+          const w = npcPlaceAt(f.npc, npcNowMs());
+          f.x = w.x; f.z = w.z;
+          f.ch.root.position.set(w.x, groundY(w.x, w.z), w.z);
+          f.ch.root.rotation.y = w.yaw;
+          const pose: Pose = w.moving ? 'walk' : w.doing;
+          if (pose !== f.pose) { f.pose = pose; f.ch.setPose(pose); }
+          f.ch.update(dt, t);
+        }
       }
     }
   }

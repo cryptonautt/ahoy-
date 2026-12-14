@@ -21,6 +21,7 @@ import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
 import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
+import { setNpcClock } from './npc-clock';
 import { CastawayLayer } from './castaway-props';
 import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
@@ -102,6 +103,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
+  setNpcClock(() => store.serverNow() ?? Date.now()); // named NPCs walk by the server's clock (shared/npc-walk.ts)
   const harbors = new HarborLayer(scene);
   const lobbyShip = new LobbyShip(scene);
   const labels = new Labels(host);
@@ -305,7 +307,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
 
     harbors.sync(store);
-    harbors.animate(t, dt, camera.position, currentSky());
+    harbors.animate(t, dt, camera.position);
 
     if (store.mode === 'sea') {
       lobbyShip.hide();
@@ -432,7 +434,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
         focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
-    questProps.update(dt, t, rig.focus, quality.quality, currentSky());
+    questProps.update(dt, t, rig.focus, quality.quality);
     castaways.update(dt, t, rig.focus, quality.quality);
     gearProps.update(dt, rig.focus, quality.quality);
     combat.update(dt, t, width, height);

@@ -32,6 +32,7 @@ export * from './fauna.js';
 export * from './docking.js';
 export * from './island-life.js';
 export * from './npc-life.js';
+export * from './npc-walk.js';
 export * from './mod/index.js';
 export * from './islands-mod/index.js';
 export * from './interact.js';
