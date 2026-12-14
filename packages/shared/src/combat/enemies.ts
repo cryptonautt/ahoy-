@@ -168,7 +168,8 @@ export const PRIMATE_TUNING = {
    * The Mound's honour guard (Saltwick only): silverbacks flank the gate, gorillas and chimps stand sentry inside the stones. They wake at the same
    * range as any primate but call every guard within `callRadius`, so the whole ring turns on an intruder; the leash keeps them inside the arena.
    */
-  guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 13, gateInset: 7 },
+  /** ringRadius 31 = PIT_RING_R (25) + 6: the guard stands round the OUTSIDE of the stones, not inside the arena. */
+  guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 31, gateInset: 7 },
 } as const;
 
 /**
