@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FISTS_ID } from '@ahoy/shared';
 import { fightLabelWithKey, fightView } from './fight-button';
+import { controls } from '../state/controls';
 
 const base = { live: true, owned: [] as string[], weapon: null as string | null, drawn: false };
 describe('fightView', () => {
@@ -36,7 +37,14 @@ describe('fightView', () => {
     expect(fightView({ ...base, live: false, owned: ['cutlass_t1'], weapon: 'cutlass_t1' }).visible).toBe(false);
   });
   it('key hints', () => {
-    expect(fightLabelWithKey(fightView({ ...base, owned: ['cutlass_t1'], weapon: 'cutlass_t1' }))).toBe('Draw sword [Y]');
-    expect(fightLabelWithKey(fightView(base))).toBe('Fight [Space]');
+    expect(fightLabelWithKey(fightView({ ...base, owned: ['cutlass_t1'], weapon: 'cutlass_t1' }))).toBe('Draw sword [X]');
+    expect(fightLabelWithKey(fightView(base))).toBe('Fight [F]');
+  });
+  it('key hints follow a rebind', () => {
+    try {
+      controls.setKey('onfoot.attack', 'KeyG'); controls.setKey('onfoot.draw', 'Semicolon');
+      expect(fightLabelWithKey(fightView({ ...base, owned: ['cutlass_t1'], weapon: 'cutlass_t1' }))).toBe('Draw sword [;]');
+      expect(fightLabelWithKey(fightView(base))).toBe('Fight [G]');
+    } finally { controls.resetAll(); }
   });
 });

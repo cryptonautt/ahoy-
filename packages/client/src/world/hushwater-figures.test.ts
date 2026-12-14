@@ -183,11 +183,53 @@ describe('GorgathView', () => {
     g.onMessage(msg({ t: 'phase', phase: 3, cue: '' }, { phase: 3 })); tick(g, 4);
     expect((g as unknown as { frenzy: number }).frenzy).toBeGreaterThan(0.8); g.dispose();
   });
-  it('a hit that drops his hp flinches (once in a while), defeat plays the dead clip and the body stays', () => {
+  it('a hit that drops his hp only flashes him white (no flinch), defeat plays the dead clip and the body stays', () => {
     const { g, rig } = make(); g.onMessage(msg({ t: 'telegraph', attack: 'intro', seconds: 2, radius: 0 })); tick(g, 4);
-    g.onMessage(msg(null, { hp: 650 })); tick(g, 0.1); expect(rig().calls.at(-1)!.action).toBe('hurt');
+    g.onMessage(msg(null, { hp: 650 })); tick(g, 0.05);
+    const mats = (g as unknown as { mats: THREE.MeshStandardMaterial[] }).mats;
+    expect(rig().calls.at(-1)!.action).toBe('none'); expect((g as unknown as { hitK: number }).hitK).toBeGreaterThan(0.1);
+    if (mats.length) expect(mats[0]!.emissive.r).toBeGreaterThan(0.1);
+    tick(g, 0.3); expect((g as unknown as { hitK: number }).hitK).toBe(0); if (mats.length) expect(mats[0]!.emissive.r).toBeLessThan(0.05);
     g.onMessage(msg({ t: 'defeated', text: '' }, { hp: 0 })); tick(g, 6);
     expect(rig().calls.at(-1)!.action).toBe('dead'); expect(g.group.visible).toBe(true); g.dispose();
+  });
+  it('roams: after the charge he glides to the server position at the walk speed, then effects are drawn at him', () => {
+    const { g } = make(), cx = cave.arena!.x, cz = cave.arena!.z;
+    g.onMessage(msg({ t: 'telegraph', attack: 'intro', seconds: 2, radius: 0 })); tick(g, 4);
+    const send = (dx: number, ev: unknown) => g.onMessage(msg(ev, { x: cx + dx, z: cz }));
+    let maxStep = 0, last = (g as unknown as { pos: THREE.Vector3 }).pos.x, speedSeen = 0;
+    for (let i = 0; i < 400; i++) {
+      const t = i * 0.016;
+      if (i % 12 === 0) send(3.2 * t, { t: 'pos', yaw: Math.PI / 2, speed: 3.2 });
+      g.update(t, 0.016, { x: cx + 40, z: cz });
+      const px = (g as unknown as { pos: THREE.Vector3 }).pos.x; maxStep = Math.max(maxStep, Math.abs(px - last)); last = px; speedSeen = Math.max(speedSeen, g.look.speed);
+    }
+    expect(last - cx).toBeGreaterThan(15); expect(maxStep).toBeLessThan(0.15); expect(speedSeen).toBeGreaterThan(2.5);
+    // a blow far away draws its ring at HIM, not at the arena centre
+    send(3.2 * 6.4, { t: 'telegraph', attack: 'overhead_slam', seconds: 1, radius: 5, cue: '' }); tick(g, 1);
+    send(3.2 * 6.4, { t: 'strike', attack: 'overhead_slam', radius: 5, damage: 16 }); tick(g, 0.05);
+    const d = (g as unknown as { decals: { on: boolean; kind: string; mesh: THREE.Mesh }[] }).decals.find(q => q.on && q.kind === 'scar')!;
+    expect(d.mesh.position.x - cx).toBeGreaterThan(15); g.dispose();
+  });
+  it('first message snaps (the charge); a jump over 12 m later snaps the follower, never glides through the arena', () => {
+    const { g } = make(), cx = cave.arena!.x, cz = cave.arena!.z;
+    g.onMessage(msg({ t: 'telegraph', attack: 'intro', seconds: 2, radius: 0 })); tick(g, 4);
+    g.onMessage(msg({ t: 'pos', yaw: 0, speed: 0 }, { x: cx + 30, z: cz })); tick(g, 0.016);
+    expect((g as unknown as { follow: { x: number } }).follow.x).toBeCloseTo(cx + 30, 3); g.dispose();
+  });
+  it('acid spit: rears (roar clip) with sigils on the 3 marks, globs leave the mouth and land exactly at the strike, leaving puddles', () => {
+    const { g, rig } = make(), cx = cave.arena!.x, cz = cave.arena!.z;
+    g.onMessage(msg({ t: 'telegraph', attack: 'intro', seconds: 2, radius: 0 })); tick(g, 4);
+    const marks = [{ x: cx + 8, z: cz }, { x: cx + 11, z: cz + 3 }, { x: cx + 12, z: cz - 3 }];
+    g.onMessage(msg({ t: 'telegraph', attack: 'acid_spit', seconds: 1.6, radius: 3, marks, rMark: 3, cue: '' })); tick(g, 0.1);
+    const priv = g as unknown as { globs: { on: boolean; mesh: THREE.Mesh }[]; decals: { on: boolean; kind: string }[]; puddles: { on: boolean }[] };
+    expect(rig().calls.at(-1)!.action).toBe('roar'); expect(priv.decals.filter(d => d.on && d.kind === 'sigil')).toHaveLength(3);
+    expect(priv.globs.filter(q => q.on)).toHaveLength(0);              // not yet: they leave ~0.55 s before the strike
+    tick(g, 1.1); expect(priv.globs.filter(q => q.on).length).toBeGreaterThan(0);
+    const high = Math.max(...priv.globs.filter(q => q.on).map(q => q.mesh.position.y)); expect(high).toBeGreaterThan(g.anchor.y + 1.5);
+    expect(priv.puddles.filter(q => q.on)).toHaveLength(0);
+    tick(g, 0.5); g.onMessage(msg({ t: 'strike', attack: 'acid_spit', radius: 3, damage: 8, marks, rMark: 3 })); tick(g, 0.3);
+    expect(priv.globs.filter(q => q.on)).toHaveLength(0); expect(priv.puddles.filter(q => q.on).length).toBe(3); g.dispose();
   });
   it('the low tier has no dynamic lights; the others at most two', () => {
     const count = (g: GorgathView) => { let n = 0; g.group.traverse(o => { if ((o as THREE.Light).isLight) n++; }); return n; };

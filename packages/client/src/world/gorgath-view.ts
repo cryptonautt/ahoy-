@@ -8,16 +8,21 @@
 //   * earthshaker: glowing crack lines race along the floor from his fists to the marks (pulsing cracked-earth sigils, radius = rMark); at the strike
 //     rock spikes burst from every mark;
 //   * phase 3 (frenzy): chest-out roar, nostril steam and embers, red eyes and a red glow on the body, faster turning;
-//   * phase change: roar + a shockwave ring + the arena shakes with grit falling from the roof;   hurt: a flinch when his hp drops;
+//   * phase change: roar + a shockwave ring + the arena shakes with grit falling from the roof;   hit: no flinch, a ~0.12 s white flash of the body;
+//   * roaming: after the intro charge the server walks him (x/z in every message, `pos` events at 5 Hz); BossFollower (boss-motion.ts) glides him there and
+//     the rig's own idle / walk / run blend follows the real ground speed; every effect is drawn at his live position;
+//   * acid_spit (his ranged skill): he rears (roar clip), cracked-earth sigils on the 3 marks, green acid globs arc from his mouth and land at the strike,
+//     leaving a bubbling puddle and a splash;
 //   * defeat: the dead clip, a last shudder, the glow fades and a slow dust cloud settles; the body stays.
 // Budget: at most two dynamic lights (ember glow + impact flash), none on low; decals and rings are pooled meshes. The camera shake is an optional
 // callback (the world wires it to the combat camera shake).
 import * as THREE from 'three';
-import { caveRoofY, KILLER_CROC_ID, type CaveDef, type IslandsRuntimeS2C } from '@ahoy/shared';
+import { caveFloorY, caveRoofY, KILLER_CROC_ID, type CaveDef, type IslandsRuntimeS2C } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { arenaAnchors } from './cave-arena';
 import { DustFx, softTexture } from './hushwater-fx';
-import { actionClipTime, actionFinished, bossFxOf, killerPace, PEBBLES, pathPrefix, planEarthCracks, shakeAmp, shakeOf, smooth01, swingFor, timingOf, type ClipTiming, type CrackLine, type KillerAction, type Pt } from './hushwater-fight';
+import { ACID, acidArcHeight, actionClipTime, actionFinished, bossFxOf, killerPace, PEBBLES, pathPrefix, planAcidGlobs, planEarthCracks, shakeAmp, shakeFalloff, shakeOf, smooth01, swingFor, timingOf, type ClipTiming, type CrackLine, type KillerAction, type Pt } from './hushwater-fight';
+import { BossFollower, HitFlash, arcPoint, tookHit } from './boss-motion';
 import { loadKillerKit, type KillerKit, type KillerRigLike } from './killer-croc-figure';
 
 export const GORGATH_SCALE = 4.8;
@@ -54,10 +59,28 @@ void main(){
   gl_FragColor = vec4(col * (1. + 0.8 * uHeat), a);
 }`;
 
+/** A bubbling acid puddle: a green disc with a bright rim and rising bubble rings. */
+const PUDDLE_FRAG = `uniform float uA, uT, uSeed; varying vec2 vP;
+float h(float n){ return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
+void main(){
+  float r = length(vP) * 1.15; if (r > 1.05) discard;
+  float disc = 1. - smoothstep(0.82, 1.0, r), rim = smoothstep(0.86, 0.98, r) * (1. - smoothstep(0.98, 1.04, r));
+  float b = 0.;
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i), ph = fract(uT * (0.5 + 0.4 * h(fi)) + h(fi + 3.)), rad = 0.07 + 0.09 * ph;
+    vec2 c = vec2(h(fi + 1.) - 0.5, h(fi + 2.) - 0.5) * 1.3;
+    b += (1. - smoothstep(0., 0.025, abs(length(vP * 1.15 - c) - rad))) * (1. - ph);
+  }
+  float a = (disc * 0.45 + rim * 0.9 + b * 0.8) * uA;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(mix(vec3(0.15, 0.55, 0.08), vec3(0.65, 1.0, 0.25), clamp(rim + b, 0., 1.)) * a * 1.5, a);
+}`;
 interface Decal { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; age: number; dur: number; hold: number; heat0: number; on: boolean; kind: 'sigil' | 'scar'; ready: number }
 interface Ribbon { mesh: THREE.Mesh; geo: THREE.BufferGeometry; pos: Float32Array; line: CrackLine | null; frac: number[]; age: number; seconds: number; strike: number; on: boolean }
+interface Glob { mesh: THREE.Mesh; on: boolean; age: number; dur: number; from: [number, number, number]; to: [number, number, number]; arc: number; trail: number }
+interface Puddle { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; age: number; on: boolean }
 interface Spike { mesh: THREE.Mesh; age: number; on: boolean; h: number; delay: number }
-interface Active { attack: string; action: KillerAction; seconds: number; t: number; timing: ClipTiming; radius: number; struck: boolean; chained: boolean; lock: number }
+interface Active { attack: string; action: KillerAction; seconds: number; t: number; timing: ClipTiming; radius: number; struck: boolean; chained: boolean; lock: number; spits: { mark: Pt; launchAt: number; dur: number; done: boolean }[] }
 
 export class GorgathView {
   readonly group = new THREE.Group();
@@ -74,9 +97,11 @@ export class GorgathView {
   private eyes: THREE.Sprite[] = []; private eyeMat: THREE.SpriteMaterial | null = null;
   private pos = new THREE.Vector3(); private target = new THREE.Vector3(); private yaw = 0; private speed = 0;
   private chargeSpeed = 9; private engaged = false; private charging = false; private arrived = true;
-  private clock = 0; private phase = 1; private hp = 1; private lastHurt = -9;
+  private clock = 0; private phase = 1; private hp = 1;
   private act: Active | null = null; private roar: { t: number; dur: number; timing: ClipTiming; shock: boolean; fired: boolean; kind: 'intro' | 'phase' } | null = null;
-  private hurt = -1; private dying = -1; private dustSettled = false; private glow = 1; private frenzy = 0;
+  private follow = new BossFollower(); private hitFlash = new HitFlash(0.12); private hitK = 0; private hpSeen = false; private ownPos: { x: number; z: number } | null = null;
+  private globs: Glob[] = []; private puddles: Puddle[] = [];
+  private dying = -1; private dustSettled = false; private glow = 1; private frenzy = 0;
   private shakeQ: { age: number; peak: number; dur: number }[] = [];
   private steamAt = 0; private stepAt = 0;
   private unsub: (() => void) | null = null; private disposed = false;
@@ -96,7 +121,7 @@ export class GorgathView {
     this.anchor.set(cx, this.floor, cz);
     if (an) { const tx = an.throne.x, tz = an.throne.z, d = Math.hypot(cx - tx, cz - tz) || 1, k = 3.4 / d; this.rest.set(tx + (cx - tx) * k, this.floor, tz + (cz - tz) * k); }
     else this.rest.set(cx, this.floor, cz - 6);
-    this.pos.copy(this.rest); this.target.copy(this.rest);
+    this.pos.copy(this.rest); this.target.copy(this.rest); this.follow.place(this.rest.x, this.rest.z);
     this.yaw = Math.atan2(cx - this.rest.x, cz - this.rest.z);
     const tier = GORGATH_TIERS[quality];
     this.fx = new DustFx(tier.dust, 5); this.group.add(this.fx.group);
@@ -118,6 +143,15 @@ export class GorgathView {
     }
     const sg = new THREE.ConeGeometry(0.42, 1, 6, 1), sm = new THREE.MeshStandardMaterial({ color: 0x5b5249, roughness: 0.95, flatShading: true }); this.owned.push(sg, sm);
     for (let i = 0; i < tier.spikes; i++) { const mesh = new THREE.Mesh(sg, sm); mesh.visible = false; mesh.castShadow = false; this.group.add(mesh); this.spikes.push({ mesh, age: 0, on: false, h: 2, delay: 0 }); }
+    {   // acid: pooled globs (spheres) and bubbling puddles
+      const gg = new THREE.SphereGeometry(0.55, 10, 8), gm = new THREE.MeshBasicMaterial({ color: 0x8cf03a }); this.owned.push(gg, gm);
+      for (let i = 0; i < 4; i++) { const mesh = new THREE.Mesh(gg, gm); mesh.visible = false; mesh.frustumCulled = false; this.group.add(mesh); this.globs.push({ mesh, on: false, age: 0, dur: 1, from: [0, 0, 0], to: [0, 0, 0], arc: 2, trail: 0 }); }
+      for (let i = 0; i < 4; i++) {
+        const mat = new THREE.ShaderMaterial({ vertexShader: CRACK_VERT, fragmentShader: PUDDLE_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uA: { value: 0 }, uT: { value: 0 }, uSeed: { value: i * 5.3 } } });
+        const mesh = new THREE.Mesh(pg, mat); mesh.rotation.x = -Math.PI / 2; mesh.visible = false; mesh.renderOrder = 4; mesh.frustumCulled = false; this.group.add(mesh); this.owned.push(mat);
+        this.puddles.push({ mesh, mat, age: 0, on: false });
+      }
+    }
     if (tier.light) { this.light = new THREE.PointLight(EMBER, 0, 22, 1.7); this.light.castShadow = false; this.group.add(this.light); this.flash = new THREE.PointLight(0xffb070, 0, 26, 1.8); this.flash.castShadow = false; this.group.add(this.flash); }
     const em = new THREE.SpriteMaterial({ map: softTexture(), color: RED, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }); this.eyeMat = em; this.owned.push(em);
     for (let i = 0; i < 2; i++) { const s = new THREE.Sprite(em); s.visible = false; this.group.add(s); this.eyes.push(s); }
@@ -145,18 +179,18 @@ export class GorgathView {
   onMessage(m: unknown): void {
     const r = m as IslandsRuntimeS2C;
     if (!r || r.t !== 'isl_boss' || r.boss !== KILLER_CROC_ID) return;
+    this.follow.feed(r);   // (the first message snaps the goal; the intro charge below then runs the body there)
     if (!this.engaged) { this.engaged = true; this.charging = true; this.arrived = false; this.chargeSpeed = Math.max(9, Math.hypot(this.pos.x - r.x, this.pos.z - r.z) / 1.2); }
-    if (typeof r.x === 'number' && typeof r.z === 'number') this.target.set(r.x, this.floor, r.z);
     const frac = r.maxHp > 0 ? r.hp / r.maxHp : 1;
-    if (frac < this.hp - 0.012 && this.dying < 0 && this.clock - this.lastHurt > 1.3 && !this.roar && (!this.act || this.act.struck) && frac > 0) { this.hurt = 0; this.lastHurt = this.clock; }
-    this.hp = frac; if (r.phase) this.phase = r.phase;
-    if (r.event) this.handle(r.event as never);
+    if (this.hpSeen && this.dying < 0 && tookHit(this.hp, frac, r.maxHp)) this.hitFlash.trigger();   // a successful hit: a white flash, no flinch
+    this.hpSeen = true; this.hp = frac; if (r.phase) this.phase = r.phase;
+    if (r.event && (r.event as { t?: string }).t !== 'pos') this.handle(r.event as never);
   }
   handle(ev: { t: string; attack?: string; seconds?: number; radius?: number; marks?: Pt[]; rMark?: number; chained?: boolean; phase?: number }): void {
-    if (ev.t === 'defeated') { this.dying = 0; this.act = null; this.roar = null; this.hurt = -1; this.flashK = 1; this.quake(shakeOf('defeated')); return; }
+    if (ev.t === 'defeated') { this.dying = 0; this.act = null; this.roar = null; this.flashK = 1; this.quake(shakeOf('defeated')); return; }
     if (this.dying >= 0) return;
     if (ev.t === 'phase') {
-      this.phase = ev.phase ?? this.phase; this.act = null; this.hurt = -1;
+      this.phase = ev.phase ?? this.phase; this.act = null;
       this.roar = { t: 0, dur: 2.5, timing: this.timing('roar'), shock: this.phase >= 2, fired: false, kind: 'phase' };
       return;
     }
@@ -164,10 +198,11 @@ export class GorgathView {
     if (ev.t === 'telegraph') {
       if (attack === 'intro') { if (!this.charging) this.roar = { t: 0, dur: Math.max(1, ev.seconds ?? 2), timing: this.timing('roar'), shock: false, fired: false, kind: 'intro' }; return; }
       const action = swingFor(attack); if (!action) return;
-      this.roar = null; this.hurt = -1;
+      this.roar = null;
       const seconds = Math.max(0.2, ev.seconds ?? 1);
-      this.act = { attack, action, seconds, t: 0, timing: this.timing(action as Exclude<KillerAction, 'none'>), radius: ev.radius ?? 5, struck: false, chained: !!ev.chained, lock: seconds - 0.18 };
+      this.act = { attack, action, seconds, t: 0, timing: this.timing(action as Exclude<KillerAction, 'none'>), radius: ev.radius ?? 5, struck: false, chained: !!ev.chained, lock: seconds - 0.18, spits: [] };
       if (attack === 'earthshaker') this.startCracks(ev.marks ?? [], ev.rMark ?? 2.2, seconds);
+      else if (attack === 'acid_spit') this.startSpit(ev.marks ?? [], ev.rMark ?? 3, seconds);
     } else if (ev.t === 'strike') {
       if (this.act && this.act.attack === attack) { this.act.struck = true; this.act.t = Math.max(this.act.t, this.act.seconds); }
       this.strikeFx(attack, ev.radius ?? 5, ev.marks ?? [], ev.rMark ?? 2.2);
@@ -186,6 +221,32 @@ export class GorgathView {
   private hand(i: 0 | 1, out: THREE.Vector3): THREE.Vector3 {
     const h = this.rig?.root.getObjectByName(i ? 'hand_R' : 'hand_L'); if (h) return h.getWorldPosition(out);
     return this.fwd(out, 2.2 * GORGATH_SCALE / 4.8).add(this.tmp2.set(Math.cos(this.yaw) * (i ? -1 : 1) * 0.8, 0, -Math.sin(this.yaw) * (i ? -1 : 1) * 0.8));
+  }
+  /** Acid spit: sigils on the marks now; the globs are launched from the mouth so that they land at the strike (see update()). */
+  private startSpit(marks: Pt[], rMark: number, seconds: number): void {
+    if (!this.act) return;
+    for (const m of marks) { const d = this.decal(m.x, m.z, rMark, 'sigil', seconds + 0.9, 0.2, 1); d.hold = seconds; d.mat.uniforms.uSeed.value = m.x + m.z; }
+    const o = this.mouth(this.tmp);
+    this.act.spits = planAcidGlobs({ x: o.x, z: o.z }, marks, seconds).map(g => ({ ...g, done: false }));
+    this.flashK = Math.max(this.flashK, 0.4);
+  }
+  /** Mouth: in front of the head bone. */
+  private mouth(out: THREE.Vector3): THREE.Vector3 {
+    this.head(out); const s = GORGATH_SCALE; out.x += Math.sin(this.yaw) * 0.22 * s; out.z += Math.cos(this.yaw) * 0.22 * s; out.y -= 0.03 * s; return out;
+  }
+  private launchGlob(mark: Pt, dur: number): void {
+    const g = this.globs.find(q => !q.on); if (!g) return;
+    const o = this.mouth(this.tmp), d = Math.hypot(mark.x - o.x, mark.z - o.z);
+    g.on = true; g.age = 0; g.dur = dur; g.from = [o.x, o.y, o.z]; g.to = [mark.x, this.floor + 0.3, mark.z]; g.arc = acidArcHeight(d); g.trail = 0; g.mesh.visible = true; g.mesh.position.copy(o);
+    this.fx.puff(o.x, o.y, o.z, { count: 4, spread: 0.7, size: 0.7, life: 0.7, color: 0x9be04a, opacity: 0.5, up: 0.3 }, this.clock);
+  }
+  private splash(x: number, z: number, r: number): void {
+    const y = this.floor, tier = GORGATH_TIERS[this.quality];
+    this.fx.ring(x, y, z, r * 0.25, r, 0.5, 0x9be04a, 0.85, true); this.fx.puff(x, y, z, { count: 7, spread: 2.2, size: 1.0, life: 1.0, color: 0x8fd23c, opacity: 0.5, up: 0.7 }, x + z);
+    if (tier.embers) this.fx.embers(x, y + 0.2, z, tier.embers, x - z, 0x9bff3a);
+    const pd = this.puddles.find(q => !q.on) ?? this.puddles[0];
+    if (pd) { pd.on = true; pd.age = 0; pd.mesh.position.set(x, y + 0.06, z); pd.mesh.scale.setScalar(r * 1.15); pd.mesh.visible = true; }
+    this.flashK = Math.max(this.flashK, 0.7); if (this.flash) this.flash.position.set(x, y + 1.4, z);
   }
   private startCracks(marks: Pt[], rMark: number, seconds: number): void {
     const o = this.hand(0, this.tmp), origin = { x: o.x, z: o.z };
@@ -213,6 +274,10 @@ export class GorgathView {
       const at = this.fwd(this.tmp, radius * 0.6); this.fx.puff(at.x, y, at.z, { count: 10, spread: 3.4, size: 1.3, up: 0.5 }, seed);
     } else if (kind === 'backhand') {
       this.fx.arc(p.x, y, p.z, this.yaw + 0.5, radius * 0.3, radius, 0.3); const at = this.fwd(this.tmp, radius * 0.5); this.fx.puff(at.x, y, at.z, { count: 6, spread: 2, size: 0.9, up: 0.4, life: 0.9 }, seed);
+    } else if (kind === 'acid_spit') {
+      // (the globs land on their own clock: the launch was timed to arrive now) make sure any that have not left yet go, and fire the rest of the splashes
+      if (this.act) for (const sp of this.act.spits) if (!sp.done) { sp.done = true; this.launchGlob(sp.mark, 0.25); }
+      for (const d of this.decals) if (d.on && d.kind === 'sigil') { d.hold = 0; d.age = Math.max(d.age, d.dur - 1.0); d.heat0 = 1; }
     } else if (kind === 'earthshaker') {
       this.startSpikes(marks, rMark, tier.chips);
       for (const rb of this.ribbons) if (rb.on) rb.strike = 0;
@@ -241,24 +306,32 @@ export class GorgathView {
     void t;
     if (this.disposed) return;
     dt = Math.min(0.1, Math.max(0, dt)); this.clock += dt;
-    // where to stand and which way to face
-    const to = this.tmp.copy(this.engaged ? this.target : this.rest).sub(this.pos); to.y = 0;
-    const dist = to.length();
+    this.ownPos = own;
+    // where to stand: the intro charge runs the body from the throne to the server's position, after that the follower glides him (critically damped,
+    // extrapolated by the 5 Hz speed / yaw); he never snaps and always stands on the floor where he is
+    const goal = this.follow.goal;
     let moveSpeed = 0;
-    if (this.dying < 0 && dist > 0.25 && !this.roar) {
-      const sp = this.charging ? this.chargeSpeed : 3.2;
-      moveSpeed = Math.min(sp, dist / Math.max(dt, 1e-3));
-      this.pos.addScaledVector(to, moveSpeed * dt / dist);
-      if (this.charging) this.yaw = turn(this.yaw, Math.atan2(to.x, to.z), 6, dt);
+    if (this.dying >= 0) { /* the body stays where it fell */ }
+    else if (this.charging) {
+      const to = this.tmp.set(goal.x - this.pos.x, 0, goal.z - this.pos.z), dist = to.length();
+      if (dist > 0.25 && !this.roar) {
+        moveSpeed = Math.min(this.chargeSpeed, dist / Math.max(dt, 1e-3)); this.pos.addScaledVector(to, moveSpeed * dt / dist);
+        this.yaw = turn(this.yaw, Math.atan2(to.x, to.z), 6, dt);
+      }
+      if (dist <= 0.5) { this.charging = false; this.follow.warp(this.pos.x, this.pos.z); }
+    } else if (this.engaged) {
+      this.follow.update(dt, 5); this.pos.x = this.follow.x; this.pos.z = this.follow.z; moveSpeed = this.follow.speed;
     }
-    if (this.charging && dist <= 0.5) { this.charging = false; if (!this.arrived) { this.arrived = true; if (!this.roar && !this.act) this.roar = { t: 0, dur: 2, timing: this.timing('roar'), shock: false, fired: false, kind: 'intro' }; this.quake(0.35, 0.5); this.fx.puff(this.pos.x, this.floor, this.pos.z, { count: 10, spread: 4, size: 1.4 }, 3); } }
+    this.floor += (this.floorAt(this.pos.x, this.pos.z) - this.floor) * Math.min(1, dt * 8); this.pos.y = this.floor;
+    if (this.arrivedPending()) { this.arrived = true; if (!this.roar && !this.act) this.roar = { t: 0, dur: 2, timing: this.timing('roar'), shock: false, fired: false, kind: 'intro' }; this.quake(0.35, 0.5); this.fx.puff(this.pos.x, this.floor, this.pos.z, { count: 10, spread: 4, size: 1.4 }, 3); }
     const frenzy = this.phase >= 3 && this.dying < 0;
     this.frenzy += ((frenzy ? 1 : 0) - this.frenzy) * Math.min(1, dt * (frenzy ? 1.2 : 2));
-    if (own && this.dying < 0 && !this.charging && !(this.act && (this.act.struck || this.act.t >= this.act.lock))) {
+    if (this.dying < 0 && !this.charging && !this.roar && this.follow.wanted !== null) this.yaw = this.follow.yaw;   // the server's heading
+    else if (own && this.dying < 0 && !this.charging && !(this.act && (this.act.struck || this.act.t >= this.act.lock))) {
       const rate = this.act ? 3.2 : this.engaged ? 1.6 + 0.9 * this.frenzy : 0.45;
       this.yaw = turn(this.yaw, Math.atan2(own.x - this.pos.x, own.z - this.pos.z), rate, dt);
     }
-    // action: dead > roar > swing > hurt
+    // action: dead > roar > swing
     let action: KillerAction = 'none', actionT = 0;
     if (this.dying >= 0) {
       this.dying += dt; const tm = this.timing('dead'); action = 'dead'; actionT = Math.min(this.dying, tm.duration);
@@ -275,9 +348,8 @@ export class GorgathView {
       if (r.t >= Math.min(r.dur, r.timing.duration)) this.roar = null;
     } else if (this.act) {
       const a = this.act; a.t += dt; action = a.action; actionT = actionClipTime(a.t, a.seconds, a.timing);
+      for (const sp of a.spits) if (!sp.done && a.t >= sp.launchAt) { sp.done = true; this.launchGlob(sp.mark, sp.dur); }
       if (actionFinished(a.t, a.seconds, a.timing) || a.t > a.seconds + a.timing.duration) this.act = null;
-    } else if (this.hurt >= 0) {
-      this.hurt += dt; const tm = this.timing('hurt'); action = 'hurt'; actionT = this.hurt; if (this.hurt >= Math.min(tm.duration, 0.7)) this.hurt = -1;
     }
     const speed = action === 'none' ? killerPace(moveSpeed) : 0;
     // the shudder of a dying giant, and the footsteps of a living one
@@ -291,10 +363,16 @@ export class GorgathView {
     this.applyRig(dt);
     this.updateFx(dt);
   }
+  /** The intro charge has just ended (set once by update()). */
+  private arrivedPending(): boolean { return !this.charging && this.engaged && !this.arrived; }
+  private floorAt(x: number, z: number): number {
+    try { const y = caveFloorY(this.cave, x, z); return Number.isFinite(y) ? y : this.anchor.y; } catch { return this.anchor.y; }
+  }
   private applyRig(_dt: number): void {
     // the red of the frenzy and the heat of the fight on the body; fades with the glow after death
     const k = (0.28 * this.frenzy + 0.08 * (this.look.heat)) * this.glow;
-    for (const m of this.mats) { m.emissive.setRGB(1.0 * k, 0.12 * k, 0.04 * k); m.emissiveIntensity = k > 0.001 ? 1 : 0; }
+    const f = this.hitK * 0.9;   // successful hit: a short white pulse
+    for (const m of this.mats) { m.emissive.setRGB(1.0 * k + f, 0.12 * k + f, 0.04 * k + f); m.emissiveIntensity = k > 0.001 || f > 0.001 ? 1 + this.hitK * 0.6 : 0; }
   }
   private rain(count: number): void {
     if (!count) return;
@@ -312,7 +390,9 @@ export class GorgathView {
     // camera shake: the strongest of the queued jolts
     let amp = 0; for (const q of this.shakeQ) { q.age += dt; amp = Math.max(amp, shakeAmp(q.age, q.peak, q.dur)); }
     this.shakeQ = this.shakeQ.filter(q => q.age < q.dur);
+    if (this.ownPos) amp *= Math.max(0.35, shakeFalloff(Math.hypot(this.ownPos.x - this.pos.x, this.ownPos.z - this.pos.z), 10, 50));   // a blow far from the viewer shakes less
     this.look.shakeNow = amp; if (amp > 0.005) this.shake?.(amp);
+    this.hitK = this.hitFlash.update(dt);
     // decals
     let heat = 0;
     for (const d of this.decals) {
@@ -351,6 +431,21 @@ export class GorgathView {
       if (struck && rb.strike > 1.8) { rb.on = false; rb.mesh.visible = false; }
       if (!struck && rb.age > rb.seconds + 1.2) { rb.on = false; rb.mesh.visible = false; }
       if (this.light && !struck) { this.light.position.set(last.x, this.floor + 1.0, last.z); }
+    }
+    // acid globs: a parabola from the mouth to the mark, a green trail; the splash and puddle where it lands
+    for (const g of this.globs) {
+      if (!g.on) continue;
+      g.age += dt; const u = g.age / g.dur;
+      if (u >= 1) { g.on = false; g.mesh.visible = false; this.splash(g.to[0], g.to[2], 2.6); continue; }
+      const p = arcPoint(g.from, g.to, u, g.arc); g.mesh.position.set(p[0], p[1], p[2]); g.mesh.scale.setScalar(1 + 0.15 * Math.sin(t * 30 + p[0]));
+      g.trail -= dt; if (g.trail <= 0) { g.trail = 0.05; this.fx.puff(p[0], p[1], p[2], { count: 1, spread: 0.3, size: 0.6, life: 0.5, color: 0x8fd23c, opacity: 0.45, up: 0.1 }, t + u); }
+      heat = Math.max(heat, 0.5);
+    }
+    for (const pd of this.puddles) {
+      if (!pd.on) continue;
+      pd.age += dt; const dur = 3.4;
+      if (pd.age >= dur) { pd.on = false; pd.mesh.visible = false; continue; }
+      pd.mat.uniforms.uT.value = t; pd.mat.uniforms.uA.value = Math.min(1, pd.age / 0.15) * (1 - smooth01((pd.age - 2.4) / 1.0));
     }
     // spikes
     for (const sp of this.spikes) {

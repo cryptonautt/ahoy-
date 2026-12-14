@@ -10,6 +10,8 @@ import {
 } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { registerContextAction } from '../ui/context-actions';
+import { keyMatches } from '../state/controls';
+import { handleCombatWheel } from './combat-input';
 
 export interface OnFootApi {
   readonly state: FootState;
@@ -21,7 +23,7 @@ export interface OnFootApi {
   /** Combat registers its key / pointer handlers here (combat-input.ts); they run only on foot, with no modal open.
    *  A handler returns true when it consumed the event (the default is then prevented). */
   setCombatHandler(h: CombatHandler | null): void;
-  /** The prompt that F / the context button would perform right now (null = none). */
+  /** The prompt that the interact key (E by default) / the context button would perform right now (null = none). */
   prompt(): { id: string; text: string; kind: string } | null;
   /** True while a modal (dialogue / merchant / quest) is open on foot: movement input is held at zero. */
   inputBlocked(): boolean;
@@ -252,25 +254,31 @@ export class OnFootController implements OnFootApi {
     });
   }
 
-  /** Wire Shift (sprint) to the keyboard. Returns a detach function. Not used in tests. */
+  /** Wire the sprint key (Shift by default), the combat mouse buttons and the weapon-swap wheel. Returns a detach function. Not used in tests. */
   attach(): () => void {
     const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
     const down = (e: KeyboardEvent) => {
-      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) { this.shiftHeld = true; this.applySprint(); }
+      if (keyMatches('onfoot.sprint', e.code) && !e.repeat) { this.shiftHeld = true; this.applySprint(); }
       if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.shiftHeld = false; this.applySprint(); }
+      if (keyMatches('onfoot.sprint', e.code)) { this.shiftHeld = false; this.applySprint(); }
       if (this.combat && this.state === 'on_foot') this.combat.key(e.code, false); // releases always pass (a held guard must not stick)
     };
     const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) { e.preventDefault(); } };
     const pup = (e: MouseEvent) => { if (this.combat && this.state === 'on_foot') this.combat.pointer(e.button, false); };
     const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
+    // Mouse wheel over the world swaps weapon while one is drawn (capture + stop: the camera zoom keeps the wheel otherwise).
+    const wheel = (e: WheelEvent) => {
+      if (this.state !== 'on_foot' || !this.overlay.inputAllowed(this.state) || !e.deltaY || (e.target as HTMLElement | null)?.tagName !== 'CANVAS') return;
+      if (handleCombatWheel(e.deltaY > 0 ? 1 : -1, this.now())) { e.preventDefault(); e.stopImmediatePropagation(); }
+    };
+    window.addEventListener('wheel', wheel, { capture: true, passive: false });
     window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);
     const blur = () => { this.shiftHeld = false; this.btnHeld = false; this.applySprint(); };
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     // The Run button (touch and desktop): hold to run while pressed; a quick tap keeps running until tapped again.
     this.registerRun();
-    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); this.offRun?.(); this.offRun = null; window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); this.offRun?.(); this.offRun = null; window.removeEventListener('wheel', wheel, { capture: true }); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };
   }
 }

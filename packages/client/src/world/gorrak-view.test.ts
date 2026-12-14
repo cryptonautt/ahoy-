@@ -159,12 +159,34 @@ describe.skipIf(!existsSync(FILE))('gorrak with the real model', () => {
     expect(r.view.look.action).toBe('slam'); expect(r.view.look.hop).toBe(0);
     r.run(2.5); expect((r.view as any).off.length()).toBeLessThan(0.1);     // home again
   });
-  it('hurt flinch on an hp drop, not while winding up', () => {
+  it('an hp drop flashes the body white for ~0.12 s and never plays a flinch', () => {
     const r = mk(); feedPitMessage(tele('intro', 7)); r.run(ERUPT_SECONDS + 1);
-    feedPitMessage(msg(null, 580)); r.run(DT); feedPitMessage(msg(null, 560)); r.run(DT * 2);
-    expect(r.view.look.action).toBe('hurt');
-    r.run(2); feedPitMessage(tele('swipe', 1.0)); r.run(0.3); feedPitMessage(msg(null, 500)); r.run(DT);
+    feedPitMessage(msg(null, 580)); r.run(DT); feedPitMessage(msg(null, 560)); r.run(DT);
+    expect(r.view.look.hit).toBeGreaterThan(0.2); expect(r.view.look.action).not.toBe('hurt');
+    r.run(0.3); expect(r.view.look.hit).toBe(0); expect(r.view.look.action).toBe('none');
+    feedPitMessage(tele('swipe', 1.0)); r.run(0.3); feedPitMessage(msg(null, 500)); r.run(DT);
     expect(r.view.look.action).toBe('swipe');
+  });
+  it('roams: follows the server position smoothly, walks (speed from the real motion), effects are drawn at him', () => {
+    const r = mk(); feedPitMessage(tele('intro', 7)); r.run(ERUPT_SECONDS + 1);
+    const at = (dx: number, dz: number, ev: unknown = null) => ({ ...msg(ev), x: pit.x + dx, z: pit.z + dz });
+    feedPitMessage(at(0, 0, { t: 'pos', yaw: Math.PI / 2, speed: 3 })); r.run(DT);
+    let last = 0, maxStep = 0, x = 0;
+    for (let i = 0; i < 60; i++) { if (i % 6 === 0) { x = 3 * (i * DT); feedPitMessage(at(x, 0, { t: 'pos', yaw: Math.PI / 2, speed: 3 })); } r.run(DT); const bx = (r.view as any).bx; maxStep = Math.max(maxStep, Math.abs(bx - last)); last = bx; }
+    expect(last).toBeGreaterThan(4); expect(maxStep).toBeLessThan(0.3); expect(r.view.look.speed).toBeGreaterThan(1.5);
+    expect(r.view.look.yaw).toBeCloseTo(Math.PI / 2, 1);
+    expect(r.view.rigRoot.position.x).toBeCloseTo(last, 1);
+    feedPitMessage({ ...at(x, 0, { t: 'telegraph', attack: 'ground_pound', seconds: 1, cue: '', radius: 8 }) }); r.run(DT);
+    feedPitMessage({ ...at(x, 0, { t: 'strike', attack: 'ground_pound', radius: 8, damage: 10 }) }); r.run(DT);
+    const dec = (r.view as any).decals.find((d: any) => d.on); expect(dec.mesh.position.x).toBeGreaterThan(3);
+  });
+  it('boulder hurl: three boulders fly to three marks and a landing ring follows the strike', () => {
+    const r = mk(); feedPitMessage(tele('intro', 7)); r.run(ERUPT_SECONDS + 1);
+    const marks = [{ x: pit.x + 8, z: pit.z + 2 }, { x: pit.x + 10, z: pit.z - 3 }, { x: pit.x + 12, z: pit.z + 5 }], landing = { x: marks[2].x, z: marks[2].z, radius: 4.5 };
+    feedPitMessage(tele('boulder_hurl', 1.5, { marks, rMark: 2.6, landing })); r.run(1.3);
+    expect(r.view.look.boulders).toBe(3); expect((r.view as any).boulders.visible).toBe(true);
+    feedPitMessage(strike('boulder_hurl', { marks, rMark: 2.6, landing: { ...landing, damage: 12 } })); r.run(DT);
+    expect((r.view as any).decals.filter((d: any) => d.on).length).toBeGreaterThanOrEqual(3);
   });
   it('defeat: the death clip, the glow fades, the body stays down; a reset hides it again', () => {
     const r = mk(); feedPitMessage(tele('intro', 7)); r.run(ERUPT_SECONDS + 1);

@@ -3,7 +3,7 @@ import { GORILLA_BOSS_CLIPS, bossImpactTime, emergeProfile } from './gorilla-bos
 import { ERUPT_SECONDS, HEAVES } from './pit-timeline';
 import {
   BOULDER_FLIGHT, EMERGE_END, EMERGE_LEAD, GORRAK_TIERS, LEAP_HEIGHT_M, LEAP_MAX_SLIDE_M, arcPoint, attackClipTime, attackFinished, boulderAt, boulderFlight, clipTiming, emergeClipTime, emergeDone,
-  frenzyTarget, impactAt, insideMark, leapHeight, leapSlide, leapSlideFrac, leapTilt, planAttack, planBoulder, shouldFlinch, stageOf, turnToward, windupRateOf, yawToward,
+  frenzyTarget, impactAt, insideMark, leapHeight, leapSlide, leapSlideFrac, leapTilt, MAX_BOULDERS, boulderSide, planAttack, planBoulder, stageOf, turnToward, windupRateOf, yawToward,
 } from './gorrak-plan';
 
 describe('attack plans', () => {
@@ -124,14 +124,6 @@ describe('the boulder', () => {
 });
 
 describe('message rules', () => {
-  it('flinches on a real hp drop, not on noise, a cooldown, a busy moment or death', () => {
-    expect(shouldFlinch(1, 0.95, 5, false)).toBe(true);
-    expect(shouldFlinch(1, 0.995, 5, false)).toBe(false);
-    expect(shouldFlinch(1, 0.9, 0.5, false)).toBe(false);
-    expect(shouldFlinch(1, 0.9, 5, true)).toBe(false);
-    expect(shouldFlinch(0.2, 0, 5, false)).toBe(false);
-    expect(shouldFlinch(0.5, 0.7, 5, false)).toBe(false);
-  });
   it('frenzy only in phase 3 and alive', () => {
     expect(frenzyTarget(2, true)).toBe(0); expect(frenzyTarget(3, true)).toBe(1); expect(frenzyTarget(3, false)).toBe(0);
   });
@@ -145,5 +137,23 @@ describe('message rules', () => {
     expect(GORRAK_TIERS.low.light).toBe(false); expect(GORRAK_TIERS.medium.light).toBe(true);
     expect(GORRAK_TIERS.low.dust).toBeLessThan(GORRAK_TIERS.medium.dust); expect(GORRAK_TIERS.medium.dust).toBeLessThan(GORRAK_TIERS.high.dust);
     expect(GORRAK_TIERS.high.dust + GORRAK_TIERS.high.decals * 2).toBeLessThan(250);
+  });
+});
+
+describe('boulder hurl (ranged skill)', () => {
+  it('is a plan with its own effect and a clip, as is every attack of the shared table', async () => {
+    const p = planAttack('boulder_hurl')!; expect(p.fx).toBe('boulder'); expect(p.clip).toBe('slam'); expect(p.early).toBeGreaterThan(0);
+    const { BOSS_GORILLA_KING } = await import('@ahoy/shared');
+    for (const id of Object.keys(BOSS_GORILLA_KING.attacks)) expect(planAttack(id), id).not.toBeNull();
+    for (const id of ['ground_pound', 'swipe', 'seize', 'boulder_hurl', 'rampage']) expect(planAttack(id), id).not.toBeNull();
+    expect(planAttack('intro')).toBeNull();
+  });
+  it('three boulders: left, right and over the middle', () => {
+    expect(MAX_BOULDERS).toBe(3); expect([0, 1, 2].map(boulderSide)).toEqual([-1, 1, 0]);
+  });
+  it('a boulder planned for 1.5 s is released before and lands exactly at the strike, on a high parabola', () => {
+    const pl = planBoulder({ x: 0, y: -0.4, z: 4 }, { x: 0, y: 8, z: 1 }, { x: 0, y: 0.7, z: 20 }, 1.5);
+    expect(pl.release + pl.flight).toBeCloseTo(1.5); expect(boulderAt(pl, 1.5).phase).toBe('landed');
+    const mid = boulderAt(pl, pl.release + pl.flight / 2); expect(mid.phase).toBe('flight'); expect(mid.pos.y).toBeGreaterThan(8);
   });
 });

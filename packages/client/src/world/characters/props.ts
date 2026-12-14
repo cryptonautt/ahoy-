@@ -5,6 +5,7 @@ import type { Quality } from '../../state/store';
 import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 import { surfaceColor } from './materials';
+import { RUST_SURFACE, STEEL_SURFACE, appendBlade, makeBlade, type Blade } from './swords';
 
 export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier' | 'cane' | 'staff' | 'rifle' | 'rustySword';
 export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier', 'cane', 'staff', 'rifle', 'rustySword'];
@@ -53,6 +54,8 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
   let g = cache.get(key);
   if (g) return g;
   const m = new MeshBuilder();
+  let blade: Blade | null = null;
+  const segs = lo ? 5 : 10;
   const wood = col(PALETTE.woodLight), woodDark = col(PALETTE.woodDark), metal = col('#4a4d54'), steel = col('#c9cdd4');
   // Brass fittings, as on the reference sheets' blades, tankards and tools.
   const brass = col('#c39a3e'), leather = col('#4a2f1e'), rope = col('#c2a26a');
@@ -98,22 +101,29 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
       break;
     }
     case 'cutlass':
-      if (st === 'captain') { captainCutlass(m, lo); break; }
-      m.paint(leather).between(0, 0, -0.07, 0, 0, 0.06, 0.035, 0.035);
-      m.paint(brass).box(0.12, 0.03, 0.03, 0, 0, 0.07);
-      if (!lo) m.paint(brass).between(0, 0.05, -0.06, 0, 0.05, 0.07, 0.015, 0.015);
-      m.paint(steel).between(0, 0, 0.08, 0, 0.012, 0.48, 0.012, 0.055);
-      m.paint(steel).between(0, 0.012, 0.48, 0, 0.06, 0.78, 0.01, 0.045);
+      if (st === 'captain') { blade = captainCutlass(m, lo, segs); break; }
+      // Horn-leather grip with cord ridges, brass pommel, crossguard with ball quillons and a knuckle bow; broad lightly curved blade ~0.92 m.
+      m.paint(leather).between(0, 0, -0.085, 0, 0, 0.065, 0.034, 0.036);
+      if (!lo) for (let i = 0; i < 6; i++) m.paint(woodDark).between(0, 0, -0.075 + i * 0.022, 0, 0, -0.067 + i * 0.022, 0.039, 0.041);
+      m.paint(brass).between(0, 0, -0.105, 0, 0, -0.082, 0.042, 0.044);
+      if (!lo) m.paint(brass).ball(0.02, 0, 0, 0, -0.112, 1, 1, 0.8);
+      m.paint(brass).box(0.15, 0.02, 0.018, 0, 0, 0.076);
+      if (!lo) { m.paint(brass).ball(0.014, 0, 0.078, 0, 0.076); m.paint(brass).ball(0.014, 0, -0.078, 0, 0.076); }
+      m.paint(brass).between(0, 0.012, -0.098, 0, 0.056, -0.05, 0.013, 0.013);
+      m.paint(brass).between(0, 0.056, -0.05, 0, 0.058, 0.02, 0.013, 0.013);
+      m.paint(brass).between(0, 0.058, 0.02, 0, 0.012, 0.072, 0.013, 0.013);
+      blade = makeBlade({ z0: 0.085, len: 0.8, width: 0.072, thick: 0.012, taper: 0.3, point: 0.06, curve: 0.07, fuller: !lo, color: steel, surface: STEEL_SURFACE }, segs);
       break;
     case 'rustySword':
-      rustySword(m, lo); break;
+      blade = rustySword(m, lo, segs); break;
     case 'rifle':
       oldRifle(m, lo); break;
     case 'dagger':
-      m.paint(leather).between(0, 0, -0.06, 0, 0, 0.05, 0.03, 0.03);
-      m.paint(brass).box(0.09, 0.025, 0.025, 0, 0, 0.06);
-      m.paint(steel).between(0, 0, 0.07, 0, 0, 0.24, 0.01, 0.045);
-      m.paint(steel).between(0, 0, 0.24, 0, 0, 0.34, 0.008, 0.02);
+      m.paint(leather).between(0, 0, -0.065, 0, 0, 0.05, 0.03, 0.03);
+      if (!lo) for (let i = 0; i < 4; i++) m.paint(woodDark).between(0, 0, -0.056 + i * 0.026, 0, 0, -0.05 + i * 0.026, 0.034, 0.034);
+      m.paint(brass).ball(0.019, 0, 0, 0, -0.075, 1, 1, 0.9);
+      m.paint(brass).box(0.1, 0.022, 0.02, 0, 0, 0.06);
+      blade = makeBlade({ z0: 0.07, len: 0.34, width: 0.05, thick: 0.01, taper: 0.55, point: 0.07, curve: 0, fuller: !lo, color: steel, surface: STEEL_SURFACE }, lo ? 3 : 6);
       break;
     case 'pistol':
       if (st === 'captain') { flintlock(m, lo); break; }
@@ -165,6 +175,7 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
       break;
   }
   g = m.build(false);
+  if (blade) g = appendBlade(g, blade);
   cache.set(key, g);
   return g;
 }
@@ -174,9 +185,9 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
 
 /** Broad curved cutlass: a worn horn grip wrapped in cord, brass shell guard and knuckle bow, a blade that curves up toward
  *  the tip with a fuller and a polished false edge on the spine's last third. Overall ~0.9 m. */
-function captainCutlass(m: MeshBuilder, lo: boolean): void {
-  const steel = col('#aeb4ba'), dark = col('#6f767c'), polish = col('#d4d9dd'), brass = col('#a9863c'), horn = col('#3a2c22'), cord = col('#6b5a44');
-  for (const c of [steel, dark, polish, brass]) surfaceColor(c, 'metal');
+function captainCutlass(m: MeshBuilder, lo: boolean, segs: number): Blade {
+  const steel = col('#aeb4ba'), brass = col('#a9863c'), horn = col('#3a2c22'), cord = col('#6b5a44');
+  for (const c of [steel, brass]) surfaceColor(c, 'metal');
   surfaceColor(horn, 'leather'); surfaceColor(cord, 'leather');
   // Grip with cord wrapping, pommel cap.
   m.paint(horn).between(0, 0, -0.085, 0, 0, 0.065, 0.034, 0.036);
@@ -187,25 +198,12 @@ function captainCutlass(m: MeshBuilder, lo: boolean): void {
   m.paint(brass).cyl(0.052, 0.046, 0.012, lo ? 6 : 10, 0, 0, 0.074, { rx: Math.PI / 2, flatFront: false, sx: 1, sz: 0.85 });
   m.paint(brass).box(0.15, 0.016, 0.016, 0, 0, 0.08);
   if (!lo) { m.paint(brass).between(0, 0.012, -0.098, 0, 0.062, -0.05, 0.014, 0.014); m.paint(brass).between(0, 0.062, -0.05, 0, 0.064, 0.02, 0.014, 0.014); m.paint(brass).between(0, 0.064, 0.02, 0, 0.012, 0.074, 0.014, 0.014); }
-  // Blade: centre line curves up (+Y) toward the tip; width (Y extent) tapers; the edge is the convex underside.
-  const z0 = 0.085, len = 0.74, n = lo ? 4 : 8, drop = 0.085;
-  const at = (t: number) => ({ z: z0 + len * t, y: drop * t * t });
-  const wid = (t: number) => 0.062 - 0.018 * t * t - (t > 0.9 ? 0.03 * (t - 0.9) / 0.1 : 0);
-  for (let i = 0; i < n; i++) {
-    const a = at(i / n), b = at((i + 1) / n), w0 = wid(i / n), w1 = wid((i + 1) / n);
-    m.paint(steel).between(0, a.y, a.z, 0, b.y, b.z, 0.011, (w0 + w1) / 2);
-    if (!lo) {
-      m.paint(dark).between(0, a.y + (w0) * 0.16, a.z, 0, b.y + w1 * 0.16, b.z, 0.0125, 0.01);           // fuller
-      if (i / n > 0.62) m.paint(polish).between(0, a.y + w0 / 2 - 0.006, a.z, 0, b.y + w1 / 2 - 0.006, b.z, 0.0115, 0.012);  // false edge
-    }
-  }
-  // Clipped point.
-  const tp = at(1);
-  m.paint(steel).between(0, tp.y, tp.z, 0, tp.y + 0.012, tp.z + 0.03, 0.008, 0.012);
+  // Blade (~1.3x the old one): curves up (+Y) toward the tip; bevelled edge on the convex underside, a fuller, a clipped point.
+  return makeBlade({ z0: 0.085, len: 0.92, width: 0.082, thick: 0.013, taper: 0.28, point: 0.07, curve: 0.11, fuller: !lo, color: steel, surface: STEEL_SURFACE }, segs);
 }
 
-/** Old Rusty Sword: a straight, pitted, orange-brown blade with a notch and an eroded tip, a bent-wire guard and a worn cord grip. ~0.78 m. */
-function rustySword(m: MeshBuilder, lo: boolean): void {
+/** Old Rusty Sword: a straight, pitted, orange-brown blade with a notch and an eroded tip, a bent-wire guard and a worn cord grip. ~1.0 m. */
+function rustySword(m: MeshBuilder, lo: boolean, segs: number): Blade {
   const rust = col('#8a4a24'), rustDark = col('#5e3219'), rustLight = col('#a8643a'), wire = col('#4a3a2e'), grip = col('#3a2a1c'), cord = col('#6a5a40');
   for (const c of [rust, rustDark, rustLight, wire]) surfaceColor(c, 'metal');
   surfaceColor(grip, 'leather'); surfaceColor(cord, 'leather');
@@ -215,16 +213,12 @@ function rustySword(m: MeshBuilder, lo: boolean): void {
   // Bent-wire guard: one arm drooping, one sticking up.
   m.paint(wire).between(-0.07, -0.025, 0.07, 0, 0, 0.074, 0.012, 0.012);
   m.paint(wire).between(0, 0, 0.074, 0.075, 0.02, 0.07, 0.012, 0.012);
-  // Blade: straight, tapering, dull rust with darker pitting and a lighter worn ridge.
-  m.paint(rust).between(0, 0, 0.08, 0, 0, 0.5, 0.012, 0.05);
-  m.paint(rust).between(0, 0, 0.5, 0, 0.004, 0.7, 0.01, 0.04);
-  m.paint(rustDark).between(0, 0, 0.7, 0, 0.01, 0.76, 0.008, 0.018);      // eroded tip
-  if (!lo) {
-    m.paint(rustDark).box(0.016, 0.03, 0.05, 0, 0.0, 0.3);              // pitting
-    m.paint(rustDark).box(0.016, 0.022, 0.04, 0, 0.0, 0.52);
-    m.paint(rustLight).between(0, 0.0, 0.1, 0, 0.0, 0.48, 0.014, 0.008); // worn central ridge
-    m.paint(rustDark).box(0.018, 0.012, 0.03, 0, 0.024, 0.42);          // nick in the edge
-  }
+  // Blade (~1.3x the old one): straight, tapering, dull rust with darker pitting, a nick in the edge and an eroded tip.
+  return makeBlade({
+    z0: 0.08, len: 0.86, width: 0.062, thick: 0.012, taper: 0.32, point: 0.03, curve: 0, fuller: !lo, color: rust, surface: RUST_SURFACE,
+    widthMod: (t) => (t > 0.48 && t < 0.54 ? 0.82 : 1) * (t > 0.93 ? 0.85 : 1),
+    tint: (t, r) => (((Math.floor(t * 23) * 7 + r * 3) % 5 === 0) ? 0.62 : ((Math.floor(t * 11) + r) % 4 === 0 ? 1.18 : 1)),
+  }, segs);
 }
 
 /** Old Rifle: a long flintlock musket. Grip at the origin (hand round the wrist of the stock, along Y), barrel along +Z (~1.1 m),

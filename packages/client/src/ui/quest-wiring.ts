@@ -11,6 +11,7 @@ import { showConfirmCard } from './confirm-card';
 import type { Modal } from './modal';
 import { opensNotice } from './journal-model';
 import './quest.css';
+import { keyMatches } from '../state/controls';
 
 const QUEST_MSGS = new Set(['dialogue', 'quest_state', 'land_world', 'quest_result']);
 const NPC_NAMES = new Map<string, string>([...SALTBORN_NPCS, ...VOYAGE_NPCS, BRANNOCK].map(n => [n.id, n.name]));
@@ -68,7 +69,7 @@ export function mountQuests(root: HTMLElement, store: Store, net: Connection, mo
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'KeyJ') { ui.toggleJournal(); e.preventDefault(); }
+    if (keyMatches('ui.journal', e.code)) { ui.toggleJournal(); e.preventDefault(); }
     else if (e.key === 'Escape' && ui.dialogueOpen) { ui.close(); e.preventDefault(); }
     else if (e.key === 'Escape' && ui.journalOpen) { ui.toggleJournal(); e.preventDefault(); }
   });

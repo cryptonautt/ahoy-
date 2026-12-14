@@ -46,4 +46,31 @@ describe('EmpressView', () => {
     expect(v.group.visible).toBe(false);
     v.dispose();
   });
+
+  it.skipIf(!cave)('roams to the server position (glides, never teleports), leans in, flashes white on a hit, flies black feathers to the marks at the strike', () => {
+    const msgs: ((m: unknown) => void)[] = [];
+    const v = new EmpressView(cave!, 'high', (cb) => { msgs.push(cb); return () => { msgs.length = 0; }; });
+    const cam = new THREE.PerspectiveCamera(), ax = v.anchor.x, az = v.anchor.z;
+    const send = (event: unknown, o: Record<string, unknown> = {}) => msgs[0]({ t: 'isl_boss', boss: 'boss_blackwing_empress', event, hp: 360, maxHp: 360, phase: 1, x: ax, z: az, ...o });
+    send({ t: 'telegraph', attack: 'intro', seconds: 2, radius: 0, cue: '' }); v.update(0, 0.016, null, cam);
+    let last = v.group.position.x, maxStep = 0;
+    for (let i = 0; i < 300; i++) {
+      const t = i * 0.016; if (i % 12 === 0) send({ t: 'pos', yaw: Math.PI / 2, speed: 3.5 }, { x: ax + 3.5 * t, z: az });
+      v.update(t, 0.016, null, cam); maxStep = Math.max(maxStep, Math.abs(v.group.position.x - last)); last = v.group.position.x;
+    }
+    expect(last - ax).toBeGreaterThan(12); expect(maxStep).toBeLessThan(0.2);
+    const priv = v as unknown as { moveW: number; hitFlash: { active: boolean }; feathers: { on: boolean; mesh: THREE.Mesh }[]; spikes: { on: boolean }[]; sigils: { on: boolean }[]; orbs: { stage: string }[] };
+    expect(priv.moveW).toBeGreaterThan(0.5);
+    send(null, { hp: 340, x: ax + 3.5 * 4.8 }); expect(priv.hitFlash.active).toBe(true);
+    const marks = [1, 2, 3, 4, 5].map(i => ({ x: ax + 18 + 3 * i, z: az + 4 }));
+    send({ t: 'telegraph', attack: 'feather_volley', seconds: 1.4, radius: 1.6, rMark: 1.6, marks, cue: '' }, { x: ax + 3.5 * 4.8 });
+    for (let i = 0; i < 20; i++) v.update(5 + i * 0.016, 0.016, null, cam);
+    expect(priv.sigils.filter(s => s.on)).toHaveLength(5); expect(priv.orbs.every(o => o.stage === 'off')).toBe(true);   // sigils, but no light orbs
+    send({ t: 'strike', attack: 'feather_volley', radius: 1.6, damage: 9, rMark: 1.6, marks }, { x: ax + 3.5 * 4.8 });
+    for (let i = 0; i < 8; i++) v.update(6 + i * 0.016, 0.016, null, cam);
+    expect(priv.feathers.filter(f => f.on).length).toBe(5);
+    for (let i = 0; i < 40; i++) v.update(7 + i * 0.016, 0.016, null, cam);
+    expect(priv.spikes.some(s => s.on)).toBe(true); expect(priv.feathers.some(f => f.on)).toBe(false);
+    v.dispose();
+  });
 });

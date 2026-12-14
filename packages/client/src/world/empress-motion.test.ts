@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARENA_WALL_MARGIN, EMPRESS_HEIGHT, EMPRESS_SCALE, EMPRESS_WINGSPAN, approach, castEnvelope, clipWeights, empressFloat, floatReach, hoverHeight, idleFlapWeight, orbPosition, planBossEvent, turnToward, type V3,
+  ARENA_WALL_MARGIN, EMPRESS_HEIGHT, EMPRESS_SCALE, EMPRESS_WINGSPAN, approach, castEnvelope, clipWeights, empressFloat, floatReach, hoverHeight, featherAt, featherFlights, idleFlapWeight, moveFlap, moveLean, orbPosition, planBossEvent, spikeEnvelope, turnToward, type V3,
 } from './empress-motion';
 import { EmpressView } from './empress-view';
 import { dissolve, lunge, swingPose, IDLE_ARMS, WINDUP, STRIKE_END } from './wraith-swing';
@@ -104,5 +104,33 @@ describe('ghost swing', () => {
   it('dissolve fades, sinks and finishes', () => {
     expect(dissolve(0)).toEqual({ alpha: 1, sink: 0, burst: 0 });
     const e = dissolve(10); expect(e.alpha).toBe(0); expect(e.sink).toBeGreaterThan(1);
+  });
+});
+
+describe('feather volley (ranged skill)', () => {
+  const origin = { x: 0, z: 0 }, marks = [1, 2, 3, 4, 5].map(i => ({ x: 3 * i, z: 0 }));
+  it('telegraph: cast + a sigil per mark with no orbs; strike: feathers, not orbs', () => {
+    const t = planBossEvent({ t: 'telegraph', attack: 'feather_volley', seconds: 1.4, radius: 1.6, rMark: 1.6, marks });
+    expect(t.cast).toBe(true); expect(t.sigils).toHaveLength(5); expect(t.sigils.every(s => !s.orb && s.r === 1.6 && s.seconds === 1.4)).toBe(true); expect(t.feathers).toBe(true);
+    const s = planBossEvent({ t: 'strike', attack: 'feather_volley', radius: 1.6, rMark: 1.6, marks });
+    expect(s.strike).toBe(true); expect(s.feathers).toBe(true); expect(s.marks).toEqual(marks);
+    expect(planBossEvent({ t: 'strike', attack: 'light_orbs', radius: 2.2, marks }).feathers).toBe(false);
+    expect(planBossEvent({ t: 'telegraph', attack: 'light_orbs', seconds: 1, radius: 2.2, marks }).sigils.every(x => x.orb)).toBe(true);
+  });
+  it('a pos event changes nothing', () => { expect(planBossEvent({ t: 'pos', yaw: 1, speed: 2 } as never)).toMatchObject({ cast: false, strike: false, sigils: [], feathers: false }); });
+  it('one feather per mark, nearest first, all away within 0.2 s, on one or two lines', () => {
+    const f = featherFlights(origin, [0, 5, 0], marks, 0);
+    expect(f).toHaveLength(5); expect(new Set(f.map(x => x.line)).size).toBe(1);
+    expect(f[0]!.delay).toBe(0); expect(Math.max(...f.map(x => x.delay))).toBeCloseTo(0.2); for (let i = 1; i < f.length; i++) expect(f[i]!.to[0]).toBeGreaterThan(f[i - 1]!.to[0]);
+    const two = featherFlights(origin, [0, 5, 0], [{ x: 3, z: 0 }, { x: 6, z: 0 }, { x: 0, z: 4 }, { x: 0, z: 8 }, { x: 0, z: 12 }], 0);
+    expect(new Set(two.map(x => x.line)).size).toBe(2);
+  });
+  it('a feather starts at the launch point, ends on the mark and arcs between', () => {
+    const f = featherFlights(origin, [0, 5, 0], marks, 1)[0]!, a = featherAt(f, 0), b = featherAt(f, 1), m = featherAt(f, 0.5);
+    expect(a).toEqual([0, 5, 0]); expect(b[0]).toBeCloseTo(f.to[0]); expect(b[1]).toBeCloseTo(1.5); expect(m[1]).toBeGreaterThan((5 + 1.5) / 2);
+  });
+  it('spike envelope rises, holds and sinks; lean / flap grow with speed', () => {
+    expect(spikeEnvelope(0)).toBe(0); expect(spikeEnvelope(0.3)).toBe(1); expect(spikeEnvelope(1.5)).toBe(0);
+    expect(moveLean(0)).toBe(0); expect(moveLean(3.5)).toBeGreaterThan(0.1); expect(moveFlap(99)).toBeCloseTo(0.35);
   });
 });

@@ -35,26 +35,26 @@ describe('draw / sheathe tied to combat state', () => {
     expect(r.c.drawn).toBe(false); expect(r.drawn.at(-1)).toBe(false);
     expect(r.sent.filter((s) => s.t === 'combat_guard').map((s) => (s as { on: boolean }).on)).toEqual([true, false]);
   });
-  it('Y toggles draw manually but not mid-attack; I opens the equipment panel', () => {
+  it('X toggles draw manually but not mid-attack; I opens the equipment panel', () => {
     const r = rig(); r.c.switchTo('cutlass_t1');
-    expect(r.c.key('KeyY', true)).toBe(true); expect(r.c.drawn).toBe(true);
-    r.c.attackDown(); r.c.attackUp(); r.c.key('KeyY', true); expect(r.c.drawn).toBe(true);   // still on cooldown: refused
-    r.c.step(1); r.c.key('KeyY', true); expect(r.c.drawn).toBe(false);
+    expect(r.c.key('KeyX', true)).toBe(true); expect(r.c.drawn).toBe(true);
+    r.c.attackDown(); r.c.attackUp(); r.c.key('KeyX', true); expect(r.c.drawn).toBe(true);   // still on cooldown: refused
+    r.c.step(1); r.c.key('KeyX', true); expect(r.c.drawn).toBe(false);
     expect(r.c.key('KeyI', true)).toBe(true); expect(r.equip).toHaveLength(1);
   });
   it('an unarmed player has nothing to draw', () => {
     const r = rig({}); expect(r.c.weapon).toBeNull();
-    r.c.key('KeyY', true); expect(r.c.drawn).toBe(false); r.c.attackDown(); expect(r.sent).toHaveLength(0);
+    r.c.key('KeyX', true); expect(r.c.drawn).toBe(false); r.c.attackDown(); expect(r.sent).toHaveLength(0);
   });
   it('J and K no longer double as attack / guard (they belong to the Journal and Skills)', () => {
     const r = rig(); expect(r.c.key('KeyJ', true)).toBe(false); expect(r.c.key('KeyK', true)).toBe(false);
-    expect(r.c.key('Space', true)).toBe(true); expect(r.c.drawn).toBe(true);   // Space acts like the FIGHT button: the first press draws
-    r.c.key('Space', false); r.c.step(0.8); r.c.key('Space', true); expect(r.sent.some((s) => s.t === 'combat_attack')).toBe(true);
+    expect(r.c.key('KeyF', true)).toBe(true); expect(r.c.drawn).toBe(true);   // the attack key acts like the FIGHT button: the first press draws
+    r.c.key('KeyF', false); r.c.step(0.8); r.c.key('KeyF', true); expect(r.sent.some((s) => s.t === 'combat_attack')).toBe(true);
   });
 });
 
-describe('a sheathed weapon stays sheathed until the fight button, Space or Y', () => {
-  it('a mouse click, a guard press or a reload press does not draw it; Space and the button do', () => {
+describe('a sheathed weapon stays sheathed until the fight button, the attack key or X', () => {
+  it('a mouse click, a guard press or a reload press does not draw it; the attack key and the button do', () => {
     const r = rig(); r.c.switchTo('cutlass_t1'); r.sent.length = 0;
     expect(r.c.pointer(0, true)).toBe(true); r.c.pointer(0, false); expect(r.c.drawn).toBe(false); expect(r.sent).toEqual([]);
     r.c.pointer(2, true); r.c.pointer(2, false); expect(r.c.drawn).toBe(false); expect(r.sent).toEqual([]);

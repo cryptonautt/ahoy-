@@ -20,7 +20,7 @@ export function swingFor(attackId: string | undefined): KillerAction | null {
     case 'overhead_slam': case 'frenzy_slam': case 'earthshaker': return 'swing_overhead';
     case 'sweeping_haymaker': case 'frenzy_sweep': return 'swing_sweep';
     case 'backhand': return 'swing_backhand';
-    case 'intro': return 'roar';
+    case 'intro': case 'acid_spit': return 'roar';   // the spit: he rears back (the roar clip, chest out at the moment of the strike)
     default: return null;
   }
 }
@@ -58,7 +58,7 @@ export function shakeAmp(age: number, peak: number, dur: number): number {
 }
 /** How hard the blow at `dist` m shakes the viewer: full inside `near`, none beyond `far`. */
 export const shakeFalloff = (dist: number, near = 6, far = 38): number => 1 - smooth01((dist - near) / (far - near));
-export const SLAM_SHAKE = { overhead_slam: 0.55, frenzy_slam: 0.65, earthshaker: 0.4, sweeping_haymaker: 0.28, frenzy_sweep: 0.34, backhand: 0.16, phase: 0.7, defeated: 0.5, footstep: 0.05 } as const;
+export const SLAM_SHAKE = { acid_spit: 0.18, overhead_slam: 0.55, frenzy_slam: 0.65, earthshaker: 0.4, sweeping_haymaker: 0.28, frenzy_sweep: 0.34, backhand: 0.16, phase: 0.7, defeated: 0.5, footstep: 0.05 } as const;
 export const shakeOf = (attack: string): number => (SLAM_SHAKE as Record<string, number>)[attack] ?? 0.2;
 
 // ───────── the four-legged crocodile ─────────
@@ -152,13 +152,14 @@ export function pathPrefix(path: readonly Pt[], u: number): Pt[] {
 }
 
 // ───────── Gorgath's attacks as effects ─────────
-export type BossFx = 'ground_slam' | 'arc_sweep' | 'backhand' | 'earthshaker';
+export type BossFx = 'ground_slam' | 'arc_sweep' | 'backhand' | 'earthshaker' | 'acid_spit';
 export function bossFxOf(attack: string): BossFx | null {
   switch (attack) {
     case 'overhead_slam': case 'frenzy_slam': return 'ground_slam';
     case 'sweeping_haymaker': case 'frenzy_sweep': return 'arc_sweep';
     case 'backhand': return 'backhand';
     case 'earthshaker': return 'earthshaker';
+    case 'acid_spit': return 'acid_spit';
     default: return null;
   }
 }
@@ -166,3 +167,18 @@ export function bossFxOf(attack: string): BossFx | null {
 export const bossIsFrenzy = (phase: number): boolean => phase >= 3;
 /** Total pebbles shaken from the roof for a phase roar (by quality). */
 export const PEBBLES = { low: 0, medium: 16, high: 36 } as const;
+
+// ───────── Gorgath's acid spit (ranged skill) ─────────
+/** Flight time (s) of an acid glob; it leaves `flight` s before the strike so it LANDS at the strike. Several globs land within `stagger` s of one another. */
+export const ACID = { flight: 0.55, stagger: 0.12 } as const;
+export interface AcidGlob { mark: Pt; /** seconds after the telegraph began at which the glob leaves the mouth */ launchAt: number; dur: number }
+/** One glob per mark, each leaving so that it arrives at the strike (`seconds` after the telegraph began): the nearest lands exactly at the strike, the rest within `ACID.stagger` s after. */
+export function planAcidGlobs(origin: Pt, marks: readonly Pt[], seconds: number): AcidGlob[] {
+  const sorted = marks.slice().sort((a, b) => Math.hypot(a.x - origin.x, a.z - origin.z) - Math.hypot(b.x - origin.x, b.z - origin.z));
+  return sorted.map((m, i) => {
+    const dur = ACID.flight + 0.03 * Math.min(4, Math.hypot(m.x - origin.x, m.z - origin.z) / 4), arrive = seconds + (sorted.length > 1 ? (i / (sorted.length - 1)) * ACID.stagger : 0);
+    return { mark: m, launchAt: Math.max(0, arrive - dur), dur };
+  });
+}
+/** Height of a glob's arc above the straight line for a throw of `d` metres. */
+export const acidArcHeight = (d: number): number => 1.6 + 0.18 * Math.min(d, 20);

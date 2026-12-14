@@ -1,12 +1,13 @@
-// Settings dialog (gear button in the lobby header and the in-game corner): quality, volume/mute, touch controls and
-// their button layout (Customize opens world/touch.ts's drag editor through store.setTouchEditing).
+// Settings dialog (gear button in the lobby header and the in-game corner): volume/mute, touch controls and
+// their button layout, and the keyboard Controls (one rebindable key per action; state/controls.ts) (Customize opens world/touch.ts's drag editor through store.setTouchEditing).
 // Writes go through store.updateSettings; world/ and audio/ read store.settings.
 import type { Settings, Store } from '../state/store';
 import { button, h, html, setDisabled, setText, toggleClass } from './dom';
 import { ICONS } from './content';
 import { isDefaultTouch } from '../world/touch-layout';
 import { isDefaultHud } from '../world/hud-layout';
-import { DEFAULT_SABOTAGE_KEY, bindableKey, keyLabel } from './keybind';
+import { keyLabel } from './keybind';
+import { ACTIONS, CONTEXT_LABEL, controls, rebindMessage, type ActionDef } from '../state/controls';
 
 /** Same rule as world/touch.ts: touch controls show when 'on', or 'auto' on a coarse-pointer screen. */
 function touchActive(mode: Settings['touchControls']): boolean {
@@ -49,13 +50,13 @@ export class SettingsPanel {
   private layoutBtn: HTMLButtonElement;
   private layoutReset: HTMLButtonElement;
   private layoutHint = h('span', 'set-hint');
-  private sabKey = h('kbd', 'set-key');
-  private sabBind: HTMLButtonElement;
-  private sabReset: HTMLButtonElement;
-  private sabHint = h('span', 'set-hint');
-  /** Waiting for the next key press to bind SABOTAGE. */
-  private listening = false;
-  private sabMsg = '';
+  /** Settings > Controls: one row per action of the key map (state/controls.ts). */
+  private keyRows = new Map<string, { def: ActionDef; key: HTMLButtonElement; reset: HTMLButtonElement }>();
+  private ctlMsg = h('div', 'set-hint set-ctl-msg', { role: 'status', 'aria-live': 'polite' });
+  private resetAll: HTMLButtonElement;
+  /** The action waiting for its next key press (null = none). */
+  private listening: string | null = null;
+  private boundAt = 0;
   /** Called when the dialog opens/closes (index.ts uses it to block hotkeys). */
   onToggle: (open: boolean) => void = () => {};
 
@@ -84,8 +85,19 @@ export class SettingsPanel {
     this.layoutReset = button('Reset', 'btn btn-small set-layout-reset', () =>
       store.updateSettings({ touchLayout: {}, touchScale: 1, touchOpacity: 1, hudLayout: {} }));
 
-    this.sabBind = button('Change', 'btn btn-small set-key-change', () => this.listen(!this.listening));
-    this.sabReset = button('Default', 'btn btn-small', () => { this.listen(false); this.sabMsg = ''; store.updateSettings({ sabotageKey: DEFAULT_SABOTAGE_KEY }); });
+    this.resetAll = button('Reset all to defaults', 'btn btn-small set-ctl-reset-all', () => { this.listen(null); this.ctlMsg.textContent = ''; controls.resetAll(); });
+    const groups = new Map<string, HTMLElement>();
+    for (const def of ACTIONS) {
+      let g = groups.get(def.group);
+      if (!g) { g = h('div', 'set-ctl-group', { role: 'group', 'aria-label': def.group }, h('div', 'set-ctl-head', null, def.group)); groups.set(def.group, g); }
+      const key = button('', 'btn btn-small set-key', () => { if (performance.now() - this.boundAt > 300) this.listen(this.listening === def.id ? null : def.id); },
+        { 'aria-label': `${def.label}: change key` });
+      const reset = button('Reset', 'btn btn-small set-key-reset', () => { this.listen(null); this.ctlMsg.textContent = rebindMessage(controls.resetKey(def.id), def.def); },
+        { 'aria-label': `${def.label}: reset to default` });
+      this.keyRows.set(def.id, { def, key, reset });
+      g.append(h('div', 'set-ctl-row', null, h('span', 'set-ctl-name', null, def.label, h('span', 'set-hint', null, def.contexts.map((c) => CONTEXT_LABEL[c]).join(' / '))), key, reset));
+    }
+    controls.onChange(() => this.update());
 
     const close = button(h('span', 'ui-ico', null, html(ICONS.close)), 'ui-icon-btn set-close', () => this.setOpen(false), { 'aria-label': 'Close settings', title: 'Close (Esc)' });
     const row = (label: string, hint: string, ...ctl: Node[]) =>
@@ -101,9 +113,10 @@ export class SettingsPanel {
         h('div', 'set-row', null,
           h('div', 'set-label', null, h('span', null, null, 'Button layout'), this.layoutHint),
           h('div', 'set-ctl', null, this.layoutBtn, this.layoutReset)),
-        h('div', 'set-row', null,
-          h('div', 'set-label', null, h('span', null, null, 'Sabotage key'), this.sabHint),
-          h('div', 'set-ctl', null, this.sabKey, this.sabBind, this.sabReset))),
+        h('details', 'set-controls', null,
+          h('summary', 'set-controls-sum', null, 'Controls (keyboard)'),
+          h('div', 'set-hint', null, 'Click a key, then press the new one (Esc cancels). Mouse: left attacks, right guards, the wheel swaps weapon.'),
+          this.ctlMsg, ...groups.values(), h('div', 'set-ctl', null, this.resetAll))),
       h('div', 'set-foot muted small', null, 'Saved on this device. ', h('kbd', null, null, 'Esc'), ' close'));
 
     this.el = h('div', 'settings-backdrop interactive', null, card);
@@ -116,30 +129,33 @@ export class SettingsPanel {
   /** Something to arrange: touch controls (anywhere), or the HUD buttons (at sea, on any device). */
   private canCustomize(): boolean { return touchActive(this.store.settings.touchControls) || this.store.mode === 'sea'; }
 
-  /** Start / stop waiting for a key to bind to SABOTAGE (capture phase, so the key does nothing else). */
-  private listen(on: boolean): void {
-    if (on === this.listening) return;
-    this.listening = on;
-    if (on) { this.sabMsg = ''; window.addEventListener('keydown', this.onBindKey, true); }
-    else window.removeEventListener('keydown', this.onBindKey, true);
+  /** Start / stop waiting for a key for an action (capture phase, so the key does nothing else meanwhile). */
+  private listen(id: string | null): void {
+    if (id === this.listening) return;
+    if (this.listening === null) window.addEventListener('keydown', this.onBindKey, true);
+    if (id === null) window.removeEventListener('keydown', this.onBindKey, true);
+    this.listening = id;
+    if (id) this.ctlMsg.textContent = '';
     this.update();
   }
 
   private onBindKey = (e: KeyboardEvent): void => {
     e.preventDefault(); e.stopImmediatePropagation();
-    if (e.code === 'Escape') { this.listen(false); return; }
-    if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) return;
-    const ok = bindableKey(e.code);
-    if (!ok.ok) { this.sabMsg = ok.why; this.update(); return; }
-    this.sabMsg = '';
-    this.listen(false);
-    this.store.updateSettings({ sabotageKey: e.code });
+    const id = this.listening;
+    if (!id) return;
+    if (e.code === 'Escape') { this.listen(null); return; }
+    if (['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) return;
+    const r = controls.setKey(id, e.code);
+    this.ctlMsg.textContent = rebindMessage(r, e.code);
+    if (!r.ok) return;   // stay listening: try another key
+    this.boundAt = performance.now();
+    this.listen(null);
   };
 
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
-    if (!open) this.listen(false);
+    if (!open) this.listen(null);
     this.el.hidden = !open;
     if (open) this.update();
     this.onToggle(open);
@@ -160,12 +176,14 @@ export class SettingsPanel {
       : this.store.mode === 'sea'
         ? (custom ? 'Your own layout is in use — move the Crew, Skills, Chat… buttons' : 'Move the Crew, Skills, Chat… buttons where you like')
         : 'Set sail to move the HUD buttons (or turn touch controls on)');
-    setText(this.sabKey, this.listening ? '…' : keyLabel(st.sabotageKey));
-    setText(this.sabBind, this.listening ? 'Cancel' : 'Change');
-    setDisabled(this.sabReset, st.sabotageKey === DEFAULT_SABOTAGE_KEY && !this.listening);
-    toggleClass(this.sabKey, 'listening', this.listening);
-    setText(this.sabHint, this.sabMsg || (this.listening ? 'Press the key you want (Esc cancels)'
-      : 'Press it near an enemy hull while swimming, then again with the needle in the green'));
+    for (const [id, r] of this.keyRows) {
+      const on = this.listening === id;
+      setText(r.key, on ? 'press a key…' : controls.label(id));
+      toggleClass(r.key, 'listening', on);
+      r.key.setAttribute('aria-pressed', String(on));
+      setDisabled(r.reset, controls.isDefault(id) && !on);
+    }
+    setDisabled(this.resetAll, ACTIONS.every((a) => controls.isDefault(a.id)));
     const pct = Math.round(Math.max(0, Math.min(1, st.volume)) * 100);
     if (document.activeElement !== this.volume && this.volume.value !== String(pct)) this.volume.value = String(pct);
     setText(this.volumeVal, st.muted ? 'muted' : `${pct}%`);

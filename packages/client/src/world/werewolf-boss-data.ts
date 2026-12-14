@@ -5,10 +5,11 @@
 /** Height of the boss model in metres, soles to the tops of the ears (the spikes on his back rise about 0.75 m higher). */
 export const WEREWOLF_HEIGHT_M = 6.5;
 export const WEREWOLF_URLS = { low: '/models/boss/werewolf-low.glb', medium: '/models/boss/werewolf.glb', high: '/models/boss/werewolf.glb' } as const;
-export interface WerewolfClipInfo { duration: number; loop: boolean; impact?: number; release?: number; takeoff?: number; peak?: number }
-/** impact: the claws / fists / body strike; release: the rake's claws are at the front; takeoff: the leap leaves the ground (its impact is the landing); peak: the howl's apex. */
-export const WEREWOLF_CLIPS: Record<'idle' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death', WerewolfClipInfo> = {
+export interface WerewolfClipInfo { duration: number; loop: boolean; impact?: number; release?: number; takeoff?: number; peak?: number; stride?: number }
+/** impact: the claws / fists / body strike; release: the rake's claws are at the front; takeoff: the leap leaves the ground (its impact is the landing); peak: the howl's apex; stride: the walk's planted-foot speed in m/s (its playback rate = ground speed / stride). */
+export const WEREWOLF_CLIPS: Record<'idle' | 'walk' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death', WerewolfClipInfo> = {
   idle: { duration: 4, loop: true },
+  walk: { duration: 1.2, loop: true, stride: 3 },
   claw: { duration: 1.8, loop: false, impact: 0.9 },
   maul: { duration: 2.2, loop: false, impact: 1.2 },
   whirl: { duration: 2.1, loop: false, impact: 0.9 },

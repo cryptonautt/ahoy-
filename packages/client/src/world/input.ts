@@ -1,4 +1,5 @@
-// Keyboard (and touch-fed) sea controls.
+// Keyboard (and touch-fed) sea controls. Every key named below is the DEFAULT of an action in state/controls.ts (rebindable in
+// Settings > Controls); on land (state 'on_foot') the ship's keys are inert and E (Interact) is the use key.
 // Aboard your ship (SPEC "Controls"): W/S sail level, A/D steer (held), Q/E broadsides, Space bow gun,
 //   F jump overboard. Sends `input` on change and at ~10 Hz; `fire` on key press.
 // Overboard (seam 7): phase 'swimming' — W/A/S/D swim camera-relative (`swim` on change and ~10 Hz, zero when idle),
@@ -16,14 +17,18 @@ import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { toggleAutoFire } from '../ui/autofire';
 import { stickDrive } from './stick-drive';
+import { keyMatches } from '../state/controls';
 
 const SEND_INTERVAL_MS = 100;
-const STEER_PORT = new Set(['KeyA', 'ArrowLeft']);
-const STEER_STBD = new Set(['KeyD', 'ArrowRight']);
-const FWD = new Set(['KeyW', 'ArrowUp']);
-const BACK = new Set(['KeyS', 'ArrowDown']);
-const MOVE_KEYS = new Set([...STEER_PORT, ...STEER_STBD, ...FWD, ...BACK]);
-const RUN = new Set(['ShiftLeft', 'ShiftRight']);
+// Every key below is an action of the player's key map (state/controls.ts), looked up when the key is pressed, so a rebind
+// in Settings > Controls works at once.
+const keySet = (id: string) => ({ has: (code: string): boolean => keyMatches(id, code) });
+const STEER_PORT = keySet('move.left');
+const STEER_STBD = keySet('move.right');
+const FWD = keySet('move.forward');
+const BACK = keySet('move.back');
+const MOVE_KEYS = { has: (c: string): boolean => STEER_PORT.has(c) || STEER_STBD.has(c) || FWD.has(c) || BACK.has(c) };
+const RUN = keySet('onfoot.sprint');
 /** v4 Phase C: what the on-board controller (world/onboard.ts) offers the keyboard / touch input. */
 export interface OnboardInput {
   readonly view: 'external' | 'onboard';
@@ -162,8 +167,9 @@ export class SailingInput {
     if (!this.atSea() || isEditable(document.activeElement)) return;
     const c = e.code;
     const overboard = !!this.swimmer();
-    // V toggles the on-deck view; while overboard it is the dive key, handled by ui/dive.ts.
-    if (c === 'KeyV') { if (!e.repeat && !overboard) this.onboard?.toggle(); return; }
+    const onLand = this.onFoot?.state === 'on_foot';
+    // The on-deck view key; while overboard the same key (by default) is the dive key, handled by ui/dive.ts.
+    if (keyMatches('ship.view', c) && !overboard && !onLand) { if (!e.repeat) this.onboard?.toggle(); return; }
     if (RUN.has(c)) { this.held.add(c); if (this.walking()) this.updateWalk(); return; }
     if (MOVE_KEYS.has(c)) {
       const fresh = !this.held.has(c);
@@ -176,27 +182,28 @@ export class SailingInput {
       if (fresh && !e.repeat) this.sailStep(FWD.has(c) ? 1 : -1);
       return;
     }
-    if (c === 'Space') e.preventDefault();
+    if (keyMatches('ship.bow', c) || keyMatches('onfoot.jump', c)) e.preventDefault();
     if (e.repeat) return;
-    if (c === 'KeyF' && !overboard && this.onboard?.view === 'onboard') { this.fKey = true; this.onboard.press(true); return; }
-    switch (c) {
-      case 'KeyQ': this.fire('port'); break;
-      case 'KeyE': this.fire('starboard'); break;
-      case 'Space': this.fire('bow'); break;
-      case 'KeyF': this.primaryAction(); break;
-      case 'Escape': if (this.autoReturn) this.cancelReturn(); else return; break;
-      case 'KeyR': if (this.onFoot?.state !== 'on_foot' || this.autoReturn) this.returnToShip(); break; // on foot R belongs to combat (reload); reboard is a prompt
-      default: return;
-    }
+    // On land the use key is "interact" (E) and the ship's keys do nothing; the combat / jump keys are handled elsewhere.
+    if (onLand) { if (keyMatches('onfoot.interact', c)) this.primaryAction(); else if (c === 'Escape' && this.autoReturn) this.cancelReturn(); else if (keyMatches('water.return', c) && this.autoReturn) this.returnToShip(); return; }
+    if (keyMatches('ship.primary', c) && !overboard && this.onboard?.view === 'onboard') { this.fKey = c; this.onboard.press(true); return; }
+    if (keyMatches('ship.port', c)) this.fire('port');
+    else if (keyMatches('ship.starboard', c)) this.fire('starboard');
+    else if (keyMatches('ship.bow', c)) this.fire('bow');
+    else if (keyMatches('ship.primary', c)) this.primaryAction();
+    else if (c === 'Escape') { if (this.autoReturn) this.cancelReturn(); else return; }
+    else if (keyMatches('water.return', c)) this.returnToShip();
+    else return;
   };
 
-  private fKey = false;
+  /** The code that started an on-board prompt press (so its release is matched even after a rebind). */
+  private fKey: string | null = null;
 
   private onKeyUp = (e: KeyboardEvent): void => {
     // Always process releases (even while typing) so held steering/swimming can't get stuck.
-    if (e.code === 'KeyF' && this.fKey) { this.fKey = false; this.onboard?.press(false); }
+    if (this.fKey !== null && e.code === this.fKey) { this.fKey = null; this.onboard?.press(false); }
     if (this.held.delete(e.code)) this.onHeldChanged();
-    if (e.code === 'Space' && this.atSea() && !isEditable(document.activeElement)) e.preventDefault();
+    if ((keyMatches('ship.bow', e.code) || keyMatches('onfoot.jump', e.code)) && this.atSea() && !isEditable(document.activeElement)) e.preventDefault();
   };
 
   private release = (): void => {

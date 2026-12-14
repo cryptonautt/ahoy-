@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FALLBACK_TIMING, actionClipTime, actionFinished, bossFxOf, chaseSway, crackPath, crocDeath, crocRest, deathRollAngle, jawOpen, lungeProgress, pathPrefix, planEarthCracks, shakeAmp, shakeFalloff, shakeOf, swingFor, timingOf, windupRate } from './hushwater-fight';
+import { ACID, FALLBACK_TIMING, acidArcHeight, planAcidGlobs, actionClipTime, actionFinished, bossFxOf, chaseSway, crackPath, crocDeath, crocRest, deathRollAngle, jawOpen, lungeProgress, pathPrefix, planEarthCracks, shakeAmp, shakeFalloff, shakeOf, swingFor, timingOf, windupRate } from './hushwater-fight';
 
 describe('clip mapping from the attack id', () => {
   it('maps the guard and boss attacks to the swing clips', () => {
@@ -96,4 +96,22 @@ describe('the earthshaker mark planner', () => {
     expect(pathPrefix(p, 0).every(q => q.z === 0)).toBe(true); expect(pathPrefix(p, 1)).toEqual(p);
     const h = pathPrefix(p, 0.75); expect(h).toHaveLength(3); expect(h[2].z).toBeCloseTo(3, 6);
   });
+});
+
+describe('acid spit (Gorgath ranged skill)', () => {
+  it('maps to the rear-back clip and its own effect, and shakes a little', () => {
+    expect(swingFor('acid_spit')).toBe('roar'); expect(bossFxOf('acid_spit')).toBe('acid_spit'); expect(shakeOf('acid_spit')).toBeGreaterThan(0);
+  });
+  it('every attack in the shared table has a clip and an effect', async () => {
+    const { BOSS_KILLER_CROC } = await import('@ahoy/shared');
+    for (const id of Object.keys(BOSS_KILLER_CROC.attacks)) { expect(swingFor(id), id).not.toBeNull(); expect(bossFxOf(id), id).not.toBeNull(); }
+  });
+  it('one glob per mark, the nearest lands exactly at the strike, the rest within the stagger, none launched before the telegraph starts', () => {
+    const o = { x: 0, z: 0 }, marks = [{ x: 12, z: 0 }, { x: 4, z: 0 }, { x: 8, z: 3 }], g = planAcidGlobs(o, marks, 1.6);
+    expect(g).toHaveLength(3); expect(g[0]!.mark).toEqual({ x: 4, z: 0 });
+    g.forEach((q, i) => { const land = q.launchAt + q.dur; expect(q.launchAt).toBeGreaterThanOrEqual(0); expect(land).toBeGreaterThanOrEqual(1.6 - 1e-9); expect(land).toBeLessThanOrEqual(1.6 + ACID.stagger + 1e-9); void i; });
+    expect(g[0]!.launchAt + g[0]!.dur).toBeCloseTo(1.6);
+    expect(planAcidGlobs(o, marks, 0.2).every(q => q.launchAt === 0)).toBe(true); expect(planAcidGlobs(o, [], 1)).toEqual([]);
+  });
+  it('arc height grows with distance and is bounded', () => { expect(acidArcHeight(10)).toBeGreaterThan(acidArcHeight(2)); expect(acidArcHeight(500)).toBeLessThan(6); });
 });

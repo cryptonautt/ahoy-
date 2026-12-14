@@ -15,7 +15,11 @@
 //         ring of `landing.radius` + shake, the chained ground_pound telegraph then flows straight on
 //       phase -> chest_pound roar: shock ring, shake, grit and pebbles shaken off the megaliths, drum thumps; phase 3: red-glow eyes (additive sprite pair
 //         parented to the head bone), steam and embers from the nostrils, a red-orange body glow
-//       hp falls -> a hurt flinch;   defeated -> the death clip, the glow fades, dust settles; the mound itself is the pit's business.
+//       hp falls -> NO flinch: a ~0.12 s white flash of the body;   defeated -> the death clip, the glow fades, dust settles; the mound itself is the pit's business.
+// ROAMING: once risen he walks the arena after the nearest player (the server's x/z, world metres, in every message + `pos` events at 5 Hz). BossFollower
+// (boss-motion.ts) glides him there; the group stays at the pit and he is offset by (bx, bz) in pit-local metres (the arena is level, so the floor is the pit's);
+// every effect, mark and boulder is drawn relative to him; the rig's walk / run blend follows the real ground speed. Boulder hurl (ranged): three boulders
+// are torn from the floor at his feet, raised overhead and thrown in parabolas to the three marks so they land at the strike (+ the landing shock ring).
 // The model's emerge clip already carries the root 3 m into the ground (and his tail 8 m behind him stays under the dirt: measured, nothing outside
 // the mound's 4.6 m radius rises above the floor before 3 s), so no extra y offset is needed; the terrain hides what is below the floor.
 // Budget: one pooled DustFx (sprites + rings + arcs), <= 7 crack decals, 5 mark slots (2 meshes each), 3 instanced boulders; at most two lights (none on low).
@@ -28,10 +32,11 @@ import { pitEruptionState, subscribePitMessages } from './pit-eruption';
 import { shakeFalloff, worldShake } from './camera-shake';
 import { DustFx, softTexture } from './hushwater-fx';
 import { shakeAmp, smooth01 } from './hushwater-fight';
+import { BossFollower, HitFlash, tookHit } from './boss-motion';
 import type { BossMsgLike } from './pit-timeline';
 import {
   GORRAK_TIERS, attackClipTime, attackFinished, boulderAt, clipTiming, emergeDone, frenzyTarget, impactAt, insideMark, leapHeight, leapSlide, leapSlideFrac, leapTilt, planAttack,
-  planBoulder, shouldFlinch, stageOf, turnToward, yawToward, type AttackPlan, type BoulderPlan, type PitSnapshot, type V3,
+  boulderSide, planBoulder, stageOf, turnToward, yawToward, type AttackPlan, type BoulderPlan, type PitSnapshot, type V3,
 } from './gorrak-plan';
 
 export const GORRAK_QUAKE = { ground_pound: 0.55, swipe: 0.28, seize: 0.3, boulder: 0.42, rampage: 0.72, phase: 0.7, phase1: 0.4, thump: 0.2, defeat: 0.5, thud: 0.3, kick: 0.6 } as const;
@@ -98,8 +103,9 @@ export class GorrakView {
   private getPit: () => PitSnapshot | null;
   private loader: GorillaBossLoader;
   // fight state (all of it reset when the pit goes back to buried)
-  private clock = 0; private yaw = 0; private frac = 1; private phase = 1; private hpSeen = false; private lastHurt = -9;
-  private act: Active | null = null; private roar: Roar | null = null; private hurt = -1;
+  private clock = 0; private yaw = 0; private frac = 1; private phase = 1; private hpSeen = false;
+  private follow = new BossFollower(); private hitFlash = new HitFlash(0.12); private hitK = 0; private bx = 0; private bz = 0; private walk = 0;
+  private act: Active | null = null; private roar: Roar | null = null;
   private off = new THREE.Vector3(); private hop = 0; private tilt = 0;
   private frenzy = 0; private glow = 1; private heat = 0; private prevKind = 'hidden'; private settle = 1;
   private deathFx = { thud: false, settled: 0 };
@@ -107,7 +113,7 @@ export class GorrakView {
   private steamAt = 0; private coast = 0; private camDist = 999; private local: { x: number; z: number } | null = null;
   private tmp = new THREE.Vector3(); private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private sc = new THREE.Vector3(); private p3 = new THREE.Vector3();
   /** Last drawn values (tests, debugging). */
-  readonly look = { kind: 'hidden', action: 'none' as GorillaBossAction, actionT: 0, yaw: 0, hop: 0, quake: 0, frenzy: 0, boulders: 0 };
+  readonly look = { kind: 'hidden', action: 'none' as GorillaBossAction, actionT: 0, yaw: 0, hop: 0, quake: 0, frenzy: 0, boulders: 0, speed: 0, hit: 0 };
 
   constructor(readonly def: IslandDef, quality: Quality, deps: GorrakDeps = {}) {
     this.tier = GORRAK_TIERS[quality]; this.quality = quality;
@@ -196,12 +202,14 @@ export class GorrakView {
     const hp = typeof m.hp === 'number' && typeof m.maxHp === 'number' && m.maxHp > 0 ? Math.max(0, m.hp / m.maxHp) : this.frac;
     const ev = (m.event ?? null) as { t?: string; attack?: string; seconds?: number; radius?: number; marks?: { x: number; z: number }[]; rMark?: number; landing?: { x: number; z: number; radius: number }; chained?: boolean; knock?: number; phase?: number } | null;
     if (typeof m.phase === 'number' && m.phase > 0) this.phase = m.phase;
-    if (this.hpSeen && shouldFlinch(this.frac, hp, this.clock - this.lastHurt, !!this.roar || !!(this.act && !this.act.struck) || ev?.t === 'defeated' || hp <= 0)) { this.hurt = 0; this.lastHurt = this.clock; if (this.act?.struck) this.act = null; }
+    this.follow.feed(m);   // x/z are world metres (the pit's local frame is applied when he is drawn)
+    if (this.hpSeen && !(ev?.t === 'defeated') && tookHit(this.frac, hp, 1)) this.hitFlash.trigger();   // a hit: a white flash, no flinch
     this.hpSeen = true; this.frac = hp;
     if (!ev) return;
-    if (ev.t === 'defeated') { this.act = null; this.roar = null; this.hurt = -1; return; }
+    if (ev.t === 'defeated') { this.act = null; this.roar = null; return; }
+    if (ev.t === 'pos') return;
     if (ev.t === 'phase') {
-      this.act = null; this.hurt = -1;
+      this.act = null;
       this.roar = { t: 0, fired: false, beat: 0, strong: (ev.phase ?? this.phase) >= 2 };
       return;
     }
@@ -212,17 +220,17 @@ export class GorrakView {
   private local2(p: { x: number; z: number }): { x: number; z: number } { return { x: p.x - this.pit.x, z: p.z - this.pit.z }; }
   private telegraph(ev: { attack?: string; seconds?: number; radius?: number; marks?: { x: number; z: number }[]; rMark?: number; landing?: { x: number; z: number; radius: number }; chained?: boolean }): void {
     const plan = planAttack(ev.attack); if (!plan) return;       // 'intro' (the eruption) is the pit's
-    this.roar = null; this.hurt = -1;
+    this.roar = null;
     const seconds = Math.max(0.2, ev.seconds ?? 1);
-    const marks = (ev.marks ?? []).slice(0, 2).map(p => this.local2(p)), rMark = ev.rMark ?? 2.4;
+    const marks = (ev.marks ?? []).slice(0, 3).map(p => this.local2(p)), rMark = ev.rMark ?? 2.4;
     const landing = ev.landing ? { ...this.local2(ev.landing), radius: ev.landing.radius } : null;
     const a: Active = { attack: plan.attack, plan, seconds, t: 0, struck: false, chained: !!ev.chained, radius: ev.radius ?? 8, marks, rMark, landing, boulders: [], lockYaw: null };
     this.act = a;
     // where he looks: the mark, the landing, or (no mark) the player
     const aim = landing ?? marks[marks.length - 1] ?? null;
-    if (aim) a.lockYaw = yawToward(aim.x, aim.z, this.yaw);
+    if (aim) a.lockYaw = yawToward(aim.x - this.bx, aim.z - this.bz, this.yaw);
     // the floor warnings
-    if (plan.fx === 'ground_pound' || plan.fx === 'swipe') this.slot('zone', 0, 0, a.radius, seconds);
+    if (plan.fx === 'ground_pound' || plan.fx === 'swipe') this.slot('zone', this.bx, this.bz, a.radius, seconds);
     for (const mk of marks) this.slot('mark', mk.x, mk.z, rMark, seconds);
     if (landing) this.slot('landing', landing.x, landing.z, landing.radius, seconds);
     if (plan.fx === 'boulder') this.planBoulders(a);
@@ -231,9 +239,9 @@ export class GorrakView {
   private planBoulders(a: Active): void {
     const fwd = a.lockYaw ?? this.yaw, s = this.rig?.scale ?? 1;
     a.marks.slice(0, MAX_BOULDERS).forEach((mk, i) => {
-      const side = i === 0 ? -1 : 1, cx = Math.cos(fwd) * side * 1.6 * s, cz = -Math.sin(fwd) * side * 1.6 * s;
-      const source: V3 = { x: Math.sin(fwd) * 4.4 * s + cx * 1.3, y: -0.4, z: Math.cos(fwd) * 4.4 * s + cz * 1.3 };
-      const overhead: V3 = { x: Math.sin(fwd) * 0.9 * s + cx, y: 8.6 * s, z: Math.cos(fwd) * 0.9 * s + cz };
+      const side = boulderSide(i), cx = Math.cos(fwd) * side * 1.6 * s, cz = -Math.sin(fwd) * side * 1.6 * s, ox = this.bx, oz = this.bz;   // (relative to where he stands)
+      const source: V3 = { x: ox + Math.sin(fwd) * 4.4 * s + cx * 1.3, y: -0.4, z: oz + Math.cos(fwd) * 4.4 * s + cz * 1.3 };
+      const overhead: V3 = { x: ox + Math.sin(fwd) * 0.9 * s + cx, y: 8.6 * s, z: oz + Math.cos(fwd) * 0.9 * s + cz };
       a.boulders.push({ plan: planBoulder(source, overhead, { x: mk.x, y: 0.7, z: mk.z }, a.seconds), idx: i, landed: false });
       // the floor splits where it is torn out
       this.fx.puff(source.x, 0, source.z, { count: Math.max(4, Math.round(this.tier.dust / 12)), spread: 3, size: 1.5, life: 1.4 }, i * 3.3 + this.clock);
@@ -252,7 +260,7 @@ export class GorrakView {
       case 'ground_pound': this.poundFx(radius); break;
       case 'swipe': this.swipeFx(radius, ev.knock); break;
       case 'seize': this.seizeFx(marks[0] ?? null, rMark, ev.knock ?? 0); break;
-      case 'boulder': this.boulderLand(a, marks, rMark); break;
+      case 'boulder': this.boulderLand(a, marks, rMark, ev.landing ? { ...this.local2(ev.landing), radius: ev.landing.radius } : a?.landing ?? null); break;
       case 'rampage': this.rampageFx(ev.landing ? { ...this.local2(ev.landing), radius: ev.landing.radius } : a?.landing ?? null, marks, rMark); break;
     }
   }
@@ -287,18 +295,19 @@ export class GorrakView {
     for (let i = 0; i < pts; i++) { const a = (i / pts) * Math.PI * 2 + seed; this.fx.puff(x + Math.cos(a) * r * 0.7, 0, z + Math.sin(a) * r * 0.7, { count: per, spread: 2.6, size: 1.7, life: 1.5, up: 0.5 }, seed + i); }
   }
   private poundFx(radius: number): void {
-    this.ringBurst(0, 0, radius * 0.95, 0.75); this.dustRing(0, 0, radius, 8, this.clock);
-    if (this.tier.chips) this.fx.chips(0, 0, 0, this.tier.chips, 8, this.clock);
-    this.decal(0, 0, radius * 0.9, 0.7, 9, 3.5);
-    this.grit(this.tier.grit); this.quake(GORRAK_QUAKE.ground_pound, 0.85); this.flash(0, 2.2, 0, 1);
+    const bx = this.bx, bz = this.bz;
+    this.ringBurst(bx, bz, radius * 0.95, 0.75); this.dustRing(bx, bz, radius, 8, this.clock);
+    if (this.tier.chips) this.fx.chips(bx, 0, bz, this.tier.chips, 8, this.clock);
+    this.decal(bx, bz, radius * 0.9, 0.7, 9, 3.5);
+    this.grit(this.tier.grit); this.quake(GORRAK_QUAKE.ground_pound, 0.85); this.flash(bx, 2.2, bz, 1);
   }
   private swipeFx(radius: number, knock?: number): void {
-    const y = this.yaw, r = radius;
-    this.fx.arc(0, 0, 0, y + 0.55, r * 0.3, r * 0.95, 0.45); this.fx.arc(0, 0, 0, y - 0.55, r * 0.3, r * 0.95, 0.45, 0xfff1d6, 0.5);
-    this.fx.arc(0, 0, 0, y, r * 0.2, r, 0.55, 0xb9a98e, 0.45);
-    this.fx.puff(Math.sin(y) * r * 0.55, 0, Math.cos(y) * r * 0.55, { count: Math.max(6, Math.round(this.tier.dust / 9)), spread: 3.6, size: 1.5, up: 0.5 }, this.clock);
+    const y = this.yaw, r = radius, bx = this.bx, bz = this.bz;
+    this.fx.arc(bx, 0, bz, y + 0.55, r * 0.3, r * 0.95, 0.45); this.fx.arc(bx, 0, bz, y - 0.55, r * 0.3, r * 0.95, 0.45, 0xfff1d6, 0.5);
+    this.fx.arc(bx, 0, bz, y, r * 0.2, r, 0.55, 0xb9a98e, 0.45);
+    this.fx.puff(bx + Math.sin(y) * r * 0.55, 0, bz + Math.cos(y) * r * 0.55, { count: Math.max(6, Math.round(this.tier.dust / 9)), spread: 3.6, size: 1.5, up: 0.5 }, this.clock);
     this.quake(GORRAK_QUAKE.swipe, 0.5);
-    if (knock) this.kickIfInside(0, 0, radius, 0);
+    if (knock) this.kickIfInside(bx, bz, radius, 0);
   }
   private seizeFx(mark: { x: number; z: number } | null, rMark: number, knock: number): void {
     if (!mark) { this.quake(GORRAK_QUAKE.seize, 0.4); return; }
@@ -306,8 +315,8 @@ export class GorrakView {
     this.fx.puff(mark.x, 0, mark.z, { count: Math.max(5, Math.round(this.tier.dust / 12)), spread: 2.2, size: 1.2, life: 1.0 }, mark.x + mark.z);
     if (this.tier.chips) this.fx.chips(mark.x, 0, mark.z, Math.ceil(this.tier.chips / 2), 5, mark.x);
     // the reach: a streak of dust from his chest to the mark
-    const dx = mark.x, dz = mark.z, d = Math.hypot(dx, dz) || 1, yaw = Math.atan2(dx, dz);
-    this.fx.arc(0, 0, 0, yaw, Math.min(3, d * 0.2), d + rMark * 0.5, 0.35, 0x3a2e24, 0.6);
+    const dx = mark.x - this.bx, dz = mark.z - this.bz, d = Math.hypot(dx, dz) || 1, yaw = Math.atan2(dx, dz);
+    this.fx.arc(this.bx, 0, this.bz, yaw, Math.min(3, d * 0.2), d + rMark * 0.5, 0.35, 0x3a2e24, 0.6);
     this.quake(GORRAK_QUAKE.seize, 0.45); this.flash(mark.x, 1.4, mark.z, 0.6);
     if (knock > 0) this.kickIfInside(mark.x, mark.z, rMark + 0.6, knock);
   }
@@ -319,8 +328,14 @@ export class GorrakView {
     this.fx.arc(p.x, 0, p.z, yaw, 0.6, len, 0.4, 0xe4d8bf, 0.7);
     this.fx.puff(p.x, 0.3, p.z, { count: 5, spread: 2.4, size: 0.9, up: 0.6, life: 0.8 }, p.x);
   }
-  private boulderLand(a: Active | null, marks: { x: number; z: number }[], rMark: number): void {
+  private boulderLand(a: Active | null, marks: { x: number; z: number }[], rMark: number, landing: { x: number; z: number; radius: number } | null): void {
     if (a) for (const b of a.boulders) b.landed = true;
+    if (landing) {   // the last boulder shatters: a wide shock ring round the last mark
+      this.ringBurst(landing.x, landing.z, landing.radius * 1.4, 0.85); this.fx.ring(landing.x, 0, landing.z, 1, landing.radius, 0.55, 0xff9a40, 0.7, true);
+      this.dustRing(landing.x, landing.z, landing.radius * 0.8, 5, this.clock);
+      if (this.tier.chips) this.fx.chips(landing.x, 0, landing.z, this.tier.chips, 9, this.clock + 1);
+      this.decal(landing.x, landing.z, landing.radius * 1.0, 0.8, 9, 3); this.flash(landing.x, 2, landing.z, 1.1);
+    }
     marks.forEach((mk, i) => {
       this.fx.ring(mk.x, 0, mk.z, rMark * 0.3, rMark * 1.2, 0.55, 0xcdbfa4, 0.7);
       this.fx.puff(mk.x, 0, mk.z, { count: Math.max(6, Math.round(this.tier.dust / 9)), spread: 3, size: 1.5, life: 1.3 }, mk.x - mk.z + i);
@@ -328,7 +343,7 @@ export class GorrakView {
       this.decal(mk.x, mk.z, rMark * 1.05, 0.6, 7, 2.5);
       this.flash(mk.x, 1.5, mk.z, 0.8);
     });
-    this.quake(GORRAK_QUAKE.boulder, 0.6);
+    this.quake(landing ? GORRAK_QUAKE.boulder + 0.15 : GORRAK_QUAKE.boulder, 0.6);
   }
   private rampageFx(landing: { x: number; z: number; radius: number } | null, marks: { x: number; z: number }[], rMark: number): void {
     if (landing) {
@@ -366,18 +381,28 @@ export class GorrakView {
     this.rigRoot.visible = this.rig !== null;
     const prev = this.prevKind; this.prevKind = stage.kind;
 
+    // ── where he stands: under the mound while it erupts, then the server's position (glided); he stays where he fell ──
+    const live = stage.kind === 'live' || (stage.kind === 'rising' && emergeDone(pit));
+    if (stage.kind === 'rising' && !emergeDone(pit)) { this.bx = 0; this.bz = 0; }
+    else if (live) {
+      this.follow.update(dt, 5);
+      if (this.follow.ready) { this.bx = this.follow.x - wp.x; this.bz = this.follow.z - wp.z; }
+    }
+    const walkSpeed = live && this.follow.ready ? this.follow.speed : 0;
+    this.camDist = Math.hypot(c.cam.x - (wp.x + this.bx), c.cam.z - (wp.z + this.bz), (c.cam.y - wp.floorY) * 0.5);
+    this.hitK = this.hitFlash.update(dt);
     // ── which clip ──
     let action: GorillaBossAction = 'none', actionT = 0, hop = 0, slide = 0, tilt = 0, slideTo: { x: number; z: number } | null = null;
     const rising = stage.kind === 'rising' && !emergeDone(pit);
     if (stage.kind === 'dead') {
       action = 'dead'; actionT = stage.actionT; this.glow = Math.max(0, 1 - actionT / 3.5);
-      if (prev !== 'dead') { this.act = null; this.roar = null; this.hurt = -1; this.quake(GORRAK_QUAKE.defeat, 0.9); this.flash(0, 3, 0, 1); this.deathFx = { thud: false, settled: 0 }; }
+      if (prev !== 'dead') { this.act = null; this.roar = null; this.quake(GORRAK_QUAKE.defeat, 0.9); this.flash(this.bx, 3, this.bz, 1); this.deathFx = { thud: false, settled: 0 }; }
       if (!this.deathFx.thud && actionT >= GORILLA_BOSS_CLIPS.dead.impact) {
-        this.deathFx.thud = true; this.ringBurst(0, 0, 11, 0.9); this.dustRing(0, 0, 7, 6, 3); this.grit(Math.round(this.tier.grit * 0.5)); this.quake(GORRAK_QUAKE.thud, 0.8);
-        if (this.tier.chips) this.fx.chips(0, 0, 0, this.tier.chips, 6, 2);
+        this.deathFx.thud = true; this.ringBurst(this.bx, this.bz, 11, 0.9); this.dustRing(this.bx, this.bz, 7, 6, 3); this.grit(Math.round(this.tier.grit * 0.5)); this.quake(GORRAK_QUAKE.thud, 0.8);
+        if (this.tier.chips) this.fx.chips(this.bx, 0, this.bz, this.tier.chips, 6, 2);
       }
       const t = pit?.t ?? 0;
-      if (t > 2.4 && t < 7) { this.deathFx.settled -= dt; if (this.deathFx.settled <= 0) { this.deathFx.settled = 0.22; this.fx.puff((Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 8, { count: 2, spread: 1.6, size: 2.6, life: 3.2, opacity: 0.28, up: 0.4, gravity: -0.05 }, t); } }
+      if (t > 2.4 && t < 7) { this.deathFx.settled -= dt; if (this.deathFx.settled <= 0) { this.deathFx.settled = 0.22; this.fx.puff(this.bx + (Math.random() - 0.5) * 8, 0, this.bz + (Math.random() - 0.5) * 8, { count: 2, spread: 1.6, size: 2.6, life: 3.2, opacity: 0.28, up: 0.4, gravity: -0.05 }, t); } }
     } else if (rising) {
       action = stage.kind === 'rising' ? stage.action : 'none'; actionT = stage.kind === 'rising' ? stage.actionT : 0;
       this.yaw = turnToward(this.yaw, wp.yaw, 2, dt);     // facing the gate (the way the players come in)
@@ -391,11 +416,9 @@ export class GorrakView {
       if (a.plan.clip === 'leap') {
         hop = leapHeight(actionT); tilt = leapTilt(actionT);
         const aim = a.landing ?? a.marks[a.marks.length - 1] ?? null;
-        if (aim) { slideTo = aim; slide = leapSlide(Math.hypot(aim.x, aim.z)) * leapSlideFrac(actionT); }
+        if (aim) { slideTo = { x: aim.x - this.bx, z: aim.z - this.bz }; slide = leapSlide(Math.hypot(slideTo.x, slideTo.z)) * leapSlideFrac(actionT); }
       }
       if (attackFinished(a.plan, a.t, a.seconds) || a.t > a.seconds + clipTiming(a.plan.clip).duration + 0.5) this.act = null;
-    } else if (this.hurt >= 0) {
-      this.hurt += dt; action = 'hurt'; actionT = this.hurt; if (this.hurt >= GORILLA_BOSS_CLIPS.hurt.duration) this.hurt = -1;
     }
 
     // ── where he looks ──
@@ -403,8 +426,12 @@ export class GorrakView {
     else {
       const lockedAim = this.act && !this.act.struck && this.act.lockYaw !== null && this.act.t < this.act.seconds - 0.2 ? this.act.lockYaw : null;
       const ownYaw = this.local && Math.hypot(this.local.x, this.local.z) > 0.5 ? Math.atan2(this.local.x, this.local.z) : null;
-      const target = this.roar ? null : lockedAim ?? (this.act && this.act.struck ? null : ownYaw);
-      if (target !== null) this.yaw = turnToward(this.yaw, target, this.act ? 3.2 : 1.0 + 0.6 * this.frenzy, dt);
+      const ownYaw2 = this.local && Math.hypot(this.local.x - this.bx, this.local.z - this.bz) > 0.5 ? Math.atan2(this.local.x - this.bx, this.local.z - this.bz) : ownYaw;
+      if (this.follow.ready && this.follow.wanted !== null && !this.roar) this.yaw = this.follow.yaw;   // the server's heading (toward the nearest player)
+      else {
+        const target = this.roar ? null : lockedAim ?? (this.act && this.act.struck ? null : ownYaw2);
+        if (target !== null) this.yaw = turnToward(this.yaw, target, this.act ? 3.2 : 1.0 + 0.6 * this.frenzy, dt);
+      }
     }
     // ── the visual hop (the server's body stays at the mound) ──
     const wantOff = slideTo ? this.tmp.set(slideTo.x, 0, slideTo.z).normalize().multiplyScalar(slide) : this.tmp.set(0, 0, 0);
@@ -415,10 +442,11 @@ export class GorrakView {
     if (stage.kind !== 'dead') this.glow = 1;
 
     const rig = this.rig;
-    this.look.kind = stage.kind; this.look.action = action; this.look.actionT = actionT; this.look.yaw = this.yaw; this.look.hop = hop; this.look.frenzy = this.frenzy;
+    this.look.speed = walkSpeed; this.look.hit = this.hitK; this.look.kind = stage.kind; this.look.action = action; this.look.actionT = actionT; this.look.yaw = this.yaw; this.look.hop = hop; this.look.frenzy = this.frenzy;
     if (rig) {
-      this.rigRoot.position.set(this.off.x, hop, this.off.z); this.rigRoot.rotation.set(0, this.yaw, tilt);
-      rig.update(dt, { speed: 0, action, actionT });
+      this.rigRoot.position.set(this.bx + this.off.x, hop, this.bz + this.off.z); this.rigRoot.rotation.set(0, this.yaw, tilt);
+      this.walk = action === 'none' ? walkSpeed : 0;
+      rig.update(dt, { speed: this.walk, action, actionT });
     }
     this.steps(dt, this.frenzy);
   }
@@ -426,19 +454,20 @@ export class GorrakView {
     const c = GORILLA_BOSS_CLIPS.chest_pound;
     if (!r.fired && r.t >= c.roar) {
       r.fired = true;
-      this.ringBurst(0, 0, r.strong ? 17 : 12, 1.0); this.fx.ring(0, 0, 0, 1.5, r.strong ? 11 : 8, 0.8, 0xffc890, 0.8, true);
-      this.fx.puff(0, 0, 0, { count: Math.max(8, Math.round(this.tier.dust / 8)), spread: 5, size: 1.8, life: 1.6 }, 5);
-      this.grit(r.strong ? this.tier.grit : Math.round(this.tier.grit * 0.5)); this.quake(r.strong ? GORRAK_QUAKE.phase : GORRAK_QUAKE.phase1, 1.6); this.flash(0, 4, 0, 1);
+      const bx = this.bx, bz = this.bz;
+      this.ringBurst(bx, bz, r.strong ? 17 : 12, 1.0); this.fx.ring(bx, 0, bz, 1.5, r.strong ? 11 : 8, 0.8, 0xffc890, 0.8, true);
+      this.fx.puff(bx, 0, bz, { count: Math.max(8, Math.round(this.tier.dust / 8)), spread: 5, size: 1.8, life: 1.6 }, 5);
+      this.grit(r.strong ? this.tier.grit : Math.round(this.tier.grit * 0.5)); this.quake(r.strong ? GORRAK_QUAKE.phase : GORRAK_QUAKE.phase1, 1.6); this.flash(bx, 4, bz, 1);
     }
     while (r.beat < c.beats.length && r.t >= c.beats[r.beat]!) {
       r.beat++;
-      this.fx.ring(0, 0, 0, 1, 6, 0.5, 0xb9a98e, 0.5);
-      if (this.tier.chips) this.fx.chips(0, 0, 0, Math.ceil(this.tier.chips / 3), 5, r.beat);
+      this.fx.ring(this.bx, 0, this.bz, 1, 6, 0.5, 0xb9a98e, 0.5);
+      if (this.tier.chips) this.fx.chips(this.bx, 0, this.bz, Math.ceil(this.tier.chips / 3), 5, r.beat);
       this.grit(Math.round(this.tier.grit * 0.25)); this.quake(GORRAK_QUAKE.thump, 0.35);
     }
   }
   private resetFight(): void {
-    this.act = null; this.roar = null; this.hurt = -1; this.frac = 1; this.phase = 1; this.hpSeen = false; this.frenzy = 0; this.glow = 1; this.heat = 0; this.hop = 0; this.tilt = 0;
+    this.act = null; this.roar = null; this.follow.reset(); this.bx = 0; this.bz = 0; this.hitK = 0; this.frac = 1; this.phase = 1; this.hpSeen = false; this.frenzy = 0; this.glow = 1; this.heat = 0; this.hop = 0; this.tilt = 0;
     this.off.set(0, 0, 0); this.yaw = this.pit.yaw; this.quakes.length = 0; this.flashK = 0; this.deathFx = { thud: false, settled: 0 };
     for (const s of this.slots) { s.on = false; s.ring.visible = false; s.fill.visible = false; }
     for (const d of this.decals) { d.on = false; d.mesh.visible = false; }
@@ -512,12 +541,13 @@ export class GorrakView {
       }
     }
     const k = (0.3 * frenzy + 0.12 * this.heat) * this.glow;
-    for (const m of this.mats) { const s = m as THREE.MeshStandardMaterial; if (s.emissive) { s.emissive.setRGB(1.0 * k, 0.12 * k, 0.04 * k); s.emissiveIntensity = k > 0.001 ? 1 : 0; } }
+    const f = this.hitK * 0.9;   // successful hit: a short white pulse
+    for (const m of this.mats) { const s = m as THREE.MeshStandardMaterial; if (s.emissive) { s.emissive.setRGB(1.0 * k + f, 0.12 * k + f, 0.04 * k + f); s.emissiveIntensity = k > 0.001 || f > 0.001 ? 1 + this.hitK * 0.6 : 0; } }
     // the two lights
     this.flashK = Math.max(0, this.flashK - dt * 3.2);
     if (this.lightFlash) this.lightFlash.intensity = this.flashK * 34;
     if (this.lightGlow) {
-      this.lightGlow.position.set(this.off.x, 6.5 + this.hop, this.off.z);
+      this.lightGlow.position.set(this.bx + this.off.x, 6.5 + this.hop, this.bz + this.off.z);
       this.lightGlow.color.copy(EMBER).lerp(RED, frenzy);
       this.lightGlow.intensity = this.rigRoot.visible ? (7 * frenzy + 14 * this.heat) * this.glow : 0;
     }

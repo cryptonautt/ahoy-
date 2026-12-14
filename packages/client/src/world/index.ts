@@ -42,6 +42,7 @@ import { CutsceneStage } from './cutscene-stage';
 import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes';
 import { CutsceneOverlay } from '../ui/cutscene';
 import { feedPitMessage } from './pit-eruption';
+import { keyMatches } from '../state/controls';
 
 const FOV = 55;
 /** Extra field of view (deg) while sprinting flat out on foot. */
@@ -138,7 +139,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   };
   window.addEventListener('keydown', e => {
     const el = document.activeElement;
-    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!keyMatches('ui.camera', e.code) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     cycleCamera();
   });

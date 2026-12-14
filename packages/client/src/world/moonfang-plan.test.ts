@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BladeTrail, FALLBACK_CLIPS, breathPoints, columnDelay, wolfClipFor, wolfFxOf, wolfHeat, wolfShake, timingOfClip, trailStrength, trailWindow } from './moonfang-plan';
+import { BladeTrail, FALLBACK_CLIPS, SIGIL_ATTACKS, breathPoints, columnDelay, lanceBeam, lanceSpikes, wolfClipFor, wolfFxOf, wolfHeat, wolfShake, timingOfClip, trailStrength, trailWindow } from './moonfang-plan';
 import { BOSS_MOONFANG } from '@ahoy/shared';
 
 describe('moonfang plan', () => {
   it('every attack the server can send maps to a clip and an effect (except the intro, which has no effect)', () => {
     for (const id of Object.keys(BOSS_MOONFANG.attacks)) { expect(wolfClipFor(id), id).not.toBeNull(); expect(wolfFxOf(id), id).not.toBeNull(); }
+    // the new ranged skill by literal too (it also holds when the shared table has not got it yet)
+    expect(wolfClipFor('moon_lance')).toBe('rake'); expect(wolfFxOf('moon_lance')).toBe('lance'); expect(wolfShake('moon_lance')).toBeGreaterThan(0); expect(SIGIL_ATTACKS).toContain('moon_lance');
+    for (const id of ['claw_slash', 'maul_smash', 'whirlwind', 'howl_barrage', 'pack_ring', 'rending_rake', 'moon_leap', 'moon_lance']) { expect(wolfClipFor(id), id).not.toBeNull(); expect(wolfFxOf(id), id).not.toBeNull(); }
     expect(wolfClipFor('intro')).toBe('howl'); expect(wolfFxOf('intro')).toBeNull(); expect(wolfClipFor('nope')).toBeNull();
   });
   it('timingOfClip prefers impact, then release/peak, then the fallback; impact never exceeds the clip', () => {
@@ -39,5 +42,13 @@ describe('moonfang plan', () => {
   });
   it('heat rises with phase and rage and spikes while casting, never above 1', () => {
     expect(wolfHeat(3, 1, false)).toBeGreaterThan(wolfHeat(1, 0, false)); expect(wolfHeat(1, 0, true)).toBeGreaterThan(wolfHeat(1, 0, false)); expect(wolfHeat(3, 1, true)).toBeLessThanOrEqual(1);
+  });
+  it('the moon lance erupts nearest-first inside 0.3 s, the first at the strike, and the beam spans origin to the farthest mark', () => {
+    const o = { x: 10, z: 10 }, marks = [6, 5, 4, 3, 2, 1, 0].map(k => ({ x: 10 + 3 * (7 - k) * 0.5, z: 10 + 3 * (7 - k) * 0.5 }));
+    const sp = lanceSpikes(o, marks);
+    expect(sp).toHaveLength(7); expect(sp[0]!.delay).toBe(0); expect(sp[6]!.delay).toBeCloseTo(0.3);
+    for (let i = 1; i < sp.length; i++) { expect(sp[i]!.d).toBeGreaterThanOrEqual(sp[i - 1]!.d); expect(sp[i]!.delay).toBeGreaterThan(sp[i - 1]!.delay); }
+    const b = lanceBeam(o, marks)!; expect(b.len).toBeCloseTo(Math.hypot(...[sp[6]!.x - 10, sp[6]!.z - 10]), 5); expect(b.yaw).toBeCloseTo(Math.PI / 4);
+    expect(lanceBeam(o, [])).toBeNull(); expect(lanceSpikes(o, [])).toEqual([]); expect(lanceSpikes(o, [{ x: 12, z: 10 }])[0]!.delay).toBe(0);
   });
 });

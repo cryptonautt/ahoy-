@@ -4,13 +4,13 @@
 import { actionClipTime, actionFinished, smooth01, type ClipTiming } from './hushwater-fight';
 
 export { actionClipTime, actionFinished, smooth01, type ClipTiming };
-export type WolfClip = 'idle' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death';
+export type WolfClip = 'idle' | 'walk' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death';
 /** What the figure is doing: a one-shot clip (with the time into it) or the idle loop. */
-export type WolfAction = 'none' | Exclude<WolfClip, 'idle'>;
+export type WolfAction = 'none' | Exclude<WolfClip, 'idle' | 'walk'>;
 /** The effect family of an attack. */
-export type WolfFx = 'claw' | 'maul' | 'whirl' | 'barrage' | 'ring' | 'rake' | 'leap';
+export type WolfFx = 'claw' | 'maul' | 'whirl' | 'barrage' | 'ring' | 'rake' | 'leap' | 'lance';
 
-export interface ClipTable { [clip: string]: { duration: number; loop?: boolean; impact?: number; release?: number; takeoff?: number; peak?: number } }
+export interface ClipTable { [clip: string]: { duration: number; loop?: boolean; impact?: number; release?: number; takeoff?: number; peak?: number; stride?: number } }
 
 /** Used when the build's table has no entry. */
 export const FALLBACK_CLIPS: Record<Exclude<WolfAction, 'none'>, ClipTiming> = {
@@ -25,7 +25,7 @@ export function wolfClipFor(attack: string | undefined): Exclude<WolfAction, 'no
     case 'maul_smash': case 'frenzy_maul': return 'maul';
     case 'whirlwind': return 'whirl';
     case 'howl_barrage': case 'pack_ring': case 'intro': return 'howl';
-    case 'rending_rake': return 'rake';
+    case 'rending_rake': case 'moon_lance': return 'rake';   // the lance: claws driven into the floor, then the moonlight runs out along it
     case 'moon_leap': return 'leap';
     default: return null;
   }
@@ -39,6 +39,7 @@ export function wolfFxOf(attack: string | undefined): WolfFx | null {
     case 'howl_barrage': return 'barrage';
     case 'pack_ring': return 'ring';
     case 'rending_rake': return 'rake';
+    case 'moon_lance': return 'lance';
     case 'moon_leap': return 'leap';
     default: return null;
   }
@@ -64,6 +65,7 @@ export function wolfShake(what: string): number {
     case 'howl_barrage': return 0.5;
     case 'pack_ring': return 0.45;
     case 'rending_rake': return 0.55;
+    case 'moon_lance': return 0.5;
     case 'phase': return 1;
     case 'defeated': return 0.8;
     case 'land': return 0.35;
@@ -126,4 +128,22 @@ export const WOLF_FADE = { in: 0.18, out: 0.25, idle: 0.35 } as const;
 /** Moon glow (0..1) of the body: rises through phases 2 and 3, a spike while he howls. */
 export function wolfHeat(phase: number, frenzy: number, howling: boolean): number {
   return Math.min(1, 0.12 + 0.12 * Math.max(0, phase - 1) + 0.45 * frenzy + (howling ? 0.25 : 0));
+}
+
+/** The attacks whose marks are drawn as moon sigils during the telegraph. */
+export const SIGIL_ATTACKS: readonly string[] = ['howl_barrage', 'pack_ring', 'moon_leap', 'rending_rake', 'moon_lance'];
+
+export interface Pt2 { x: number; z: number }
+export interface LanceSpike { x: number; z: number; /** seconds after the strike at which it erupts */ delay: number; /** distance from the origin (m) */ d: number }
+/** The moon lance: spikes erupt one after another along the marks, nearest to him first, the whole line inside `total` s (so the first is at the strike). */
+export function lanceSpikes(origin: Pt2, marks: readonly Pt2[], total = 0.3): LanceSpike[] {
+  const pts = marks.map(m => ({ x: m.x, z: m.z, d: Math.hypot(m.x - origin.x, m.z - origin.z) })).sort((a, b) => a.d - b.d);
+  return pts.map((p, i) => ({ ...p, delay: pts.length <= 1 ? 0 : (i / (pts.length - 1)) * total }));
+}
+/** The glowing strip the lance leaves on the floor: from `origin` to the farthest mark (null without marks). yaw: 0 = +Z, + toward +X. */
+export function lanceBeam(origin: Pt2, marks: readonly Pt2[]): { x: number; z: number; yaw: number; len: number } | null {
+  let far: Pt2 | null = null, fd = -1;
+  for (const m of marks) { const d = Math.hypot(m.x - origin.x, m.z - origin.z); if (d > fd) { fd = d; far = m; } }
+  if (!far || fd < 0.2) return null;
+  return { x: (origin.x + far.x) / 2, z: (origin.z + far.z) / 2, yaw: Math.atan2(far.x - origin.x, far.z - origin.z), len: fd };
 }

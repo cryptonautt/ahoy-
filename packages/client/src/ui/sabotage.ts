@@ -21,6 +21,7 @@ import { h, setHidden, setText, toggleClass } from './dom';
 import { CARGO_LABEL } from './content';
 import { registerContextAction } from './context-actions';
 import { centerLayer } from './center-layer';
+import { keyHint, keyMatches, getKey } from '../state/controls';
 import { keyLabel } from './keybind';
 
 type Swimmer = NonNullable<NonNullable<Snapshot['you']>['swimmer']>;
@@ -29,8 +30,8 @@ type HeistResult = Extract<GameEvent, { e: 'heist_result' }>;
 type SeizeDone = Extract<GameEvent, { e: 'seize_done' }>;
 
 const RESULT_MS = 2600;
-/** While the meter is up these keys would end the attempt behind the player's back (R swims home, F climbs). */
-const SWALLOW_WHILE_ACTIVE = new Set(['KeyR', 'KeyF']);
+/** While the meter is up these actions (swim home, climb) would end the attempt behind the player's back. */
+const SWALLOW_WHILE_ACTIVE = ['water.return', 'ship.primary'];
 
 // ───────── Pure helpers (tested) ─────────
 
@@ -63,8 +64,8 @@ export type SharkBanner = { level: 'soon' | 'circling' | 'attack'; text: string 
 /** Banner for a swimmer `overboardSec` seconds into a swim (null while the water is safe). */
 export function sharkBanner(overboardSec: number): SharkBanner {
   if (overboardSec < SHARK.warnSec - 10) return null;
-  if (overboardSec < SHARK.warnSec) return { level: 'soon', text: `Sharks in ${Math.ceil(SHARK.warnSec - overboardSec)}s – get back aboard (R)` };
-  if (overboardSec < SHARK.attackSec) return { level: 'circling', text: `A SHARK IS CIRCLING! It strikes in ${Math.ceil(secondsToFirstBite(overboardSec))}s – swim home (R)` };
+  if (overboardSec < SHARK.warnSec) return { level: 'soon', text: `Sharks in ${Math.ceil(SHARK.warnSec - overboardSec)}s – get back aboard (${keyHint('water.return')})` };
+  if (overboardSec < SHARK.attackSec) return { level: 'circling', text: `A SHARK IS CIRCLING! It strikes in ${Math.ceil(secondsToFirstBite(overboardSec))}s – swim home (${keyHint('water.return')})` };
   return { level: 'attack', text: 'SHARK ATTACK!' };
 }
 
@@ -135,7 +136,7 @@ export class SabotageUI {
     window.addEventListener('keydown', this.onKey, true);
   }
 
-  private get key(): string { return this.store.settings.sabotageKey; }
+  private get key(): string { return getKey('water.sabotage'); }
 
   private swimmer(): Swimmer | null {
     return this.store.mode === 'sea' ? this.store.snapshot?.you?.swimmer ?? null : null;
@@ -160,14 +161,14 @@ export class SabotageUI {
     if (e.ctrlKey || e.metaKey || e.altKey || this.store.mode !== 'sea' || this.blockedKeys()) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    if (e.code === this.key) {
+    if (keyMatches('water.sabotage', e.code)) {
       // Owned by SABOTAGE whenever it could do something; otherwise it is an unused key anyway.
       if (!this.canStart() && !this.canPull() && !this.active) return;
       e.preventDefault(); e.stopImmediatePropagation();
       if (!e.repeat) this.press(this.shownAt || performance.now());
       return;
     }
-    if (this.canPull() && (SWALLOW_WHILE_ACTIVE.has(e.code) || e.code === 'Space')) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (this.canPull() && (SWALLOW_WHILE_ACTIVE.some((id) => keyMatches(id, e.code)) || keyMatches('ship.bow', e.code))) { e.preventDefault(); e.stopImmediatePropagation(); }
   };
 
   private pull(at: number): void {
@@ -214,7 +215,7 @@ export class SabotageUI {
     if (b) { setText(this.banner, b.text); this.banner.dataset.level = b.level; }
     const gold = sw?.carriedGold ?? 0;
     setHidden(this.loot, !(sw && gold > 0));
-    if (gold > 0) setText(this.loot, `Carrying ${gold} stolen gold – swim home to bank it (R)`);
+    if (gold > 0) setText(this.loot, `Carrying ${gold} stolen gold – swim home to bank it (${keyHint('water.return')})`);
   }
 
   private open(a: Attempt, key: string, now: number): void {
@@ -287,7 +288,7 @@ export class SabotageUI {
     } else if (r.ok) {
       setText(this.title, r.perfect ? 'PERFECT SABOTAGE' : 'SABOTAGE SUCCESSFUL');
       const note = r.perfect && r.note ? `${r.note}. ` : '';
-      setText(this.result, `${note}Stolen: ${lootText(r.stolen, r.gold)} (worth ${r.value ?? 0} gold). Swim home to bank it (R).`);
+      setText(this.result, `${note}Stolen: ${lootText(r.stolen, r.gold)} (worth ${r.value ?? 0} gold). Swim home to bank it (${keyHint('water.return')}).`);
     } else {
       setText(this.title, 'SABOTAGE FAILED');
       setText(this.result, r.reason === 'timeout' ? 'The lever slipped – the crew heard you!' : r.reason === 'cancelled' ? 'You lost your grip on the hull.' : 'The crew spotted you!');

@@ -139,6 +139,16 @@
 @media (max-width: 480px) { .sab-taken-title { font-size: 22px; } .sab-prompt { font-size: 14px; } }
 @media (prefers-reduced-motion: reduce) { .sab-prompt, .sab-taken { animation: none; } }
 
-/* Settings → Sabotage key. */
+/* Settings → Controls: the key buttons. */
 .ahoy-ui .set-key { min-width: 34px; padding: 5px 9px; text-align: center; font-weight: 800; border-radius: 5px; }
 .ahoy-ui .set-key.listening { animation: sab-blink 0.9s steps(2) infinite; }
+.ahoy-ui .set-controls { border: 1px solid var(--panel-border); border-radius: 7px; padding: 6px 10px; }
+.ahoy-ui .set-controls-sum { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.ahoy-ui .set-controls-sum:focus-visible { outline: 2px solid var(--foam); outline-offset: 2px; }
+.ahoy-ui .set-ctl-msg { min-height: 1.2em; color: var(--parchment); }
+.ahoy-ui .set-ctl-group { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.ahoy-ui .set-ctl-head { font: 700 0.78rem var(--ui-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); border-bottom: 1px solid rgba(201, 162, 74, 0.2); }
+.ahoy-ui .set-ctl-row { display: flex; align-items: center; gap: 8px; }
+.ahoy-ui .set-ctl-name { flex: 1; display: flex; flex-direction: column; font-weight: 600; }
+.ahoy-ui .set-ctl-row .set-key { min-width: 76px; }
+.ahoy-ui .set-key-reset { opacity: 0.85; }

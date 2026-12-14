@@ -16,17 +16,17 @@ import { WEREWOLF_BODY_RADIUS_M, WEREWOLF_BONES, WEREWOLF_CLIPS, WEREWOLF_HEIGHT
 
 const full = path.join(OUT_DIR, 'werewolf.glb'), low = path.join(OUT_DIR, 'werewolf-low.glb');
 const have = fs.existsSync(full) && fs.existsSync(low);
-const DURATIONS: Record<string, number> = { idle: 4, claw: 1.8, maul: 2.2, whirl: 2.1, howl: 3, leap: 2.4, rake: 1.8, hurt: 0.7, death: 3.2 };
+const DURATIONS: Record<string, number> = { idle: 4, walk: 1.2, claw: 1.8, maul: 2.2, whirl: 2.1, howl: 3, leap: 2.4, rake: 1.8, hurt: 0.7, death: 3.2 };
 
 describe('werewolf-boss-data.ts', () => {
   it('matches the build constants and clip table', () => {
     expect(DATA_HEIGHT).toBe(WEREWOLF_HEIGHT_M);
     expect(WEREWOLF_HEIGHT_M).toBe(6.5);
     expect(Object.keys(WEREWOLF_CLIPS).sort()).toEqual([...CLIP_ORDER].sort());
-    expect(WEREWOLF_CLIPS.idle.loop).toBe(true);
+    expect(WEREWOLF_CLIPS.idle.loop).toBe(true); expect(WEREWOLF_CLIPS.walk.loop).toBe(true); expect(WEREWOLF_CLIPS.walk.stride!).toBeGreaterThan(1);
     for (const k of Object.keys(WEREWOLF_CLIPS)) {
       const c = (WEREWOLF_CLIPS as Record<string, { loop: boolean; duration: number }>)[k];
-      if (k !== 'idle') expect(c.loop).toBe(false);
+      if (k !== 'idle' && k !== 'walk') expect(c.loop).toBe(false);
       expect(c.duration).toBeCloseTo(DURATIONS[k], 2);
     }
     expect(WEREWOLF_CLIPS.leap.takeoff!).toBeLessThan(WEREWOLF_CLIPS.leap.impact!);
@@ -79,7 +79,7 @@ describe.skipIf(!have)('werewolf glb files', () => {
         }
         expect(bad).toBe(0);
       });
-      it('has the nine clips by name, in order, at 30 fps, with continuous shortest-path quaternions; idle loops', () => {
+      it('has the ten clips by name, in order, at 30 fps, with continuous shortest-path quaternions; idle loops', () => {
         expect(j.animations.map((a: { name: string }) => a.name)).toEqual(CLIP_ORDER);
         for (const a of j.animations) {
           let dur = 0;
@@ -94,9 +94,11 @@ describe.skipIf(!have)('werewolf glb files', () => {
             for (let f = 1; f < o.length / 4; f++) { let d = 0; for (let c = 0; c < 4; c++) d += o[f * 4 + c] * o[(f - 1) * 4 + c]; expect(d).toBeGreaterThanOrEqual(0); }
           }
         }
-        const a = poser.posed('idle', 0), b = poser.posed('idle', poser.anims.get('idle').duration);
-        let md = 0; for (let i = 0; i < a.length; i++) md = Math.max(md, Math.abs(a[i] - b[i]));
-        expect(md).toBeLessThan(2e-3);
+        for (const loopName of ['idle', 'walk']) {
+          const a = poser.posed(loopName, 0), b = poser.posed(loopName, poser.anims.get(loopName).duration);
+          let md = 0; for (let i = 0; i < a.length; i++) md = Math.max(md, Math.abs(a[i] - b[i]));
+          expect(md, loopName).toBeLessThan(2e-3);
+        }
       });
       it('stands 6.5 m tall (soles to the tops of the ears) on y = 0, facing +Z', () => {
         const P = readAccessor(j, bin, prim.attributes.POSITION).data, J = readAccessor(j, bin, prim.attributes.JOINTS_0).data, W = readAccessor(j, bin, prim.attributes.WEIGHTS_0).data;
@@ -161,6 +163,13 @@ describe.skipIf(!have)('werewolf glb files', () => {
         const r = at('rake', WEREWOLF_CLIPS.rake.release!);
         expect(p(r, 'LeftHand').z).toBeGreaterThan(p(r, 'Hips').z + 1.5);
         expect(p(r, 'LeftHand').y).toBeLessThan(3.2);
+      });
+      it('walk: the feet alternate (one forward while the other is back), a foot lifts, the body keeps moving up and down', () => {
+        const p = (W: THREE.Matrix4[], n: string) => poser.jointPos(W, n), w = (t: number) => poser.world('walk', t);
+        const A = w(0), B = w(0.6);
+        expect(p(A, 'LeftFoot').z - p(A, 'RightFoot').z).toBeGreaterThan(1); expect(p(B, 'RightFoot').z - p(B, 'LeftFoot').z).toBeGreaterThan(1);
+        let hi = -1e9, lo = 1e9, lift = 0; for (let t = 0; t <= 1.2; t += 0.05) { const W = w(t), y = p(W, 'Hips').y; hi = Math.max(hi, y); lo = Math.min(lo, y); lift = Math.max(lift, p(W, 'LeftFoot').y, p(W, 'RightFoot').y); }
+        expect(hi - lo).toBeGreaterThan(0.04); expect(lift).toBeGreaterThan(0.3);
       });
       it('loads with three GLTFLoader (no extensions)', async () => {
         const copy = JSON.parse(JSON.stringify(j));

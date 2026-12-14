@@ -1,4 +1,4 @@
-// The nine Werewolf clips, authored as keyframed poses.
+// The ten Werewolf clips, authored as keyframed poses.
 // A pose is { Bone: [rx, ry, rz] (degrees, world-axis deltas: +X = the figure's left, +Y up, +Z forward), hips: [dx, dy, dz] (metres from the bind hips position),
 // legL / legR: [w, fx, fy, fz, rx, ry, rz] (IK weight 0..1, ankle offset from its bind position, the foot's world orientation; default planted, w = 1),
 // armL / armR: [w, x, y, z] (IK weight, absolute wrist target; default off) }.
@@ -49,7 +49,7 @@ export function poseAt(keys, t) {
 }
 
 /** Build the finished clip from a pose function pose(t) -> { rot, hips, ik }; `lift(t)` adds height above the ground contact. */
-export function bakePose(rig, poseFn, duration, { loop = false, ground = 'clamp', info = {} } = {}) {
+export function bakePose(rig, poseFn, duration, { loop = false, ground = 'clamp', info = {}, hangRate = 1 } = {}) {
   const n = Math.round(duration * FPS) + 1, poses = [];
   const hips0 = rig.joints[0].p;
   for (let f = 0; f < n; f++) {
@@ -64,7 +64,7 @@ export function bakePose(rig, poseFn, duration, { loop = false, ground = 'clamp'
     }
     poses.push({ L, hips: new THREE.Vector3(hips0.x + p.hips[0], hips0.y + p.hips[1], hips0.z + p.hips[2]), ik });
   }
-  const fin = finishClip(rig, poses, { ground });
+  const fin = finishClip(rig, poses, { ground, hangRate });
   return { duration, loop, info, ...fin };
 }
 
@@ -196,6 +196,27 @@ const RAKE_KEYS = [
   [0, REST], [0.38, RAKE_WIND], [0.7, ov(RAKE_FAR, { armL: [1, 2.3, 2.4, 3.1], armR: [1, -2.3, 2.4, 3.1] })], [RAKE.release, RAKE_FAR], [1.2, RAKE_NEAR], [1.5, RAKE_REAR], [RAKE.dur, REST],
 ];
 
+// ───────── walk: a heavy hunched prowl, 1.2 s loop (two steps), root bob, arms swinging against the legs; planted feet slide back at WALK.stride m/s ─────────
+export const WALK = { dur: 1.2, reach: 0.9, lift: 0.5 };
+/** Metres per second the planted feet travel (the view scales the playback with the real ground speed): 2 * reach per half cycle. */
+export const WALK_STRIDE = (2 * WALK.reach) / (WALK.dur / 2);
+const walkFoot = (s) => {
+  const f = s - Math.floor(s);
+  if (f < 0.5) return [WALK.reach - 2 * WALK.reach * (f / 0.5), 0];                         // stance: slides back along the floor
+  const u = (f - 0.5) / 0.5; return [-WALK.reach + 2 * WALK.reach * smooth(0, 1, u), WALK.lift * sin(Math.PI * u) ** 1.3];   // swing: up and forward
+};
+const walkPose = (t) => {
+  const p = t / WALK.dur, a = p * TAU, c1 = cos(a), s1 = sin(a), c2 = cos(2 * a);
+  const [zl, yl] = walkFoot(p), [zr, yr] = walkFoot(p + 0.5);
+  const leg = (z, y, side) => [1, 0.12 * side * (y > 0.02 ? -1 : 0), y, z, 0, 0, 0];
+  const rot = add(
+    { Hips: [3 * c2, -7 * s1, 3 * s1], Neck: [6, 7 * s1, 0], Head: [-14, 6 * s1, -2 * s1], LeftEar1: [0, 0, 5 * sin(2 * a + 1)], RightEar1: [0, 0, -5 * sin(2 * a + 2)],
+      LeftShoulder: [0, 0, 3 + 2 * c1], RightShoulder: [0, 0, -3 - 2 * c1],
+      LeftArm: [24 * c1 - 6, 0, 9], RightArm: [-24 * c1 - 6, 0, -9], LeftForeArm: [-18 - 10 * Math.max(0, -c1), 0, 0], RightForeArm: [-18 - 10 * Math.max(0, c1), 0, 0] },
+    spine(16, 9 * s1, -3 * s1), bothClaws(-14));
+  return { rot, hips: [0.1 * s1, -0.42 + 0.07 * (1 - c2) * 0.5 * 2, 0.32 + 0.04 * c2], ik: { legL: leg(zl, yl, 1), legR: leg(zr, yr, -1), ...IKOFF } };
+};
+
 // ───────── hurt: a 0.7 s flinch ─────────
 const HURT_BACK = add({ hips: [0, -0.15, -0.5], Hips: [-8, 4, 3], Neck: [-8, -4, 0], Head: [-22, -8, 0], LeftEar1: [0, 0, 18], RightEar1: [0, 0, -18] }, spine(-14, 6, 0),
   { RightShoulder: [0, 0, -8], RightArm: [14, 0, -22], LeftShoulder: [0, 0, 8], LeftArm: [20, 0, 34], LeftForeArm: [-20, 0, 0], RightForeArm: [-14, 0, 0] }, bothClaws(-25));
@@ -212,6 +233,7 @@ export function authoredClips(rig) {
   const out = {};
   const wrap = (keys) => (t) => poseAt(keys, t);
   out.idle = bakePose(rig, idlePose, 4, { loop: true });
+  out.walk = bakePose(rig, walkPose, WALK.dur, { loop: true, hangRate: 4 / WALK.dur, info: { stride: +WALK_STRIDE.toFixed(3) } });
   out.claw = bakePose(rig, wrap(CLAW_KEYS), CLAW.dur, { info: { impact: CLAW.impact } });
   out.maul = bakePose(rig, wrap(MAUL_KEYS), MAUL.dur, { info: { impact: MAUL.impact } });
   out.whirl = bakePose(rig, whirlPose, WHIRL.dur, { info: { impact: +((WHIRL.spin0 + WHIRL.spin1) / 2).toFixed(3) } });

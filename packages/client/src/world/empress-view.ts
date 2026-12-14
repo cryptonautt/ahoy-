@@ -7,17 +7,24 @@
 //   * lights: ground sigils pulsing at every mark during a telegraph, orbs rising from her hands, hovering, then flying to the marks and
 //     bursting at the strike; the nova is a charging core and a spreading shock ring. At most two dynamic lights (aura + one flash);
 //   * defeat: she shudders, stops beating, the light drains and she dissolves downward into motes.
+//   * roaming: the server floats her round the arena (x/z in every message, `pos` events at 5 Hz): BossFollower (boss-motion.ts) glides her there, she
+//     leans into the glide and beats her wings harder with speed, keeps her hem over the floor / under the roof of wherever she is, and every effect is
+//     drawn at her live position; a successful hit flashes her white for ~0.12 s (no stagger);
+//   * feather_volley (her ranged skill): wing-flare cast + crack sigils on the marks, then black feathers fly from her along the lines and land as
+//     feather spikes at the strike.
 // Sizes: EMPRESS_SCALE (empress-motion.ts) is the one knob; the effect decorations scale with it, the danger radii come from the server.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { caveRoofY, EMPRESS_ID, type CaveDef, type IslandsRuntimeS2C } from '@ahoy/shared';
+import { caveFloorY, caveRoofY, EMPRESS_ID, type CaveDef, type IslandsRuntimeS2C } from '@ahoy/shared';
 import type { Quality } from '../state/store';
+import { BossFollower, HitFlash, tookHit } from './boss-motion';
 import { arenaAnchors } from './cave-arena';
-import { ARENA_WALL_MARGIN, EMPRESS_HEIGHT, EMPRESS_SCALE, approach, castEnvelope, clipWeights, empressFloat, hoverHeight, idleFlapWeight, orbPosition, planBossEvent, smooth01, turnToward, type BossEventLike, type Float, type V3 } from './empress-motion';
+import { ARENA_WALL_MARGIN, EMPRESS_HEIGHT, EMPRESS_SCALE, approach, castEnvelope, clipWeights, empressFloat, featherAt, featherFlights, hoverHeight, idleFlapWeight, moveFlap, moveLean, orbPosition, planBossEvent, smooth01, spikeEnvelope, turnToward, type BossEventLike, type Float, type V3 } from './empress-motion';
 
 export { EMPRESS_SCALE } from './empress-motion';
 export const EMPRESS_URLS: Record<Quality, string> = { low: '/models/boss/empress-low.glb', medium: '/models/boss/empress.glb', high: '/models/boss/empress.glb' };
-export const EMPRESS_TIERS: Record<Quality, { motes: number; light: boolean }> = { low: { motes: 14, light: false }, medium: { motes: 36, light: true }, high: { motes: 60, light: true } };
+export const EMPRESS_TIERS: Record<Quality, { motes: number; light: boolean; feathers: number }> = { low: { motes: 14, light: false, feathers: 5 }, medium: { motes: 36, light: true, feathers: 10 }, high: { motes: 60, light: true, feathers: 15 } };
+const MAX_SPIKES = 6;
 const MAX_ORBS = 8, MAX_SIGILS = 6;
 const GOLD = new THREE.Color(1.0, 0.85, 0.55), VIOLET = new THREE.Color(0.55, 0.3, 1.0), AURA = new THREE.Color(0.45, 0.4, 1.0);
 
@@ -63,6 +70,8 @@ void main(){
 
 interface Orb { sprite: THREE.Sprite; stage: 'off' | 'rise' | 'hold' | 'fly' | 'burst'; u: number; t: number; dur: number; hand: V3; hover: V3; mark: V3; handIdx: 0 | 1 }
 interface Sigil { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t: number; dur: number; r: number; on: boolean; fade: number }
+interface Feather { mesh: THREE.Mesh; f: ReturnType<typeof featherFlights>[number] | null; t: number; on: boolean }
+interface Spike { mesh: THREE.Mesh; age: number; on: boolean }
 interface Burst { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; dur: number; r0: number; r1: number; on: boolean }
 
 export class EmpressView {
@@ -85,6 +94,8 @@ export class EmpressView {
   private orbs: Orb[] = []; private sigils: Sigil[] = []; private bursts: Burst[] = [];
   private core: THREE.Sprite; private coreK = 0; private coreTarget = 0;
   private dying = -1; private dead = false; private alpha = 1;
+  private follow = new BossFollower(); private hitFlash = new HitFlash(0.12); private hp = 1; private hpSeen = false; private moveW = 0;
+  private feathers: Feather[] = []; private spikes: Spike[] = [];
   private unsub: (() => void) | null = null;
   private disposed = false;
   private tmp = new THREE.Vector3();
@@ -97,7 +108,7 @@ export class EmpressView {
     this.floor = an?.centre.y ?? 0;
     const gap = caveRoofY(cave, cx, cz) - this.floor;
     this.hover = hoverHeight(gap);
-    this.anchor.set(cx, this.floor, cz);
+    this.anchor.set(cx, this.floor, cz); this.follow.place(cx, cz);
     const tier = EMPRESS_TIERS[quality];
     // aura, motes
     if (tier.light) { this.light = new THREE.PointLight(AURA, 0, 12 * EMPRESS_SCALE, 1.6); this.light.castShadow = false; this.group.add(this.light); this.flash = new THREE.PointLight(GOLD, 0, 14, 1.8); this.group.add(this.flash); }
@@ -122,6 +133,15 @@ export class EmpressView {
       const mat = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0 }); this.owned.push(mat);
       const mesh = new THREE.Mesh(rg, mat); mesh.rotation.x = -Math.PI / 2; mesh.visible = false; mesh.renderOrder = 5; this.group.add(mesh);
       this.bursts.push({ mesh, mat, t: 0, dur: 0.6, r0: 1, r1: 3, on: false });
+    }
+    {   // black feathers and the dark spikes they leave
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0.7, 0.13, 0, -0.1, 0, 0, -0.7, -0.13, 0, -0.1]), 3)); fg.setIndex([0, 1, 3, 1, 2, 3]); this.owned.push(fg);
+      const fm = new THREE.MeshBasicMaterial({ color: 0x07050d, side: THREE.DoubleSide }); this.owned.push(fm);
+      for (let i = 0; i < tier.feathers; i++) { const mesh = new THREE.Mesh(fg, fm); mesh.visible = false; mesh.frustumCulled = false; this.group.add(mesh); this.feathers.push({ mesh, f: null, t: 0, on: false }); }
+      const sg2 = new THREE.ConeGeometry(0.45, 1, 6); sg2.translate(0, 0.5, 0); this.owned.push(sg2);
+      const sm2 = new THREE.MeshBasicMaterial({ color: 0x1b1030 }); this.owned.push(sm2);
+      for (let i = 0; i < MAX_SPIKES; i++) { const mesh = new THREE.Mesh(sg2, sm2); mesh.visible = false; mesh.frustumCulled = false; this.group.add(mesh); this.spikes.push({ mesh, age: 0, on: false }); }
     }
     this.group.visible = false;
     if (canFetch()) void this.load();
@@ -163,16 +183,22 @@ export class EmpressView {
   onMessage(m: unknown): void {
     const r = m as IslandsRuntimeS2C;
     if (!r || r.t !== 'isl_boss' || r.boss !== EMPRESS_ID) return;
-    if (r.event) this.handle(r.event as BossEventLike);
+    const frac = r.maxHp > 0 ? r.hp / r.maxHp : 1;
+    this.follow.feed(r);
+    if (this.follow.snapped) this.group.position.set(this.follow.x, this.group.position.y, this.follow.z);
+    if (this.hpSeen && this.dying < 0 && tookHit(this.hp, frac, r.maxHp)) this.hitFlash.trigger();   // a hit: a white flash, no stagger
+    this.hp = frac; this.hpSeen = true;
+    if (r.event && (r.event as { t?: string }).t !== 'pos') this.handle(r.event as BossEventLike);
   }
   handle(ev: BossEventLike): void {
     const plan = planBossEvent(ev);
     this.group.visible = true;
     if (plan.flapBoost > 0) this.boost = Math.max(this.boost, plan.flapBoost);
     if (plan.cast) this.startCast();
-    for (const s of plan.sigils) this.addSigil(s.x, s.z, s.r, s.seconds, s.hand);
+    for (const s of plan.sigils) this.addSigil(s.x, s.z, s.r, s.seconds, s.hand, s.orb);
     if (plan.nova && !plan.strike) { this.coreTarget = 1; this.nova = { radius: plan.nova.radius, seconds: plan.nova.seconds, t: 0 }; }
-    if (plan.strike) this.strike(plan.marks, plan.nova?.radius ?? 0);
+    if (plan.strike && plan.feathers) this.featherVolley(plan.marks);
+    else if (plan.strike) this.strike(plan.marks, plan.nova?.radius ?? 0);
     if (plan.defeat && this.dying < 0) { this.dying = 0; this.coreTarget = 0; }
   }
   private nova: { radius: number; seconds: number; t: number } | null = null;
@@ -186,10 +212,11 @@ export class EmpressView {
     if (h) return h.getWorldPosition(out);
     return out.set(this.group.position.x + (i ? -1 : 1) * 1.5 * EMPRESS_SCALE, this.group.position.y + 0.6 * EMPRESS_HEIGHT, this.group.position.z);
   }
-  private addSigil(x: number, z: number, r: number, seconds: number, hand: 0 | 1): void {
+  private addSigil(x: number, z: number, r: number, seconds: number, hand: 0 | 1, orb = true): void {
     const s = this.sigils.find(q => !q.on) ?? this.sigils[0];
     const y = this.floorAt(x, z) + 0.08;
     s.on = true; s.t = 0; s.dur = Math.max(0.3, seconds); s.r = r; s.fade = 1; s.mesh.position.set(x, y, z); s.mesh.scale.setScalar(r * 1.15); s.mesh.visible = true;
+    if (!orb) return;
     const o = this.orbs.find(q => q.stage === 'off'); if (!o) return;
     const h = this.handPos(hand, this.tmp);
     o.handIdx = hand; o.hand = [h.x, h.y, h.z]; o.mark = [x, y + 0.5, z];
@@ -197,7 +224,20 @@ export class EmpressView {
     o.hover = [h.x + (hand ? -1 : 1) * 0.8 * EMPRESS_SCALE, h.y + up, h.z + 0.4];
     o.stage = 'rise'; o.t = 0; o.dur = Math.max(0.35, seconds * 0.55); o.sprite.visible = true;
   }
-  private floorAt(_x: number, _z: number): number { return this.floor; }
+  private floorAt(x: number, z: number): number {
+    try { const y = caveFloorY(this.cave, x, z); return Number.isFinite(y) ? y : this.anchor.y; } catch { return this.anchor.y; }
+  }
+  /** The volley: black feathers leave her chest, fly along the crack lines and stand as feather spikes on the marks. */
+  private featherVolley(marks: { x: number; z: number }[]): void {
+    const g = this.group.position, launch: V3 = [g.x + Math.sin(this.yaw) * 1.2 * EMPRESS_SCALE, g.y + 0.55 * EMPRESS_HEIGHT, g.z + Math.cos(this.yaw) * 1.2 * EMPRESS_SCALE];
+    const flights = featherFlights({ x: g.x, z: g.z }, launch, marks, this.floor);
+    flights.forEach((f, i) => { const fe = this.feathers.find(q => !q.on) ?? this.feathers[i % Math.max(1, this.feathers.length)]; if (!fe) return; fe.on = true; fe.f = f; fe.t = -f.delay; fe.mesh.visible = false; });
+    this.flashK = Math.max(this.flashK, 0.6); this.boost = Math.max(this.boost, 1.2);
+  }
+  private feathersLand(x: number, y: number, z: number): void {
+    const sp = this.spikes.find(q => !q.on); if (sp) { sp.on = true; sp.age = 0; sp.mesh.position.set(x, y - 0.1, z); sp.mesh.rotation.set(0, (x * 7.3 + z * 3.1) % 6.28, 0); sp.mesh.visible = true; }
+    this.burstAt(x, y + 0.1, z, 1.6, 0.45);
+  }
   private strike(marks: { x: number; z: number }[], novaR: number): void {
     marks.forEach((m, k) => {
       const o = this.orbs.find(q => q.mark[0] === m.x && q.mark[2] === m.z && (q.stage === 'rise' || q.stage === 'hold')) ?? this.orbs.find(q => q.stage === 'rise' || q.stage === 'hold');
@@ -217,17 +257,24 @@ export class EmpressView {
     if (this.disposed || this.dead) return;
     void daylight;
     const g = this.group;
-    // float, face the nearest player
-    empressFloat(t, 4, this.fl);
+    // roaming: glide to the server's position, float over the floor there (hem under the roof there), face the heading
+    if (this.dying < 0) this.follow.update(dt, 3.5);
+    const fx = this.follow.x, fz = this.follow.z;
+    this.floor += (this.floorAt(fx, fz) - this.floor) * Math.min(1, dt * 6);
+    this.moveW += ((this.dying < 0 ? Math.min(1, this.follow.speed / 3.5) : 0) - this.moveW) * Math.min(1, dt * 4);
+    empressFloat(t, 1.6, this.fl);
     const shudder = this.dying >= 0 ? Math.sin(t * 38) * 0.18 * Math.max(0, 1 - this.dying / 1.2) : 0;
     const sink = this.dying >= 0 ? smooth01((this.dying - 0.8) / 3.2) * (this.hover + 0.4 * EMPRESS_HEIGHT) : 0;
-    g.position.set(this.anchor.x + this.fl.x + shudder, this.floor + this.hover + this.fl.y - sink, this.anchor.z + this.fl.z + shudder * 0.7);
-    if (own) this.yaw = turnToward(this.yaw, Math.atan2(own.x - g.position.x, own.z - g.position.z), 0.9, dt);
+    let hem = this.floor + this.hover;
+    try { hem = Math.max(this.floor + 0.5, Math.min(hem, caveRoofY(this.cave, fx, fz) - EMPRESS_HEIGHT - 1.5)); } catch { /* no roof data: keep the default hover */ }
+    g.position.set(fx + this.fl.x + shudder, hem + this.fl.y - sink, fz + this.fl.z + shudder * 0.7);
+    if (this.dying < 0 && this.follow.wanted !== null) this.yaw = this.follow.yaw;
+    else if (own) this.yaw = turnToward(this.yaw, Math.atan2(own.x - g.position.x, own.z - g.position.z), 0.9, dt);
     g.rotation.set(0, 0, 0);
-    if (this.asset) { this.asset.rotation.set(this.fl.pitch, this.yaw, this.fl.roll, 'YXZ'); }
+    if (this.asset) { this.asset.rotation.set(this.fl.pitch + moveLean(3.5) * this.moveW, this.yaw, this.fl.roll, 'YXZ'); }
     // clips
     this.boost = Math.max(0, this.boost - dt);
-    const target = this.dying >= 0 ? 0 : Math.min(1, idleFlapWeight(t) + (this.boost > 0 ? 0.35 : 0));
+    const target = this.dying >= 0 ? 0 : Math.min(1, idleFlapWeight(t) + (this.boost > 0 ? 0.35 : 0) + moveFlap(this.follow.speed));
     this.wf = approach(this.wf, target, this.dying >= 0 ? 0.8 : 0.22, dt);   // 0.22 / s: a gradual change, never a snap
     let cw = 0;
     const ca = this.acts.cast;
@@ -235,15 +282,21 @@ export class EmpressView {
     if (this.mixer) {
       const w = clipWeights(this.wf, cw);
       this.acts.hover?.setEffectiveWeight(w.hover); this.acts.flap?.setEffectiveWeight(w.flap); ca?.setEffectiveWeight(w.cast);
-      this.mixer.update(dt * (this.dying >= 0 ? Math.max(0.2, 1 - this.dying * 0.4) : 1));
+      this.mixer.update(dt * (this.dying >= 0 ? Math.max(0.2, 1 - this.dying * 0.4) : 1 + 0.7 * this.moveW));   // wings beat faster the faster she glides
     }
     // death: dissolve
     if (this.dying >= 0) {
       this.dying += dt;
       this.alpha = 1 - smooth01((this.dying - 0.9) / 3.0);
       for (const m of this.mats) { m.transparent = true; m.opacity = this.alpha; m.needsUpdate = false; }
-      this.rimU.uRim.value = this.alpha;
+      this.rimU.uRim.value = this.alpha; this.hitFlash.update(dt);
       if (this.dying > 4.2) { this.dead = true; g.visible = false; if (this.light) this.light.intensity = 0; return; }
+    }
+    // successful-hit flash: a white emissive pulse on her material (no movement)
+    if (this.dying < 0) {
+      const k = this.hitFlash.update(dt);
+      for (const m of this.mats) { const sm = m as THREE.MeshStandardMaterial; if (sm.emissive) { sm.emissive.setRGB(0.078 + 0.9 * k, 0.063 + 0.9 * k, 0.165 + 0.9 * k); sm.emissiveIntensity = 1 + 0.8 * k; } }
+      this.rimU.uRim.value = this.alpha * (1 + 1.2 * k);
     }
     // aura light + motes
     const pulse = 0.85 + 0.15 * Math.sin(t * 1.7);
@@ -306,6 +359,22 @@ export class EmpressView {
       if (k >= 1) { b.on = false; b.mesh.visible = false; continue; }
       b.mesh.scale.setScalar(b.r0 + (b.r1 - b.r0) * (1 - Math.pow(1 - k, 2.2)));
       b.mat.opacity = (1 - k) * 0.95; b.mat.color.copy(GOLD).lerp(VIOLET, k);
+    }
+    // feathers in flight, then the spikes they leave
+    for (const fe of this.feathers) {
+      if (!fe.on || !fe.f) continue;
+      fe.t += dt;
+      if (fe.t < 0) continue;
+      const u = fe.t / fe.f.dur;
+      if (u >= 1) { fe.on = false; fe.mesh.visible = false; this.feathersLand(fe.f.to[0], this.floor, fe.f.to[2]); continue; }
+      const p = featherAt(fe.f, u), q = featherAt(fe.f, Math.min(1, u + 0.05));
+      fe.mesh.visible = true; fe.mesh.position.set(p[0], p[1], p[2]); fe.mesh.lookAt(q[0], q[1], q[2]); fe.mesh.rotateZ(u * 9); fe.mesh.scale.setScalar(EMPRESS_SCALE * 1.5);
+    }
+    for (const sp of this.spikes) {
+      if (!sp.on) continue;
+      sp.age += dt; const e = spikeEnvelope(sp.age);
+      if (sp.age > 1) { sp.on = false; sp.mesh.visible = false; continue; }
+      sp.mesh.scale.set(EMPRESS_SCALE * 0.9, Math.max(0.01, e * 2.4 * EMPRESS_SCALE), EMPRESS_SCALE * 0.9);
     }
     // the shared flash light
     this.flashK = approach(this.flashK, 0, 3, dt);

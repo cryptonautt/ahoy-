@@ -30,10 +30,10 @@ describe('Gorrak, the Mound King: data', () => {
     expect(K.attacks.ground_pound).toMatchObject({ telegraph: 1.3, damage: 12, recover: 1.8 });
     expect(K.attacks.swipe).toMatchObject({ damage: 11, knockback: 3 });
     expect(K.attacks.seize).toMatchObject({ telegraph: 1.2, radius: 2.4, damage: 10, knockback: 6, marks: { kind: 'lock', count: 1 } });
-    expect(K.attacks.boulder_hurl).toMatchObject({ telegraph: 1.4, radius: 2.6, damage: 13, marks: { kind: 'lock', count: 2 } });
+    expect(K.attacks.boulder_hurl).toMatchObject({ telegraph: 1.5, radius: 2.6, damage: 12, marks: { kind: 'lock', count: 3 }, landing: { radius: 4.5, damage: 12 } });
     expect(K.attacks.rampage).toMatchObject({ damage: 14, chain: 'ground_pound', landing: { radius: 5 }, marks: { count: 2 } });
     expect(K.phases.map(p => p.below)).toEqual([1, 0.65, 0.3]);
-    expect(K.phases[0]!.attacks).not.toContain('boulder_hurl'); expect(K.phases[1]!.attacks).toContain('boulder_hurl'); expect(K.phases[2]!.attacks).toContain('rampage');
+    expect(K.phases[0]!.attacks).toContain('boulder_hurl'); expect(K.phases[1]!.attacks).toContain('boulder_hurl'); expect(K.phases[2]!.attacks).toContain('rampage');
     expect(K.rise.sec).toBe(7);
   });
   it('rewards: world and player flag, 350 gold, guaranteed drops and a rolled table', () => {
@@ -66,19 +66,22 @@ describe('the eruption (rising mode)', () => {
 });
 
 describe('Gorrak attacks', () => {
-  const players = [{ x: 8, z: 0 }, { x: -9, z: 3 }];
-  it('phase 1 uses only pound, seize and swipe; the seize marks the nearest player', () => {
-    const { ev } = run(40, ctx(players));
-    const names = new Set(tels(ev).map(t => t.attack)); expect([...names].every(n => ['ground_pound', 'seize', 'swipe'].includes(n))).toBe(true); expect(names.has('seize')).toBe(true);
-    const sz = tels(ev).find(t => t.attack === 'seize')!; expect(sz.marks).toHaveLength(1); expect(sz.rMark).toBe(2.4); expect(sz.marks![0]).toEqual({ x: 8, z: 0 }); expect(sz.seconds).toBe(1.2);
+  const players = [{ x: 8, z: 0 }, { x: -9, z: 3 }];   // beyond his reach (6.6 m): boulders
+  const closePlayers = [{ x: 6, z: 0 }, { x: -9, z: 3 }];   // the nearest is within reach: his melee list (the boulder only now and then)
+  it('phase 1 uses pound, seize and swipe (the boulder only now and then); the seize marks the nearest player', () => {
+    const { ev } = run(60, ctx(closePlayers));
+    const names = new Set(tels(ev).map(t => t.attack)); expect([...names].every(n => ['ground_pound', 'seize', 'swipe', 'boulder_hurl'].includes(n))).toBe(true); expect(names.has('seize')).toBe(true);
+    expect(tels(ev).filter(t => t.attack === 'boulder_hurl').length).toBeLessThan(tels(ev).length / 3);
+    const sz = tels(ev).find(t => t.attack === 'seize')!; expect(sz.marks).toHaveLength(1); expect(sz.rMark).toBe(2.4); expect(sz.marks![0]).toEqual({ x: 6, z: 0 }); expect(sz.seconds).toBe(1.2);
     const st = strikes(ev).find(t => t.attack === 'seize')!; expect(st.knock).toBe(6); expect(st.damage).toBe(10);
     expect(strikes(ev).find(t => t.attack === 'swipe')!.knock).toBe(3);
     expect(strikes(ev).find(t => t.attack === 'ground_pound')).toMatchObject({ radius: 8, damage: 12 });
   });
-  it('phase 2 adds boulder_hurl with two marks on the two nearest players', () => {
+  it('boulder_hurl (ranged, any phase): three marks on the nearest players and a landing burst round the last', () => {
     const { ev } = run(60, ctx(players), 0.6);
-    const b = tels(ev).find(t => t.attack === 'boulder_hurl')!; expect(b.seconds).toBe(1.4); expect(b.marks).toHaveLength(2); expect(b.rMark).toBe(2.6);
-    expect(b.marks).toEqual([{ x: 8, z: 0 }, { x: -9, z: 3 }]); expect(strikes(ev).find(t => t.attack === 'boulder_hurl')!.damage).toBe(13);
+    const b = tels(ev).find(t => t.attack === 'boulder_hurl')!; expect(b.seconds).toBe(1.5); expect(b.marks).toHaveLength(3); expect(b.rMark).toBe(2.6);
+    expect(b.marks!.slice(0, 2)).toEqual([{ x: 8, z: 0 }, { x: -9, z: 3 }]); expect(b.landing).toEqual({ ...b.marks![2]!, radius: 4.5 });
+    expect(strikes(ev).find(t => t.attack === 'boulder_hurl')).toMatchObject({ damage: 12, landing: { radius: 4.5, damage: 12 } });
     expect(tels(ev).some(t => t.attack === 'rampage')).toBe(false);
   });
   it('phase 3 rampage: marks on two players, a landing burst round the last mark, chained into ground_pound', () => {

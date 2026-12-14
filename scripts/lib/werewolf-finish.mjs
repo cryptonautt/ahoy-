@@ -5,9 +5,10 @@ import { HANG, evalPose } from './werewolf-fk.mjs';
 
 /**
  * poses: [{ L, hips, ik }] one per frame. Returns { n, tracks: Map(joint -> Float32Array(n * 4)), hips: Float32Array(n * 3), lowest: min height of any probe vertex }.
+ * hangRate: speed of the strap / chain sway clock (a loop of d s passes 4 / d so that the sway, which repeats every 4 s, loops with it).
  * ground: 'clamp' raises the whole body when anything would sink below y = 0; 'exact' puts the lowest probe on y = 0 every frame.
  */
-export function finishClip(rig, poses, { ground = 'clamp' } = {}) {
+export function finishClip(rig, poses, { ground = 'clamp', hangRate = 1 } = {}) {
   const n = poses.length, probeIdx = []; for (let v = 0; v < rig.mesh.V; v++) probeIdx.push(v);
   const bp = new Float32Array(probeIdx.length * 3), pj = new Uint8Array(probeIdx.length * 4), pw = new Uint8Array(probeIdx.length * 4);
   probeIdx.forEach((v, k) => { bp.set(rig.mesh.pos.subarray(v * 3, v * 3 + 3), k * 3); pj.set(rig.mesh.jnt.subarray(v * 4, v * 4 + 4), k * 4); pw.set(rig.mesh.wts.subarray(v * 4, v * 4 + 4), k * 4); });
@@ -18,7 +19,7 @@ export function finishClip(rig, poses, { ground = 'clamp' } = {}) {
   const isHang = new Uint8Array(probeIdx.length);
   probeIdx.forEach((v, k) => { isHang[k] = HANG.test(rig.names[rig.mesh.jnt[v * 4]]) ? 1 : 0; });
   const lows = (sk) => { let lo = 1e9, lh = 1e9; for (let k = 0; k < isHang.length; k++) { const y = sk[k * 3 + 1]; if (isHang[k]) lh = Math.min(lh, y); else lo = Math.min(lo, y); } return [lo, lh]; };
-  const evalAt = (pose, f, hang) => { pose.hang = hang; const e = evalPose(rig, rig.limbs, pose, f / FPS); return { ...e, sk: skinVertices(rig, bp, pj, pw, e.Rt, e.pos) }; };
+  const evalAt = (pose, f, hang) => { pose.hang = hang; const e = evalPose(rig, rig.limbs, pose, f / FPS * hangRate); return { ...e, sk: skinVertices(rig, bp, pj, pw, e.Rt, e.pos) }; };
   let finLo;
   const raiseOf = (lo, mode) => (mode === 'exact' ? -lo : lo < 0 ? -lo : 0);
   for (let f = 0; f < n; f++) {

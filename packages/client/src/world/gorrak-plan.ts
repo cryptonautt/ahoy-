@@ -3,7 +3,7 @@
 //   * how the emerge clip is slaved to the pit's eruption clock (PitEruption's `pitEruptionState().t`: ONE clock, no second timer);
 //   * the visual hop of the rampage leap (the server keeps his body at the mound; the leap is a y arc + a short slide toward the landing);
 //   * the boulder: torn from the ground, held overhead, hurled in an arc so it lands at the strike;
-//   * the stage (hidden / emerging / live / dead) derived from the pit's state, and the hurt / frenzy rules from the latest message.
+//   * the stage (hidden / emerging / live / dead) derived from the pit's state, and the frenzy rule from the latest message (a hit is only a white flash: boss-motion.ts).
 import { GORILLA_BOSS_CLIPS, GORILLA_BOSS_EMERGE_DURATION } from './gorilla-boss';
 import { actionClipTime, actionFinished, smooth01, type ClipTiming } from './hushwater-fight';
 
@@ -37,6 +37,10 @@ const PLANS: Record<string, AttackPlan> = {
   boulder_hurl: { attack: 'boulder_hurl', clip: 'slam', fx: 'boulder', early: BOULDER_FLIGHT.clip },
   rampage: { attack: 'rampage', clip: 'leap', fx: 'rampage', early: 0 },
 };
+/** Boulders thrown at once (one per lock mark). */
+export const MAX_BOULDERS = 3;
+/** Side of the boulder `i` relative to his facing: left, right, then over the middle. */
+export const boulderSide = (i: number): -1 | 0 | 1 => ([-1, 1, 0] as const)[i % 3]!;
 /** The plan for an `isl_boss` attack id; null for 'intro' and anything unknown. */
 export const planAttack = (attack: string | undefined): AttackPlan | null => (attack && PLANS[attack]) || null;
 /** The clip's impact moment (clip seconds) and its length. */
@@ -130,12 +134,6 @@ export function stageOf(pit: PitSnapshot | null): Stage {
 export const emergeDone = (pit: PitSnapshot | null): boolean => !!pit && (pit.phase !== 'erupting' || pit.t >= EMERGE_END);
 
 // ───────── message rules ─────────
-/** Seconds between two flinches. */
-export const HURT_COOLDOWN = 1.3;
-/** A flinch is due when hp fell by more than 1.2 % of max, he is alive, no flinch is cooling down, and nothing that must not be interrupted is playing. */
-export function shouldFlinch(prevFrac: number, frac: number, sinceLast: number, busy: boolean): boolean {
-  return frac > 0 && frac < prevFrac - 0.012 && sinceLast > HURT_COOLDOWN && !busy;
-}
 /** Frenzy (red eyes, steam, embers) from the phase number: phase 3 while alive. */
 export const frenzyTarget = (phase: number, alive: boolean): number => (alive && phase >= 3 ? 1 : 0);
 /** Yaw (radians; forward = (sin, cos)) from the mound toward (dx, dz), or `fallback` when the point is on top of it. */

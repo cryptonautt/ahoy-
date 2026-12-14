@@ -21,6 +21,7 @@ export function bossHud(m: BossMsg, prev: BossHud | null): BossHud {
     case 'strike': return { ...base, banner: '✸ STRIKE', tone: 'warn' };
     case 'phase': return { ...base, banner: `◆ ${e.cue}`, tone: 'open' };
     case 'defeated': return { ...base, pct: 0, hpText: `0 / ${m.maxHp}`, banner: `✔ ${e.text}`, tone: 'dead' };
+    case 'pos': return base;   // position / facing sample while the boss walks: no banner change
   }
 }
 

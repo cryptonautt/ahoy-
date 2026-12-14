@@ -6,7 +6,7 @@
 //      soles to the tops of the ears), the feet midpoint put on the origin, +Z forward; the low model is simplified with meshoptimizer to ~5 k triangles;
 //   2. the Biped skeleton is kept (names cleaned, the thighs hung on the hips, a Mouth joint added at the snout tip) with identity bind rotations, and the
 //      source's own skin weights (at most four influences) are used as they are (scripts/lib/werewolf-rig.mjs);
-//   3. nine clips are authored as keyframed poses with two-bone IK for the legs and arms (scripts/lib/werewolf-authored.mjs): idle, claw, maul, whirl, howl,
+//   3. ten clips are authored as keyframed poses with two-bone IK for the legs and arms (scripts/lib/werewolf-authored.mjs): idle, walk, claw, maul, whirl, howl,
 //      leap, rake, hurt, death. Rotation tracks are keyframe-reduced; the few welded bridges that would stretch in a clip are dropped (werewolf-mesh.mjs);
 //   4. the textures are shrunk with ffmpeg (2048 px colour, 1024 px normal map, 512 px eyes for the full model; 512 px colour only for the low one);
 //   5. the clip timings and a few sizes are written to packages/client/src/world/werewolf-boss-data.ts.
@@ -184,7 +184,7 @@ export function dataFile(prep, m) {
   const num = (x) => (Number.isInteger(x) ? String(x) : String(+x.toFixed(3)));
   const lines = CLIP_ORDER.map((n) => {
     const c = prep.clips[n], parts = [`duration: ${num(+(c.n > 1 ? (c.n - 1) / FPS : 0).toFixed(3))}`, `loop: ${LOOPS[n]}`];
-    for (const k of ['impact', 'release', 'takeoff', 'peak']) if (c.info?.[k] !== undefined) parts.push(`${k}: ${num(c.info[k])}`);
+    for (const k of ['impact', 'release', 'takeoff', 'peak', 'stride']) if (c.info?.[k] !== undefined) parts.push(`${k}: ${num(c.info[k])}`);
     return `  ${n}: { ${parts.join(', ')} },`;
   });
   const bones = Object.entries(BONES).map(([k, v]) => `${k}: '${v}'`).join(', ');
@@ -195,9 +195,9 @@ export function dataFile(prep, m) {
 /** Height of the boss model in metres, soles to the tops of the ears (the spikes on his back rise about 0.75 m higher). */
 export const WEREWOLF_HEIGHT_M = ${WEREWOLF_HEIGHT_M};
 export const WEREWOLF_URLS = { low: '/models/boss/werewolf-low.glb', medium: '/models/boss/werewolf.glb', high: '/models/boss/werewolf.glb' } as const;
-export interface WerewolfClipInfo { duration: number; loop: boolean; impact?: number; release?: number; takeoff?: number; peak?: number }
-/** impact: the claws / fists / body strike; release: the rake's claws are at the front; takeoff: the leap leaves the ground (its impact is the landing); peak: the howl's apex. */
-export const WEREWOLF_CLIPS: Record<'idle' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death', WerewolfClipInfo> = {
+export interface WerewolfClipInfo { duration: number; loop: boolean; impact?: number; release?: number; takeoff?: number; peak?: number; stride?: number }
+/** impact: the claws / fists / body strike; release: the rake's claws are at the front; takeoff: the leap leaves the ground (its impact is the landing); peak: the howl's apex; stride: the walk's planted-foot speed in m/s (its playback rate = ground speed / stride). */
+export const WEREWOLF_CLIPS: Record<'idle' | 'walk' | 'claw' | 'maul' | 'whirl' | 'howl' | 'leap' | 'rake' | 'hurt' | 'death', WerewolfClipInfo> = {
 ${lines.join('\n')}
 };
 /** Joint names of the skeleton the game attaches effects to. */

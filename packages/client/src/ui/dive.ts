@@ -7,6 +7,8 @@ import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { button, h, setHidden } from './dom';
 import { isTypingTarget } from './dom';
+import { keyMatches } from '../state/controls';
+import { keyHint } from '../state/controls';
 
 const STORAGE_KEY = 'ahoy.wildlife';
 const ANIMALS_KEY = 'ahoy.animals';
@@ -84,7 +86,7 @@ export class DiveUI {
     this.hint = h('div', 'dive-hint');
     this.tint = h('div', 'dive-tint');
     this.touchBtn = button('DIVE', 'dive-touch', () => this.toggleDive(), { 'aria-label': 'Dive or surface' });
-    this.logBtn = button('Wildlife', 'dive-log-btn ui-btn is-sm', () => this.setLogOpen(!this.logOpen), { title: 'Wildlife log (L)' });
+    this.logBtn = button('Wildlife', 'dive-log-btn ui-btn is-sm', () => this.setLogOpen(!this.logOpen), { title: `Wildlife log (${keyHint('ui.log')})` });
     this.log = h('div', 'dive-log', { role: 'dialog', 'aria-label': 'Wildlife log' });
     this.el = h('div', 'dive-root', null, this.tint, this.meter, this.hint, this.touchBtn, this.logBtn, this.log);
     for (const e of [this.meter, this.hint, this.tint, this.touchBtn, this.log]) setHidden(e, true);
@@ -99,8 +101,8 @@ export class DiveUI {
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
-    if (e.code === 'KeyL' && (this.store.mode === 'sea' || this.store.mode === 'lobby')) { this.setLogOpen(!this.logOpen); return; }
-    if (e.code === 'KeyV' && this.swimmer()) { e.preventDefault(); this.toggleDive(); }
+    if (keyMatches('ui.log', e.code) && (this.store.mode === 'sea' || this.store.mode === 'lobby')) { this.setLogOpen(!this.logOpen); return; }
+    if (keyMatches('water.dive', e.code) && this.swimmer()) { e.preventDefault(); this.toggleDive(); }
   };
 
   toggleDive(): void {
@@ -168,13 +170,13 @@ export class DiveUI {
       this.touchBtn.textContent = diving ? 'SURFACE' : 'DIVE';
     }
     // Running never tires you (no stamina bar): a one-time hint on first landing says how to run.
-    if (sw?.ashore && !this.runHinted) { this.runHinted = true; s.toast(this.coarse ? 'Tap RUN to run (tap it again to walk), or drag the stick well past its circle.' : 'Click RUN, or hold Shift, to run.', 'info'); }
+    if (sw?.ashore && !this.runHinted) { this.runHinted = true; s.toast(this.coarse ? 'Tap RUN to run (tap it again to walk), or drag the stick well past its circle.' : `Click RUN, or hold ${keyHint('onfoot.sprint')}, to run.`, 'info'); }
     let hint = '';
     if (sw && !sw.ashore) {
       const water = seabedDepth(sw.x, sw.z);
-      if (diving) hint = b4(snap?.you?.swimmer?.breath) ? 'Low on air: press V to surface!' : 'Press V to surface';
-      else if (inIslandShallows(sw.x, sw.z)) hint = water >= DIVE.minWater ? 'Safe island shallows: swim, or press V to dive' : 'Safe island shallows: look for fish and turtles';
-      else if (water >= DIVE.minWater && (snap?.you?.swimmer?.breath ?? DIVE.maxBreath) >= 5) hint = 'Press V to dive and look for wildlife';
+      if (diving) hint = b4(snap?.you?.swimmer?.breath) ? `Low on air: press ${keyHint('water.dive')} to surface!` : `Press ${keyHint('water.dive')} to surface`;
+      else if (inIslandShallows(sw.x, sw.z)) hint = water >= DIVE.minWater ? `Safe island shallows: swim, or press ${keyHint('water.dive')} to dive` : 'Safe island shallows: look for fish and turtles';
+      else if (water >= DIVE.minWater && (snap?.you?.swimmer?.breath ?? DIVE.maxBreath) >= 5) hint = `Press ${keyHint('water.dive')} to dive and look for wildlife`;
       else if (water < DIVE.minWater) hint = 'Too shallow to dive here';
     } else if (sw?.ashore) hint = isl ? `Ashore on ${isl.name}` : 'Ashore';
     this.hint.textContent = hint;
@@ -205,7 +207,7 @@ export class DiveUI {
       const an = ANIMALS[id], got = this.knownAnimals.has(id);
       const dot = h('span', 'dive-dot'); dot.style.background = got ? an.color : '#3a4650';
       return h('li', got ? 'is-found' : '', null, dot, h('div', null, null, h('b', null, null, got ? an.name : '???'),
-        h('small', null, null, got ? an.blurb : `Look in ${ANIMAL_HABITAT[an.habitat]}. Go ashore (F) and walk close.`)));
+        h('small', null, null, got ? an.blurb : `Look in ${ANIMAL_HABITAT[an.habitat]}. Go ashore (${keyHint('ship.primary')}) and walk close.`)));
     });
     this.log.replaceChildren(
       h('div', 'dive-log-head', null, h('b', null, null, 'Wildlife log'),

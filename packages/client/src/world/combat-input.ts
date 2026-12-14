@@ -4,6 +4,7 @@
 // the local cooldown/combo mirror only decides *when to animate*, never whether a hit lands.
 import { WEAPONS, WEAPON_FAMILIES, FISTS, FISTS_ID, weaponDef, weaponId, type CombatIntent, type CombatResult, type WeaponDef, type WeaponId, type WeaponFamily } from '@ahoy/shared';
 import { attackClip, reloadClip, stancePose, type Clip } from './combat-anim';
+import { ACTIONS, controls } from '../state/controls';
 
 export interface CombatPorts {
   send(intent: CombatIntent): void;
@@ -36,16 +37,23 @@ export interface CombatPorts {
 
 /** Seconds the weapon stays drawn after the last combat action before it is sheathed again. */
 export const SHEATHE_AFTER_SEC = 4;
-/** On-foot combat keys. J / K stay with the Journal / Skills panels (they used to double-fire as attack / guard), and
- *  Space and Z are unused on land. I opens the equipment panel, Y draws / sheathes the weapon. */
-export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
+/** On-foot combat actions (state/controls.ts holds the keys, rebindable in Settings and read at event time). */
+export const SLOT_ACTIONS = ['onfoot.slot1', 'onfoot.slot2', 'onfoot.slot3', 'onfoot.slot4', 'onfoot.slot5'] as const;
 /** Pointer buttons: 0 = left (attack), 2 = right (guard). */
 export const BUTTONS = { attack: 0, guard: 2 } as const;
 
 /** Number-key order: the forgeable families, then the Old Rusty Sword and the Old Rifle. */
 const SLOT_FAMILIES = [...WEAPON_FAMILIES, 'sword', 'rifle'] as const;
-/** On the ship's deck Q/E/R and 1-5 belong to the ship (broadsides, stations), so only these keys fight. */
-const DECK_KEYS = new Set<string>(['Space', 'KeyZ', 'KeyI', 'KeyY']);
+/** Seconds between two mouse-wheel weapon swaps (a wheel notch fires several events). */
+export const WHEEL_SWAP_SEC = 0.18;
+/** Ship actions that are dead while walking the deck off a post (world/onboard.ts blocksFire), so a combat action may share their key. */
+const DECK_DEAD = new Set(['ship.port', 'ship.starboard', 'ship.bow']);
+/** On the ship's deck the ship owns its other keys (the use key F, view, stations 1-5, extract...): a combat action fights
+ *  there only when its key is none of them. With the default keys that leaves Guard (Q), Gear (I) and Reload (R). */
+export function deckKeyFree(code: string): boolean {
+  if (/^(Digit|Numpad)[1-5]$/.test(code)) return false;
+  return !ACTIONS.some((a) => !a.id.startsWith('onfoot.') && !DECK_DEAD.has(a.id) && (a.contexts.includes('ship') || a.contexts.includes('ui')) && controls.matches(a.id, code));
+}
 
 export class CombatController {
   weapon: WeaponId | null = null;
@@ -99,7 +107,7 @@ export class CombatController {
     const was = this.drawLeft > 0; this.drawLeft = SHEATHE_AFTER_SEC;
     if (!was) this.ports.setDrawn?.(true);
   }
-  /** Manual draw / sheathe (Y key, touch button). Needs a weapon; refused mid-attack. */
+  /** Manual draw / sheathe (draw key, touch button). Needs a weapon; refused mid-attack. */
   toggleDraw(): void {
     if (!this.def()) return;
     if (this.drawLeft > 0) { if (this.attackHeld || this.guardHeld || this.reloadLeft > 0 || this.cooldown > 0) return; this.sheathe(); }
@@ -182,24 +190,33 @@ export class CombatController {
     this.ports.denied?.(r.reason, i);
   }
 
+  /** Mouse wheel while the weapon is out: swap weapon (throttled). True when it was used. */
+  wheel(dir: 1 | -1, nowSec: number): boolean {
+    if (!this.ports.active() || this.drawLeft <= 0 || this.ports.mode?.() === 'deck' || this.owned().length < 2) return false;
+    if (nowSec - this.lastWheel >= WHEEL_SWAP_SEC) { this.lastWheel = nowSec; this.cycle(dir); }
+    return true;
+  }
+  private lastWheel = -1e9;
+
   key(code: string, down: boolean): boolean {
     if (!this.ports.active()) return false;
-    if (this.ports.mode?.() === 'deck' && down && !DECK_KEYS.has(code)) return false;
-    if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.fightDown() : this.fightUp(); return true; }   // like the FIGHT button: the first press only draws
-    if ((KEYS.guard as readonly string[]).includes(code)) { down ? this.guardDown() : this.guardUp(); return true; }
-    if ((KEYS.equipment as readonly string[]).includes(code)) { if (down) this.ports.toggleEquipment?.(); return true; }
-    if ((KEYS.draw as readonly string[]).includes(code)) { if (down) this.toggleDraw(); return true; }
-    if (!down) return (KEYS.reload as readonly string[]).includes(code) || (KEYS.next as readonly string[]).includes(code) || (KEYS.prev as readonly string[]).includes(code) || (KEYS.slots as readonly string[]).includes(code);
-    if ((KEYS.reload as readonly string[]).includes(code)) { this.reload(); return true; }
-    if ((KEYS.next as readonly string[]).includes(code)) { this.cycle(1); return true; }
-    if ((KEYS.prev as readonly string[]).includes(code)) { this.cycle(-1); return true; }
-    const slot = (KEYS.slots as readonly string[]).indexOf(code);
+    const is = (id: string): boolean => controls.matches(id, code);
+    if (this.ports.mode?.() === 'deck' && down && !deckKeyFree(code)) return false;
+    if (is('onfoot.attack')) { down ? this.fightDown() : this.fightUp(); return true; }   // like the FIGHT button: the first press only draws
+    if (is('onfoot.guard')) { down ? this.guardDown() : this.guardUp(); return true; }
+    if (is('onfoot.equipment')) { if (down) this.ports.toggleEquipment?.(); return true; }
+    if (is('onfoot.draw')) { if (down) this.toggleDraw(); return true; }
+    const slot = SLOT_ACTIONS.findIndex((id) => is(id));
+    if (!down) return is('onfoot.reload') || is('onfoot.next') || is('onfoot.prev') || slot >= 0;
+    if (is('onfoot.reload')) { this.reload(); return true; }
+    if (is('onfoot.next')) { this.cycle(1); return true; }
+    if (is('onfoot.prev')) { this.cycle(-1); return true; }
     if (slot >= 0) { const fam = SLOT_FAMILIES[slot]; const id = this.owned().find((w) => WEAPONS[w].family === fam); if (id) this.switchTo(id); return true; }
     return false;
   }
   pointer(button: number, down: boolean): boolean {
     if (!this.ports.active() || this.ports.mode?.() === 'deck') return false;   // the deck's mouse belongs to the camera and prompts
-    // A stray click never draws the weapon: only the FIGHT button / Space / Y bring it out; the mouse attacks once it is out.
+    // A stray click never draws the weapon: only the FIGHT button / the attack and draw keys bring it out; the mouse attacks once it is out.
     if (button === BUTTONS.attack) { if (!down) this.attackUp(); else if (this.drawLeft > 0 || this.def()?.id === FISTS_ID) this.attackDown(); return true; }
     if (button === BUTTONS.guard) { down ? this.guardDown() : this.guardUp(); return true; }
     return false;
@@ -212,4 +229,5 @@ export function installCombat(ports: CombatPorts): CombatController { controller
 export const getCombat = (): CombatController | null => controller;
 /** Returns true when the key was consumed by combat (on foot only). */
 export function handleCombatKey(code: string, down: boolean): boolean { return controller ? controller.key(code, down) : false; }
+export function handleCombatWheel(dir: 1 | -1, nowSec: number): boolean { return controller ? controller.wheel(dir, nowSec) : false; }
 export function handleCombatPointer(button: number, down: boolean): boolean { return controller ? controller.pointer(button, down) : false; }

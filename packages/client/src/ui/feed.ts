@@ -5,6 +5,7 @@ import { fmtInt, h, html } from './dom';
 import { CARGO_LABEL, ICONS, SABOTAGE_LABEL, SKILL_INFO } from './content';
 import { awayCrewIds, classifyStationFull, npcCapMessage, stationFullMessage, stationOccupancy, type StationSlot } from './stations';
 import { NOTIFICATIONS } from './notifications';
+import { keyHint } from '../state/controls';
 
 type Kind = 'info' | 'error' | 'good' | 'warn' | 'level';
 const LIFE_MS = 5000;
@@ -22,7 +23,7 @@ export interface ErrorCtx { arriveIn?: number; onboard?: boolean }
 export function friendlyError(message: string, ctx: ErrorCtx = {}): { text: string; kind: Kind } | null {
   switch (message) {
     case 'Too far from that spot — walk closer':
-      return { text: 'Too far away — walk right up to it, then press F.', kind: 'warn' };
+      return { text: `Too far away — walk right up to it, then press ${keyHint('ship.primary')}.`, kind: 'warn' };
     case 'No such spot':
       return { text: 'There’s no post to take there — try another spot.', kind: 'warn' };
     case 'No such hole to patch':
@@ -30,7 +31,7 @@ export function friendlyError(message: string, ctx: ErrorCtx = {}): { text: stri
     case 'Man a gun or the helm':
       return (ctx.arriveIn ?? 0) > 0
         ? { text: 'Still on your way to your post — fire once you get there.', kind: 'warn' }
-        : { text: ctx.onboard ? 'Get to a gun or the helm to fire (walk up and press F, or press 1 / 2).' : 'Take the helm (1) or man the guns (2) to fire.', kind: 'warn' };
+        : { text: ctx.onboard ? `Get to a gun or the helm to fire (walk up and press ${keyHint('ship.primary')}, or press 1 / 2).` : 'Take the helm (1) or man the guns (2) to fire.', kind: 'warn' };
     case 'You are not at a station':
       return { text: 'You’re not at a post — nothing to leave.', kind: 'info' };
     case 'Guns not loaded — rack refilling':

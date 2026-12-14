@@ -64,7 +64,7 @@ export type BossEventLike =
   | { t: 'strike'; attack: string; radius: number; marks?: MarkLike[]; rMark?: number }
   | { t: 'phase'; phase: number }
   | { t: 'defeated' };
-export interface Sigil { x: number; z: number; r: number; seconds: number; hand: 0 | 1 }
+export interface Sigil { x: number; z: number; r: number; seconds: number; hand: 0 | 1; /** A light orb rises from her hand to this sigil (false for the feather volley). */ orb: boolean }
 export interface FxPlan {
   /** Play the cast clip. */ cast: boolean;
   /** Ground sigils (growing during the telegraph; each also names the hand that raises its orb). */ sigils: Sigil[];
@@ -73,22 +73,26 @@ export interface FxPlan {
   /** Flap harder for this long (s). */ flapBoost: number;
   /** She shudders, folds and dissolves. */ defeat: boolean;
   /** The marks the strike lands on (same as the sigils). */ marks: MarkLike[];
+  /** The strike is a volley of black feathers flying along the marks (not orbs). */ feathers: boolean;
 }
-const NONE: FxPlan = { cast: false, sigils: [], strike: false, nova: null, flapBoost: 0, defeat: false, marks: [] };
+const NONE: FxPlan = { cast: false, sigils: [], strike: false, nova: null, flapBoost: 0, defeat: false, marks: [], feathers: false };
+/** The ranged skill: black feathers fan out along crack lines from her. */
+export const FEATHER_ATTACK = 'feather_volley';
 export function planBossEvent(ev: BossEventLike | null): FxPlan {
   if (!ev) return { ...NONE };
   if (ev.t === 'defeated') return { ...NONE, defeat: true };
   if (ev.t === 'phase') return { ...NONE, cast: true, flapBoost: 2 };
+  if (ev.t === 'pos' as string) return { ...NONE };
   if (ev.t === 'telegraph') {
     if (ev.attack === 'intro') return { ...NONE, flapBoost: Math.max(2, ev.seconds) };
     const marks = ev.marks ?? [];
-    const sigils = marks.map((m, i): Sigil => ({ x: m.x, z: m.z, r: ev.rMark ?? ev.radius, seconds: ev.seconds, hand: (i % 2) as 0 | 1 }));
+    const sigils = marks.map((m, i): Sigil => ({ x: m.x, z: m.z, r: ev.rMark ?? ev.radius, seconds: ev.seconds, hand: (i % 2) as 0 | 1, orb: ev.attack !== FEATHER_ATTACK }));
     if (!marks.length && ev.radius > 0) return { ...NONE, cast: true, nova: { radius: ev.radius, seconds: ev.seconds }, flapBoost: ev.seconds };
-    return { ...NONE, cast: true, sigils, marks, flapBoost: ev.seconds };
+    return { ...NONE, cast: true, sigils, marks, flapBoost: ev.seconds, feathers: ev.attack === FEATHER_ATTACK };
   }
   // strike
   if (!ev.marks?.length && ev.radius > 0) return { ...NONE, strike: true, nova: { radius: ev.radius, seconds: 0 } };
-  return { ...NONE, strike: true, marks: ev.marks ?? [] };
+  return { ...NONE, strike: true, marks: ev.marks ?? [], feathers: ev.attack === FEATHER_ATTACK };
 }
 
 /** Position of an orb (x, y, z) through its life. stage 'rise' u 0..1: hand -> hover point; 'hold': wobbles at the hover point; 'fly' u 0..1: hover point -> mark along an arc. Continuous at the joins. */
@@ -100,3 +104,34 @@ export function orbPosition(stage: 'rise' | 'hold' | 'fly', u: number, hand: V3,
   const e = k * k * (3 - 2 * k), arc = Math.sin(Math.PI * k) * 1.5 * (1 - k);
   return [hover[0] + (mark[0] - hover[0]) * e, hover[1] + (mark[1] - hover[1]) * e + arc, hover[2] + (mark[2] - hover[2]) * e];
 }
+
+// ───────── feather volley (her ranged skill) ─────────
+export interface FeatherFlight { from: V3; to: V3; /** seconds after the strike at which it leaves */ delay: number; /** flight time (s) */ dur: number; /** apex of the arc above the straight line (m) */ arc: number; line: number }
+/**
+ * The black feathers of a volley: the marks are grouped into the (1 or 2) lines they fan out along from `origin` (by bearing), and each mark gets a feather
+ * flying from `launch` to it, the nearest first, all landing inside `spread` s of one another (so the whole volley is down within ~0.5 s of the strike).
+ */
+export function featherFlights(origin: MarkLike, launch: V3, marks: readonly MarkLike[], floorY: number, flight = 0.3, spread = 0.2): FeatherFlight[] {
+  const bear = (m: MarkLike): number => Math.atan2(m.x - origin.x, m.z - origin.z);
+  const lines: { a: number; ms: MarkLike[] }[] = [];
+  for (const m of marks) {
+    const a = bear(m), l = lines.find(q => Math.abs(Math.atan2(Math.sin(q.a - a), Math.cos(q.a - a))) < 0.3);
+    if (l) l.ms.push(m); else lines.push({ a, ms: [m] });
+  }
+  const out: FeatherFlight[] = [];
+  lines.forEach((l, li) => {
+    const ms = l.ms.slice().sort((p, q) => Math.hypot(p.x - origin.x, p.z - origin.z) - Math.hypot(q.x - origin.x, q.z - origin.z));
+    ms.forEach((m, i) => out.push({ from: launch, to: [m.x, floorY + 0.5, m.z], delay: ms.length <= 1 ? 0 : (i / (ms.length - 1)) * spread, dur: flight + 0.015 * i, arc: 1.2 + 0.4 * (li % 2), line: li }));
+  });
+  return out;
+}
+/** Position of a feather `u` (0..1) through its flight: a shallow arc, tilting down into the floor. */
+export function featherAt(f: FeatherFlight, u: number): V3 {
+  const k = clamp(u, 0, 1), e = k * k * (3 - 2 * k) * 0.35 + k * 0.65;
+  return [f.from[0] + (f.to[0] - f.from[0]) * e, f.from[1] + (f.to[1] - f.from[1]) * e + f.arc * 4 * k * (1 - k), f.from[2] + (f.to[2] - f.from[2]) * e];
+}
+/** Envelope (0..1) of the feather spike left in the floor `age` s after the impact: shoots up in 0.12 s, holds, sinks away. */
+export function spikeEnvelope(age: number, hold = 0.35, sink = 0.3): number { return smooth01(age / 0.12) * (1 - smooth01((age - 0.12 - hold) / sink)); }
+/** Pace of the follow: lean of the body into a walk / hover-glide (rad) and the extra wing-beat share, from ground speed. */
+export const moveLean = (speed: number): number => 0.2 * clamp(speed / 3.5, 0, 1);
+export const moveFlap = (speed: number): number => 0.35 * clamp(speed / 3.5, 0, 1);

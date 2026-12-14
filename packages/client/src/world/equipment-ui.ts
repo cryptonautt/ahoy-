@@ -9,6 +9,7 @@ import { getOnFoot } from './onfoot';
 import { getQuestWorld } from './quest-world';
 import { slotCards, type SlotCard } from './equipment-model';
 import type { CombatController } from './combat-input';
+import { keyMatches } from '../state/controls';
 
 const MODAL = 'equipment';
 const ICON: Record<string, string> = {
@@ -101,7 +102,7 @@ export function mountEquipment(o: { host: HTMLElement; store: Store; controller:
   }
   const onKey = (e: KeyboardEvent) => {
     if (el.hidden || e.repeat) return;
-    if (e.code === 'Escape' || e.code === 'KeyI') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+    if (e.code === 'Escape' || keyMatches('onfoot.equipment', e.code)) { e.preventDefault(); e.stopImmediatePropagation(); close(); }
   };
   window.addEventListener('keydown', onKey, true);
   return {

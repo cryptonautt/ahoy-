@@ -175,7 +175,7 @@ describe('Gorgath, the Killer Croc (boss data)', () => {
 describe('wire shapes survive JSON', () => {
   it('boss events with crack marks and the chained flag, and enemy views of the new archetypes', () => {
     let s = damageBoss(createBoss(1, G), 260, G).state; const evs: BossEvent[] = [];
-    for (let i = 0; i < 600; i++) { const r = stepBoss(s, 0.05, G, { centre: { x: 0, z: 0 }, players: [{ x: 3, z: 9 }] }); s = r.state; evs.push(...r.events); }
+    for (let i = 0; i < 600; i++) { const r = stepBoss(s, 0.05, G, { centre: { x: 0, z: 0 }, players: [{ x: 3, z: 2 }] }); s = r.state; evs.push(...r.events); }   // within his reach: the melee list, not the acid
     const shaker = evs.find(e => e.t === 'telegraph' && e.attack === 'earthshaker')!; const chained = evs.find(e => e.t === 'telegraph' && e.chained)!;
     const msg = { t: 'isl_boss' as const, boss: KILLER_CROC_ID, event: shaker, hp: 500, maxHp: 700, phase: 2, x: -560, z: -872 };
     expect(JSON.parse(JSON.stringify(msg))).toEqual(msg); expect(JSON.parse(JSON.stringify(chained))).toEqual(chained);
