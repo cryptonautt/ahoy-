@@ -1,7 +1,7 @@
 // Data-driven weapon table: 3 families x 4 tiers (spec §11). Every §11.6 stat is a field; combat rules read only this.
 // Add a family by extending WEAPON_FAMILIES in mod/contract.ts and adding a row group here; no rules code changes.
 // Economy lives elsewhere: `upgrade` carries ids only (recipe/gate owned by the progression goal).
-import { WEAPON_FAMILIES, WEAPON_TIERS, isFoundWeapon, weaponId, type ItemId, type WeaponFamily, type WeaponSlotFamily, type WeaponId, type WeaponTier, type WorldFlagId } from '../mod/contract.js';
+import { FOUND_WEAPONS, WEAPON_FAMILIES, WEAPON_TIERS, isFoundWeapon, weaponId, type ItemId, type WeaponFamily, type WeaponSlotFamily, type WeaponId, type WeaponTier, type WorldFlagId } from '../mod/contract.js';
 
 export type StatusKind = 'bleed' | 'venom' | 'flame';
 export interface StatusSpec { kind: StatusKind; /** damage per second per stack */ dps: number; durationSec: number; maxStacks: number }
@@ -76,10 +76,19 @@ const deagleStats: Row<Stats> = [
   { ...base, ...ammo, damage: 52, attackInterval: 0.5, reach: 28, arc: 0.06, staminaCost: 0, magazine: 8, reloadSec: 2.4, recoverySec: 0.3, ammoKinds: ['standard'], stagger: 9, knockback: 3.5, critChance: 0.15, critMult: 1.8, armorPierce: 0.5 },
   { ...base, ...ammo, damage: 58, attackInterval: 0.45, reach: 30, arc: 0.05, staminaCost: 0, magazine: 9, reloadSec: 2.2, recoverySec: 0.3, ammoKinds: ['standard', 'piercing', 'shrapnel'], stagger: 10, knockback: 3.5, critChance: 0.3, critMult: 2.2, armorPierce: 0.6 },
 ];
-/** Old Rusty Sword: the first melee weapon found by exploring. Deliberately basic: one slash, no combo, no guard. */
+/** Old Rusty Sword: the starter melee weapon (also found in a cave). Deliberately basic: one slash, no combo, a weak guard. */
 const rustySword: WeaponDef = {
   ...base, kind: 'melee', id: 'old_rusty_sword', family: 'sword', tier: 1, name: 'Old Rusty Sword',
   damage: 12, attackInterval: 0.7, reach: 1.8, arc: 1.1, staminaCost: 10, stagger: 2, knockback: 0.5, critChance: 0.03, critMult: 1.5,
+  blockStaminaCost: 8, parryWindowSec: 0.1, riposteMult: 1.1,
+  upgrade: { recipe: null, gate: null },
+};
+/** Old Rifle: the starter long gun. A flintlock: one shot, a long reload, slow, but it carries further and hits harder than the
+ *  Tier-I pistol. Uses the same pistol rounds. */
+const oldRifle: WeaponDef = {
+  ...base, ...ammo, id: 'old_rifle', family: 'rifle', tier: 1, name: 'Old Rifle',
+  damage: 55, attackInterval: 1.4, reach: 40, arc: 0.03, staminaCost: 0, magazine: 1, reloadSec: 3.8, recoverySec: 0.5,
+  ammoKinds: ['standard'], stagger: 9, knockback: 3, critChance: 0.05, critMult: 1.5,
   upgrade: { recipe: null, gate: null },
 };
 
@@ -107,10 +116,11 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = (() => {
     };
   }
   out[rustySword.id] = rustySword;
+  out[oldRifle.id] = oldRifle;
   return out;
 })();
 
-const FOUND: readonly string[] = ['old_rusty_sword'];
+const FOUND: readonly string[] = FOUND_WEAPONS;
 export const getWeapon = (id: WeaponId): WeaponDef | undefined => WEAPONS[id];
 export const weaponsOfFamily = (f: typeof WEAPON_FAMILIES[number]): WeaponDef[] => WEAPON_TIERS.map((t) => WEAPONS[weaponId(f, t)]);
 

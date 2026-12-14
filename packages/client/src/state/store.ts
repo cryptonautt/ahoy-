@@ -5,7 +5,6 @@ import { SNAP_CLOCK, SnapshotClock } from './snap-clock';
 import type { CampaignRunPublic, CastId, GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
 import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
 import { sanitizeHudLayout, type HudLayoutPrefs } from '../world/hud-layout';
-import { DEFAULT_SABOTAGE_KEY, sanitizeKey } from '../ui/keybind';
 
 /** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
 export type Snapshot = Required<SnapshotMessage>;
@@ -32,12 +31,10 @@ export interface Settings {
   /** Player-placed HUD buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT) per HUD layout (compact landscape /
    *  portrait, roomy); empty = in their toolbars (world/hud-layout.ts). */
   hudLayout: HudLayoutPrefs;
-  /** Desktop SABOTAGE key (KeyboardEvent.code; Settings → Controls). */
-  sabotageKey: string;
 }
 const SETTINGS_KEY = 'ahoy.settings';
 const DEFAULT_SETTINGS: Settings = { volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
-  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {}, sabotageKey: DEFAULT_SABOTAGE_KEY };
+  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {} };
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Record<string, unknown>;
@@ -48,7 +45,7 @@ function loadSettings(): Settings {
     s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
     s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);
     s.hudLayout = sanitizeHudLayout(s.hudLayout);
-    s.sabotageKey = sanitizeKey(s.sabotageKey);
+    delete (s as { sabotageKey?: unknown }).sabotageKey; // moved to the key map (state/controls.ts migrates a saved one)
     return s;
   } catch { return { ...DEFAULT_SETTINGS }; }
 }

@@ -5,6 +5,7 @@ import { createCharacter } from './characters';
 import type { CombatStance } from './combat-context';
 import { installCombatClient, type InstalledCombat } from './combat-install';
 import { setOnFoot } from './onfoot';
+import { controls } from '../state/controls';
 
 // Node has no window: a bare EventTarget stands in so the real keyboard listeners can be driven.
 let win: EventTarget;
@@ -12,7 +13,7 @@ beforeEach(() => { win = new EventTarget(); (globalThis as unknown as { window: 
 const press = (type: 'keydown' | 'keyup', code: string) => { const e = Object.assign(new Event(type, { cancelable: true }), { code, repeat: false, ctrlKey: false, metaKey: false, altKey: false }); win.dispatchEvent(e); return e; };
 
 let installed: InstalledCombat | null = null;
-afterEach(() => { installed?.dispose(); installed = null; setOnFoot(null); delete (globalThis as { window?: unknown }).window; });
+afterEach(() => { controls.resetAll(); installed?.dispose(); installed = null; setOnFoot(null); delete (globalThis as { window?: unknown }).window; });
 const ids = () => visibleContextActions().map((a) => a.id).filter((id) => id.startsWith('combat-'));
 function mk(o: { tiers?: Record<string, number>; found?: string[] } = {}) {
   const sent: CombatIntent[] = [];
@@ -29,20 +30,25 @@ function mk(o: { tiers?: Record<string, number>; found?: string[] } = {}) {
 describe('installCombatClient: one combat system for island, cave and deck', () => {
   it('keyboard attack works on an island and aims along the camera / facing', () => {
     const { sent } = mk();
-    const e = press('keydown', 'Space');
+    const e = press('keydown', 'KeyF');
     expect(e.defaultPrevented).toBe(true);
+    expect(sent.some((i) => i.t === 'combat_attack')).toBe(false);   // the first press only draws
+    press('keyup', 'KeyF'); press('keydown', 'KeyF');
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'cutlass_t1' });
   });
-  it('the same attack works on the ship deck, aimed along the body facing', () => {
+  it('on the ship deck F is the ship\'s use key, so the attack goes to a key the player moves it to, aimed along the body facing', () => {
     const { sent, st } = mk(); st.stance = 'deck';
-    press('keydown', 'Space');
+    press('keydown', 'KeyF'); press('keyup', 'KeyF'); press('keydown', 'KeyF');
+    expect(sent.some((i) => i.t === 'combat_attack')).toBe(false);
+    controls.setKey('onfoot.attack', 'KeyZ');
+    press('keydown', 'KeyZ'); press('keyup', 'KeyZ'); press('keydown', 'KeyZ');   // draw, then attack
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'cutlass_t1', aim: 1.1 });
   });
   it('at the helm, in the water or on a post the attack key is ignored and falls through to ship controls', () => {
     const { sent, st } = mk();
     for (const s of ['helm', 'post', 'water', 'none'] as const) {
       st.stance = s; sent.length = 0;
-      const e = press('keydown', 'Space');
+      const e = press('keydown', 'KeyF');
       expect(e.defaultPrevented).toBe(false); expect(sent.filter((i) => i.t === 'combat_attack')).toEqual([]);
     }
   });
@@ -55,7 +61,7 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   it('the button is a real hold control: press attacks, release stops the repeat, guard sends on/off', () => {
     const { sent } = mk();
     const atk = contextActions().find((a) => a.id === 'combat-attack')!;
-    expect(atk.cls).toBe('ctx-weapon');
+    expect(atk.cls).toBe('ctx-weapon ctx-round');
     atk.onPress(); atk.onRelease!();   // first press only draws the sheathed weapon
     expect(sent.filter((i) => i.t === 'combat_attack')).toHaveLength(0);
     expect(atk.label).toMatch(/^attack/i);
@@ -71,11 +77,21 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   });
   it('a lone Old Rusty Sword is auto-equipped and the button attacks with it', () => {
     const { sent } = mk({ tiers: {}, found: ['old_rusty_sword'] });
-    expect(ids()).toEqual(['combat-attack', 'combat-equipment']);   // no guard, no reload, nothing to swap to
+    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-equipment']);   // a weak guard, no reload, nothing to swap to
     const btn = contextActions().find((a) => a.id === 'combat-attack')!;
     expect(btn.label).toMatch(/^draw sword/i); btn.onPress(); btn.onRelease!();   // sheathed: the first press draws
     btn.onPress();
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'old_rusty_sword' });
+  });
+  it('a fresh player (Old Rusty Sword + Old Rifle): Attack, Guard, Gear, Swap; swapping gives Fire-side buttons Reload; Sheathe after drawing', () => {
+    mk({ tiers: {}, found: ['old_rusty_sword', 'old_rifle'] });
+    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-equipment', 'combat-swap']);
+    const btn = contextActions().find((a) => a.id === 'combat-attack')!;
+    expect(btn.label).toMatch(/^draw sword/i); btn.onPress(); btn.onRelease!();
+    expect(ids()).toContain('combat-sheathe');
+    contextActions().find((a) => a.id === 'combat-swap')!.onPress();
+    expect(ids()).toEqual(['combat-attack', 'combat-sheathe', 'combat-reload', 'combat-equipment', 'combat-swap']);   // rifle: no guard
+    expect(btn.label).toMatch(/^fire/i);   // still drawn after the swap
   });
   it('unarmed shows Fight (fists) and Gear on foot; Fight punches through the built-in fists', () => {
     const { sent } = mk({ tiers: {} });
@@ -102,6 +118,6 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   it('dispose unregisters buttons and listeners', () => {
     const { sent } = mk(); installed!.dispose(); installed = null;
     expect(contextActions().some((a) => a.id.startsWith('combat-'))).toBe(false);
-    press('keydown', 'Space'); expect(sent.filter((i) => i.t === 'combat_attack')).toEqual([]);
+    press('keydown', 'KeyF'); expect(sent.filter((i) => i.t === 'combat_attack')).toEqual([]);
   });
 });

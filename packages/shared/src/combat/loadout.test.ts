@@ -6,7 +6,7 @@ import { ITEM_BY_ID } from '../islands-mod/items.js';
 import { applyEvent, claimQuest, refresh, questStatus } from '../quests/engine.js';
 import { SALTBORN_QUEST_DEFS as D } from '../saltborn/quests.js';
 import { ITEM, NPC, QUEST } from '../saltborn/ids.js';
-import { loadoutSlots, normalizeWeapons, ownedTier, ownsWeapon, startingWeapon, weaponSources } from './loadout.js';
+import { STARTER_GEAR_KEY, loadoutSlots, normalizeWeapons, withStarterGear, ownedTier, ownsWeapon, startingWeapon, weaponSources } from './loadout.js';
 
 const land = (o: Partial<LandProgress> = {}): LandProgress => ({ ...emptyLandProgress(), ...o });
 
@@ -31,15 +31,16 @@ describe('normalizeWeapons', () => {
 describe('loadoutSlots', () => {
   it('shows every family even with nothing owned, never inventing a weapon', () => {
     const s = loadoutSlots(land(), { level: 1 });
-    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle', 'sword']);
-    for (const x of s.filter(y => y.family !== 'sword')) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
+    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle', 'sword', 'rifle']);
+    for (const x of s.filter(y => y.family !== 'sword' && y.family !== 'rifle')) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
     expect(s.find(x => x.family === 'sword')).toMatchObject({ weapon: null, state: 'locked' });
+    expect(s.find(x => x.family === 'rifle')).toMatchObject({ weapon: null, state: 'locked' });
     expect(startingWeapon(land())).toBeNull();
   });
   it('marks owned vs equipped, and the best tier per family', () => {
     const p = land({ items: { dagger_t1: 1, cutlass_t1: 1 }, weaponTiers: { dagger: 1, cutlass: 3 }, equipped: 'cutlass_t3' });
     const s = loadoutSlots(p, { level: 1 });
-    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked']);
+    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked', 'locked']);
     expect(s[1].weapon).toBe('cutlass_t3');
     expect(ownedTier(p, 'cutlass')).toBe(3);
   });
@@ -153,5 +154,32 @@ describe('found weapons (Old Rusty Sword)', () => {
   it('clears an equipped sword that is not owned and never duplicates it', () => {
     expect(normalizeWeapons({ ...base, equipped: 'old_rusty_sword' }).equipped).toBeUndefined();
     expect(normalizeWeapons({ ...base, items: { old_rusty_sword: 3 } }).items.old_rusty_sword).toBe(1);
+  });
+});
+
+describe('default gear', () => {
+  it('grants the Old Rusty Sword, the Old Rifle and some rounds, sword equipped, to a new player', () => {
+    const p = withStarterGear(land());
+    expect(p.items).toMatchObject({ old_rusty_sword: 1, old_rifle: 1 });
+    expect(p.items.ammo_pistol).toBeGreaterThan(0);
+    expect(p.equipped).toBe('old_rusty_sword');
+    expect(p.claimedRewards).toContain(STARTER_GEAR_KEY);
+    const slots = loadoutSlots(p, { level: 1 });
+    expect(slots.find(x => x.family === 'sword')).toMatchObject({ state: 'equipped', weapon: 'old_rusty_sword' });
+    expect(slots.find(x => x.family === 'rifle')).toMatchObject({ state: 'owned', weapon: 'old_rifle', name: 'Old Rifle' });
+    expect(ownsWeapon(p, 'old_rifle')).toBe(true);
+  });
+  it('is idempotent and never re-grants once marked', () => {
+    const p = withStarterGear(land());
+    expect(withStarterGear(p)).toBe(p);
+    const lost = { ...p, items: { ...p.items } }; delete lost.items.old_rifle;
+    expect(withStarterGear(lost).items.old_rifle).toBeUndefined();
+  });
+  it('migrates an old save without duplicating, downgrading or re-equipping', () => {
+    const old = land({ items: { old_rusty_sword: 1, dagger_t1: 1, ammo_pistol: 3 }, weaponTiers: { dagger: 1 }, equipped: 'dagger_t1' });
+    const p = withStarterGear(old);
+    expect(p.items).toMatchObject({ old_rusty_sword: 1, old_rifle: 1, dagger_t1: 1, ammo_pistol: 3 });
+    expect(p.equipped).toBe('dagger_t1');
+    expect(normalizeWeapons(land({ items: { old_rifle: 3 } })).items.old_rifle).toBe(1);
   });
 });

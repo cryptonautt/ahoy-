@@ -4,6 +4,8 @@
 // the seabed is negative.
 
 import { HUSHWATER_DOME, HUSHWATER_ID, hushwaterShape } from './hushwater.js';
+import { SUMMIT_ISLAND, summitShape } from './summit.js';
+import { saltwickPitShape } from './saltwick-pit.js';
 
 // ───────── Islands ─────────
 
@@ -154,15 +156,20 @@ export function landHills(def: IslandDef, x: number, z: number, r: number): numb
   return h * relief * w;
 }
 
+/** The island's land before any set-piece shaping (Hushwater's mountains, the summit plaza of Whisper Steps); `r` < 1 (inland). */
+export function rawLand(def: IslandDef, x: number, z: number, r: number): number {
+  const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
+  // Hushwater is a low plain with mountains standing on it (hushwater.ts), not one big dome.
+  const dome = def.id === HUSHWATER_ID ? HUSHWATER_DOME : def.peak;
+  const base = dome * Math.pow(1 - r * r, 1.25) * dunes + (r < HILLS_FADE[1] ? landHills(def, x, z, r) : 0);
+  return r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
+}
+
 function groundNear(def: IslandDef, x: number, z: number): number {
   const r = islandRel(def, x, z);
   if (r < 1) {
-    const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
-    // Hushwater is a low plain with mountains standing on it (hushwater.ts), not one big dome.
-    const dome = def.id === HUSHWATER_ID ? HUSHWATER_DOME : def.peak;
-    const base = dome * Math.pow(1 - r * r, 1.25) * dunes + (r < HILLS_FADE[1] ? landHills(def, x, z, r) : 0);
-    const low = r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
-    return def.id === HUSHWATER_ID ? hushwaterShape(def, x, z, r, low) : low;
+    const low = rawLand(def, x, z, r);
+    return def.id === HUSHWATER_ID ? hushwaterShape(def, x, z, r, low) : def.id === SUMMIT_ISLAND ? summitShape(def, x, z, low) : saltwickPitShape(def, x, z, low);
   }
   // Seabed: a shallow shelf (reef) near the shore that drops away into open water. The first SHORE.beachRamp
   // shorelines are a continuous beach slope from the waterline (0) down to the shelf, so there is no ledge at the

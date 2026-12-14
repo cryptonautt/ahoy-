@@ -2,9 +2,10 @@
 // player owns and whether the weapon is out: nothing -> "Fight" (fists); sheathed weapon -> "Draw <weapon>"; drawn melee ->
 // "Attack"; drawn gun -> "Fire". A second action ("Sheathe") puts a drawn weapon away; "Swap" cycles several weapons.
 import { FISTS_ID, weaponDef, type WeaponId } from '@ahoy/shared';
+import { keyHint } from '../state/controls';
 
-/** Desktop key hints (see combat-input KEYS). The attack key is Space, Y draws / sheathes. */
-export const FIGHT_KEY_HINT = { draw: 'Y', attack: 'Space' } as const;
+/** Desktop key hints: the player's current keys (F attacks and X draws / sheathes by default; Settings > Controls). */
+export const FIGHT_KEY_HINT = { get draw() { return keyHint('onfoot.draw'); }, get attack() { return keyHint('onfoot.attack'); } };
 
 export interface FightState {
   /** Weapons usable right now (on foot, not at the helm / swimming / climbing, no dialogue or menu open). */
@@ -31,7 +32,7 @@ export interface FightView {
 /** Everyday name for the weapon family: "Draw sword", "Draw dagger", "Draw pistol". */
 export function weaponNoun(id: WeaponId | null): string {
   const f = id ? weaponDef(id)?.family : undefined;
-  return f === 'dagger' ? 'dagger' : f === 'deagle' ? 'pistol' : 'sword';   // cutlass and the Old Rusty Sword read as "sword"
+  return f === 'dagger' ? 'dagger' : f === 'deagle' ? 'pistol' : f === 'rifle' ? 'rifle' : 'sword';   // cutlass and the Old Rusty Sword read as "sword"
 }
 
 export function fightView(s: FightState): FightView {
@@ -46,7 +47,7 @@ export function fightView(s: FightState): FightView {
     : { visible: true, label: 'Attack', action: 'attack', canSheathe: true, canSwap };
 }
 
-/** Face text with the desktop key hint ("Draw sword [Y]"), for the on-screen pill. */
+/** Face text with the desktop key hint ("Draw sword [X]"), for the on-screen pill. */
 export function fightLabelWithKey(v: FightView): string {
   return v.action === 'draw' ? `${v.label} [${FIGHT_KEY_HINT.draw}]` : `${v.label} [${FIGHT_KEY_HINT.attack}]`;
 }

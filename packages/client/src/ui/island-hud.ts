@@ -7,6 +7,7 @@ import { interactRegistry } from '../world/interact';
 import { h, setText } from './dom';
 import { bossHud, gateToast, hazardToast, type BossHud } from './island-hud-model';
 import './island-hud.css';
+import { NOTIFICATIONS } from './notifications';
 
 const BOSS_IDLE_HIDE_MS = 8000;
 
@@ -25,7 +26,7 @@ export function mountIslandHud(root: HTMLElement, store: Store, net: Connection,
 
   let state: BossHud | null = null;
   let hideTimer = 0, toastTimer = 0;
-  const say = (text: string, ms = 3200) => { setText(toast, text); toast.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, ms); };
+  const say = (text: string, ms = 3200) => { if (!NOTIFICATIONS.enabled) return; setText(toast, text); toast.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, ms); };
 
   store.onMessage(m => {
     const r = m as IslandsRuntimeS2C;

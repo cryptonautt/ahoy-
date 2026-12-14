@@ -17,6 +17,7 @@ import type { TreeKind } from '@ahoy/shared';
 export const TREES_URL = '/models/trees/trees.glb';
 export const BUILDINGS_URL = '/models/buildings/buildings.glb';
 export const ANIMALS_URL = '/models/animals/animals.glb';
+export const FLORA_URL = '/models/flora/flora.glb';
 
 let enabled = true;
 /** Turn the Blender environment models off (the island viewer's models=0, to compare with the code-built world). */
@@ -83,8 +84,8 @@ function plainGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   if (nor) g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
   const idx = src.getIndex();
   if (idx) g.setIndex(Array.from(idx.array as ArrayLike<number>));
-  const out = g.toNonIndexed();   // one entry per triangle corner; the file's own normals are kept (smooth on sculpted skin, flat where the model is flat)
-  g.dispose();
+  const out = g.index ? g.toNonIndexed() : g;   // one entry per triangle corner; the file's own normals are kept (smooth on sculpted skin, flat where the model is flat)
+  if (out !== g) g.dispose();
   if (!nor) out.computeVertexNormals();   // a model without normals gets flat faces
   out.computeBoundingSphere();
   return out;
@@ -268,3 +269,51 @@ export function loadAnimalModels(): Promise<Map<string, THREE.BufferGeometry> | 
   });
   return animalsPromise;
 }
+
+// ───────── Flora: the textured tree species (scripts/build-flora.mjs) ─────────
+
+/** One textured tree species/season, one unit tall with its trunk at the origin: bark and leaves in three detail tiers. */
+export interface FloraTree {
+  id: string; kind: 'broadleaf' | 'pine'; season: string;
+  tiers: Record<TreeTier, { bark: THREE.BufferGeometry | null; leaves: THREE.BufferGeometry | null }>;
+  /** The file's own materials: bark, and the alpha-tested leaf cards (null for a bare or dead tree). */
+  barkMat: THREE.MeshStandardMaterial | null; leafMat: THREE.MeshStandardMaterial | null;
+}
+export type FloraModels = Map<string, FloraTree>;
+
+/**
+ * Pick the flora trees out of a loaded scene: every top-level node is a tree with extras { kind, season } and meshes named
+ * <id>_bark / <id>_leaves, plus _mid / _low for the lighter tiers. A node without both tiers of a part simply has no such part.
+ */
+export function parseFloraModels(scene: THREE.Object3D): FloraModels {
+  const out: FloraModels = new Map();
+  for (const node of scene.children) {
+    const { kind, season } = node.userData as { kind?: string; season?: string };
+    if (kind !== 'broadleaf' && kind !== 'pine') continue;
+    const t: FloraTree = { id: node.name, kind, season: season ?? 'summer', tiers: { full: { bark: null, leaves: null }, mid: { bark: null, leaves: null }, low: { bark: null, leaves: null } }, barkMat: null, leafMat: null };
+    node.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const m = /_(bark|leaves)(?:_(mid|low))?$/.exec(o.name);
+      if (!m) return;
+      const tier = (m[2] ?? 'full') as TreeTier, mat = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.MeshStandardMaterial;
+      t.tiers[tier][m[1] === 'bark' ? 'bark' : 'leaves'] = o.geometry;
+      if (m[1] === 'bark') t.barkMat ??= mat; else t.leafMat ??= mat;
+    });
+    if (t.tiers.full.bark || t.tiers.full.leaves) out.set(t.id, t);
+  }
+  return out;
+}
+
+let floraPromise: Promise<FloraModels | null> | null = null;
+let floraReady: FloraModels | null | undefined;
+/** Start (or reuse) the load of the flora file. Resolves to null where models cannot load or the file is missing. */
+export function loadFloraModels(): Promise<FloraModels | null> {
+  floraPromise ??= fetchGlb(FLORA_URL).then(scene => {
+    const m = scene ? parseFloraModels(scene) : null;
+    floraReady = m && m.size > 0 ? m : null;
+    return floraReady;
+  });
+  return floraPromise;
+}
+/** The flora trees if already loaded, null if there are none, undefined while loading. */
+export function floraModelsNow(): FloraModels | null | undefined { return floraReady; }

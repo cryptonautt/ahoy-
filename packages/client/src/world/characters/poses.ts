@@ -9,10 +9,14 @@
 // Every clip is EXACTLY periodic in T with period POSE_LOOP[pose] (every oscillation is a whole number of cycles per
 // loop), so exported GLB loops are seamless. Irregular-looking motion comes from co-prime cycle counts within a loop.
 import * as THREE from 'three';
-import type { CharacterRole } from '@ahoy/shared';
+import { IMPACT_U, type CharacterRole } from '@ahoy/shared';
 import type { Pose } from './index';
 import { LEN, Y, type BuildDims } from './rig';
 import type { PropId } from './props';
+import { gaitPoseOut, runWeight, solveGait, type GaitDims } from './gait-retarget';
+import { RUN_ENTER, RUN_EXIT } from './locomotion';
+import { CLIPS, type ClipId } from './clip-data';
+import { applyClip, oneShotTime } from './clip-pose';
 
 export interface ArmSpec { ik: boolean; target: THREE.Vector3; pole: THREE.Vector3; upper: THREE.Euler; elbow: number; hand: THREE.Euler }
 export interface LegSpec { ik: boolean; target: THREE.Vector3; pole: THREE.Vector3; thigh: THREE.Euler; knee: number; /** Foot pitch vs flat (+ = toes down); null = follow shin. */ pitch: number | null }
@@ -56,12 +60,20 @@ export interface PoseCtx {
   rate?: number;
   /** Distance-driven gait (locomotion.ts): cycle phase (0..1, left foot strikes at 0), ground distance per cycle and
    *  speed. When set, walk / run use it instead of the clock, so planted feet match a root moving at `speed`. */
-  gait?: { phase: number; stride: number; speed: number };
+  gait?: { phase: number; stride: number; speed: number; walkOnly?: boolean };
   /** Weapon held by the combat poses (default cutlass). */
   weapon?: PropId;
   /** A player's figure: the reference idle stances that hold weapons (twin cutlasses, daggers, harpoon, saber) are skipped,
    *  so a standing player never has a blade in hand. Weapons appear only through the draw / combat poses. */
   unarmedIdle?: boolean;
+  /** Players: idle, swimming, treading, sword slashes and the pistol shot play the motion-captured clips (clip-data.ts). */
+  mocap?: boolean;
+  /** Sword slashes and the pistol shot play the captured clips (set for every player, and for enemy humanoids, who keep their own idle and walk). */
+  mocapCombat?: boolean;
+  /** Counts the sword swings played, so consecutive slashes alternate the outward and the inward cut. */
+  combo?: number;
+  /** Seconds this player has stood still in the idle pose: the calm stand turns into the fidget after IDLE_CALM_SEC. */
+  idleFor?: number;
 }
 
 // ───────── helpers ─────────
@@ -153,11 +165,13 @@ function weaponOf(ref: string | undefined): Weapon {
 /** Loop length (T units) of every clip. All periodic terms of a pose complete whole cycles in it. */
 export const POSE_LOOP: Record<Pose, number> = {
   idle: 12, helm: 12, cannons: 6.5, repair: 4, bail: 3.3, fishing: 11, trade: 12, wave: 4,
-  tread: 12, swim: 3, climb: 2.4, board: 12, work: 5, walk: 1.1,
+  tread: 12, swim: CLIPS.swim.duration, climb: 2.4, board: 12, work: 5, walk: 1.1,
   run: 0.68, attack: 3, hurt: 2.4, defeated: 6, cheer: 3, haul: 2.4,
   // Combat clips: 1 T unit = 1 s. A one-shot is driven with u = elapsed / duration, so these only set the loop used by
   // guard/aim holds; every clip starts and ends in the fight stance.
   guard: 3, parry: 1, slash: 1, stab: 1, lunge: 1, aim: 3, shoot: 1, reload: 1, stagger: 1, fall: 1,
+  // One-shots driven with u = elapsed / duration: drawing and putting away a weapon, and the hop.
+  draw: 1, sheathe: 1, jump: 1,
 };
 /** Frame (0..1) a held one-shot freezes at. */
 export const HOLD_U: Partial<Record<Pose, number>> = { fall: 0.55 };
@@ -165,9 +179,107 @@ export const HOLD_U: Partial<Record<Pose, number>> = { fall: 0.55 };
 /** Calm breathing (4 s cycle in the 12 s idle loop): quicker inhale, slower exhale. Range ≈ −1..1. */
 const breath = (w: number) => Math.sin(3 * w + 0.45 * Math.sin(3 * w));
 
+// ───────── the player's standing idle: calm first, then (after standing a while) the fidget ─────────
+
+/** Seconds a still player stands calmly (Standing Idle) before the fidget (Standing Idle 03: the hands and shoulders move) kicks in. */
+export const IDLE_CALM_SEC = 14;
+/** Cross-fade (s) between the calm stand and the fidget. */
+export const IDLE_FADE_SEC = 0.9;
+/** How the idle splits a stand of `t` seconds: which clip, where in it, and how much of the fidget is mixed in. */
+export function idlePlan(t: number): { calmT: number; fidgetT: number; fidget: number } {
+  const calm = CLIPS.idleCalm.duration, fid = CLIPS.idle.duration, cycle = IDLE_CALM_SEC + fid;
+  const x = ((t % cycle) + cycle) % cycle;
+  const calmT = t % calm;
+  if (x < IDLE_CALM_SEC - IDLE_FADE_SEC) return { calmT, fidgetT: 0, fidget: 0 };
+  if (x < IDLE_CALM_SEC) return { calmT, fidgetT: 0, fidget: ss((x - (IDLE_CALM_SEC - IDLE_FADE_SEC)) / IDLE_FADE_SEC) };
+  const f = x - IDLE_CALM_SEC;
+  if (f < fid - IDLE_FADE_SEC) return { calmT, fidgetT: f, fidget: 1 };
+  return { calmT, fidgetT: f, fidget: 1 - ss((f - (fid - IDLE_FADE_SEC)) / IDLE_FADE_SEC) };
+}
+const _fid = new PoseState();
+const mixV = (a: THREE.Vector3, b: THREE.Vector3, k: number) => a.lerp(b, k);
+const mixE = (a: THREE.Euler, b: THREE.Euler, k: number) => a.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
+/** `P` moved `k` of the way toward `Q`, for two poses that both come from clips (every limb is IK there). */
+function mixClipPoses(P: PoseState, Q: PoseState, k: number): void {
+  mixV(P.hipsPos, Q.hipsPos, k); mixE(P.hips, Q.hips, k); mixE(P.spine, Q.spine, k); mixE(P.chest, Q.chest, k); mixE(P.head, Q.head, k);
+  for (let i = 0; i < 2; i++) {
+    const a = P.arms[i]![0], b = Q.arms[i]![0], l = P.legs[i]![0], m = Q.legs[i]![0];
+    mixV(a.target, b.target, k); mixV(a.pole, b.pole, k);
+    mixV(l.target, m.target, k); mixV(l.pole, m.pole, k);
+    if (l.pitch !== null && m.pitch !== null) l.pitch += (m.pitch - l.pitch) * k;
+  }
+}
+function idleClip(P: PoseState, d: BuildDims, stoodFor: number): void {
+  const plan = idlePlan(stoodFor);
+  applyClip(P, d, 'idleCalm', plan.calmT);
+  if (plan.fidget > 0) { applyClip(_fid, d, 'idle', plan.fidgetT); mixClipPoses(P, _fid, plan.fidget); }
+}
+
+// ───────── drawing and putting away a weapon (captured: Sheathing Sword, Drawing Gun) ─────────
+
+/** Which captured motion a carried weapon uses: swords ride on the left hip, guns on the right; a dagger has none. */
+export type DrawKind = 'sword' | 'gun';
+export const drawKindOf = (weapon: string | undefined): DrawKind | null => (!weapon || weapon === 'dagger' ? null : weapon === 'pistol' || weapon === 'rifle' ? 'gun' : 'sword');
+/** Seconds of the Drawing Gun clip that are played (the draw and the raise to ready); the rest of it is the aim. */
+const GUN_WINDOW = 1.35;
+/** Clip, clip time (s) and share of the weapon that is in the hand (0 = sheath, 1 = hand) at one-shot phase u. */
+export function drawFrame(kind: DrawKind, pose: 'draw' | 'sheathe', u: number): { clip: ClipId; t: number; inHand: number } {
+  const x = Math.max(0, Math.min(1, u));
+  if (kind === 'sword') {
+    const c = CLIPS.sheatheSword;
+    return pose === 'sheathe'
+      ? { clip: 'sheatheSword', t: x * c.duration, inHand: 1 - ss((x - 0.62) / 0.2) }
+      : { clip: 'sheatheSword', t: (1 - x) * c.duration, inHand: ss((x - 0.22) / 0.24) };
+  }
+  return pose === 'sheathe'
+    ? { clip: 'holsterGun', t: (1 - x) * GUN_WINDOW, inHand: 1 - ss((x - 0.7) / 0.2) }
+    : { clip: 'holsterGun', t: x * GUN_WINDOW, inHand: ss((x - 0.15) / 0.2) };
+}
+function drawPose(P: PoseState, c: PoseCtx, pose: 'draw' | 'sheathe'): void {
+  const kind = drawKindOf(c.weapon);
+  if (!c.mocap || !kind) { idle(P, { ...c, T: 0 }); return; }
+  stand(P, c.d);
+  const f = drawFrame(kind, pose, frac(c.T / POSE_LOOP[pose]));
+  applyClip(P, c.d, f.clip, f.t, { prop: true });
+  weaponProp(P, c, 'cutlass');
+}
+const draw = (P: PoseState, c: PoseCtx) => drawPose(P, c, 'draw');
+const sheathe = (P: PoseState, c: PoseCtx) => drawPose(P, c, 'sheathe');
+
+// ───────── the jump ─────────
+
+/** Where the one-shot's air time sits (share of the clip): crouch and push-off before, landing after. */
+export const JUMP_AIR = { from: 0.24, to: 0.76 } as const;
+/** Height gained (0..1 of the apex) at one-shot phase u. */
+export const jumpArc = (u: number): number => { const s = (u - JUMP_AIR.from) / (JUMP_AIR.to - JUMP_AIR.from); return s <= 0 || s >= 1 ? 0 : 4 * s * (1 - s); };
+function jump(P: PoseState, c: PoseCtx): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.jump);
+  if (c.mocap) { applyClip(P, d, 'jump', u * CLIPS.jump.duration, { grounded: true }); return; }   // Jump.fbx; the root is lifted by figure.jumpLift
+  const wind = ss(u / 0.2) * (1 - ss((u - 0.2) / 0.05));                  // sink into the legs before the push
+  const land = ss((u - 0.72) / 0.06) * (1 - ss((u - 0.8) / 0.2));         // take the landing in the knees
+  const crouch = Math.max(wind, 0.9 * land);
+  const air = ss((u - 0.2) / 0.06) * (1 - ss((u - 0.7) / 0.08));         // 1 while off the ground
+  const tuck = air * Math.sin(Math.PI * Math.max(0, Math.min(1, (u - JUMP_AIR.from) / (JUMP_AIR.to - JUMP_AIR.from))));
+  P.hipsPos.set(0, Y.hips - 0.01 - 0.2 * crouch, 0.04 * crouch);
+  P.spine.x = 0.28 * crouch - 0.08 * air; P.chest.x = 0.1 * crouch; P.head.x = -0.14 * crouch;
+  for (const [l, s] of P.legs) {
+    l.target.set(s * (d.hw + 0.015 + 0.02 * air), Y.ankle + 0.16 * tuck * (s > 0 ? 1 : 0.7), (s > 0 ? 0.1 : -0.1) * tuck);
+    l.pole.set(s * 0.15, 0, 1);
+  }
+  // Arms swing back for the push, fly up as the feet leave, spread for balance in the air, then come forward on landing.
+  const back = 0.9 * wind, up = -1.7 * ss((u - 0.18) / 0.1) * (1 - ss((u - 0.5) / 0.22)), fwd = -0.7 * land;
+  for (const [a, s] of P.arms) {
+    a.ik = false;
+    a.upper.set(0.04 + back + up + fwd, 0, s * (0.1 + 0.55 * air * (1 - 0.4 * wind)));
+    a.elbow = -0.18 - 0.5 * air - 0.4 * crouch; a.hand.set(0, 0, 0);
+  }
+}
+
 function idle(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { idleClip(P, d, c.idleFor ?? 0); return; }
   const w = (TAU * T) / POSE_LOOP.idle, u = frac(T / POSE_LOOP.idle);
   const b = breath(w);
   // Weight shift: sits on one leg for a while, then the other (tanh plateaus, uneven by the 3rd harmonic).
@@ -505,6 +617,7 @@ function wave(P: PoseState, c: PoseCtx): void {
 function tread(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { applyClip(P, d, 'tread', T % CLIPS.tread.duration, { anchorY: -0.44 }); for (const [l] of P.legs) l.pitch = null; return; }
   const w = (TAU * T) / POSE_LOOP.tread;
   P.hipsPos.set(0, -0.44 + 0.05 * Math.sin(4 * w), 0);
   P.hips.x = 0.1; P.spine.x = 0.04;
@@ -525,6 +638,7 @@ function tread(P: PoseState, c: PoseCtx): void {
 function swim(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { applyClip(P, d, 'swim', T % CLIPS.swim.duration, { anchorY: -0.12, anchorZ: -0.5 }); for (const [l] of P.legs) l.pitch = null; return; }
   const w = (TAU * T) / POSE_LOOP.swim, a = 2 * w;
   P.hipsPos.set(0, -0.12, -0.5);
   P.hips.set(1.36, 0.32 * Math.sin(a), 0);
@@ -611,127 +725,57 @@ function work(P: PoseState, c: PoseCtx): void {
 }
 
 // ───────── gaits (walk, run) ─────────
+// Motion-reference gaits: the foot, pelvis, torso, head and arm curves of 'Mr Man Walking' (walk) and 'Low Poly Pirate'
+// (run) retargeted by leg length (gait-data.ts baked by scripts/bake-gait.mjs; gait-retarget.ts scales them to the build).
+// Both poses run the SAME solver, cross-fading the two tables by ground speed (phase-matched, left foot strike at 0), so
+// switching the pose between walk and run never pops. Root motion is the caller's job.
 
-/** Walk cycle (period in seconds at rate 1, stride half-amplitude in meters). Root motion is the caller's job:
- *  ground speed 4·amp/period (layout.ts WALK_SPEED). */
+/** Walk cycle for the in-place fallback (no locomotion attached): period in seconds at rate 1 and stride half-amplitude in
+ *  meters. Root motion: ground speed 4·amp/period (layout.ts WALK_SPEED); each cycle moves the root D = 4·amp metres. */
 export const WALK = { period: 1.1, amp: 0.25 };
 /** Run cycle, same convention: 4·amp/period ≈ 3.15 m/s (v4 DECK.walkSpeed × DECK.runMult). */
 export const RUN = { period: 0.68, amp: 0.5355 };
 /** Ground speed (m/s) matching the 'run' pose's planted feet at rate 1. */
 export const RUN_SPEED = (4 * RUN.amp) / RUN.period;
 
-/** Foot rocker contact points relative to the ankle (on the boot sole: heel and toe ball) and the sole's rest height. */
-const HEEL_Y = -0.09, HEEL_Z = -0.1, TOE_Y = -0.09, TOE_Z = 0.18, SOLE = 0.01;
-/** Ankle (y, z) for a foot pitched by p (+ = toes down) that rests on its contact (oy, oz) at ground z = gz. */
-function rock(out: THREE.Vector3, gz: number, oy: number, oz: number, p: number): void {
-  const cp = Math.cos(p), sp = Math.sin(p);
-  out.y = SOLE - (oy * cp - oz * sp);
-  out.z = gz - (oy * sp + oz * cp);
-}
-const _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _gd: GaitDims = { leg: Y.hipJoint - Y.ankle, hw: 0, ankle: Y.ankle, hipsAboveJoint: Y.hips - Y.hipJoint };
+const _gp = gaitPoseOut();
 
-interface Gait {
-  /** Stance fraction (foot strike at u = 0, toe-off at u = duty). */ duty: number;
-  /** Heel rocker ends / heel rise starts (fractions of the cycle). */ heel: number; flat: number;
-  /** Foot pitch at heel strike (toes up, < 0) and toe-off (> 0). */ pHS: number; pTO: number;
-  /** Ground z of the heel contact at foot strike. */ z0: number;
-  /** Swing: peak lift above the straight line, where it peaks (0..1), toe-off launch slope (× stride). */ lift: number; liftAt: number; launch: number;
-}
-const WALK_GAIT: Gait = { duty: 0.62, heel: 0.11, flat: 0.38, pHS: -0.32, pTO: 0.6, z0: 0.2, lift: 0.1, liftAt: 0.33, launch: 0.5 };
-const RUN_GAIT: Gait = { duty: 0.33, heel: 0.05, flat: 0.15, pHS: -0.14, pTO: 0.75, z0: 0.22, lift: 0.3, liftAt: 0.36, launch: 0.75 };
-
-/**
- * One foot of a gait at cycle phase u. D = ground distance per cycle (stance moves the planted foot back at exactly
- * D per cycle). Stance: heel rocker → flat → heel rise about the toe ball; swing: eased Hermite arc to the next strike.
- */
-function gaitFoot(l: LegSpec, x: number, u: number, D: number, g: Gait): void {
-  let p: number;
-  if (u < g.duty) {
-    const gz = g.z0 - D * u;
-    if (u < g.heel) { const f = 1 - u / g.heel; p = g.pHS * f * f; rock(_a, gz, HEEL_Y, HEEL_Z, p); }
-    else if (u < g.flat) { p = 0; rock(_a, gz, HEEL_Y, HEEL_Z, 0); }
-    else { const f = (u - g.flat) / (g.duty - g.flat); p = g.pTO * f * f; rock(_a, gz + TOE_Z - HEEL_Z, TOE_Y, TOE_Z, p); }
-  } else {
-    const s = (u - g.duty) / (1 - g.duty);
-    rock(_a, g.z0 - D * g.duty + TOE_Z - HEEL_Z, TOE_Y, TOE_Z, g.pTO);   // toe-off
-    rock(_b, g.z0, HEEL_Y, HEEL_Z, g.pHS);                               // next foot strike
-    const s2 = s * s, s3 = s2 * s, m0 = -D * (1 - g.duty) * g.launch;
-    const z = (2 * s3 - 3 * s2 + 1) * _a.z + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * _b.z;
-    const e = Math.log(0.5) / Math.log(g.liftAt);
-    const y = lerp(_a.y, _b.y, s) + g.lift * Math.sin(Math.PI * s ** e);
-    _a.y = y; _a.z = z;
-    p = lerp(g.pTO, g.pHS, ss(s / 0.85));
+/** Write the retargeted gait for a cycle phase `uL` (left foot strike at 0), cycle distance D (m), speed and run-table weight. */
+function gait(P: PoseState, c: PoseCtx, uL: number, D: number, speed: number, wRun: number): void {
+  const { d } = c;
+  stand(P, d);
+  _gd.hw = d.hw;
+  const g = solveGait(_gp, uL, D, speed, wRun, _gd);
+  P.hipsPos.set(g.hipsX, g.hipsY, g.hipsZ);
+  P.hips.set(g.hips[0], g.hips[1], g.hips[2]);
+  P.spine.set(g.spine[0], g.spine[1], g.spine[2]);
+  P.chest.set(g.chest[0], g.chest[1], g.chest[2]);
+  P.head.set(g.head[0], g.head[1], g.head[2]);
+  for (let i = 0; i < 2; i++) {
+    const l = P.legs[i][0], f = g.foot[i];
+    l.ik = true; l.target.set(f.x, f.y, f.z); l.pole.set(f.poleX, f.poleY, f.poleZ); l.pitch = f.pitch;
   }
-  l.ik = true;
-  l.target.set(x, _a.y, _a.z);
-  l.pitch = p;
+  for (let i = 0; i < 2; i++) {
+    const [a, side] = P.arms[i], r = g.arm[i];
+    // Arms swing opposite the legs (the table's arm curves already do); FK: x = swing, z = outward abduction, elbow folds forward.
+    a.ik = false;
+    a.upper.set(r.swing, 0, side * r.abd);
+    a.elbow = -r.flex;
+    a.hand.set(0.1 + 0.15 * wRun, side * 0.12 * (1 - wRun), -side * 0.1 * wRun);
+  }
 }
 
 function walk(P: PoseState, c: PoseCtx): void {
-  const { d, T } = c;
-  stand(P, d);
   const g = c.gait;
-  const D = g ? g.stride : (4 * WALK.amp) / (c.rate ?? 1);
-  const uL = g ? frac(g.phase) : frac(T / WALK.period), w = TAU * uL;
-  const sp = g ? ss(g.speed / 2.4) : 0.6;
-  const swing = g ? 0.55 + 0.6 * sp : 1;         // arm swing grows with speed
-  for (const [l, side] of P.legs) {
-    gaitFoot(l, side * (d.hw + 0.005), side > 0 ? uL : frac(uL + 0.5), D, WALK_GAIT);
-    l.pole.set(side * 0.08, 0, 1);
-  }
-  // Pelvis: highest over the straight stance leg (mid-stance, u ≈ 0.3 / 0.8), lowest in double support; sways over
-  // the stance foot; the swing side drops; the forward leg's hip rotates forward.
-  const hy = -0.09 * Math.cos(w);
-  P.hipsPos.set(0.022 * Math.cos(w - TAU * 0.3), Y.hips - 0.038 + 0.017 * Math.cos(2 * (w - TAU * 0.3)), 0.0);
-  P.hips.set(0.05 + 0.012 * Math.cos(2 * (w - TAU * 0.05)), hy, 0.04 * Math.sin(w));
-  // Shoulders counter-rotate; the spine undoes the pelvic drop so the chest stays level.
-  const sy = 0.07 * Math.cos(w - 0.15);
-  P.spine.set(0.02, (sy - hy) * 0.6, -0.032 * Math.sin(w));
-  P.chest.set(0.02, (sy - hy) * 0.4, -0.01 * Math.sin(w));
-  // Head stabilised: cancels the shoulder yaw and the bob-driven nod, eyes level.
-  P.head.set(-0.03 - 0.012 * Math.cos(2 * (w - TAU * 0.3)), -0.85 * sy, 0.0);
-  // Arms swing opposite the legs from the shoulder; the forearm trails the upper arm.
-  for (const [a, side] of P.arms) {
-    const ph = side > 0 ? w : w + Math.PI;
-    const fwd = -Math.cos(ph - 0.25);           // +1 = this arm fully forward
-    const fwdLag = -Math.cos(ph - 0.25 - 0.55);
-    a.ik = false;
-    a.upper.set(-0.37 * swing * fwd + 0.02, 0, side * (0.12 + 0.025 * Math.max(0, fwd)));
-    a.elbow = -0.24 - 0.2 * (0.5 + 0.5 * fwdLag) - (g ? 0.2 * sp : 0);   // elbows bend more as the pace rises
-    a.hand.set(0.1 + 0.08 * fwdLag, side * 0.12, 0);
-  }
+  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, g.walkOnly ? 0 : runWeight(g.speed, RUN_EXIT, RUN_ENTER));
+  else gait(P, c, frac(c.T / WALK.period), (4 * WALK.amp) / (c.rate ?? 1), (4 * WALK.amp) / WALK.period, 0);
 }
 
 function run(P: PoseState, c: PoseCtx): void {
-  const { d, T } = c;
-  stand(P, d);
   const g = c.gait;
-  const D = g ? g.stride : (4 * RUN.amp) / (c.rate ?? 1);
-  const uL = g ? frac(g.phase) : frac(T / RUN.period), w = TAU * uL;
-  const pump = g ? 0.6 + 0.5 * ss((g.speed - 2.4) / 5) : 1;   // arm pump grows with speed
-  for (const [l, side] of P.legs) {
-    gaitFoot(l, side * (d.hw - 0.005), side > 0 ? uL : frac(uL + 0.5), D, RUN_GAIT);
-    l.pole.set(side * 0.06, 0, 1);
-  }
-  // Lowest at mid-stance (the leg absorbs), highest in the flight phase between steps.
-  const mid = TAU * 0.16;
-  P.hipsPos.set(0.012 * Math.cos(w - mid), Y.hips - 0.075 - 0.03 * Math.cos(2 * (w - mid)), 0.03);
-  const hy = -0.12 * Math.cos(w);
-  P.hips.set(0.14, hy, 0.03 * Math.sin(w));
-  const sy = 0.16 * Math.cos(w - 0.2);
-  P.spine.set(0.08 + 0.02 * Math.cos(2 * (w - mid)), (sy - hy) * 0.6, -0.025 * Math.sin(w));
-  P.chest.set(0.03, (sy - hy) * 0.4, -0.01 * Math.sin(w));
-  P.head.set(-0.2 - 0.03 * Math.cos(2 * (w - mid)), -0.8 * sy, 0);
-  // Arms bent, pumping from the shoulder: the hand swings from beside the hip up to chest height near the midline,
-  // the elbow staying back and down (IK keeps the hand path tidy whatever the torso twist).
-  for (const [a, side] of P.arms) {
-    const ph = side > 0 ? w : w + Math.PI;
-    const fwd = -Math.cos(ph - 0.2) * pump, f = 0.5 + 0.5 * fwd, arc = 1 - fwd * fwd;
-    a.ik = true;
-    a.target.set(side * lerp(d.sh + 0.02, 0.17, f), lerp(Y.hips + 0.02, Y.chest + 0.02, f) + 0.05 * arc - 0.075, lerp(-0.16, 0.3, f) + 0.03);
-    a.pole.set(side * 0.35, -0.45, -1);
-    a.hand.set(0.25, 0, -side * 0.15);
-  }
+  if (g) gait(P, c, frac(g.phase), g.stride, g.speed, g.walkOnly ? 0 : runWeight(g.speed, RUN_EXIT, RUN_ENTER));
+  else gait(P, c, frac(c.T / RUN.period), (4 * RUN.amp) / (c.rate ?? 1), RUN_SPEED, 1);
 }
 
 // ───────── new gameplay clips ─────────
@@ -962,9 +1006,19 @@ function parry(P: PoseState, c: PoseCtx): void {
   aimDir(P.propDir, P.propUp, 0.45 - 1.5 * k, 1.15 - 0.55 * k);
   P.spine.y += -0.35 * k; P.hips.y += -0.1 * k; P.head.y += 0.3 * k;
 }
+/** The motion-captured cuts of a sword chain, by combo index: outward, inward, the forward great slash, then the kneeling slam (it wraps after the fourth). */
+export const SLASH_COMBO: readonly ClipId[] = ['slashOut', 'slashIn', 'slashGreat', 'slashSlam'];
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
-  const u = frac(c.T / POSE_LOOP.slash), k = spline(u, SLASH_KEYS, KV);
+  const u = frac(c.T / POSE_LOOP.slash);
+  if (c.mocapCombat ?? c.mocap) {
+    // Motion-captured cut, alternating outward / inward; its blow is placed at the shared impact phase so the visible hit lands with the server's.
+    const id = SLASH_COMBO[(c.combo ?? 0) % SLASH_COMBO.length]!;
+    applyClip(P, d, id, oneShotTime(id, u, IMPACT_U.slash), { prop: true });
+    weaponProp(P, c, 'cutlass');
+    return;
+  }
+  const k = spline(u, SLASH_KEYS, KV);
   fightFeet(P, d, 0.1 * k[6]);
   P.hipsPos.set(-0.02, Y.hips - 0.08, 0.03 + 0.2 * k[7]);
   P.hips.set(0.06, 0.22 + 0.3 * k[6], 0); P.spine.set(0.08 + 0.3 * k[7], 0.5 * k[6], 0); P.chest.set(0.05, 0.5 * k[6], 0);
@@ -997,8 +1051,29 @@ function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
   weaponProp(P, c, 'pistol'); P.propDir.set(0, 0.02, 1).normalize(); P.propUp.set(0, 1, -0.02);
   P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3);
 }
-function aim(P: PoseState, c: PoseCtx): void { pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim))); }
+function aim(P: PoseState, c: PoseCtx): void {
+  if (c.mocapCombat ?? c.mocap) {
+    // Held stance: the settled part of the shooting clip, breathing back and forth through a few frames of it (a smooth loop in POSE_LOOP.aim).
+    stand(P, c.d);
+    applyClip(P, c.d, 'shoot', 0.45 + 0.4 * (0.5 - 0.5 * Math.cos(TAU * frac(c.T / POSE_LOOP.aim))), { prop: true });
+    weaponProp(P, c, 'pistol');
+    return;
+  }
+  pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim)));
+}
 function shoot(P: PoseState, c: PoseCtx): void {
+  if (c.mocapCombat ?? c.mocap) {
+    stand(P, c.d);
+    const u = frac(c.T / POSE_LOOP.shoot);
+    applyClip(P, c.d, 'shoot', oneShotTime('shoot', u, IMPACT_U.shoot), { prop: true });
+    weaponProp(P, c, 'pistol');
+    // The captured recoil is faint: add the snap of the muzzle and the shove of the body that the shot should have.
+    const kick = u < 0.1 ? ss(u / 0.1) : 1 - ss((u - 0.1) / 0.55);
+    for (const [a] of P.arms) { a.target.y += 0.07 * kick; a.target.z -= 0.09 * kick; }
+    P.propDir.y += 0.4 * kick; P.propDir.normalize();
+    P.spine.x -= 0.12 * kick; P.chest.x -= 0.06 * kick; P.hipsPos.z -= 0.05 * kick; P.head.x -= 0.08 * kick;
+    return;
+  }
   pistolStance(P, c, 0);
   const u = frac(c.T / POSE_LOOP.shoot);
   const kick = u < 0.1 ? ss(u / 0.1) : 1 - ss((u - 0.1) / 0.55); // snap up, settle back
@@ -1053,6 +1128,7 @@ export const POSES: Record<Pose, (P: PoseState, c: PoseCtx) => void> = {
   idle, helm, cannons, repair, bail, fishing, trade, wave, tread, swim, climb, board, work,
   run, attack, hurt, defeated, cheer, haul,
   guard: guardPose, parry, slash, stab, lunge, aim, shoot, reload, stagger, fall,
+  draw, sheathe, jump,
 };
 
 /** Poses whose root y = 0 is the water surface (not the deck). */

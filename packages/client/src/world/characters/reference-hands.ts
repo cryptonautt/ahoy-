@@ -141,6 +141,7 @@ type Glove = { color: string; surface: CharacterSurface; full: boolean };
  *  gloves (gunner), cloth hand wraps (saltborn survivor); merchant, shipwright, fisher and guide are bare. */
 function gloveFor(r: RefCtx): Glove | null {
   if (r.is('gunner')) return { color: '#4e3424', surface: 'leather', full: true };
+  if (r.id === 'player-captain') return null; // the video captain's weathered bare hands (bracers are in garments.ts)
   if (r.is('captain')) return { color: '#4e3424', surface: 'leather', full: false };
   if (r.is('raider', 'saboteur')) return { color: leather, surface: 'leather', full: false };
   if (r.is('quartermaster')) return { color: '#3a2b24', surface: 'leather', full: false };

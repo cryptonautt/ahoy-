@@ -2,7 +2,7 @@
 // sail) and the fallen-rock barrier at Rumour Rock's forge ridge (removed once an Ember breaching cannon has broken it).
 // Budget: 1 open cylinder + 5 boxes, built lazily when the camera first comes near, hidden otherwise. No per-frame allocation.
 import * as THREE from 'three';
-import { GATES, VOYAGE_GATE, VOYAGE_GATE_FLAG, canPassStormWall, gatePos, groundY, stormWall } from '@ahoy/shared';
+import { GATES, VOYAGE_GATE, VOYAGE_GATE_FLAG, VOYAGE, canPassStormWall, gatePos, groundY, stormWall } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { QuestWorld } from './quest-world';
 
@@ -27,7 +27,7 @@ export class GearPropsLayer {
   update(dt: number, focus: { x: number; z: number }, quality: Quality): void {
     const w = this.getWorld();
     const sw = stormWall();
-    const nearWall = Math.hypot(focus.x - sw.x, focus.z - sw.z) < sw.radius + WALL_SHOW_EXTRA;
+    const nearWall = VOYAGE.stormWall.enabled && Math.hypot(focus.x - sw.x, focus.z - sw.z) < sw.radius + WALL_SHOW_EXTRA;
     const open = !!w && canPassStormWall(w.progress.items);
     if (nearWall && !this.wall) this.buildWall(quality);
     if (this.wall) {

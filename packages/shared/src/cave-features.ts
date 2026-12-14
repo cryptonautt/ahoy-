@@ -72,6 +72,11 @@ export interface ArenaCanon {
 const angDiff = (a: number, b: number): number => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return Math.abs(d); };
 /** Number of tier-independent solid pillars in the arena's ring (every quality tier draws at least these). */
 export const ARENA_RING_PILLARS = 8;
+/** The Hollow Altar's ring has more pillars (most of them snapped). The altar at the centre has NO collider (the fight's disc stays free of solids): it is low, a visual only. */
+/** The altar ring: radius (m), and per position (from the gate, anticlockwise) whether the column still stands or is a snapped stump. */
+export const ALTAR_RING_R = 27;
+export const ALTAR_RING_KINDS: ArenaPillar['kind'][] = ['column', 'column', 'broken', 'column', 'broken', 'column', 'column', 'broken'];
+export const ALTAR_SOLID_R = 0;
 
 function arenaNodeOf(c: Pick<CaveDef, 'nodes' | 'arena'>): number {
   const a = c.arena!; let best = 0, bd = 1e9;
@@ -104,7 +109,8 @@ export function arenaCanon(c: Pick<CaveDef, 'nodes' | 'arena' | 'seed'>, fx: Cav
   const a = c.arena!, sd = c.seed, g = arenaGate(c, fx), gateAng = g.ang, throneAng = g.ang + Math.PI;
   const at = (ang: number, rad: number): [number, number] => [a.x + Math.cos(ang) * rad, a.z + Math.sin(ang) * rad];
   const angOf = (x: number, z: number): number => Math.atan2(z - a.z, x - a.x);
-  const inWedge = (x: number, z: number, gateW = 0.52, throneW = 0.34): boolean => { const an = angOf(x, z); return angDiff(an, gateAng) < gateW || angDiff(an, throneAng) < throneW; };
+  const altar = a.style === 'altar';
+  const inWedge = (x: number, z: number, gateW = 0.52, throneW = altar ? -1 : 0.34): boolean => { const an = angOf(x, z); return angDiff(an, gateAng) < gateW || angDiff(an, throneAng) < throneW; };
   const solids: CaveCollider[] = [];
   const free = (x: number, z: number, r: number, gap = 1.2): boolean => solids.every(s => Math.hypot(s.x - x, s.z - z) > s.r + r + gap);
   const lx = Math.cos(g.yaw), lz = -Math.sin(g.yaw), fxx = Math.sin(g.yaw), fz = Math.cos(g.yaw);
@@ -114,21 +120,35 @@ export function arenaCanon(c: Pick<CaveDef, 'nodes' | 'arena' | 'seed'>, fx: Cav
     const b = { x: g.x + lx * (g.half - 1.2) * sgn + fxx * 2.2, z: g.z + lz * (g.half - 1.2) * sgn + fz * 2.2, r: 0.9 };
     gateBraziers.push(b); solids.push(b);
   }
-  const [thx, thz] = at(throneAng, a.r - 2.2);
-  const throne = { x: thx, z: thz, yaw: Math.atan2(a.x - thx, a.z - thz), r: 7 };
-  solids.push({ x: thx, z: thz, r: 7 });
+  // Hushwater: the throne against the far wall. The Hollow Altar: the broken altar at the very centre of the chamber (not solid: the clear disc
+  // stays free for the fight; the slab and its dais are low).
+  const [thx, thz] = altar ? [a.x, a.z] : at(throneAng, a.r - 2.2);
+  const tr = altar ? ALTAR_SOLID_R : 7;
+  const throne = { x: thx, z: thz, yaw: altar ? g.yaw : Math.atan2(a.x - thx, a.z - thz), r: tr };
+  if (tr > 0) solids.push({ x: thx, z: thz, r: tr });
   const pillars: ArenaPillar[] = [];
-  const P = ARENA_RING_PILLARS;
-  for (let k = 0; k < P; k++) {
-    const ang = gateAng + ((k + 0.5) / P) * TAU + (hash(k, 11, sd) - 0.5) * 0.12, rad = a.r * (0.76 + 0.1 * hash(k, 12, sd));
-    const [x, z] = at(ang, rad);
-    const kind: ArenaPillar['kind'] = k % 2 === 0 ? 'column' : 'broken';
-    const w = kind === 'column' ? 2.4 + 1.6 * hash(k, 13, sd) : 2.2 + 1.2 * hash(k, 13, sd);
-    const r = w * 0.55;
-    if (inWedge(x, z) || fx.depth(x, z).d < 1.2 + r * 0.5 || !free(x, z, r)) continue;
-    const gap = fx.roofY(x, z) - fx.floorY(x, z);
-    pillars.push({ x, z, kind, w, h: kind === 'column' ? gap + 0.6 : 6 + 6 * hash(k, 14, sd), yaw: ang + Math.PI / 2 + (hash(k, 15, sd) - 0.5) * 0.5, seed: sd % 97 + k });
-    solids.push({ x, z, r });
+  if (altar) {
+    // The Hollow Altar's colonnade: the 8 columns of a ring (the kit's own proportions: 12 m tall, a 3.3 m plinth), exactly ALTAR_RING_R from the
+    // centre, one every 45 degrees with the gate between two of them. Which still stand and which are snapped stumps is fixed (ALTAR_RING_KINDS).
+    for (let k = 0; k < ALTAR_RING_KINDS.length; k++) {
+      const ang = gateAng + ((k + 0.5) / ALTAR_RING_KINDS.length) * TAU, [x, z] = at(ang, ALTAR_RING_R), kind = ALTAR_RING_KINDS[k]!, w = 3.3, r = w * 0.55;
+      if (fx.depth(x, z).d < 1.2 + r * 0.5 || !free(x, z, r)) continue;
+      pillars.push({ x, z, kind, w, h: kind === 'column' ? 12 : 3 + 3.4 * hash(k, 14, sd), yaw: ang + Math.PI / 2, seed: sd % 97 + k });
+      solids.push({ x, z, r });
+    }
+  } else {
+    const P = ARENA_RING_PILLARS;
+    for (let k = 0; k < P; k++) {
+      const ang = gateAng + ((k + 0.5) / P) * TAU + (hash(k, 11, sd) - 0.5) * 0.12, rad = a.r * (0.76 + 0.1 * hash(k, 12, sd));
+      const [x, z] = at(ang, rad);
+      const kind: ArenaPillar['kind'] = k % 2 === 0 ? 'column' : 'broken';
+      const w = kind === 'column' ? 2.4 + 1.6 * hash(k, 13, sd) : 2.2 + 1.2 * hash(k, 13, sd);
+      const r = w * 0.55;
+      if (inWedge(x, z) || fx.depth(x, z).d < 1.2 + r * 0.5 || !free(x, z, r)) continue;
+      const gap = fx.roofY(x, z) - fx.floorY(x, z);
+      pillars.push({ x, z, kind, w, h: kind === 'column' ? gap + 0.6 : 6 + 6 * hash(k, 14, sd), yaw: ang + Math.PI / 2 + (hash(k, 15, sd) - 0.5) * 0.5, seed: sd % 97 + k });
+      solids.push({ x, z, r });
+    }
   }
   const ringBraziers: CaveCollider[] = [];
   for (let k = 0; k < 2; k++) {
@@ -140,7 +160,7 @@ export function arenaCanon(c: Pick<CaveDef, 'nodes' | 'arena' | 'seed'>, fx: Cav
 }
 /** The colliders of the canon (pillar radius = 0.55 of its width). */
 export function arenaColliders(canon: ArenaCanon): CaveCollider[] {
-  return [...canon.jambs, ...canon.gateBraziers, { x: canon.throne.x, z: canon.throne.z, r: canon.throne.r }, ...canon.pillars.map(p => ({ x: p.x, z: p.z, r: p.w * 0.55 })), ...canon.ringBraziers];
+  return [...canon.jambs, ...canon.gateBraziers, ...(canon.throne.r > 0 ? [{ x: canon.throne.x, z: canon.throne.z, r: canon.throne.r }] : []), ...canon.pillars.map(p => ({ x: p.x, z: p.z, r: p.w * 0.55 })), ...canon.ringBraziers];
 }
 
 // ───────── Features ─────────

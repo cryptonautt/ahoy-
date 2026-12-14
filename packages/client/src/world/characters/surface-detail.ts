@@ -4,6 +4,7 @@
 // (which rides the skeleton), so there are no UVs and no texture reads.
 import type { Quality } from '../../state/store';
 import { Y } from './rig';
+import { FABRIC_TILE } from './fabric-texture';
 
 export const SURFACE_IDS = { cloth: 0, leather: 1, skin: 2, hair: 3, metal: 4, wood: 5 } as const;
 export type DetailSurface = keyof typeof SURFACE_IDS;
@@ -55,10 +56,10 @@ export function hashString(s: string): number {
 /** Per-surface tuning (also documents what each shader branch does). Amplitudes are metres of fake relief. */
 export interface DetailParams { bumpAmp: number; bumpFreq: number; roughJitter: number; colorJitter: number; sheen: number }
 export const SURFACE_DETAIL: Record<DetailSurface, DetailParams> = {
-  cloth: { bumpAmp: 0.00045, bumpFreq: 300, roughJitter: 0.04, colorJitter: 0.10, sheen: 0.16 },
-  leather: { bumpAmp: 0.0005, bumpFreq: 120, roughJitter: 0.10, colorJitter: 0.14, sheen: 0.05 },
-  skin: { bumpAmp: 0.00022, bumpFreq: 240, roughJitter: 0.10, colorJitter: 0.05, sheen: 0.04 },
-  hair: { bumpAmp: 0.0004, bumpFreq: 400, roughJitter: 0.25, colorJitter: 0.20, sheen: 0.10 },
+  cloth: { bumpAmp: 0.00045, bumpFreq: 300, roughJitter: 0.04, colorJitter: 0.10, sheen: 0.05 },
+  leather: { bumpAmp: 0.0005, bumpFreq: 120, roughJitter: 0.10, colorJitter: 0.14, sheen: 0.015 },
+  skin: { bumpAmp: 0.00022, bumpFreq: 240, roughJitter: 0.10, colorJitter: 0.05, sheen: 0.01 },
+  hair: { bumpAmp: 0.0004, bumpFreq: 400, roughJitter: 0.25, colorJitter: 0.20, sheen: 0.04 },
   metal: { bumpAmp: 0.00015, bumpFreq: 500, roughJitter: 0.08, colorJitter: 0.10, sheen: 0 },
   wood: { bumpAmp: 0.0006, bumpFreq: 60, roughJitter: 0.06, colorJitter: 0.20, sheen: 0 },
 };
@@ -77,6 +78,8 @@ export const DETAIL_UNIFORMS = ['uAhoyDetail'] as const;
 export function detailPars(): string {
   return [
     'uniform float uAhoyDetail;',
+    'uniform sampler2D uAhoyFabric;',
+    'varying vec3 vCharacterNormal;',
     'float aSkinW = 0.0;',
     'float ahoyH31(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }',
     'float ahoyN(vec3 p){',
@@ -95,6 +98,10 @@ export function detailColor(): string {
   return [
     'float aH = 0.0; float aRough = 0.0; float aSheen = 0.0; float aEye = 0.0;',
     'vec3 aP = vCharacterPosition;',
+    // Triplanar fetch of the shared fabric tile (fabric-texture.ts) from bind-pose position; outside any branch so mip derivatives stay valid.
+    'vec3 aTn = pow(abs(normalize(vCharacterNormal)), vec3(4.0)); aTn /= (aTn.x + aTn.y + aTn.z + 1e-4);',
+    `float aTs = ${f(1 / FABRIC_TILE)};`,
+    'vec4 aTex = texture2D(uAhoyFabric, aP.zy * aTs) * aTn.x + texture2D(uAhoyFabric, aP.xz * aTs) * aTn.y + texture2D(uAhoyFabric, aP.xy * aTs) * aTn.z;',
     // Fades from the screen-space footprint of each frequency band (derivatives stay outside the divergent branches).
     'float aFine = 1.0 - smoothstep(0.35, 1.3, fwidth(aP.x * 260.0) + fwidth(aP.y * 260.0) + fwidth(aP.z * 260.0));',
     'float aMid = 1.0 - smoothstep(0.35, 1.3, fwidth(aP.x * 60.0) + fwidth(aP.y * 60.0) + fwidth(aP.z * 60.0));',
@@ -105,6 +112,8 @@ export function detailColor(): string {
     '  vec3 aC = diffuseColor.rgb;',
     '  if (aId < 0.5) {',
     // ---- CLOTH ----
+    // tidy: tailored cloth (grain 0.0575) skips the random sewn patches, salt streaks and stains, and wears more gently.
+    '    float tidy = smoothstep(0.0565, 0.0585, aG);',
     '    float coarse = step(0.55, ahoyH31(floor(aP * 5.0)));',
     '    float sc = mix(300.0, 170.0, coarse);',
     '    float wa = (aP.x * 0.8 + aP.z * 0.6) * sc; float wb = aY * sc;',
@@ -118,7 +127,10 @@ export function detailColor(): string {
     '    aH += weave * 0.00045 * aFine;',
     '    aC *= 1.0 + (weave * 0.07 + slub * 0.16) * aFine + slub * 0.05;',
     '    aRough += slub * 0.04 * aFine;',
-    '    aSheen = 0.16;',
+    // texture: woven threads (plain weave blended with wool twill) plus dye / wear mottling
+    '    float aFab = mix(aTex.r, aTex.b, 0.5) - 0.5;',
+    '    aH += aFab * 0.0011; aC *= 1.0 + aFab * 0.34; aC *= 0.86 + 0.28 * aTex.a; aRough += (aTex.a - 0.5) * 0.12;',
+    '    aSheen = 0.05;',
     '    if (aHi) {',
     // folds: ridges warped by noise, concentrated at elbows, knees, waist and armpits
     `      float armM = smoothstep(0.17, 0.22, aX) * ahoyBlob(aY, ${f(L.elbow)}, 0.07);`,
@@ -133,19 +145,19 @@ export function detailColor(): string {
     // wear: dirt at hems / cuffs / knees, salt streaks, threadbare patches
     '      float wn = ahoyN(aP * 14.0);',
     `      float hem = (1.0 - smoothstep(0.18, 0.42, aY)) + (1.0 - smoothstep(${f(L.wrist)}, ${f(L.wrist + 0.1)}, aY)) * step(0.2, aX) + kneeM * 0.6;`,
-    '      aC *= 1.0 - clamp(hem, 0.0, 1.0) * (0.12 + 0.28 * wn);',
+    '      aC *= 1.0 - clamp(hem, 0.0, 1.0) * (0.12 + 0.28 * wn) * (1.0 - 0.5 * tidy);',
     '      float salt = smoothstep(0.68, 0.86, ahoyN(vec3(aP.x * 22.0, aY * 2.5, aP.z * 22.0)));',
-    '      aC = mix(aC, aC * 0.55 + vec3(0.42, 0.42, 0.40), salt * 0.26);',
+    '      aC = mix(aC, aC * 0.55 + vec3(0.42, 0.42, 0.40), salt * 0.26 * (1.0 - tidy));',
     '      float thin = (1.0 - smoothstep(0.12, 0.26, ahoyN(aP * 7.0 + 11.0)));',
-    '      aC = mix(aC, aC * 1.18 + 0.03, thin * 0.5); aH -= thin * 0.00025; aRough += thin * 0.03;',
+    '      aC = mix(aC, aC * 1.18 + 0.03, thin * 0.5 * (1.0 - 0.7 * tidy)); aH -= thin * 0.00025; aRough += thin * 0.03;',
     // stains + stitched side seams + rare hash-placed patches
-    '      float stain = smoothstep(0.72, 0.9, ahoyN(aP * 5.0 + 3.0)) * 0.22; aC *= 1.0 - stain;',
+    '      float stain = smoothstep(0.72, 0.9, ahoyN(aP * 5.0 + 3.0)) * 0.22 * (1.0 - tidy); aC *= 1.0 - stain;',
     `      float seam = (1.0 - smoothstep(0.0015, 0.0045, abs(aX - 0.172))) * step(0.5, fract(aY * 150.0)) * step(${f(L.hips)}, aY) * (1.0 - step(${f(L.shoulder)}, aY));`,
     '      aC *= 1.0 - seam * 0.3; aH -= seam * 0.0004;',
     `      vec3 pc = aP * 8.0; vec3 pid = floor(pc); float pr = ahoyH31(pid + 17.0);`,
     `      vec2 pl = fract(pc.xy); float inside = step(0.18, pl.x) * step(pl.x, 0.82) * step(0.18, pl.y) * step(pl.y, 0.82);`,
     `      float edge = (1.0 - step(0.26, min(min(pl.x, 1.0 - pl.x), min(pl.y, 1.0 - pl.y)))) * step(0.5, fract((pl.x + pl.y) * 22.0));`,
-    `      float patchOn = step(0.955, pr) * inside * step(0.25, aY) * (1.0 - step(${f(L.shoulder)}, aY)) * step(aX, 0.4);`,
+    `      float patchOn = step(0.955, pr) * inside * step(0.25, aY) * (1.0 - step(${f(L.shoulder)}, aY)) * step(aX, 0.4) * (1.0 - tidy);`,
     '      vec3 pcol = vec3(ahoyH31(pid + 5.0), ahoyH31(pid + 9.0), ahoyH31(pid + 13.0)) * 0.45 + 0.18;',
     '      aC = mix(aC, pcol * (0.8 + 0.4 * (aC.r + aC.g + aC.b) / 3.0 + 0.2), patchOn * 0.85);',
     '      aC *= 1.0 - edge * patchOn * 0.35; aH += patchOn * 0.0004;',
@@ -157,8 +169,9 @@ export function detailColor(): string {
     '    aH += (ln - 0.5) * 0.0005 * aFine - crack * 0.0007 * aMid;',
     '    aC *= 1.0 + (ln - 0.5) * 0.18 * aFine - crack * 0.28 * aMid;',
     '    aRough += (ln - 0.5) * 0.10;',
+    '    aH += (aTex.g - 0.5) * 0.0012; aC *= 1.0 + (aTex.g - 0.5) * 0.38; aC *= 0.84 + 0.32 * aTex.a; aRough += (aTex.a - 0.5) * 0.14;',
     '    if (aHi) { float scuff = smoothstep(0.66, 0.9, ahoyN(aP * 24.0 + 9.0)); aC = mix(aC, aC * 1.35 + 0.02, scuff * 0.5); aRough += scuff * 0.15; aRough -= (1.0 - smoothstep(0.0, 0.1, ahoyN(aP * 6.0))) * 0.08; }',
-    '    aSheen = 0.05;',
+    '    aSheen = 0.015;',
     '  } else if (aId < 2.5) {',
     // ---- SKIN ----
     '    float pore = ahoyN(aP * 240.0); float micro = ahoyN(aP * 90.0 + 2.0);',
@@ -218,7 +231,7 @@ export function detailColor(): string {
     '      }',
     '      aSkinW = 1.0 - aEye;',
     '    }',
-    '    aSheen = 0.04;',
+    '    aSheen = 0.01;',
     '  } else if (aId < 3.5) {',
     // ---- HAIR ----
     '    float st = ahoyN(vec3(aP.x * 420.0, aY * 9.0, aP.z * 420.0));',
@@ -227,7 +240,7 @@ export function detailColor(): string {
     '    aH += (st - 0.5) * 0.0004 * aFine;',
     `    float band = ahoyBlob(aY, ${f(L.headTop - 0.14)}, 0.05);`,
     '    aRough -= 0.22 * band * (0.4 + st) + 0.1 * (st2 - 0.5);',
-    '    aSheen = 0.1;',
+    '    aSheen = 0.04;',
     '  } else if (aId < 4.5) {',
     // ---- METAL ----
     '    float br = ahoyN(vec3(aP.x * 500.0, aY * 14.0, aP.z * 500.0));',
@@ -268,11 +281,11 @@ export function detailEmissive(): string {
     'if (uAhoyDetail > 0.5) {',
     '  float aNV = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);',
     '  float aGraze = pow(1.0 - aNV, 2.6);',
-    '  totalEmissiveRadiance += diffuseColor.rgb * aSheen * aGraze * 0.9;',
+    '  totalEmissiveRadiance += diffuseColor.rgb * aSheen * aGraze * 0.5;',
     '  if (uAhoyDetail > 1.5) {',
-    '    totalEmissiveRadiance += diffuseColor.rgb * vec3(0.55, 0.12, 0.07) * aSkinW * aGraze * 0.55;',
+    '    totalEmissiveRadiance += diffuseColor.rgb * vec3(0.55, 0.12, 0.07) * aSkinW * aGraze * 0.14;',
     `    float aThin = smoothstep(0.115, 0.14, abs(vCharacterPosition.x)) * ahoyBlob(vCharacterPosition.y, ${f(LANDMARKS.earY)}, 0.05) * aSkinW;`,
-    '    totalEmissiveRadiance += diffuseColor.rgb * vec3(0.35, 0.08, 0.04) * aThin * (0.3 + aGraze);',
+    '    totalEmissiveRadiance += diffuseColor.rgb * vec3(0.35, 0.08, 0.04) * aThin * (0.12 + aGraze * 0.5);',
     '  }',
     '}',
   ].join('\n');

@@ -16,7 +16,8 @@ import {
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
-import { archetypeForVillager } from './characters/archetypes';
+import { NpcLoco } from './characters/npc-loco';
+import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
 import { applyBuildingDetail } from './building-textures';
@@ -393,6 +394,18 @@ interface VillagerSlot {
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
 }
 
+/** Where a villager's household spot is: the tavern's staff become tavern keepers, the hall's resident a priest (archetypes.ts). */
+function villagerPost(s: VillagerSlot): VillagerPost | undefined {
+  let best: VillagerPost | undefined, bestD = Infinity;
+  for (const b of s.settlement.buildings) {
+    if (b.kind !== 'tavern' && b.kind !== 'longhouse') continue;
+    // The staff stand by the door: half a depth plus ~2 m out, up to ~2.4 m along the front (shared/settlements.ts `beside`).
+    const d = Math.hypot(b.x - s.v.x, b.z - s.v.z), reach = Math.hypot(b.d / 2 + 2.1, 2.6) + 0.3;
+    if (d < reach && d < bestD) { bestD = d; best = b.kind === 'tavern' ? 'tavern' : 'hall'; }
+  }
+  return best;
+}
+
 const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave' };
 
 /** The pose a villager takes (some residents work instead of idling, deterministic by id). */
@@ -549,6 +562,8 @@ export class VillagerCrowd {
         const dx = focus.x - s.x, dz = focus.z - s.z, rel = Math.atan2(Math.sin(Math.atan2(dx, dz) - s.yaw), Math.cos(Math.atan2(dx, dz) - s.yaw));
         s.char.setLookTarget(pose === 'walk' ? null : rel, 0, Math.hypot(dx, dz));
       }
+      // The reference walk: phase by distance so the feet plant, ground-following feet on slopes (characters/npc-loco.ts).
+      (s.loco ??= new NpcLoco((x, z) => Math.max(groundY(x, z), 0.2))).apply(s.char, s.x, s.z, s.y, s.yaw, pose === 'walk' ? VILLAGER_WALK : 0, dt, s.scale);
       s.char.update(dt, t);
     }
     this.converse(dt, focus);

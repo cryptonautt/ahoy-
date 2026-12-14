@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { ConversationPlanner, SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHeight, type CharacterRole, type FactionId, type ShipPublic, type Speaker, type TalkContext } from '@ahoy/shared';
 import { SpeechBubbles } from './speech';
 import type { Quality } from '../state/store';
+import { NpcLoco } from './characters/npc-loco';
 import { createCharacter, type Character, type Pose } from './characters';
 import { createCrewCharacter } from './characters/model-character';
 import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
@@ -376,6 +377,8 @@ function wrapAngle(a: number): number { return Math.atan2(Math.sin(a), Math.cos(
 
 class Figure {
   readonly holder = new THREE.Group();
+  /** The reference walk for this figure (characters/npc-loco.ts), driven by how far it actually moved. */
+  readonly loco = new NpcLoco();
   char: Character | null = null;
   charKey = '';
   slot: Slot | null = null;
@@ -628,6 +631,7 @@ export class DeckCrew {
 
   private step(f: Figure, fr: CrewFrame): void {
     const c = f.char!;
+    const px = f.x, pz = f.z;
     if (f.driven) {
       const d = f.driven;
       f.x = d.x; f.z = d.z;
@@ -670,6 +674,9 @@ export class DeckCrew {
       const pose: Pose = f.slot.overflow ? 'idle' : f.spec.pose ?? STATION_POSE[f.slot.kind];
       if (f.pose !== pose) { c.setPose(pose); f.pose = pose; }
     }
+    const moved = Math.hypot(f.x - px, f.z - pz);
+    if (moved > 2.5) f.loco.reset();      // teleported (a new post, a snapshot jump): not a step
+    else f.loco.apply(c, f.x, f.z, f.y, f.yaw, fr.dt > 0 ? moved / fr.dt : 0, fr.dt);
     f.holder.position.set(f.x, f.y, f.z);
     f.holder.rotation.set(0, f.yaw, 0, 'YXZ');
   }

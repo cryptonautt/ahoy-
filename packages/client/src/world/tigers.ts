@@ -10,6 +10,7 @@
 // once per page, without blocking rendering. Each tiger gets its own skeleton (SkeletonUtils.clone) and its own body material
 // (a slight tint) over the shared geometry and textures. A failed load is logged once and no tigers (or no fur) appear.
 import * as THREE from 'three';
+import { publishSolid, removeSolid, separateAnimal } from './animal-solids';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { groundY, type IslandDef } from '@ahoy/shared';
@@ -237,7 +238,9 @@ export class TigerRig {
 
 // ───────── The island add-on ─────────
 
-interface Roamer { brain: TigerBrain; rig: TigerRig; pitch: number; bank: number; frame: number; pending: number }
+/** Footprint radius (m) of a tiger's body. */
+export const TIGER_RADIUS = 0.8;
+interface Roamer { key: string; brain: TigerBrain; rig: TigerRig; pitch: number; bank: number; frame: number; pending: number }
 
 export interface TigerView extends IslandExtra {
   /** The tigers, in order: `tigerId` below is the index into this array. */
@@ -293,7 +296,7 @@ export function buildTigerView(def: IslandDef, quality: Quality, asset?: Promise
       if (hooks.enemy !== undefined) brain.enemy = hooks.enemy;
       if (hooks.health !== undefined) brain.health = hooks.health;
       group.add(rig.root);
-      const r: Roamer = { brain, rig, pitch: 0, bank: 0, frame: i, pending: 0 };
+      const r: Roamer = { key: `tiger:${def.id}:${i}`, brain, rig, pitch: 0, bank: 0, frame: i, pending: 0 };
       place(def, r, 0);
       roamers.push(r);
     }
@@ -322,9 +325,13 @@ export function buildTigerView(def: IslandDef, quality: Quality, asset?: Promise
       for (const r of roamers) {
         const { rig, brain } = r;
         const d = Math.hypot(c.cam.x - brain.x, c.cam.z - brain.z);
-        if (d > lod.hide) { rig.root.visible = false; continue; }
+        if (d > lod.hide) { rig.root.visible = false; removeSolid(r.key); continue; }
         rig.root.visible = true;
         brain.step(dt);
+        // Solid: out of the player and the other animals, onto ground a tiger may stand on.
+        const q = separateAnimal(r.key, brain.x, brain.z, TIGER_RADIUS, (x, z) => brain.terrain.stepOk(x, z));
+        brain.x = q.x; brain.z = q.z;
+        publishSolid(r.key, brain.x, brain.z, TIGER_RADIUS);
         place(def, r, dt);
         rig.setMotion(brain.speed, brain.roaring, brain.crouch, brain.state === 'flee');
         if (rig.furAttached) rig.setFurVisible(furVisible(quality, d, rig.furVisible));
@@ -335,7 +342,7 @@ export function buildTigerView(def: IslandDef, quality: Quality, asset?: Promise
     },
     dispose() {
       disposed = true;
-      for (const r of roamers) r.rig.dispose();
+      for (const r of roamers) { r.rig.dispose(); removeSolid(r.key); }
       roamers.length = 0;
       group.removeFromParent();
     },

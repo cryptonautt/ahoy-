@@ -13,6 +13,7 @@
 
 import { ISLANDS, groundY, hash, noise2, shoreRadius, type IslandDef } from './islands.js';
 import { FALLS_MOUTH, HUSHWATER_ID, waterfallOf } from './hushwater.js';
+import { summitColonnade, summitOf } from './summit.js';
 import { ZONE_OFFSETS } from './islands-mod/biomes.js';
 import { islandLayout, setRecessProbe, type Settlement } from './settlements.js';
 import type { Poi, PoiPart } from './island-pois.js';
@@ -45,6 +46,8 @@ interface CaveSpec {
   angle?: [number, number];
   /** The entrance is built into the terrain (Hushwater's waterfall): its site and size are fixed, not searched. */
   fixed?: boolean;
+  /** The entrance stands on the island's summit plaza (summit.ts): its site is fixed and its mouth is the biggest of all (SUMMIT_MOUTH). */
+  summit?: boolean;
 }
 
 /** The one place the first weapon lies: the deepest nook of Tidewatch Hollow on Saltborn Cay (where the trainer lives). */
@@ -66,16 +69,23 @@ const SPECS: Record<string, CaveSpec[]> = {
   rumour_rock: [
     { key: 'whisper_cave', name: 'Whisper Cave', blurb: 'The Gullet swear the voices start here.', template: 'crevice', rel: [0.35, 0.8], hidden: 0.6, creatures: [{ kind: 'bat', n: 7 }], treasure: ['common', 'rich'] },
     { key: 'goat_den', name: 'Goat Den', blurb: 'A broad shelter in the cliff. Goats used it first; something else uses it now.', template: 'grotto', rel: [0.4, 0.82], hidden: 0.2, creatures: [{ kind: 'snake', n: 2 }, { kind: 'crab', n: 2 }], treasure: ['common', null] },
+    // The boss cave (whisper-lair.ts): a great mouth in the summit, a deep sanctum and the broken altar chamber at the back. Last in the list so
+    // that the interiors of every older cave keep their slots.
+    { key: 'altar_cave', name: 'The Hollow Altar', blurb: 'The Whisper Steps lead up to a throat in the summit; what sits in the dark still holds court.', template: 'sanctum', rel: [0, 0.2], hidden: 0, creatures: [{ kind: 'bat', n: 5 }], treasure: ['common', 'rich'], fixed: true, summit: true },
   ],
   crescent_bay: [
     { key: 'turtle_grotto', name: 'Turtle Grotto', blurb: 'Where the reef turtles shelter in a storm. The floor is wet all year.', template: 'fork', rel: [0.3, 0.88], hidden: 0.35, creatures: [{ kind: 'crab', n: 5 }], treasure: ['common', null] },
     { key: 'pearl_cave', name: 'Pearl Divers\' Cave', blurb: 'The divers keep their best finds somewhere dry. Not all of them came back for them.', template: 'winding', rel: [0.3, 0.85], hidden: 0.65, creatures: [{ kind: 'bat', n: 3 }, { kind: 'snake', n: 1 }], treasure: [null, 'rich'] },
+    // The boss cave (moonfang-lair.ts): a great mouth and a deep cavern with the throne arena, where Fenrath the Moonfang waits. Last in the list so that the
+    // interiors of every older cave keep their slots.
+    { key: 'moonfang_den', name: 'Moonfang\'s Den', blurb: 'Claw marks as long as a man score the rock at the mouth, and the wolves of the cove will not go past it. Something far bigger than a wolf sleeps at the back.', template: 'cavern', rel: [0.3, 0.85], hidden: 0, creatures: [{ kind: 'bat', n: 6 }], treasure: ['common', 'rich'], fixed: true },
   ],
 };
 
 /** Stable slot of every cave (island order, then spec order): decides where its interior sits. */
-const SLOTS: string[] = ISLANDS.flatMap(i => (SPECS[i.id] ?? []).map(s => `${i.id}.${s.key}`));
-const SLOT_X0 = -1000, SLOT_DX = 220, SLOT_Z = -1128;
+const SLOTS: string[] = [...ISLANDS.flatMap(i => (SPECS[i.id] ?? []).filter(s => !s.summit).map(s => `${i.id}.${s.key}`)), ...ISLANDS.flatMap(i => (SPECS[i.id] ?? []).filter(s => s.summit).map(s => `${i.id}.${s.key}`))];
+// 11 interiors now (Fenrath the Moonfang's cave made the eleventh): 200 m apart still clears the widest one (73 m either side of its origin).
+const SLOT_X0 = -1000, SLOT_DX = 200, SLOT_Z = -1128;
 /** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep (the islands end at z = -450). */
 const INTERIOR_REACH = 300;
 
@@ -133,7 +143,7 @@ export interface CaveDef {
   /** Decor sites (world coords, interior): lanterns, bones, crates, glow moss. */
   decor: { kind: 'lantern' | 'bones' | 'crate' | 'barrel' | 'moss' | 'skull'; x: number; z: number; yaw: number }[];
   /** A big open circular chamber reserved for a set-piece fight (Hushwater's boss arena); absent in ordinary caves. */
-  arena?: { x: number; z: number; r: number };
+  arena?: { x: number; z: number; r: number; /** 'throne' (Hushwater's sleeper's lair) or 'altar' (The Hollow Altar's broken altar and its ring of fallen columns). */ style?: 'throne' | 'altar' };
   /** Bounding box of the interior (world). */
   bounds: { x0: number; z0: number; x1: number; z1: number };
   seed: number;
@@ -296,7 +306,7 @@ export function mouthHalfWidthAt(m: Mouth, y: number): number {
 }
 
 /** A cave's mouth: its style, size and the rocks of its face. Deterministic from the cave's seed, so every cave differs. */
-function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy = false): Mouth {
+function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy = false, summit = false, dragon = false): Mouth {
   const h = (i: number, k = 31): number => hash(i, k, seed);
   const style = MOUTH_STYLES[(Math.max(0, slot) + Math.floor(h(1) * 3)) % MOUTH_STYLES.length]!;
   const d = (roomy ? ROOMY_DIMS : MOUTH_DIMS)[style];
@@ -337,7 +347,8 @@ function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy
   for (let i = 0; i < 7; i++) add((h(110 + i) - 0.5) * 2 * (halfW - 0.4), 0.3 + h(118 + i) * 5.4, 0.18 + h(126 + i) * 0.34, 0.18 + h(134 + i) * 0.3, i % 3 === 0 ? 'rock' : 'pebble', -0.05, 110 + i);
   const ferns = Array.from({ length: 4 + Math.round(hidden * 5) }, (_, i) => ({ u: (i % 2 ? 1 : -1) * (halfW + 0.6 + h(140 + i) * 3.6), w: 0.4 + h(150 + i) * 4.4, s: 0.8 + h(160 + i) * 0.9 }));
   const vines = Array.from({ length: 3 + Math.round(h(170) * 5) }, (_, i) => (h(171 + i) - 0.5) * 1.7 * halfW);
-  const m: Mouth = big ? bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines }) : { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+  const m: Mouth = big ? bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines }, summit ? SUMMIT_MOUTH : dragon ? MOONFANG_MOUTH : FALLS_MOUTH) : { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+  if (summit) return keepOpeningClear(summitMassif(m, seed));
   return roomy ? keepOpeningClear(m) : m;
 }
 
@@ -366,9 +377,28 @@ function keepOpeningClear(m: Mouth): Mouth {
   return { ...m, rocks };
 }
 
+/** The Hollow Altar's mouth: a monumental arch, wider (2 x 11 m) and taller (19 m) than Hushwater's waterfall cave (2 x 9 m, 14 m) and any other. */
+/** Moonfang's Den (Turtle Cove): a tall, narrower arch than the falls cave, so no two boss mouths match. */
+export const MOONFANG_MOUTH = { halfW: 9.6, height: 17, depth: 13, thick: 4, exp: 2.4 } as const;
+export const SUMMIT_MOUTH = { halfW: 11, height: 19, depth: 15, thick: 4.6, exp: 2.7 } as const;
+/**
+ * The summit has no hillside to dig into: the mouth is crowned by a massif of huge crags (a rock mass behind and above the arch, two
+ * pylon-like buttresses either side and a ring of broken flank rocks), so the entrance reads as a black crown of rock on the hilltop.
+ */
+function summitMassif(m: Mouth, seed: number): Mouth {
+  const h = (i: number, k = 61): number => hash(i, k, seed);
+  const rocks = m.rocks.filter(r => r.w > -2 || r.kind === 'pebble' || r.r < 3);
+  const add = (u: number, w: number, r: number, hh: number, kind: FacadeRock['kind'], lift: number, i: number): void => {
+    rocks.push({ u, w, r, h: hh, yaw: h(i, 41) * TAU, kind, tone: 0.12 + h(i, 42) * 0.4, lift, variant: Math.floor(h(i, 43) * 3) % 3 });
+  };
+  for (let i = 0; i < 7; i++) add((i - 3) * (6.5 + h(i) * 2.5) + (h(i + 9) - 0.5) * 3, -m.depth - 2 - h(i + 20) * 9, 7.5 + h(i + 30) * 3.5, m.height * (1.15 + h(i + 40) * 0.7) + 4, 'crag', -2, 200 + i);
+  for (const side of [-1, 1]) add(side * (m.halfW + 4.4), 0.5, 4.4 + h(side + 5) * 0.8, m.height * 1.05, 'crag', -1.5, 220 + (side > 0 ? 1 : 0));
+  add(0, -m.depth * 0.55, m.halfW + m.thick + 3, m.height * 0.5 + 2, 'crag', m.height * 0.93, 230);   // a crag riding the roof of the tunnel
+  return { ...m, rocks };
+}
+
 /** The waterfall cave's mouth: a tall, wide arch (hushwater.ts holds its size, because the terrain is shaped round it). */
-function bigMouth(m: Mouth): Mouth {
-  const F = FALLS_MOUTH;
+function bigMouth(m: Mouth, F: { halfW: number; height: number; depth: number; thick: number; exp: number } = FALLS_MOUTH): Mouth {
   // The rocks of the face scale with the opening; the mass behind the back wall stays where the cliff is.
   const k = F.halfW / Math.max(m.halfW, 0.1);
   const rocks = m.rocks.map(r => ({ ...r, u: r.u * k, r: r.r * Math.min(1.6, k), h: r.h * Math.min(1.8, F.height / Math.max(m.height, 0.1)) }));
@@ -450,6 +480,7 @@ interface Site { x: number; z: number; yaw: number; padY: number; lowY: number }
 
 /** Best spot for an entrance: dry, a flat step to stand on, ground rising behind it (a hillside to dig into). */
 function findSite(def: IslandDef, spec: CaveSpec, si: number, mouth: Mouth, settlements: Settlement[], pois: Poi[], taken: { x: number; z: number }[]): Site | null {
+  if (spec.summit) { const su = summitOf(def); if (su) return { x: su.x, z: su.z, yaw: su.yaw, padY: su.y + 0.04, lowY: su.y }; }
   if (spec.fixed && def.id === HUSHWATER_ID) { const f = waterfallOf(def); return { x: f.x, z: f.z, yaw: f.yaw, padY: f.padY + 0.04, lowY: f.padY }; }
   const pier = settlements[0]?.buildings.find(b => b.kind === 'dock');
   const avoid: { x: number; z: number; r: number }[] = [];
@@ -510,6 +541,7 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
   const enterP = f.at(0, -mouth.depth + 1.1), outP = f.at(0, 4.2 + mouth.halfW * 0.4);
   const ent = buildEntrance(site.x, site.z, site.yaw, mouth);
   for (const p of entrancePostSpots({ x: site.x, z: site.z, yaw: site.yaw, padY: site.padY, mouth })) ent.solids.push({ x: p.x, z: p.z, r: 0.16 });
+  if (spec.summit) for (const k of summitColonnade(def)) ent.solids.push({ x: k.x, z: k.z, r: k.r * 0.95 });   // the columns along the way up (summit.ts)
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   for (const n of nodes) { x0 = Math.min(x0, n.x - n.r - 4); x1 = Math.max(x1, n.x + n.r + 4); z0 = Math.min(z0, n.z - n.r - 4); z1 = Math.max(z1, n.z + n.r + 4); }
   const cave: CaveDef = {
@@ -589,9 +621,10 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
   });
   if (tpl.arena !== undefined) {
     // The deep cave: lanterns hung along the way in, then a ring of them round the arena, which is kept clear of creatures and clutter.
-    const ar = nodes[tpl.arena]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r };
+    const ar = nodes[tpl.arena]!; cave.arena = { x: ar.x, z: ar.z, r: ar.r, style: tpl.arenaStyle ?? 'throne' };
+    const altar = cave.arena.style === 'altar';
     for (const ni of tpl.main) { const nd = nodes[ni]!; if (ni >= 3 && ni < tpl.arena - 1 && nd.r >= 5.5) cave.decor.push({ kind: 'lantern', x: nd.x + nd.r * 0.45, z: nd.z, yaw: 0 }); }
-    for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; cave.decor.push({ kind: 'lantern', x: ar.x + Math.cos(a) * ar.r * 0.86, z: ar.z + Math.sin(a) * ar.r * 0.86, yaw: a }); }
+    if (!altar) for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2; cave.decor.push({ kind: 'lantern', x: ar.x + Math.cos(a) * ar.r * 0.86, z: ar.z + Math.sin(a) * ar.r * 0.86, yaw: a }); }
     for (let k = 0; k < 6; k++) { const a = hash(k, 91, seed) * TAU, rr = ar.r * (0.55 + 0.3 * hash(k, 92, seed)); cave.decor.push({ kind: k % 2 ? 'skull' : 'bones', x: ar.x + Math.cos(a) * rr, z: ar.z + Math.sin(a) * rr, yaw: hash(k, 93, seed) * TAU }); }
   }
   if (cave.pool) cave.decor.push({ kind: 'moss', x: cave.pool.x + cave.pool.r + 0.8, z: cave.pool.z, yaw: 0 });
@@ -618,11 +651,11 @@ function placeCaves(def: IslandDef, settlements: Settlement[], pois: Poi[]): Cav
   specs.forEach((spec, si) => {
     const slot = SLOTS.indexOf(`${def.id}.${spec.key}`);
     // The site is searched with the original (smaller) mouth so every cave keeps its place; the roomy mouth is built on that site.
-    const probe = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed);
+    const probe = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, false, !!spec.summit, spec.key === 'moonfang_den');
     const site = findSite(def, spec, si, probe, settlements, pois, taken);
     if (!site) return;
     taken.push(site);
-    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, true);
+    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, true, !!spec.summit, spec.key === 'moonfang_den');
     caves.push(buildCave(def, spec, si, site, slot, mouth).cave);
   });
   return caves;

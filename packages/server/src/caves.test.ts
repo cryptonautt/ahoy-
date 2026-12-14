@@ -19,7 +19,8 @@ function setup() {
   const pid = msgs.find(m => m.t === 'welcome').playerId;
   send({ t: 'launch', shipClass: 'light_skiff' });
   // A cave walk takes minutes of game time: keep NPC raiders away from the parked ship (this test is about the caves).
-  const tick = () => { now += 1000 / TICK_RATE; game.step(); for (const s of [...game.world.ships.values()]) if (s.isNpc) game.world.ships.delete(s.id); };
+  let immortal = false;   // set by the walking tests: they are about walls and reach, so a boss waking in its arena must not kill the walker mid-route
+  const tick = () => { now += 1000 / TICK_RATE; game.step(); if (immortal) { const w = game.world.swimmers.get(pid); if (w) w.state.hp = 100; } for (const s of [...game.world.ships.values()]) if (s.isNpc) game.world.ships.delete(s.id); };
   const goAshore = (x: number, z: number) => {
     const ship = [...game.world.ships.values()].find(s => s.captainId === pid)!;
     ship.x = x; ship.z = z; ship.speed = 0; ship.sail = 0; // parked: an unattended ship under sail would keep running aground
@@ -42,7 +43,7 @@ function setup() {
     sw.dir = { x: 0, z: 0 };
     return false;
   };
-  return { game, send, pid, msgs, goAshore, last, tick, walkTo, sw: () => game.world.swimmers.get(pid)! };
+  return { game, send, pid, msgs, goAshore, last, tick, walkTo, setImmortal: (v: boolean) => { immortal = v; }, sw: () => game.world.swimmers.get(pid)! };
 }
 
 /** Node path from a node (default: the mouth) to another node (breadth first over the cave graph). */
@@ -93,7 +94,7 @@ describe('cave layout', () => {
 describe('walking into caves on the real server', () => {
   for (const cave of allCaves()) {
     it(`${cave.id}: walk in, reach every chamber, come back out`, () => {
-      const t = setup();
+      const t = setup(); t.setImmortal(true);
       const ox = Math.sin(cave.yaw), oz = Math.cos(cave.yaw);
       // Start in front of the mouth and just walk at it (the recess is solid on both sides, so the way in is the only way). The recess is a
       // long, roomy tunnel now (about 20 m), so the walk in has a 40 s budget (it was 25 s for the old 10 m recess).
@@ -114,7 +115,7 @@ describe('walking into caves on the real server', () => {
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)).toBeNull();
       expect(Math.hypot(t.sw().state.x - cave.outside.x, t.sw().state.z - cave.outside.z)).toBeLessThan(2);
-    });
+}, 120000);
   }
 
   it('walls hold: pushing straight into the rock does not leave the cave', () => {
@@ -140,13 +141,15 @@ describe('walking into caves on the real server', () => {
 });
 
 describe('treasure, the sword and the trainer', () => {
+  // Every new player now starts with the Old Rusty Sword (default gear); these tests are about *finding* it, so take it away first.
+  const noStarterSword = (t: ReturnType<typeof setup>) => { const p = t.game.land.progress(t.pid); delete p.items['old_rusty_sword']; if (p.equipped === 'old_rusty_sword') delete p.equipped; };
   const inside = (t: ReturnType<typeof setup>, cave: CaveDef) => {
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
     t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
   };
   it('finding the sword: search it deep in Tidewatch Hollow, it lands in the inventory once', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     inside(t, cave);
     // Too far from it at the mouth.
     t.send({ t: 'search_container', id: k.id });
@@ -170,13 +173,13 @@ describe('treasure, the sword and the trainer', () => {
     for (const l of k.loot) expect(t.game.land.progress(t.pid).items[l.item]).toBeGreaterThanOrEqual(l.qty);
   });
   it('cave treasure cannot be searched from the island above it', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     t.goAshore(cave.x, cave.z);
     t.send({ t: 'search_container', id: k.id });
     expect(t.game.land.progress(t.pid).items['old_rusty_sword'] ?? 0).toBe(0);
   });
   it('the trainer hints at the cave, and stops once you hold the sword', () => {
-    const t = setup(), kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
+    const t = setup(); noStarterSword(t); const kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
     t.goAshore(p.x, p.z);
     t.send({ t: 'npc_talk', npc: kest.id });
     let view = t.last('dialogue').view;

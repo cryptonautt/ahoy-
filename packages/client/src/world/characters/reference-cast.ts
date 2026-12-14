@@ -1,13 +1,18 @@
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import { BUILD_DIMS } from './rig';
+import type { NpcOutfit } from './npc-outfits';
 
 type ReferenceShape = { id: string; name: string; role: CharacterRole; owner: FactionId | 'npc' | 'merchant'; build: number; skin: string; hair: string; coat: string; accent: string; kind: string; female: boolean; location: string;
   /** Archetype variants only: face parameter set (age lines, brow, nose...) when it differs from the clothing kind. */
-  faceKind?: string; /** Archetype variants only: forehead scar. */ scar?: boolean };
+  faceKind?: string; /** Archetype variants only: forehead scar. */ scar?: boolean;
+  /** Archetype variants only: a resolved wardrobe outfit (npc-outfits.ts); builds the body with npc-body.ts instead of the base model's clothing. */ outfit?: NpcOutfit };
 
 /** The ten models built from the user's reference sheets (the viewer, GLB export and verify script iterate exactly these). */
 export const REFERENCE_CAST = [
-  { id: 'player-captain', name: 'Player Captain', role: 'captain', owner: 'npc', build: 0, skin: '#c38c68', hair: '#492b20', coat: '#30445e', accent: '#9d3336', kind: 'captain', female: true, location: 'Your ship · helm' },
+  // The weathered sea captain of about fifty from the video reference (IMG_0256.MOV): charcoal wool frock coat, black
+  // tricorn, grey-streaked goatee. Male, broad build 7. Built by captain-body.ts (garments.ts pieces); `faceKind`
+  // selects his lined face. Archetype 'captain' variants (npc:captain:*) keep the older generic captain look.
+  { id: 'player-captain', name: 'Player Captain', role: 'captain', owner: 'npc', build: 7, skin: '#a87a6d', hair: '#2b2623', coat: '#4a4845', accent: '#2a2220', kind: 'captain', female: false, faceKind: 'sea-captain', location: 'Your ship · helm' },
   { id: 'tide-reaver-boarder', name: 'Tide Reaver Boarder', role: 'crew', owner: 'tide_reavers', build: 0, skin: '#b77d55', hair: '#251a17', coat: '#342d2c', accent: '#a13836', kind: 'raider', female: false, location: 'Tide Reaver decks · boarding' },
   { id: 'ember-fleet-gunner', name: 'Ember Fleet Gunner', role: 'crew', owner: 'ember_fleet', build: 2, skin: '#bc8b6c', hair: '#aaa395', coat: '#34302d', accent: '#8f3230', kind: 'gunner', female: false, location: 'Ember Fleet decks · cannons' },
   { id: 'saltborn-marauder', name: 'Saltborn Marauder', role: 'crew', owner: 'saltborn', build: 1, skin: '#997452', hair: '#928878', coat: '#52514a', accent: '#716851', kind: 'survivor', female: false, location: 'Saltborn decks · salvage' },
@@ -28,7 +33,7 @@ export type StaticReferenceId = StaticSpec['id'];
 /** Runtime archetype variant ('npc:<archetype>:<slot>', see archetypes.ts): a recolour / rebuild of a static model. */
 export type DynamicReferenceId = `npc:${string}`;
 export type DynamicReferenceSpec = ReferenceShape & { id: DynamicReferenceId; baseId: StaticReferenceId };
-export type ReferenceSpec = (StaticSpec & { readonly faceKind?: string; readonly scar?: boolean }) | DynamicReferenceSpec;
+export type ReferenceSpec = (StaticSpec & { readonly faceKind?: string; readonly scar?: boolean; readonly outfit?: NpcOutfit }) | DynamicReferenceSpec;
 export type ReferenceId = StaticReferenceId | DynamicReferenceId;
 const ALL_REFERENCES: readonly ReferenceSpec[] = [...REFERENCE_CAST, ...REFERENCE_VARIANTS];
 /** Every model id (cast + variants), e.g. for warming the geometry cache. */

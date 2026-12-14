@@ -11,7 +11,7 @@ import { SALTBORN_NPCS } from '../saltborn/npcs.js';
 import { WEAPONS } from './weapons.js';
 
 /** Equipment slot order and labels (one slot per weapon family the game supports). */
-export const SLOT_LABEL: Record<WeaponSlotFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol', sword: 'Sword', fists: 'Fists' };
+export const SLOT_LABEL: Record<WeaponSlotFamily, string> = { dagger: 'Dagger', cutlass: 'Cutlass', deagle: 'Pistol', sword: 'Sword', rifle: 'Rifle', fists: 'Fists' };
 
 /** Best tier of a family the player owns: the recorded tier, or the best `${family}_t${n}` item held. 0 = none. */
 export function ownedTier(p: Pick<LandProgress, 'weaponTiers' | 'items'>, family: WeaponFamily): number {
@@ -53,6 +53,21 @@ export function normalizeWeapons(p: LandProgress): LandProgress {
   const out = { ...p, items, weaponTiers: tiers };
   if (equipped) out.equipped = equipped; else delete out.equipped;
   return out;
+}
+
+/** Default gear: every player starts with the Old Rusty Sword, the Old Rifle and a few rounds, equipped = the sword. Granted once
+ *  (marked in claimedRewards) so a weapon lost or traded away later is never re-granted; existing saves get it on first load. */
+export const STARTER_GEAR_KEY = 'starter_gear_v1';
+export const STARTER_GEAR = { weapons: ['old_rusty_sword', 'old_rifle'] as const, ammo: { item: 'ammo_pistol', qty: 18 }, equipped: 'old_rusty_sword' } as const;
+/** Pure and idempotent: returns the same object once the mark is present. Never lowers or duplicates anything the player holds. */
+export function withStarterGear(p: LandProgress): LandProgress {
+  if (p.claimedRewards.includes(STARTER_GEAR_KEY)) return p;
+  const items = { ...p.items };
+  for (const w of STARTER_GEAR.weapons) if ((items[w] ?? 0) < 1) items[w] = 1;
+  if ((items[STARTER_GEAR.ammo.item] ?? 0) < 1) items[STARTER_GEAR.ammo.item] = STARTER_GEAR.ammo.qty;
+  const out: LandProgress = { ...p, items, claimedRewards: [...p.claimedRewards, STARTER_GEAR_KEY] };
+  if (!out.equipped) out.equipped = STARTER_GEAR.equipped;
+  return normalizeWeapons(out);
 }
 
 export type SlotState = 'equipped' | 'owned' | 'empty' | 'locked';

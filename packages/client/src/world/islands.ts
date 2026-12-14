@@ -461,7 +461,7 @@ export class IslandLayer {
     // Forest, village, hamlets, paths and villagers sit on top of the terrain (they keep drawing over a GLB island: the
     // Blender terrain follows the same shared height function).
     const fx = new IslandWeatherFx(def, this.quality);
-    const forest = buildForest(def, this.quality, fx.wind);
+    const forest = buildForest(def, this.quality, fx.wind, undefined, m => fx.addWet(m));
     const settle = buildSettlementView(def, this.quality);
     const night = new NightLife(def, this.quality);
     const decorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true, side: THREE.DoubleSide });

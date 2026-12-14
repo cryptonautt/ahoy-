@@ -8,6 +8,7 @@
 // y = 0), one geometry per part shared per species and level of detail; every model owns just its skin materials (so each animal
 // has its own tint). Meshes are pooled per species; the number drawn is capped per quality.
 import * as THREE from 'three';
+import { publishSolid, removeSolid, sidestep } from './animal-solids';
 import { ANIMALS, animalsNear, groundY, type Animal, type AnimalId, type AtmosphereState } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { Mesher, hashStr } from './mesher';
@@ -618,13 +619,19 @@ export class AnimalLayer {
       e.rest = approach(e.rest, e.asleep ? 1 : 0, dt, 2.2);
       e.hunch = approach(e.hunch, e.sheltering ? 1 : 0, dt, 2.2);
       e.fade = clamp(e.fade + (e.leaving ? -dt / 0.7 : dt / 0.9), 0, 1);
-      if (e.leaving && e.fade <= 0) { this.release(e); this.active.delete(id); }
+      if (e.leaving && e.fade <= 0) { this.release(e); this.active.delete(id); removeSolid(id); }
     }
     const fx = this.active.size ? this.ensureFx(u.quality) : this.fx;
-    for (const e of this.active.values()) {
+    for (const [id, e] of this.active) {
       const f = e.from, to = e.to;
       const m = e.model, root = m.root, spec = m.spec;
-      const x = f.x + (to.x - f.x) * alpha, y = f.y + (to.y - f.y) * alpha, z = f.z + (to.z - f.z) * alpha;
+      let x = f.x + (to.x - f.x) * alpha, y = f.y + (to.y - f.y) * alpha, z = f.z + (to.z - f.z) * alpha;
+      // Solid: a walking animal steps out of the player's way and the others', and blocks the player (animal-solids.ts).
+      if (spec.family !== 'flyer' && spec.family !== 'bat' && e.state !== 'fly' && e.fade > 0.5) {
+        const rad = clamp(Math.max(spec.halfLen, spec.halfWid) * spec.scale * 0.8, 0.15, 1.2);
+        const q = sidestep(id, x, z, rad); x = q.x; z = q.z;
+        publishSolid(id, x, z, rad);
+      } else removeSolid(id);
       const h = f.h + wrapPi(to.h - f.h) * alpha;
       // Gait phase follows the DISTANCE actually covered on screen, so a planted foot never slides.
       const moved = e.havePos ? Math.hypot(x - e.px, z - e.pz) : 0;
@@ -703,7 +710,7 @@ export class AnimalLayer {
   dispose(): void {
     this.disposed = true;
     this.scene.remove(this.group);
-    for (const e of this.active.values()) disposeAnimalModel(e.model);
+    for (const [id, e] of this.active) { disposeAnimalModel(e.model); removeSolid(id); }
     for (const list of this.pool.values()) for (const m of list) disposeAnimalModel(m);
     this.active.clear();
     this.pool.clear();

@@ -66,7 +66,7 @@ describe('CharMaterial detail integration', () => {
   }) as unknown as Parameters<CharMaterial['onBeforeCompile']>[0];
   it('patches the program, shares one uniform across clones and changes the cache key', () => {
     const m = new CharMaterial(), c = m.clone();
-    expect(m.customProgramCacheKey()).toBe('ahoy-char-v4-skin-cloth-detail');
+    expect(m.customProgramCacheKey()).toBe('ahoy-char-v5-matte-fabric');
     expect(c.customProgramCacheKey()).toBe(m.customProgramCacheKey());
     const a = stdShader(), b = stdShader();
     m.onBeforeCompile(a, {} as THREE.WebGLRenderer); c.onBeforeCompile(b, {} as THREE.WebGLRenderer);

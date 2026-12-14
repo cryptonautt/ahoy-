@@ -2,7 +2,7 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
-  islandById, ISLANDS, islandLayout, caveSnakes, type ClientMessage, type ServerMessage,
+  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, wraithVariant, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
   CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
@@ -60,11 +60,18 @@ export class IslandMod {
       setWorldFlag: flag => game.land.setWorldFlag(flag),
       worldFlags: () => game.land.world.flags,
       report: (pid, ev) => this.quests.report(pid, ev),
-      damage: (pid, amount) => { const sw = w.swimmers.get(pid); if (sw && amount > 0) { sw.pendingDamage += amount; sw.lastHit = 'other'; } },
+      // Boss strikes (source 'boss:*': Wreck Captain, Empress, Gorgath, Gorrak) are enemy damage and take ENEMY_DAMAGE_SCALE; environmental
+      // hazards (gas, cold, fire: any other source) are not enemies and stay at full strength.
+      damage: (pid, amount, source) => { const sw = w.swimmers.get(pid); const n = source.startsWith('boss:') ? scaleEnemyDamage(amount) : amount; if (sw && n > 0) { sw.pendingDamage += n; sw.lastHit = 'other'; } },
+      shove: (pid, dx, dz) => { const sw = w.swimmers.get(pid); if (sw && sw.ashore && sw.state.phase !== 'dead') { sw.state.x += dx; sw.state.z += dz; } },
       send: (pid, msg) => game.send(pid, msg),
       rng: () => this.lootRng(),
     });
     this.combat.bossTarget = { pos: () => this.runtime.bossPos(), hit: (pid, dmg) => this.runtime.onPlayerHit(pid, dmg) };
+    // Whisper Steps' Blackwing Empress, fought inside the summit altar cave.
+    // Hushwater's Gorgath joins it: every cave lair is a boss target resolved exactly alike.
+    this.combat.bossTargets = this.runtime.lairs.map(l => ({ pos: () => l.pos(), hit: (pid: string, dmg: number) => l.onPlayerHit(pid, dmg), radius: () => l.bodyRadius }));
+    this.combat.worldFlag = flag => game.land.world.flags.includes(flag);
     w.diveHooks = {
       breathMult: pid => this.runtime.breathMultiplier(pid),
       onDiver: (pid, x, z, d) => { this.runtime.onDiver(pid, x, z, d); },
@@ -79,6 +86,55 @@ export class IslandMod {
     this.armEncounters();
     this.armChampions();
     this.armWildlife();
+    this.armWraiths();
+    this.armHushwater();
+    this.armPrimates();
+    this.armWolves();
+  }
+
+  /** Whisper Steps' ghosts: roamers across the island and guards on the summit plaza (plan + numbers: shared wraith-spawns.ts / WRAITH_TUNING). */
+  private armWraiths(): void {
+    for (const w of wraithSpawnPlan()) this.combat.spawn({ id: w.id, archetype: 'wraith', x: w.x, z: w.z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: wraithVariant(w.role, w.wander) });
+  }
+
+  /**
+   * Hushwater: 14 marsh crocodiles lying at the water's edge and 4 Killer Croc guards on the porch of the waterfall cave (plan + numbers:
+   * shared hushwater-spawns.ts / HUSHWATER_TUNING). While `flag_killer_croc_down` (Gorgath beaten) is set the guards neither spawn nor respawn;
+   * the crocs always come back (120 s).
+   */
+  private armHushwater(): void {
+    const bossDown = this.game.land.world.flags.includes(KILLER_CROC_DOWN_FLAG);
+    for (const p of hushwaterSpawnPlan()) {
+      if (p.noRespawnFlag && bossDown) continue;
+      this.combat.spawn({ id: p.id, archetype: p.archetype, x: p.x, z: p.z, heading: p.heading, respawnSec: p.respawnSec, radius: p.leash, noRespawnFlag: p.noRespawnFlag, variant: p.wander ? { wander: p.wander } : undefined });
+    }
+  }
+
+  /**
+   * Saltwick's and Lone Palm's chimpanzee troops (3 of 4 each), gorilla families (3 each: a silverback and 2 gorillas) and, on Saltwick, the honour
+   * guard of the boss Mound (2 silverbacks at the gate, gorillas and chimps inside the stones): server-side enemies (plan + numbers: shared
+   * primate-spawns.ts / PRIMATE_TUNING). They wander near home, fight only when a player comes close, never leave their leash (16 m; 30 m for the
+   * guard, which keeps them in the arena) and come back after dying (90 s; 150 s for the guard).
+   */
+  private armPrimates(): void {
+    for (const p of primateSpawnPlan()) this.combat.spawn({ id: p.id, archetype: p.archetype, x: p.x, z: p.z, heading: p.heading, respawnSec: p.respawnSec, radius: p.leash, variant: { wander: p.wander } });
+  }
+
+  /**
+   * Turtle Cove's wolves (plan + numbers: shared wolf-spawns.ts / WOLF_TUNING): a pack of 8 round the mouth of the boss cave, led by the huge boss wolf, and
+   * 6 inside the cave. They wander near home, hunt a player who comes close (the pack answers when one spots you), never leave their leash and return
+   * after dying. The ones outside are kept only on standable ground (a spot that is not is pulled toward the leader's spot until it is).
+   */
+  private armWolves(): void {
+    const plan = wolfSpawnPlan(), lead = plan.find(w => w.archetype === 'wolf_boss');
+    for (const w of plan) {
+      let { x, z } = w;
+      if (!w.inside) {
+        for (let k = 0; k < 10 && !islandTerrain.standable(x, z) && lead; k++) { x += (lead.x - x) * 0.25; z += (lead.z - z) * 0.25; }
+        if (!islandTerrain.standable(x, z)) continue;
+      }
+      this.combat.spawn({ id: w.id, archetype: w.archetype, x, z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: { wander: w.wander } });
+    }
   }
 
   /** Combat wildlife (separate from the decorative fauna): snakes in the caves, a boar defends each island's high ground. */
@@ -281,6 +337,7 @@ export class IslandMod {
    * told why (never a silent block). Cheap: a few ships, no allocation unless a ship actually hits the wall.
    */
   private stepStormWall(): void {
+    if (!VOYAGE.stormWall.enabled) return;
     const wall = stormWall();
     const sails = this.sailShips; sails.clear();
     for (const pl of this.game.players.values()) if (pl.shipId && canPassStormWall(this.game.land.progress(pl.id).items)) sails.add(pl.shipId);

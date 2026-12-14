@@ -104,15 +104,27 @@ export class Minimap {
         if (village) {
           ctx.fillStyle = '#f3e3b8'; ctx.fillRect(x - 2.2, y - 1, 4.4, 3.2);
           ctx.fillStyle = '#b4503a'; ctx.beginPath(); ctx.moveTo(x - 3, y - 1); ctx.lineTo(x, y - 3.8); ctx.lineTo(x + 3, y - 1); ctx.closePath(); ctx.fill();
-          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
         } else if (st.kind === 'landing') {
           // A landing (an island without a village): a small campfire mark, named like a village so every island is labelled.
           ctx.fillStyle = '#e9a24a'; ctx.beginPath(); ctx.moveTo(x - 2.6, y + 2); ctx.lineTo(x, y - 3.2); ctx.lineTo(x + 2.6, y + 2); ctx.closePath(); ctx.fill();
-          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
         } else {
           ctx.fillStyle = '#e8c88a'; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
         }
       }
+    }
+
+    // Each island's name (its village: Saltwick, Hushwater, Whisper Steps...) at the centre of the island, small so neighbours never overlap.
+    {
+      const fs = S >= 190 ? 7.5 : S >= 120 ? 6.5 : 5.5;
+      ctx.font = `600 ${fs}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+      for (const isl of ISLANDS) {
+        const sts = islandLayout(isl).settlements, name = (sts.find(st => st.kind === 'village') ?? sts.find(st => st.kind === 'landing'))?.name;   // Hushwater, Whisper Steps and Turtle Cove are landings, not villages
+        if (!name) continue;
+        const w = ctx.measureText(name).width / 2 + 2, x = Math.max(w, Math.min(S - w, px(isl.x))), y = pz(isl.z);
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(8, 20, 32, 0.85)'; ctx.strokeText(name, x, y);
+        ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.fillText(name, x, y);
+      }
+      ctx.textBaseline = 'alphabetic';
     }
 
     // Piers: a small anchor at each village pier, ringed in gold when you can moor there or are moored.

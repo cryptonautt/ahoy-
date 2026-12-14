@@ -18,7 +18,8 @@ import { PALETTE } from './palette';
 import type { ShipVisual } from './ships';
 import { waveHeight } from './waves';
 import { OwnWalkPredictor, type WalkIntent } from './walk-predict';
-import { cavePush, limitClimb, pushOutOfStructures } from '@ahoy/shared';
+import { cavePush, limitClimb, lowRockAhead, pushOutOfStructures } from '@ahoy/shared';
+import { clearPlayer, publishPlayer, pushOutOfAnimals } from './animal-solids';
 
 const SNAP_DIST = 40;
 /** Climb: feet height below the waterline at the start, and below the deck at the end (hands reach the gunwale). */
@@ -59,6 +60,10 @@ export class SwimmerFigure {
 
   /** Terrain-walking input for the character (distance-driven gait, ground-planted feet); null = in-place animation. */
   setLocomotion(l: Locomotion | null): void { this.char.setLocomotion?.(l); }
+
+  /** Start a hop (ashore); false when it cannot start. */
+  jump(): boolean { return this.char.jump?.() ?? false; }
+  jumpLift(): number { return this.char.jumpLift?.() ?? 0; }
 
   /** The underlying procedural character (combat plays one-shot clips on it). */
   character(): Character { return this.char; }
@@ -216,9 +221,11 @@ export class SwimmerLayer {
       let e = this.entries.get(s.playerId);
       const look = swimmerLook(s);
       const quality = c.quality ?? 'medium';
-      if (e && (e.faction !== s.faction || e.fig.look !== look || e.fig.quality !== quality)) { this.remove(s.playerId); e = undefined; }
+      const ownModel = s.playerId === c.myPlayerId;
+      // Rebuilt when who it is changes: the own figure wears the captain model, so it must be rebuilt if `own` flips.
+      if (e && (e.faction !== s.faction || e.fig.look !== look || e.fig.quality !== quality || e.fig.ownModel !== ownModel)) { this.remove(s.playerId); e = undefined; }
       if (!e) {
-        const fig = new SwimmerFigure(s.faction, look, quality);
+        const fig = new SwimmerFigure(s.faction, look, quality, ownModel);
         fig.root.userData.keepInCave = true; // still drawn while the island is hidden inside a cave (caves.ts)
         this.scene.add(fig.root);
         const cell = { x: s.x, z: s.z, f: 0, y: 0 };
@@ -246,13 +253,23 @@ export class SwimmerLayer {
       if (walk) {
         // Your own walker ashore: predicted locally, reconciled to the server (walk-predict.ts).
         const lead = c.ownLeadSec ?? Math.min(1, c.alpha) * c.intervalSec + c.intervalSec;
-        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => { const r = pushOutOfStructures(px, pz, 0.5), k = cavePush(r.x, r.z, 0.5); return { x: k.x, z: k.z }; }, limitClimb);
+        const q = this.predict.step(s, lead, walk, c.dt, (px, pz) => {
+          const r = pushOutOfStructures(px, pz, 0.5), k = cavePush(r.x, r.z, 0.5);
+          // Animals are solid: you cannot walk through them (then the walls again, so an animal never shoves you into a house).
+          const a = pushOutOfAnimals(k.x, k.z, 0.5);
+          if (!a.hit) return { x: k.x, z: k.z };
+          const r2 = pushOutOfStructures(a.x, a.z, 0.5), k2 = cavePush(r2.x, r2.z, 0.5);
+          return { x: k2.x, z: k2.z };
+        }, limitClimb);
         x = q.x; z = q.z;
+        publishPlayer(x, z);
         const len = Math.hypot(walk.dx, walk.dz);
+        // Low rocks are no obstacle (shared HOP_MAX_H): walking at one makes the figure hop it (the Jump.fbx clip), no button needed.
+        if (len > 1e-6 && this.predict.speed > 0.8 && e.fig.jumpLift() === 0 && lowRockAhead(x, z, walk.dx, walk.dz, 0.5 + this.predict.speed * 0.3)) e.fig.jump();
         const v = walk.sprint !== undefined ? this.predict.speed : len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
         e.speed += (v - e.speed) * (1 - Math.exp(-c.dt * 12));
         if (len > 1e-6) e.facing += wrap(Math.atan2(walk.dx, walk.dz) - e.facing) * (1 - Math.exp(-c.dt * OWN_TURN_RATE));
-      } else if (s.playerId === c.myPlayerId) this.predict.reset();
+      } else if (s.playerId === c.myPlayerId) { this.predict.reset(); clearPlayer(); }
       if (walk) { /* position, speed and facing come from the prediction above */ }
       else if (p && Math.hypot(s.x - p.x, s.z - p.z) < SNAP_DIST) {
         const a = Math.min(1, c.alpha);
@@ -329,7 +346,7 @@ export class SwimmerLayer {
       const rate = special || e.special ? HEIGHT_RATE : 60;
       e.y = fade < 0.02 && !special ? target : e.y + (target - e.y) * (1 - Math.exp(-c.dt * rate));
       e.special = special;
-      root.position.set(x, e.y, z);
+      root.position.set(x, e.y + (s.ashore ? fig.jumpLift() : 0), z);   // a hop lifts the body clear of the ground (visual only)
       root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, e.facing);
       const swimming = s.phase === 'swimming';
       // Hysteresis: starts moving above 0.7 m/s, stops below 0.4, so a creeping speed doesn't flicker the pose.

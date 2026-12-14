@@ -27,6 +27,13 @@ const FACES: Record<string, Face> = {
   captain: { age: 0, brow: .0035, cheekbone: .006, hollow: .0012, roundCheek: 0, chin: .005, jawAngle: 0, jawCut: .005, taper: .007,
     nose: { proj: .029, bridge: .0062, tip: .0105, ala: .0055, alaX: .0145, hump: 0, ball: .003, tipY: 1.799 },
     lips: { w: .025, upper: .003, lower: .0045, smile: .0012 }, eye: {}, lid: { openU: .44, openL: .36, tilt: .07 }, iris: '#6b5634', brow2: F_BROW },
+  // The video captain: about fifty, gaunt and weathered. Deep-set eyes under a strong brow ridge, hollow cheeks, a long
+  // straight nose with a slight bridge bump, thin set mouth, a firm jaw and chin; full age lines (crow's feet, nasolabial,
+  // forehead, under-eye). Grey-streaked goatee and moustache live in reference-hair.ts.
+  'sea-captain': { age: .8, brow: .0088, cheekbone: .0085, hollow: .0058, roundCheek: 0, chin: .0055, jawAngle: .006, jawCut: .008, taper: .005,
+    nose: { proj: .037, bridge: .0088, tip: .0125, ala: .0072, alaX: .0165, hump: .004, ball: .0035, tipY: 1.795 },
+    lips: { w: .027, upper: .0022, lower: .0034, smile: -.0012 }, eye: { ry: .0148, sink: .0032 }, lid: { openU: .34, openL: .28, tilt: -.01 }, iris: '#2f2018',
+    brow2: { yIn: 1.881, yOut: 1.885, arch: .004, wIn: .0056, wOut: .003, thick: .0026 } },
   raider: { age: .25, brow: .0065, cheekbone: .0075, hollow: .004, roundCheek: 0, chin: .006, jawAngle: .004, jawCut: .007, taper: .003,
     nose: { proj: .033, bridge: .007, tip: .011, ala: .006, alaX: .0165, hump: .003, ball: .003, tipY: 1.797 },
     lips: { w: .028, upper: .0025, lower: .0035, smile: .0035 }, eye: {}, lid: { openU: .42, openL: .32, tilt: .05 }, iris: '#3b2a20',
@@ -152,9 +159,26 @@ export function buildHead(r: RefCtx): void {
     const sc=mix(skin,'#e8b0a4',.4);
     s.paint(sc,H,'skin').add(surfacePatch(surf,5,1,(t,v)=>[.034+.022*t+(2*v-1)*.0016,1.975-.07*t],()=>.0007),0,0,0);
   }
+  if (fk==='sea-captain'&&lod>0) {
+    // Grey-black stubble over the cheeks and jaw (a slightly cooler, darker skin tone laid on the surface) and the
+    // sinews of the neck running from behind the ears to the collarbones.
+    // Soft edges: nested patches, each a little darker and smaller than the one under it, so the shadow fades out
+    // instead of ending on a hard outline.
+    for(const [k,sc,z] of [[.07,1,.0004],[.13,.78,.0005],[.2,.56,.0006]] as const) {
+      const stub=mix(skin,'#58504a',k);
+      for(const side of [-1,1]) s.paint(stub,H,'skin').add(surfacePatch(surf,hi?14:8,2,(t,v)=>{
+        const a=t*Math.PI*2, rr=v*sc*(.95+.1*Math.cos(3*a));
+        return [side*(.064+.03*rr*Math.cos(a)),1.735+.034*rr*Math.sin(a)];
+      },()=>z),0,0,0);
+    }
+    for(const side of [-1,1]) {
+      const pts=[[side*.058,1.70,-.035],[side*.052,1.64,.0],[side*.034,1.585,.058],[side*.014,1.552,.082]];
+      s.paint(skin,B.chest,'skin').add(tube(pts,.0072,hi?8:5,4),0,0,0);
+    }
+  }
   // Ears, with gold hoops for everyone but the gunner and the shipwright.
   for(const side of [-1,1]) {
     const lobe=buildEar(s,side,F,lod,{skin,shade:mix(skin,'#3a1d16',.35)});
-    if(!is('gunner','shipwright'))s.paint(gold,H).add(new T.TorusGeometry(.02,.0036,lod===0?3:hi?4:3,lod===0?7:hi?12:10),lobe.x+side*.002,lobe.y-.019,lobe.z+.004,1,1.2,1,0,side*.9);
+    if(!is('gunner','shipwright')&&fk!=='sea-captain'&&(!c.outfit||c.outfit.earring))s.paint(gold,H).add(new T.TorusGeometry(.02,.0036,lod===0?3:hi?4:3,lod===0?7:hi?12:10),lobe.x+side*.002,lobe.y-.019,lobe.z+.004,1,1.2,1,0,side*.9);
   }
 }

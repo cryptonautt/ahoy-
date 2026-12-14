@@ -6,6 +6,7 @@ import { combatStance, stanceCanFight, stanceNote } from './combat-context';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { installCombatClient, type InstalledCombat } from './combat-install';
+import { installJump } from './jump';
 import { staminaFrac, type CombatStatusView } from './combat-hud';
 import type { Project } from './combat-hud';
 import { getQuestWorld } from './quest-world';
@@ -37,6 +38,8 @@ export interface CombatMount {
   /** Call every frame after the camera has been placed. */
   update(dt: number, t: number, width: number, height: number): void;
   readonly installed: InstalledCombat;
+  /** A jolt from a scripted blow (Gorgath): raises the combat camera shake (0..1). */
+  shake(amp: number): void;
   dispose(): void;
 }
 
@@ -66,6 +69,7 @@ export function mountCombat(o: { scene: THREE.Scene; host: HTMLElement; store: S
   });
   const cc = installed.client;
   cc.remoteChar = o.characterOf ?? null;
+  const offJump = installJump({ local: o.local });   // the Jump button and the U key (on foot)
   equipment = mountEquipment({ host: o.host, store: o.store, controller: cc.controller, canOpen: () => { const f = getOnFoot(); return stanceCanFight(stance()) && !(f && f.inputBlocked()); } });
   o.scene.add(cc.enemies.group);
   if (cc.hud) { cc.hud.el.style.zIndex = '4'; o.host.append(cc.hud.el); }
@@ -85,6 +89,8 @@ export function mountCombat(o: { scene: THREE.Scene; host: HTMLElement; store: S
   });
   return {
     installed,
+    /** A jolt from a scripted blow (Gorgath): raises the combat camera shake. */
+    shake(amp: number) { cc.fx.shake = Math.max(cc.fx.shake, Math.min(0.8, amp)); },
     update(dt, t, width, height) {
       w = width; h = height;
       const onFoot = stanceCanFight(stance());   // on land or walking the deck: the combat HUD and enemy views follow
@@ -95,7 +101,7 @@ export function mountCombat(o: { scene: THREE.Scene; host: HTMLElement; store: S
       installed.update(dt, t);
       cc.stepRemote(dt);
     },
-    dispose() { off(); equipment?.dispose(); installed.dispose(); o.scene.remove(cc.enemies.group); },
+    dispose() { off(); offJump(); equipment?.dispose(); installed.dispose(); o.scene.remove(cc.enemies.group); },
   };
 }
 const DENY_TEXT: Record<string, string> = { helm: 'Let go of the helm to fight', at_post: 'Leave your station to fight', swimming: 'No fighting in the water', stamina: 'Out of stamina', empty: 'Magazine empty: press R', no_ammo: 'No ammo', reloading: 'Reloading', locked: 'Weapon not unlocked', not_ashore: 'Only on land', staggered: 'Staggered', cannot_guard: 'This weapon cannot guard', recovering: 'Recovering', bad_ammo: 'That ammo does not fit', full: 'Magazine full' };

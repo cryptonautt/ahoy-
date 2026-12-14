@@ -41,8 +41,13 @@ import { director, DEMO_CUTSCENE, type Cutscene } from './cutscene';
 import { CutsceneStage } from './cutscene-stage';
 import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes';
 import { CutsceneOverlay } from '../ui/cutscene';
+import { feedPitMessage } from './pit-eruption';
+import { keyMatches } from '../state/controls';
 
 const FOV = 55;
+/** Extra field of view (deg) while sprinting flat out on foot. */
+const SPRINT_FOV = 6;
+const prefersReducedMotion = (): boolean => { try { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 const NEAR = 0.5;
 const FAR = 6000;
 /** External ⇄ on-board camera blend (s). */
@@ -86,6 +91,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
   const caves = new CaveLayer(scene, () => quality.quality); // island cave entrances + interiors (caves.ts)
+  caves.subscribe = (cb) => store.onMessage(cb as Parameters<typeof store.onMessage>[0]); // the Empress (empress-view.ts) listens for isl_boss
+  store.onMessage(feedPitMessage); // the Mound's eruption (pit-eruption.ts) listens for isl_boss about the Mound King
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
@@ -132,7 +139,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   };
   window.addEventListener('keydown', e => {
     const el = document.activeElement;
-    if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!keyMatches('ui.camera', e.code) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     cycleCamera();
   });
@@ -143,6 +150,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
   mountInteractPrompt(onFoot);
   const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter(), characterOf: (id) => entities.characterOf(id) }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
+  caves.onShake = (a) => combat.shake(a); // Gorgath's blows jolt the combat camera shake (gorgath-view.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
   new TouchControls(store, input);
   let blend = 0; // 0 = external … 1 = on board (linear progress; eased below)
@@ -169,6 +177,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   let width = 1, height = 1;
   let scaleFov = -1;
+  let sprintFov = 0;
   const setFxScale = () => {
     scaleFov = camera.fov;
     fx.setScale((height * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)));
@@ -375,7 +384,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     // External FOV comes from the camera state (overview 80 deg, close 60 deg; damped), on deck ONBOARD_FOV (52 deg).
     // Swimming: the swim state's FOV (80 / 60 / 52 deg), also through rig.fov.
     const extFov = store.mode === 'sea' ? rig.fov : FOV;
-    const fov = extFov + (ONBOARD_FOV - extFov) * w;
+    // A flat-out sprint on foot widens the view a little (eased in and out; not with reduced motion).
+    sprintFov += ((onFoot.fullSprint && !prefersReducedMotion() ? SPRINT_FOV : 0) - sprintFov) * (1 - Math.exp(-dt * 5));
+    const fov = extFov + (ONBOARD_FOV - extFov) * w + sprintFov;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
     const far = FAR + (ONBOARD_FAR - FAR) * w;
     // Cutscene camera: takes over the pose and FOV after every rig and blend has run.
