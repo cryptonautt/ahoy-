@@ -20,6 +20,19 @@ export const COMBAT = {
   statusTickSec: 0.5,
 } as const;
 
+/**
+ * TESTING-PHASE DIAL: every ENEMY attack or boss strike that hurts a player is multiplied by this (1 = full strength, 0.5 = half).
+ * Applied in exactly two server places: CombatSystem.enemyStrike (ordinary enemies, after COMBAT_SERVER.playerDamageScale) and the
+ * IslandMod RuntimeHost.damage wiring for `boss:*` sources (Wreck Captain, Blackwing Empress, Gorgath, Gorrak). Environmental hazards
+ * (dps zones: gas, cold, fire) are not enemies and are never scaled.
+ */
+export const ENEMY_DAMAGE_SCALE = 0.5;
+/** Scale one enemy hit for a player: rounded to 0.1, never below 1 for a hit that does any damage at all (0 stays 0). */
+export function scaleEnemyDamage(amount: number, scale: number = ENEMY_DAMAGE_SCALE): number {
+  if (!(amount > 0)) return 0;
+  return Math.max(1, Math.round(amount * scale * 10) / 10);
+}
+
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.z - b.z);
 const angDiff = (a: number, b: number) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
 /** Heading convention: 0 = +Z, positive toward +X (matches characters). */
@@ -253,10 +266,12 @@ export interface AiPerceptionInput {
 export interface AiEvents { startedAttack?: EnemyAttack; strike?: EnemyAttack; calledAllies?: Vec2; died?: boolean }
 
 /** True if the target is seen: in range, in the FOV cone and not occluded. */
-export function canSee(def: EnemyDef, ai: Pick<EnemyAi, 'pos' | 'heading'>, target: Vec2, occluded: boolean): boolean {
+export function canSee(def: EnemyDef, ai: Pick<EnemyAi, 'pos' | 'heading'> & { state?: AiState }, target: Vec2, occluded: boolean): boolean {
   if (occluded) return false;
   const d = dist(ai.pos, target);
-  if (d > def.perception.sightRange) return false;
+  // Ambush predators (def.pursue) wake at sightRange but, once engaged, keep the target in view out to keepRange.
+  const engaged = ai.state === 'approach' || ai.state === 'reposition' || ai.state === 'attack' || ai.state === 'block';
+  if (d > (def.pursue && engaged ? Math.max(def.pursue.keepRange, def.perception.sightRange) : def.perception.sightRange)) return false;
   if (d < 1.5) return true; // very close always noticed
   return Math.abs(angDiff(bearing(ai.pos, target), ai.heading)) <= def.perception.fov / 2;
 }
@@ -271,7 +286,14 @@ function moveToward(ai: EnemyAi, to: Vec2, speed: number, dt: number, stopAt = 0
 }
 function pickAttack(def: EnemyDef, d: number, rng: Rng): EnemyAttack | null {
   const ok = def.attacks.filter((a) => d >= a.minDist && d <= a.maxDist);
-  return ok.length ? ok[Math.floor(rng() * ok.length) % ok.length] : null;
+  if (!ok.length) return null;
+  // Optional `weight`s (default 1) bias the pick; without any weight the draw is the original uniform one (same rng stream).
+  if (ok.some((a) => a.weight !== undefined)) {
+    const total = ok.reduce((n, a) => n + (a.weight ?? 1), 0); let r = rng() * total;
+    for (const a of ok) { r -= a.weight ?? 1; if (r < 0) return a; }
+    return ok[ok.length - 1];
+  }
+  return ok[Math.floor(rng() * ok.length) % ok.length];
 }
 
 /**
@@ -320,6 +342,7 @@ export function stepEnemy(ai: EnemyAi, def: EnemyDef, self: Defender, dt: number
     }
     case 'approach': case 'reposition': case 'block': {
       if (!seen && ai.lostSec > def.perception.loseSec) { ai.state = 'return'; ai.timer = 0; ai.lastKnown = null; break; }
+      if (def.pursue && dTarget > def.pursue.giveUpRange) { ai.state = 'return'; ai.timer = 0; ai.lastKnown = null; break; }   // too far: give up and go back to rest
       if (def.retreatHpFrac > 0 && self.hp / self.maxHp < def.retreatHpFrac) { ai.state = 'retreat'; ai.timer = 0; setGuard(self, false); break; }
       const tgt = seen && p.target ? p.target : ai.lastKnown;
       if (!tgt) { ai.state = 'return'; break; }
@@ -358,7 +381,12 @@ export function stepEnemy(ai: EnemyAi, def: EnemyDef, self: Defender, dt: number
       }
       if (ai.phaseLeft <= 0) {
         if (ai.phase === 'windup') { ai.phase = 'active'; ai.phaseLeft = a.activeSec; ai.hitDone = false; ev.strike = a; ai.hitDone = true; }
-        else if (ai.phase === 'active') { ai.phase = 'recover'; ai.phaseLeft = a.recoverSec; }
+        else if (ai.phase === 'active') {
+          // Combo: the target is still in reach of the follow-up, so swing again at once (the follow-up has its own readable windup).
+          const next = a.chain && p.target && dTarget <= a.chain.within ? def.attacks.find((x) => x.id === a.chain!.id) : undefined;
+          if (next) { ai.attack = next; ai.phase = 'windup'; ai.phaseLeft = next.windupSec; ai.hitDone = false; ev.startedAttack = next; }
+          else { ai.phase = 'recover'; ai.phaseLeft = a.recoverSec; }
+        }
         else { ai.attack = null; ai.state = 'reposition'; ai.decisionLeft = 0.3; ai.timer = 0; }
       }
       break;

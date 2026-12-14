@@ -10,9 +10,12 @@ import { caveEntrancePadY } from './caves.js';
 export const STAMINA = {
   /** Size of the pool. */
   max: 100,
-  /** Drain while sprinting on the flat (per second); uphill drains up to (1 + uphillDrain) times as fast. */
-  drainPerSec: 18,
-  uphillDrain: 1.5,
+  /**
+   * Running does NOT tire you: you are either walking or running. Drain is 0, so stamina stays full, nobody is ever winded
+   * and no bar is shown. (The machinery stays so a cost can be put back by setting these two numbers.)
+   */
+  drainPerSec: 0,
+  uphillDrain: 0,
   /** Regeneration while walking / standing (per second), once `regenDelaySec` has passed since you last sprinted. */
   walkRegen: 10,
   idleRegen: 20,
@@ -176,7 +179,11 @@ function stepOnce(state: WalkerState, dt: number, input: WalkInput): { state: Wa
       v += accelLow * used; t -= used;
     }
     if (t > 0 && target > v) v = Math.min(target, v + accelHigh * t);
-  } else if (target < v) v = Math.max(target, v - brake * dt);
+  } else if (target < v) {
+    // Easing down to a slower pace (sprint -> run -> walk) is gradual; only coming to a stop brakes hard.
+    const ease = accelHigh;
+    v = Math.max(target, v - (target > 0 ? ease : brake) * dt);
+  }
   s.speed = v;
   const d = (v0 + v) / 2 * dt;
   return { state: s, dx: s.hx * d, dz: s.hz * d, sprinting };

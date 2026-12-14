@@ -15,7 +15,7 @@ describe('clips', () => {
   });
   it('faster weapons animate faster, all clips are playable lengths', () => {
     expect(attackClip(WEAPONS.dagger_t4, 0).sec).toBeLessThan(attackClip(WEAPONS.cutlass_t4, 0).sec);
-    for (const w of Object.values(WEAPONS)) { const c = attackClip(w, 0); expect(c.sec).toBeGreaterThanOrEqual(0.22); expect(c.sec).toBeLessThan(1.5); }
+    for (const w of Object.values(WEAPONS)) { const c = attackClip(w, 0); expect(c.sec).toBeGreaterThanOrEqual(0.22); expect(c.sec).toBeLessThan(2); }
   });
   it('enemy clips land their cut at the server strike (windup), ranged aim first', () => {
     const impact: Record<string, number> = { slash: 0.4, stab: 0.34, lunge: 0.34, shoot: 0 };

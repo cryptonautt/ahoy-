@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { LAND, newWalker, stepRunner } from '@ahoy/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { LAND, STAMINA, newWalker, stepRunner } from '@ahoy/shared';
 import { OwnWalkPredictor, WALK_PREDICT } from './walk-predict';
 
 const free = (x: number, z: number) => ({ x, z });
@@ -62,6 +62,10 @@ describe('OwnWalkPredictor', () => {
 });
 
 describe('OwnWalkPredictor with shared stamina and momentum', () => {
+  // Running is free in the game (STAMINA.drainPerSec = 0); these cases exercise the winded rules, so set a drain for them.
+  const saved = { drainPerSec: STAMINA.drainPerSec, uphillDrain: STAMINA.uphillDrain };
+  beforeEach(() => { Object.assign(STAMINA, { drainPerSec: 18, uphillDrain: 1.5 }); });
+  afterEach(() => { Object.assign(STAMINA, saved); });
   it('stays within 5 cm of a 20 Hz server run on the same inputs (start, sprint, stop, winded stretch)', () => {
     const p = new OwnWalkPredictor();
     let sw = newWalker(), sx = 0, sz = 0;

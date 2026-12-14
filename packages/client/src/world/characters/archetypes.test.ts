@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILD_DIMS, BUILD_COUNT, B, createBones, restJoints } from './rig';
+import { BUILD_DIMS, BUILD_COUNT, BONE_COUNT, B, createBones, restJoints } from './rig';
 import { PROP_IDS } from './props';
 import { REFERENCE_CAST, referenceFor, referenceSpec, baseReferenceId, type ReferenceId } from './reference-cast';
 import {
@@ -122,7 +122,8 @@ describe('extended builds', () => {
       for (const v of Object.values(d)) expect(Number.isFinite(v) && v >= 0).toBe(true);
       expect(d.sh).toBeGreaterThan(d.hw);
       const { bones, rest } = createBones(d);
-      expect(bones).toHaveLength(19);
+      // 19 original bones + 5 appended secondary bones (feather, bandana tails, beads, pouch) for the sea captain's cloth motion.
+      expect(bones).toHaveLength(BONE_COUNT);
       expect(rest[B.head].y).toBeGreaterThan(0);
       expect(restJoints(d)[B.uaL].x).toBeCloseTo(d.sh, 6);
     }

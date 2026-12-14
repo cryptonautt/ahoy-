@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   FOOT_LIMITS, GaitState, LEAN_MAX, accelLean, clampToReach, footPitchFor, gaitBlend, gaitKind, groundLean, planFeet, slopeAngle,
-  steepness, strideLength, turnBank,
+  steepness, strideLength, turnBank, REF_LEG,
 } from './locomotion';
+import { maxStride } from './gait-retarget';
 
 describe('gait phase', () => {
   it('advances with distance, not time: same distance at the same speed, any step size, same phase', () => {
@@ -34,7 +35,7 @@ describe('gait phase', () => {
   it('stride grows with speed but stays within what a leg can sweep', () => {
     for (const k of ['walk', 'run'] as const) {
       let prev = 0;
-      for (let v = 0; v <= 9; v += 0.5) { const d = strideLength(v, k); expect(d).toBeGreaterThanOrEqual(prev); expect(d).toBeLessThanOrEqual(2.5); prev = d; }
+      for (let v = 0; v <= 9; v += 0.5) { const d = strideLength(v, k); expect(d).toBeGreaterThanOrEqual(prev); expect(d).toBeLessThanOrEqual(maxStride('run', REF_LEG)); prev = d; }
     }
   });
 });

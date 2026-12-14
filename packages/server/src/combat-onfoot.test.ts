@@ -32,6 +32,7 @@ const swing = (p: ReturnType<ReturnType<typeof world>['join']>) => { p.send({ t:
 describe('Update 03: on-foot combat through the real server', () => {
   it('refuses an unowned sword, then lets the owner equip it (ownership is validated server-side)', () => {
     const { game, join } = world(); const a = join('A');
+    delete game.land.progress(a.pid).items[SWORD]; delete game.land.progress(a.pid).equipped;   // new players start with the sword; take it away
     a.send({ t: 'combat_switch', seq: 1, weapon: SWORD });
     expect(a.last('combat_result')).toMatchObject({ ok: false, reason: 'locked' });
     give(game, a.pid);

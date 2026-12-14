@@ -39,6 +39,14 @@ describe('deck parity: shared copy vs client deck.ts', () => {
   it('every anchor matches the client ShipVisual hull within 1 mm (ships.ts hullInfo parity)', async () => {
     // Non-literal path: keeps three.js / DOM client code out of the shared tsc program; vitest still resolves it.
     const shipsPath = '../../../client/src/world/ships';
+    // The client builds canvas textures for the hull materials; Node has no DOM, so give it a no-op canvas for this test only.
+    const g = globalThis as { document?: unknown };
+    const hadDocument = 'document' in g;
+    if (!hadDocument) {
+      const noop: unknown = new Proxy(function () { /* no-op */ }, { get: () => noop, apply: () => noop });
+      g.document = { createElement: () => ({ width: 0, height: 0, getContext: () => noop }) };
+    }
+    try {
     const { ShipVisual } = (await import(/* @vite-ignore */ shipsPath)) as { ShipVisual: { forClass(c: ShipClassId, look: { kind: 'neutral' }): { layout: ClientLayout } } };
     for (const cls of SHIP_CLASS_ORDER) {
       const client = flat(ShipVisual.forClass(cls, { kind: 'neutral' }).layout);
@@ -46,5 +54,6 @@ describe('deck parity: shared copy vs client deck.ts', () => {
       expect(Object.keys(shared).sort(), cls).toEqual(Object.keys(client).sort());
       for (const k of Object.keys(shared)) expect(Math.abs(shared[k] - client[k]), `${cls} ${k}`).toBeLessThanOrEqual(1e-3);
     }
+    } finally { if (!hadDocument) delete g.document; }
   }, 30_000);
 });

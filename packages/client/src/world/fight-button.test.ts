@@ -14,6 +14,13 @@ describe('fightView', () => {
       expect(fightView({ ...base, owned: [id], weapon: id, drawn: true })).toMatchObject({ label: 'Attack', action: 'attack', canSheathe: true });
     }
   });
+  it('Old Rifle: Draw rifle -> Fire; with the sword too, Swap is offered', () => {
+    expect(fightView({ ...base, owned: ['old_rifle'], weapon: 'old_rifle' })).toMatchObject({ label: 'Draw rifle', action: 'draw', canSwap: false });
+    expect(fightView({ ...base, owned: ['old_rifle'], weapon: 'old_rifle', drawn: true })).toMatchObject({ label: 'Fire', action: 'fire', canSheathe: true });
+    const both = ['old_rusty_sword', 'old_rifle'];
+    expect(fightView({ ...base, owned: both, weapon: 'old_rusty_sword', drawn: true })).toMatchObject({ label: 'Attack', canSheathe: true, canSwap: true });
+    expect(fightView({ ...base, owned: both, weapon: 'old_rifle' })).toMatchObject({ label: 'Draw rifle', canSwap: true });
+  });
   it('dagger and pistol', () => {
     expect(fightView({ ...base, owned: ['dagger_t1'], weapon: 'dagger_t1' }).label).toBe('Draw dagger');
     expect(fightView({ ...base, owned: ['deagle_t1'], weapon: 'deagle_t1' }).label).toBe('Draw pistol');

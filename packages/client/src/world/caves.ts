@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, laneDist, noise2,
+  ALTAR_CAVE_ID, ECHO_HOLLOW_ID, allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, laneDist, noise2,
   type CaveContainer, type CaveCreature, type CaveDef,
 } from '@ahoy/shared';
 import { getQuestWorld } from './quest-world';
@@ -19,12 +19,15 @@ import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
 import { applySurfaceDetail } from './surface-detail';
 import { buildMouthShell, columnGeometry, fernGeometry, speleothemGeometry, vineGeometry } from './cave-geometry';
 import { ArenaDressing } from './cave-arena';
+import { AltarDressing } from './altar-dressing';
 import { TORCH_CAPS, TorchSet, interiorFloor, planEntranceTorches, planInteriorTorches, torchLit } from './cave-torches';
 import { ExitOpening, exitLight } from './cave-exit';
 import { CaveDetail } from './cave-detail';
 import { CaveLandmarks } from './cave-landmarks';
 import { readSky, sm as smooth01 } from './cave-fx';
 import type { Quality } from '../state/store';
+import { EmpressView } from './empress-view';
+import { GorgathView } from './gorgath-view';
 import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
 const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
@@ -44,7 +47,7 @@ interface Interior {
   creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[]; rig?: CaveRig }[];
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
   /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
-  arena?: ArenaDressing;
+  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView;
   /** Burning torches on the walls (cave-torches.ts), the daylight opening of the exit (cave-exit.ts) and the extra detail (cave-detail.ts). */
   torches?: TorchSet; exit?: ExitOpening; detail?: CaveDetail; landmarks?: CaveLandmarks;
 }
@@ -59,6 +62,10 @@ export class CaveLayer {
   /** The cave the local player is in, or null. */
   current: CaveDef | null = null;
   private interiors = new Map<string, Interior>();
+  /** Where the Empress listens for `isl_boss` messages (set by the world: store.onMessage). */
+  subscribe?: (cb: (m: unknown) => void) => () => void;
+  /** Camera shake from Gorgath's blows (amplitude 0..1 at the viewer); set by the world. */
+  onShake?: (amp: number) => void;
   private tex = glowTexture();
   private ambient = new THREE.AmbientLight(0x6a6c80, 0.9);
   private torch = new THREE.PointLight(TORCH_COLOR, 11, 18, 1.7);
@@ -209,6 +216,7 @@ export class CaveLayer {
     this.buildDecor(it);
     this.buildDressing(it);
     this.buildArena(it);
+    // BOSS HOOK (single mounting point): the Hollow Altar's Empress mounts into `it.group` here, positioned with altarAnchors(it.cave) (altar-dressing.ts).
     this.buildContainers(it);
     this.buildCreatures(it);
     this.inner.add(group);
@@ -446,8 +454,10 @@ export class CaveLayer {
 
   private buildArena(it: Interior): void {
     if (!it.cave.arena) return;
-    const a = new ArenaDressing(it.cave, this.quality(), this.tex);
+    const a = it.cave.arena.style === 'altar' ? new AltarDressing(it.cave, this.quality(), this.tex) : new ArenaDressing(it.cave, this.quality(), this.tex);
     it.arena = a; it.group.add(a.group); it.lanterns.push(...a.lights);   // the braziers join the pooled lantern lights
+    if (it.cave.id === ALTAR_CAVE_ID) { it.empress = new EmpressView(it.cave, this.quality(), this.subscribe); it.group.add(it.empress.group); }   // the boss of Whisper Steps
+    if (it.cave.id === ECHO_HOLLOW_ID) { it.gorgath = new GorgathView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.gorgath.group); }   // Gorgath, the Killer Croc of Hushwater
   }
 
   private buildContainers(it: Interior): void {
@@ -508,7 +518,7 @@ export class CaveLayer {
 
   /** Free everything the layer built (interior dressing, entrance torches, lights, the fade overlay). */
   dispose(): void {
-    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.group.removeFromParent(); }
+    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.group.removeFromParent(); }
     this.interiors.clear(); this.outerTorches?.dispose(); this.outerTorches = null;
     this.tex.dispose(); this.fade.remove();
     for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.removeFromParent();
@@ -608,6 +618,8 @@ export class CaveLayer {
   private animate(f: CaveFrame, it: Interior): void {
     const sky = readSky();
     it.arena?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.empress?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.gorgath?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
     it.torches?.update(f.t, f.camera, 1);
     it.exit?.update(f.t, f.camera, sky, torchLit(false, sky.daylight));
     it.detail?.update(f.t, f.camera);

@@ -71,16 +71,16 @@ export function installCombatClient(o: InstallOpts): InstalledCombat {
   const fighting = () => live();
   const view = () => fightView({ live: fighting(), owned: c.owned(), weapon: c.activeWeapon, drawn: c.drawn });
   // The FIGHT button changes with what the player carries (see fight-button.ts). The label is read on every HUD refresh.
-  const fightAction = { id: 'combat-attack', icon: ICONS.sword, cls: 'ctx-weapon', onPress: () => c.fightDown(), onRelease: () => c.fightUp(), visible: () => view().visible };
+  const fightAction = { id: 'combat-attack', icon: ICONS.sword, cls: 'ctx-weapon ctx-round', onPress: () => c.fightDown(), onRelease: () => c.fightUp(), visible: () => view().visible };
   Object.defineProperty(fightAction, 'label', { get: () => fightLabelWithKey(view()), enumerable: true });
   const offs = [
     // Only exists while weapons are usable, so at the helm / in the water / in a dialogue it is gone.
     registerContextAction(fightAction as never),
-    registerContextAction({ id: 'combat-sheathe', label: 'Sheathe', icon: ICONS.swap, onPress: () => c.sheathe(), visible: () => view().canSheathe }),
-    registerContextAction({ id: 'combat-guard', label: 'Guard', icon: ICONS.guard, onPress: () => c.guardDown(), onRelease: () => c.guardUp(), visible: () => fighting() && (weapon()?.blockStaminaCost ?? 0) > 0 }),
-    registerContextAction({ id: 'combat-reload', label: 'Reload', icon: ICONS.reload, onPress: () => c.reload(), visible: () => fighting() && weapon()?.kind === 'ranged' }),
-    registerContextAction({ id: 'combat-equipment', label: 'Gear', icon: ICONS.gear, onPress: () => o.toggleEquipment?.(), visible: () => fighting() && stance() === 'island' }),
-    registerContextAction({ id: 'combat-swap', label: 'Swap', icon: ICONS.swap, onPress: () => c.cycle(1), visible: () => view().canSwap }),
+    registerContextAction({ id: 'combat-sheathe', label: 'Sheathe', cls: 'ctx-round', icon: ICONS.swap, onPress: () => c.sheathe(), visible: () => view().canSheathe }),
+    registerContextAction({ id: 'combat-guard', label: 'Guard', cls: 'ctx-round', icon: ICONS.guard, onPress: () => c.guardDown(), onRelease: () => c.guardUp(), visible: () => fighting() && (weapon()?.blockStaminaCost ?? 0) > 0 }),
+    registerContextAction({ id: 'combat-reload', label: 'Reload', cls: 'ctx-round', icon: ICONS.reload, onPress: () => c.reload(), visible: () => fighting() && weapon()?.kind === 'ranged' }),
+    registerContextAction({ id: 'combat-equipment', label: 'Gear', cls: 'ctx-round', icon: ICONS.gear, onPress: () => o.toggleEquipment?.(), visible: () => fighting() && stance() === 'island' }),
+    registerContextAction({ id: 'combat-swap', label: 'Swap', cls: 'ctx-round', icon: ICONS.swap, onPress: () => c.cycle(1), visible: () => view().canSwap }),
   ];
   // Window listeners (capture, so a handled key never also fires a ship control such as the bow cannon on Space).
   const down = (e: KeyboardEvent) => {

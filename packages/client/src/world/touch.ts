@@ -63,6 +63,10 @@ const CSS = `
   background: radial-gradient(circle, rgba(10,24,40,.25) 0 55%, rgba(10,24,40,.45) 56% 100%);
   border: 2px solid rgba(232,214,170,.55); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .ahoy-touch .stick.hidden, .ahoy-touch .btn.hidden { display: none; }
+.ahoy-touch .stick.sprint { border-color: rgba(255,196,90,.95); }
+.ahoy-touch .stick.sprint .knob { background: radial-gradient(circle at 35% 30%, #fff0c8, #ffb347 60%, #b5651d); animation: ahoy-knob-pulse .5s ease-in-out infinite alternate; }
+@keyframes ahoy-knob-pulse { from { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 4px rgba(255,190,80,.4); } to { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 18px rgba(255,190,80,.9); } }
+@media (prefers-reduced-motion: reduce) { .ahoy-touch .stick.sprint .knob { animation: none; } }
 .ahoy-touch .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6dc, #d9b86a 60%, #8a6a2a); border: 2px solid rgba(40,26,8,.6);
   box-shadow: 0 3px 8px rgba(0,0,0,.45); will-change: transform; }
@@ -96,7 +100,11 @@ const CSS = `
   background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
 /* Weapon-action button: steel/crimson so it reads as combat, same reserved slot as every action (no overlap), clear pressed state. */
 .ahoy-touch .ctxa .btn.ctx-weapon { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); border: 2px solid rgba(255,220,200,.55); }
+.ahoy-touch .ctxa .btn.ctx-jump { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(70,150,110,.97), rgba(20,70,52,.97)); border: 2px solid rgba(210,255,230,.5); }
+.ahoy-touch .ctxa .btn.ctx-jump.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(120,255,180,.7); }
 .ahoy-touch .ctxa .btn.ctx-weapon.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(255,120,90,.8); }
+.ahoy-touch .ctxa .btn.ctx-round { flex-direction: column; justify-content: center; align-items: center; gap: 2px; width: 66px; min-width: 66px; height: 66px; padding: 0 4px; border-radius: 50%; font-size: 9px; line-height: 1.05; text-align: center; letter-spacing: 0; }
+.ahoy-touch .ctxa .btn.ctx-round .ico { width: 22px; height: 22px; }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
 .ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
 
@@ -471,7 +479,7 @@ export class TouchControls {
       this.lastSig = sig;
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
-      this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
+      this.stickLabel.textContent = swimming ? (this.input.onFoot?.state === 'on_foot' ? 'MOVE' : 'SWIM') : walk ? 'WALK' : 'STEER';
       this.viewBtn.classList.toggle('hidden', !(ctx.aboard || (swimming && !!this.input.camera)));
       this.viewBtn.classList.toggle('dim', !this.input.camera && !ob?.available);
       this.viewBtn.textContent = this.input.camera ? `VIEW: ${this.input.camera.label().toUpperCase()}` : onboard ? 'SEA VIEW' : 'DECK';
@@ -884,13 +892,18 @@ export class TouchControls {
   private moveStick(e: PointerEvent): void {
     const r = this.stick.getBoundingClientRect();
     const R = r.width * 0.4;
-    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const rx = e.clientX - (r.left + r.width / 2), ry = e.clientY - (r.top + r.height / 2);
+    let dx = rx, dy = ry;
     const l = Math.hypot(dx, dy);
     if (l > R) { dx *= R / l; dy *= R / l; }
-    // The knob moves in the stick's own (unscaled) pixels.
+    // The knob moves in the stick's own (unscaled) pixels, and stays on its travel circle however far the thumb goes.
     const s = this.scale || 1;
     this.knob.style.transform = `translate(${(dx / s).toFixed(1)}px,${(dy / s).toFixed(1)}px)`;
-    this.input.setTouchStick(dx / R, -dy / R);
+    // The input gets the thumb's real distance in stick radii (it can be > 1): the input decides walk / run / sprint / lock from it.
+    const nx = rx / R, ny = -ry / R;
+    this.input.setTouchStick(nx, ny);
+    const ashore = this.input.onFoot?.state === 'on_foot';
+    this.stick.classList.toggle('sprint', ashore && this.input.stickIsRunning);
   }
 
   private releaseStick(): void {
@@ -900,6 +913,7 @@ export class TouchControls {
       try { this.stick.releasePointerCapture(id); } catch { /* ignore */ }
     }
     this.knob.style.transform = '';
+    this.stick.classList.remove('sprint');
     this.input.setTouchStick(0, 0);
   }
 }

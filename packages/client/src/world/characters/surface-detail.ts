@@ -105,6 +105,8 @@ export function detailColor(): string {
     '  vec3 aC = diffuseColor.rgb;',
     '  if (aId < 0.5) {',
     // ---- CLOTH ----
+    // tidy: tailored cloth (grain 0.0575) skips the random sewn patches, salt streaks and stains, and wears more gently.
+    '    float tidy = smoothstep(0.0565, 0.0585, aG);',
     '    float coarse = step(0.55, ahoyH31(floor(aP * 5.0)));',
     '    float sc = mix(300.0, 170.0, coarse);',
     '    float wa = (aP.x * 0.8 + aP.z * 0.6) * sc; float wb = aY * sc;',
@@ -133,19 +135,19 @@ export function detailColor(): string {
     // wear: dirt at hems / cuffs / knees, salt streaks, threadbare patches
     '      float wn = ahoyN(aP * 14.0);',
     `      float hem = (1.0 - smoothstep(0.18, 0.42, aY)) + (1.0 - smoothstep(${f(L.wrist)}, ${f(L.wrist + 0.1)}, aY)) * step(0.2, aX) + kneeM * 0.6;`,
-    '      aC *= 1.0 - clamp(hem, 0.0, 1.0) * (0.12 + 0.28 * wn);',
+    '      aC *= 1.0 - clamp(hem, 0.0, 1.0) * (0.12 + 0.28 * wn) * (1.0 - 0.5 * tidy);',
     '      float salt = smoothstep(0.68, 0.86, ahoyN(vec3(aP.x * 22.0, aY * 2.5, aP.z * 22.0)));',
-    '      aC = mix(aC, aC * 0.55 + vec3(0.42, 0.42, 0.40), salt * 0.26);',
+    '      aC = mix(aC, aC * 0.55 + vec3(0.42, 0.42, 0.40), salt * 0.26 * (1.0 - tidy));',
     '      float thin = (1.0 - smoothstep(0.12, 0.26, ahoyN(aP * 7.0 + 11.0)));',
-    '      aC = mix(aC, aC * 1.18 + 0.03, thin * 0.5); aH -= thin * 0.00025; aRough += thin * 0.03;',
+    '      aC = mix(aC, aC * 1.18 + 0.03, thin * 0.5 * (1.0 - 0.7 * tidy)); aH -= thin * 0.00025; aRough += thin * 0.03;',
     // stains + stitched side seams + rare hash-placed patches
-    '      float stain = smoothstep(0.72, 0.9, ahoyN(aP * 5.0 + 3.0)) * 0.22; aC *= 1.0 - stain;',
+    '      float stain = smoothstep(0.72, 0.9, ahoyN(aP * 5.0 + 3.0)) * 0.22 * (1.0 - tidy); aC *= 1.0 - stain;',
     `      float seam = (1.0 - smoothstep(0.0015, 0.0045, abs(aX - 0.172))) * step(0.5, fract(aY * 150.0)) * step(${f(L.hips)}, aY) * (1.0 - step(${f(L.shoulder)}, aY));`,
     '      aC *= 1.0 - seam * 0.3; aH -= seam * 0.0004;',
     `      vec3 pc = aP * 8.0; vec3 pid = floor(pc); float pr = ahoyH31(pid + 17.0);`,
     `      vec2 pl = fract(pc.xy); float inside = step(0.18, pl.x) * step(pl.x, 0.82) * step(0.18, pl.y) * step(pl.y, 0.82);`,
     `      float edge = (1.0 - step(0.26, min(min(pl.x, 1.0 - pl.x), min(pl.y, 1.0 - pl.y)))) * step(0.5, fract((pl.x + pl.y) * 22.0));`,
-    `      float patchOn = step(0.955, pr) * inside * step(0.25, aY) * (1.0 - step(${f(L.shoulder)}, aY)) * step(aX, 0.4);`,
+    `      float patchOn = step(0.955, pr) * inside * step(0.25, aY) * (1.0 - step(${f(L.shoulder)}, aY)) * step(aX, 0.4) * (1.0 - tidy);`,
     '      vec3 pcol = vec3(ahoyH31(pid + 5.0), ahoyH31(pid + 9.0), ahoyH31(pid + 13.0)) * 0.45 + 0.18;',
     '      aC = mix(aC, pcol * (0.8 + 0.4 * (aC.r + aC.g + aC.b) / 3.0 + 0.2), patchOn * 0.85);',
     '      aC *= 1.0 - edge * patchOn * 0.35; aH += patchOn * 0.0004;',

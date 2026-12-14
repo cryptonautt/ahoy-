@@ -21,8 +21,8 @@ export const LAND = {
   minReach: 3,
   /** Body radius used for solid-geometry checks (m). */
   bodyRadius: 0.5,
-  /** Walking / sprinting ashore (m/s). BOARDING.swimSpeed is 5; walking is deliberately a touch slower, sprint faster. */
-  walkSpeed: 5,
+  /** Walking / sprinting ashore (m/s). Walking is a brisk walk (the character shows the WALK cycle up to ~2.4 m/s, characters/locomotion.ts RUN_EXIT); sprinting (the Run button, Shift, or the stick pushed to its edge) is the run cycle. */
+  walkSpeed: 2.4,
   sprintSpeed: 7.5,
   /** Reboard: a walker within this many metres of the hull outline (or on the pier berth) can climb back aboard. */
   reboardReach: 8,

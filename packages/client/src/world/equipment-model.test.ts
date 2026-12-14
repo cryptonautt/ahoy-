@@ -7,17 +7,17 @@ const p = (o: Partial<LandProgress> = {}): LandProgress => ({ ...emptyLandProgre
 describe('equipment panel model', () => {
   it('shows every slot when nothing is owned, as empty, with real ways to fill it and nothing to equip', () => {
     const c = slotCards(p(), 1, null);
-    expect(c.map((x) => [x.family, x.state, x.badge])).toEqual([['dagger', 'empty', 'Empty'], ['cutlass', 'empty', 'Empty'], ['deagle', 'empty', 'Empty'], ['sword', 'locked', 'Locked']]);
-    for (const x of c.filter((y) => y.family !== 'sword')) { expect(x.equip).toBeNull(); expect(x.weapon).toBeNull(); expect(x.sources.length).toBeGreaterThan(0); expect(x.title).toBe('Nothing equipped'); }
+    expect(c.map((x) => [x.family, x.state, x.badge])).toEqual([['dagger', 'empty', 'Empty'], ['cutlass', 'empty', 'Empty'], ['deagle', 'empty', 'Empty'], ['sword', 'locked', 'Locked'], ['rifle', 'locked', 'Locked']]);
+    for (const x of c.filter((y) => y.family !== 'sword' && y.family !== 'rifle')) { expect(x.equip).toBeNull(); expect(x.weapon).toBeNull(); expect(x.sources.length).toBeGreaterThan(0); expect(x.title).toBe('Nothing equipped'); }
     expect(c[0].sources.some((s) => s.startsWith('Mission:'))).toBe(true);
     expect(c[0].sources.some((s) => s.startsWith('Buy from Net Landing Trader'))).toBe(true);
     expect(c[2].sources.join(' ')).toContain('Needs level');
   });
   it('distinguishes equipped, owned (equippable) and empty; equipping the live selection wins over a stale save', () => {
     const own = p({ items: { dagger_t1: 1, cutlass_t1: 1 }, weaponTiers: { dagger: 1, cutlass: 1 }, equipped: 'dagger_t1' });
-    expect(slotCards(own, 1, null).map((x) => x.state)).toEqual(['equipped', 'owned', 'empty', 'locked']);
+    expect(slotCards(own, 1, null).map((x) => x.state)).toEqual(['equipped', 'owned', 'empty', 'locked', 'locked']);
     const live = slotCards(own, 1, 'cutlass_t1');
-    expect(live.map((x) => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked']);
+    expect(live.map((x) => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked', 'locked']);
     expect(live[0].equip).toBe('dagger_t1'); expect(live[1].equip).toBeNull();
     expect(live[0].title).toBe("Rigger's Dirk");
   });
@@ -31,6 +31,9 @@ describe('equipment panel model', () => {
     const sword = c.find((x) => x.family === 'sword')!;
     expect(sword).toMatchObject({ state: 'owned', title: 'Old Rusty Sword', equip: 'old_rusty_sword' });
     expect(sword.detail).toContain('12 dmg');
+    const rifle = slotCards(p({ items: { old_rifle: 1 } }), 1, null).find((x) => x.family === 'rifle')!;
+    expect(rifle).toMatchObject({ state: 'owned', title: 'Old Rifle', equip: 'old_rifle' });
+    expect(rifle.detail).toContain('1 rounds');
     expect(slotCards(p({ items: { old_rusty_sword: 1 }, equipped: 'old_rusty_sword' }), 1, null).find((x) => x.family === 'sword')!.state).toBe('equipped');
   });
 });

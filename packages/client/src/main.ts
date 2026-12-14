@@ -20,6 +20,10 @@ if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/ship-viewer').then(m => m.createShipViewer());
 } else if (new URLSearchParams(location.search).get('tigers') === '1') {
   import('./world/tiger-preview').then(m => m.createTigerPreview());
+} else if (new URLSearchParams(location.search).get('primates') === '1') {
+  import('./world/primate-preview').then(m => m.createPrimatePreview());
+} else if (new URLSearchParams(location.search).get('domestic') === '1') {
+  import('./world/domestic-preview').then(m => m.createDomesticPreview());
 } else if (new URLSearchParams(location.search).get('treelab') === '1') {
   import('./world/tree-lab').then(m => m.createTreeLab());
 } else if (new URLSearchParams(location.search).get('island')) {

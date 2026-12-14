@@ -31,7 +31,7 @@ export interface FightView {
 /** Everyday name for the weapon family: "Draw sword", "Draw dagger", "Draw pistol". */
 export function weaponNoun(id: WeaponId | null): string {
   const f = id ? weaponDef(id)?.family : undefined;
-  return f === 'dagger' ? 'dagger' : f === 'deagle' ? 'pistol' : 'sword';   // cutlass and the Old Rusty Sword read as "sword"
+  return f === 'dagger' ? 'dagger' : f === 'deagle' ? 'pistol' : f === 'rifle' ? 'rifle' : 'sword';   // cutlass and the Old Rusty Sword read as "sword"
 }
 
 export function fightView(s: FightState): FightView {

@@ -25,7 +25,7 @@ describe('wraith placement', () => {
     expect(min).toBeGreaterThanOrEqual(WRAITH_TIERS[q].minDist * 0.5 - 1e-6);
   });
   it('counts per quality and spread over the island', () => {
-    expect(WRAITH_TIERS.low.count).toBe(6); expect(WRAITH_TIERS.medium.count).toBe(18); expect(WRAITH_TIERS.high.count).toBe(32);
+    expect(WRAITH_TIERS.low.count).toBe(4); expect(WRAITH_TIERS.medium.count).toBe(12); expect(WRAITH_TIERS.high.count).toBe(20);
     const hi = placeWraiths(rock, 'high');
     const xs = hi.map(w => w.ax), zs = hi.map(w => w.az);
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(rock.radius);

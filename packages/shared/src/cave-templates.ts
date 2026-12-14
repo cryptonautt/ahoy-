@@ -25,8 +25,10 @@ export interface Template {
   treasure: number[];
   /** Nodes where animals live. */
   wild: number[];
-  /** Index of the boss-arena node (Hushwater). */
+  /** Index of the boss-arena node (Hushwater, The Hollow Altar). */
   arena?: number;
+  /** What the arena is dressed as: 'throne' (default) or 'altar'. */
+  arenaStyle?: 'throne' | 'altar';
 }
 
 const N = (u: number, v: number, r: number, part: PartKind, y = 0): TNode => ({ u, v, r, part, ...(y ? { y } : {}) });
@@ -108,5 +110,19 @@ export const TEMPLATES: Record<string, Template> = {
       [2, 13], [13, 14], [14, 15], [15, 16], [16, 6], [5, 17], [1, 18], [18, 19],
     ],
     main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], pool: 2, treasure: [17, 15], wild: [2, 5, 3], arena: 12,
+  },
+  // The Hollow Altar under the summit of Whisper Steps (about 275 m deep): a colossal hall behind the mouth, a pillared processional
+  // west and then south, an ossuary camp, a collapsed gallery, a narrow squeeze and the approach to the altar chamber (node 10, r 34).
+  // Two side crypts (11, 12). Level floors throughout: this is the fight's way in, no ramps.
+  sanctum: {
+    nodes: [
+      N(0, 0, 12, 'mouth'), N(0, 20, 15, 'hall'), N(-10, 47, 10, 'tunnel'), N(-22, 73, 9, 'junction'),             // 0-3
+      N(-14, 101, 13, 'camp'), N(6, 127, 7, 'tunnel'), N(10, 146, 3.4, 'squeeze'), N(4, 161, 3.4, 'squeeze'),     // 4-7
+      N(0, 183, 9, 'collapse'), N(0, 206, 8, 'approach'), N(0, 242, 34, 'arena'),                                  // 8-10 (arena = the deepest, fought in)
+      N(-50, 62, 8.5, 'alcove'), N(32, 98, 7.5, 'alcove'),                                                          // 11-12 side crypts
+      N(0, 242, 34, 'arena'),                                                                                       // 13 the arena again: a zero-length edge makes its whole rim a full circle (a lone cone would pinch in toward the gate)
+    ],
+    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [3, 11], [4, 12], [10, 13]],
+    main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], treasure: [11, 12], wild: [2, 4, 8], arena: 10, arenaStyle: 'altar',
   },
 };

@@ -14,6 +14,8 @@ const MODAL = 'equipment';
 const ICON: Record<string, string> = {
   dagger: '<svg viewBox="0 0 24 24"><path d="M5 19l9-9M14 10l5-5-1-1-5 5M4 20l2-2" /></svg>',
   cutlass: '<svg viewBox="0 0 24 24"><path d="M6 20c8-1 12-8 13-15M6 20l-2-2M8 18l-3 1" /></svg>',
+  sword: '<svg viewBox="0 0 24 24"><path d="M20 4l-9.5 9.5M20 4h-4M20 4v4M8 11l5 5M6 18l-2 2M9 15l-3 3" /></svg>',
+  rifle: '<svg viewBox="0 0 24 24"><path d="M2 14l4-1 12-5h4v2l-9 3-3 5-2-1 1-3-4 1z" /></svg>',
   deagle: '<svg viewBox="0 0 24 24"><path d="M3 9h14l3 2v2h-6l-1 5H9l1-5H3z" /></svg>',
 };
 

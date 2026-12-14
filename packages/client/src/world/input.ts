@@ -15,6 +15,7 @@ import { BOARDING, LAND, MAX_SAIL_LEVEL, type FireSide, type SailLevel } from '@
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { toggleAutoFire } from '../ui/autofire';
+import { stickDrive } from './stick-drive';
 
 const SEND_INTERVAL_MS = 100;
 const STEER_PORT = new Set(['KeyA', 'ArrowLeft']);
@@ -23,7 +24,6 @@ const FWD = new Set(['KeyW', 'ArrowUp']);
 const BACK = new Set(['KeyS', 'ArrowDown']);
 const MOVE_KEYS = new Set([...STEER_PORT, ...STEER_STBD, ...FWD, ...BACK]);
 const RUN = new Set(['ShiftLeft', 'ShiftRight']);
-
 /** v4 Phase C: what the on-board controller (world/onboard.ts) offers the keyboard / touch input. */
 export interface OnboardInput {
   readonly view: 'external' | 'onboard';
@@ -86,7 +86,7 @@ export class SailingInput {
   /** v4 Phase C: set by world/index.ts once the on-board controller exists. */
   onboard: OnboardInput | null = null;
   /** Sea-to-land controller (onfoot.ts), set by world/index.ts: F asks it first so one prompt wins. */
-  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean } | null = null;
+  onFoot: { interact(): boolean; inputBlocked(): boolean; readonly state: string; readonly sprinting?: boolean; setStickRun?(on: boolean): void; setStickFull?(on: boolean): void } | null = null;
   /** Camera states (camera-states.ts): set by world/index.ts. `cycle` = C key / touch VIEW; `label` = current state. */
   camera: { cycle(): void; label(): string } | null = null;
   private wasWalking = false;
@@ -393,7 +393,27 @@ export class SailingInput {
   }
 
   /** Touch: stick vector (x = right, y = forward/up on screen), each -1..1. Steers aboard, swims overboard. */
+  /** The thumb is out of the circle far enough to run (stick-drive.ts; has hysteresis, so it lives here). */
+  stickIsRunning = false;
+  private ashoreOnFoot(): boolean { return !!this.swimmer() && this.onFoot?.state === 'on_foot'; }
+
+  /**
+   * The stick, in stick radii: x right, y up, magnitude 1 at the rim (it can go beyond: the thumb may leave the circle). Ashore, the
+   * magnitude picks walk (inside the circle and a margin around it) or run (dragged well out of it) (stick-drive.ts) and the direction vector's length and the sprint flag carry that to the
+   * walker; everywhere else (sailing, swimming, the deck) it is the plain proportional stick.
+   */
   setTouchStick(x: number, y: number): void {
+    const m = Math.hypot(x, y);
+    if (this.ashoreOnFoot()) {
+      const d = stickDrive(m, this.stickIsRunning), k = m > 0 ? d.len / m : 0;
+      this.stickIsRunning = d.zone === 'run';
+      this.touchMove = { x: q2(x * k), y: q2(y * k) };
+      this.onFoot?.setStickRun?.(d.sprint); this.onFoot?.setStickFull?.(d.zone === 'run');
+      this.sendSwimIfChanged();
+      return;
+    }
+    this.stickIsRunning = false;
+    if (m > 1) { x /= m; y /= m; }
     this.touchMove = { x: Math.abs(x) < 0.12 ? 0 : q2(x), y: Math.abs(y) < 0.12 ? 0 : q2(y) };
     if (this.swimmer()) { if (this.swimming()) this.sendSwimIfChanged(); }
     else if (this.walking()) this.onboard!.setStick(this.touchMove.x, this.touchMove.y);

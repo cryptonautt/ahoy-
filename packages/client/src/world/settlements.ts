@@ -15,7 +15,8 @@ import {
 } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
-import { archetypeForVillager } from './characters/archetypes';
+import { NpcLoco } from './characters/npc-loco';
+import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
 import { applyBuildingDetail } from './building-textures';
@@ -381,9 +382,21 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
 interface VillagerSlot {
   id: string; v: Villager; settlement: Settlement; index: number;
-  char: Character | null; y: number; pose: Pose; scale: number;
+  char: Character | null; loco?: NpcLoco; y: number; pose: Pose; scale: number;
   /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
+}
+
+/** Where a villager's household spot is: the tavern's staff become tavern keepers, the hall's resident a priest (archetypes.ts). */
+function villagerPost(s: VillagerSlot): VillagerPost | undefined {
+  let best: VillagerPost | undefined, bestD = Infinity;
+  for (const b of s.settlement.buildings) {
+    if (b.kind !== 'tavern' && b.kind !== 'longhouse') continue;
+    // The staff stand by the door: half a depth plus ~2 m out, up to ~2.4 m along the front (shared/settlements.ts `beside`).
+    const d = Math.hypot(b.x - s.v.x, b.z - s.v.z), reach = Math.hypot(b.d / 2 + 2.1, 2.6) + 0.3;
+    if (d < reach && d < bestD) { bestD = d; best = b.kind === 'tavern' ? 'tavern' : 'hall'; }
+  }
+  return best;
 }
 
 const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave' };
@@ -510,6 +523,8 @@ export class VillagerCrowd {
         const dx = focus.x - s.x, dz = focus.z - s.z, rel = Math.atan2(Math.sin(Math.atan2(dx, dz) - s.yaw), Math.cos(Math.atan2(dx, dz) - s.yaw));
         s.char.setLookTarget(pose === 'walk' ? null : rel, 0, Math.hypot(dx, dz));
       }
+      // The reference walk: phase by distance so the feet plant, ground-following feet on slopes (characters/npc-loco.ts).
+      (s.loco ??= new NpcLoco((x, z) => Math.max(groundY(x, z), 0.2))).apply(s.char, s.x, s.z, s.y, s.yaw, pose === 'walk' ? VILLAGER_WALK : 0, dt, s.scale);
       s.char.update(dt, t);
     }
   }
@@ -526,7 +541,7 @@ export class VillagerCrowd {
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
-    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id), npcId: s.id });
+    const char = createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id, villagerPost(s)), npcId: s.id });
     char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
     char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);

@@ -10,6 +10,7 @@ import { addHitFeedback, attackClip, newFx, propOf, reactionClip, stepFx, timeSc
 import { CombatController, SHEATHE_AFTER_SEC, installCombat } from './combat-input';
 import { CombatHud, hudItems, type Project } from './combat-hud';
 import { EnemyViews } from './enemies-view';
+import { shakeFalloff } from './hushwater-fight';
 
 export interface CombatClientOpts {
   quality: Quality; /** The local player id (a getter, since it is unknown until the welcome message). */ localId: string | (() => string);
@@ -42,6 +43,8 @@ export class CombatClient {
   private remoteDrawn = new Map<string, number>();
   constructor(private o: CombatClientOpts) {
     this.enemies = new EnemyViews(o.quality, o.groundY);
+    this.enemies.viewer = () => o.walker();
+    this.enemies.onShake = (amp, x, z) => { const w = o.walker(); this.fx.shake = Math.max(this.fx.shake, Math.min(0.8, amp * (w ? shakeFalloff(Math.hypot(w.x - x, w.z - z)) : 1))); };   // Killer Croc slams and footsteps
     this.hud = o.project && typeof document !== 'undefined' ? new CombatHud() : null;
     this.controller = installCombat({
       send: o.send,
