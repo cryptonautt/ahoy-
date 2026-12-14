@@ -152,11 +152,12 @@ class ModelCharacter implements Character {
 }
 
 /**
- * A ship character (deck crew, captain, swimmer, boarder): the code-built figure where models cannot load, otherwise the
- * same figure with its world model taking over as soon as that has loaded.
+ * A ship character (deck crew, captain, swimmer, boarder) or harbor hand: the code-built figure where models cannot load,
+ * otherwise the same figure with its world model taking over as soon as that has loaded. `model` casts a specific model
+ * (the harbor folk); without it the model follows crewModel.
  */
-export function createCrewCharacter(opts: CharacterOptions): Character {
+export function createCrewCharacter(opts: CharacterOptions, model?: WorldModelId): Character {
   const inner = createCharacter(opts);
   if (!canLoadWorldModels()) return inner;
-  return new ModelCharacter(inner, crewModel(opts.role, opts.owner, opts.look));
+  return new ModelCharacter(inner, model ?? crewModel(opts.role, opts.owner, opts.look));
 }
