@@ -2,7 +2,7 @@
 // ServerShip is plain JSON-serializable data (voyage persistence relies on it — TASKS seam 5).
 import {
   SHIP_CLASSES, WORLD_SIZE, HUNGER, NPC_STATIONS, SPEED5_SAIL_LEVEL, SPEED5_TURN_FACTOR, emptyCargo, cargoUsed, effectiveMaxSpeed, effectiveModifiersFromSabotage,
-  factionMods, headingRate, wrapAngle, defaultLook, npcLook, stationSpots, type CrewPublic,
+  factionMods, headingRate, wrapAngle, defaultLook, npcLook, npcShipDesign, stationSpots, type CrewPublic,
   type Cargo, type CrewMember, type FactionId, type FireSide, type Hole, type NpcStation, type SabotageEffect, type SailLevel,
   type ShipClassId, type ShipPrivate, type ShipPublic, type Station, type DeckPos, type RepairKind,
 } from '@ahoy/shared';
@@ -156,7 +156,8 @@ export function createShip(opts: {
   // v4 (AMMO_RACK, off by default): the rack starts full, carved out of the launch magazine.
   const rack = rackActive({ isNpc: opts.faction === 'npc' }) ? Math.max(0, Math.min(rackMax(opts.shipClass), opts.ammo)) : 0;
   return {
-    shipDesign: opts.shipDesign ?? 'classic',
+    // NPC captains sail the downloaded hulls (shared ship-designs.ts); a player without a pick gets the classic.
+    shipDesign: opts.shipDesign ?? (opts.faction === 'npc' ? npcShipDesign(opts.id) : 'classic'),
     id: opts.id, name: opts.name, faction: opts.faction, shipClass: opts.shipClass, isNpc: opts.faction === 'npc',
     x: opts.x, z: opts.z, heading: wrapAngle(opts.heading), speed: 0,
     hull: maxHull, maxHull, waterLevel: 0, holes: [], nextHoleId: 1, sailDamage: 0, breached: false,

@@ -68,6 +68,7 @@ describe('merged character surface shading', () => {
 
   it('preserves the surface shader and independent uniforms when a figure clones its material to fade', () => {
     const original = ownCharacterMaterial();
+    original.selfLit.value = 0.07;
     const clone = original.clone();
     expect(clone).toBeInstanceOf(CharMaterial);
     expect(clone.rim.equals(original.rim)).toBe(true);

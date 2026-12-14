@@ -117,6 +117,8 @@ export class Clouds {
   private dist: Float32Array;
   private max = 0;
   private driftX = 0; private driftZ = 0;
+  /** Opacity multiplier: the sky dome's volumetric clouds carry the look on medium/high, so the billboards only add a few near puffs. */
+  strength = 1;
 
   constructor(scene: THREE.Scene, private capacity = 64) {
     let s = 24681357;
@@ -178,7 +180,7 @@ export class Clouds {
       const rz = ((((d.z + this.driftZ - cam.z + half) % AREA) + AREA) % AREA) - half;
       const vis = Math.max(0, Math.min(1, (coverage - d.rank) / 0.12));
       const edge = 1 - Math.max(0, Math.min(1, (Math.max(Math.abs(rx), Math.abs(rz)) / half - 0.72) / 0.26));
-      const alpha = vis * edge * (0.78 + 0.2 * cover);
+      const alpha = vis * edge * (0.78 + 0.2 * cover) * this.strength;
       if (alpha <= 0.01) continue;
       const hd = Math.hypot(rx, rz);
       const i3 = this.order.length * 3;

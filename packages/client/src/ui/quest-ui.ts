@@ -5,6 +5,7 @@ import type { QuestWorld, QuestWorldHooks } from '../world/quest-world';
 import { button, h, setText } from './dom';
 import type { ConfirmCardOpts } from './confirm-card';
 import { journalView, trackerLine, type QuestCard } from './journal-model';
+import { NOTIFICATIONS } from './notifications';
 
 type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialogue']>>[0]>;
 
@@ -69,6 +70,7 @@ export class QuestUI {
       else if (e.t === 'item' && e.qty > 0) lines.push(`+${e.qty} ${this.names.item(e.item)}`);
     }
     if (!lines.length) return;
+    if (!NOTIFICATIONS.enabled) return;
     setText(this.toast, lines.slice(0, 3).join(' · '));
     this.toast.hidden = false;
     clearTimeout(this.toastTimer);

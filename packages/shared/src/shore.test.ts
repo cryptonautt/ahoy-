@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ISLANDS, LAND_MIN, SHORE, groundY, landAt, seabedDepth, shoalFactor, shoreRadius, walksAt } from './index.js';
+import { ISLANDS, LAND_MIN, SHORE, groundY, islandRel, landAt, seabedDepth, shoalFactor, shoreRadius, walksAt } from './index.js';
 
-/** Walk a ray from the island centre out to 2 shorelines in 0.25 m steps. */
+/** Walk a ray from the island centre out to 2 shorelines in 0.25 m steps, stopping where another island's shore
+ *  zone begins (since the landscape overhaul some neighbours are within two shorelines of each other). */
 function* ray(i: (typeof ISLANDS)[number], angle: number) {
   const sr = shoreRadius(i, angle);
-  for (let d = 0; d <= sr * 2; d += 0.25) yield { d, x: i.x + Math.cos(angle) * d, z: i.z + Math.sin(angle) * d };
+  for (let d = 0; d <= sr * 2; d += 0.25) {
+    const x = i.x + Math.cos(angle) * d, z = i.z + Math.sin(angle) * d;
+    if (ISLANDS.some(o => o !== i && islandRel(o, x, z) < 1.4)) return;
+    yield { d, x, z };
+  }
 }
 
 describe('shoreline model', () => {
@@ -12,6 +17,8 @@ describe('shoreline model', () => {
     for (const i of ISLANDS) for (let k = 0; k < 24; k++) {
       let prev: number | null = null;
       for (const p of ray(i, (k / 24) * Math.PI * 2)) {
+        // Hushwater's mountains rise inland (their rock faces are steep on purpose); the shore itself is checked like every other.
+        if (i.id === 'sleepers_isle' && islandRel(i, p.x, p.z) < 0.97) { prev = null; continue; }
         const g = groundY(p.x, p.z);
         if (prev !== null) expect(Math.abs(g - prev), `${i.id} angle#${k} d=${p.d}`).toBeLessThan(0.45);
         prev = g;

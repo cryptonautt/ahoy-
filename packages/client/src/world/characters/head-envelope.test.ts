@@ -4,10 +4,11 @@ import { HEAD } from './sculpt';
 import { HeadSurface, headMesh } from './head-mesh';
 import { faceShapeFor } from './reference-head';
 
+// (The test follows the face parameter set a model actually uses: faceKind when given, e.g. the male 'sea-captain'.)
 // reference-hair.ts places hair, beards and hats against the frozen HEAD envelope, so the sculpted head mesh must keep
 // the skull silhouette and the jaw/chin front where the envelope says they are.
 describe('displaced head mesh stays inside the frozen HEAD envelope', () => {
-  const cases = REFERENCE_CAST.flatMap(c => ([0, 1, 2] as const).map(lod => ({ id: c.id, kind: c.kind, F: c.female, lod })));
+  const cases = REFERENCE_CAST.flatMap(c => ([0, 1, 2] as const).map(lod => ({ id: c.id, kind: 'faceKind' in c ? c.faceKind : c.kind, F: c.female, lod })));
   it.each(cases)('$id lod $lod', ({ kind, F, lod }) => {
     const k = F ? 'f' : 'm';
     const surf = new HeadSurface(faceShapeFor(kind, F, lod));

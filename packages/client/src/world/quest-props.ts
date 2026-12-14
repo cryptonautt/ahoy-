@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { createCharacter, type Character } from './characters';
+import { archetypeForQuestNpc } from './characters/archetypes';
 import type { QuestWorld } from './quest-world';
 
 const SHOW_DIST = 260;     // m from the cay centre (focus) before anything is built/shown
@@ -67,7 +68,7 @@ export class QuestPropsLayer {
     for (const n of SALTBORN_NPCS) {
       if (n.services.length === 1 && n.services[0] === 'board') continue;       // the contract board is a prop, below
       const p = npcPosition(n);
-      const ch = createCharacter({ look: npcLook(n.id, n.services.includes('merchant') ? 'merchant' : 'npc_sailor'), role: n.services.includes('merchant') ? 'merchant' : 'npc_sailor', owner: n.services.includes('merchant') ? 'merchant' : 'npc', quality });
+      const ch = createCharacter({ look: npcLook(n.id, n.services.includes('merchant') ? 'merchant' : 'npc_sailor'), role: n.services.includes('merchant') ? 'merchant' : 'npc_sailor', owner: n.services.includes('merchant') ? 'merchant' : 'npc', quality, archetype: archetypeForQuestNpc(n), npcId: n.id });
       ch.root.position.set(p.x, groundY(p.x, p.z), p.z);
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(n.services.includes('merchant') ? 'trade' : n.services.includes('training') ? 'attack' : 'idle');

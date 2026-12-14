@@ -4,24 +4,15 @@
 
 import { ISLANDS, seabedDepth, shoalFactor } from '@ahoy/shared';
 
-const G = 9.81;
+import { WAVE_SCALE_MAX as SPECTRUM_SCALE_MAX, buildSpectrum, seaState, surfaceAt, waveBound, waveSurfaceGLSL, type Surface, type Wave } from './ocean-spectrum';
 
-interface WaveDef { dir: number; length: number; steep: number }
+export type { Wave };
 
-/** Gentle, stylized swell: a long dominant wave plus a few shorter chop layers. */
-const DEFS: WaveDef[] = [
-  { dir: 0.55, length: 54, steep: 0.11 },
-  { dir: -0.35, length: 33, steep: 0.09 },
-  { dir: 1.85, length: 19, steep: 0.075 },
-  { dir: 2.7, length: 11, steep: 0.06 },
-];
-
-export interface Wave { dx: number; dz: number; k: number; c: number; a: number }
-
-export const WAVES: Wave[] = DEFS.map((d) => {
-  const k = (2 * Math.PI) / d.length;
-  return { dx: Math.cos(d.dir), dz: Math.sin(d.dir), k, c: Math.sqrt(G / k), a: d.steep / k };
-});
+/**
+ * The wind-sea table: 12 Gerstner components from a JONSWAP-like spectrum (ocean-spectrum.ts), sorted by amplitude. The CPU
+ * sampler below always uses all of them; the GPU compiles the first 6 / 8 / 12 per quality tier (the tail is small).
+ */
+export const WAVES: Wave[] = buildSpectrum(SPECTRUM_SCALE_MAX);
 
 /** Displacement fades out with distance from the ocean patch center (hides aliasing on coarse far facets). */
 export const WAVE_FADE_START = 260;
@@ -36,7 +27,7 @@ export function setWaveCenter(x: number, z: number): void { center.x = x; center
  * `waveScaleUniform` is attached by reference to the ocean material — so floating objects stay on the visible water.
  * Change it slowly (it is read before and after the ocean update within one frame).
  */
-export const WAVE_SCALE_MAX = 1.8;
+export const WAVE_SCALE_MAX = SPECTRUM_SCALE_MAX;
 let waveScale = 1;
 export const waveScaleUniform = { value: 1 };
 export function setWaveScale(s: number): void {
@@ -92,31 +83,27 @@ function smoothstep(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Approximate water surface height at world (x, z) and time t (seconds). Ignores Gerstner horizontal shift (fine for bobbing). */
+const scratch: Surface = { x: 0, y: 0, z: 0 };
+
+/**
+ * Water surface height at world (x, z) and time t (seconds): the same model as the GPU vertex shader. The visible vertex
+ * at world position q was displaced horizontally from its label position p (Gerstner), so one fixed-point step finds p and
+ * the height is read there, which keeps the CPU within a few cm of the rendered surface even in steep seas.
+ */
 export function waveHeight(x: number, z: number, t: number): number {
-  let y = 0;
-  for (const w of WAVES) y += w.a * Math.sin(w.k * (w.dx * x + w.dz * z - w.c * t));
   const d = Math.hypot(x - center.x, z - center.z);
-  return y * waveScale * (1 - smoothstep(WAVE_FADE_START, WAVE_FADE_END, d)) * shoalAt(x, z);
+  const amp = waveScale * (1 - smoothstep(WAVE_FADE_START, WAVE_FADE_END, d)) * shoalAt(x, z);
+  if (amp <= 0) return 0;
+  const a = amp * seaState(x, z, t);
+  surfaceAt(WAVES, x, z, t, WAVES.length, scratch);
+  const px = x - scratch.x * a, pz = z - scratch.z * a;
+  return surfaceAt(WAVES, px, pz, t, WAVES.length, scratch).y * a;
 }
 
-function f(n: number): string {
-  const s = n.toFixed(6);
-  return s;
-}
+/** GLSL: `waveSurface`, `waveDisplace(vec2 p, float t)` (Gerstner dx, dy, dz at world xz, sea state applied), `seaState`. */
+export const WAVE_GLSL = waveSurfaceGLSL(WAVES);
 
-/** GLSL: `vec3 waveDisplace(vec2 p, float t)` returning Gerstner (dx, dy, dz) at world xz. */
-export const WAVE_GLSL = /* glsl */ `
-vec3 waveDisplace(vec2 p, float t) {
-  vec3 o = vec3(0.0);
-  float ph;
-${WAVES.map((w) => `  ph = ${f(w.k)} * (dot(vec2(${f(w.dx)}, ${f(w.dz)}), p) - ${f(w.c)} * t);
-  o.x += ${f(w.dx * w.a)} * cos(ph);
-  o.z += ${f(w.dz * w.a)} * cos(ph);
-  o.y += ${f(w.a)} * sin(ph);`).join('\n')}
-  return o;
-}
-`;
-
-/** Sum of amplitudes — used to normalize crest height for foam. */
-export const WAVE_MAX_AMP = WAVES.reduce((s, w) => s + w.a, 0);
+/** Hard bound (m) on |waveHeight| at weather scale 1; multiply by the weather scale for storms. */
+export const WAVE_MAX_AMP = waveBound(WAVES);
+/** Reference crest height (m) the ocean shader normalises foam against (a typical open-sea crest, not the bound). */
+export const WAVE_CREST_REF = 1.7;

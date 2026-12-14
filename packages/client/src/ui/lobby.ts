@@ -16,6 +16,7 @@ import { warHistory } from './war';
 import { portrait } from './portrait';
 import { WARDROBE_BUTTON_ICON, type Wardrobe } from './wardrobe';
 import { createFullscreenButton } from '../platform/fullscreen';
+import { keyHint } from '../state/controls';
 
 /** tutorial/index.ts listens for this to (re)start the step-by-step guide. */
 const GUIDE_START_EVENT = 'ahoy:guide-start';
@@ -779,22 +780,27 @@ export class Lobby {
         h('li', null, null, 'Launch a ship (or join an ally’s crew).'),
         h('li', null, null, 'Fish, salvage wrecks, trade with merchants and fight for loot.'),
         h('li', null, null, 'Keep the crew fed, patch holes and bail water to stay afloat.'),
-        h('li', null, null, 'Return to your harbor or an extraction pillar, slow down, and press X to bank it all.')),
+        h('li', null, null, 'Return to your harbor or an extraction pillar, slow down, and press ' + keyHint('ship.extract') + ' to bank it all.')),
       h('p', 'muted small', null, 'Sink and you keep only a small share — the rest floats away in a chest for others to claim.'),
       h('p', 'how-touch small', null, 'On a touch screen: steer with the stick on the left; sail and cannon buttons are on the right. The keys below are for keyboards.'),
       h('ul', 'keys', null,
-        row('W / S', 'Raise / lower sail'),
-        row('A / D', 'Steer port / starboard'),
-        row('Q / E', 'Fire port / starboard broadside'),
-        row('Space', 'Fire bow gun'),
+        row(`${keyHint('move.forward')} / ${keyHint('move.back')}`, 'Raise / lower sail'),
+        row(`${keyHint('move.left')} / ${keyHint('move.right')}`, 'Steer port / starboard'),
+        row(`${keyHint('ship.port')} / ${keyHint('ship.starboard')}`, 'Fire port / starboard broadside'),
+        row(keyHint('ship.bow'), 'Fire bow gun'),
         row('1–5', 'Helm · Cannons · Repair · Bail · Fishing'),
-        row('F', 'Jump overboard / climb an enemy hull'),
-        row('R', 'Swim back to your ship'),
+        row(keyHint('ship.primary'), 'Jump overboard / climb an enemy hull'),
+        row(keyHint('water.return'), 'Swim back to your ship'),
         row('1–5 aboard', 'Boarding actions on an enemy deck'),
-        row('N', 'NPC crew (captain)'),
-        row('K', 'Skills & level'),
-        row('X', 'Extract (in a safe zone)'),
-        row('T', 'Trade (near a merchant)'),
+        row(keyHint('ship.crew'), 'NPC crew (captain)'),
+        row(keyHint('ui.skills'), 'Skills & level'),
+        row(keyHint('ship.extract'), 'Extract (in a safe zone)'),
+        row(keyHint('ship.trade'), 'Trade (near a merchant)'),
+        row(`${keyHint('onfoot.interact')} / ${keyHint('onfoot.jump')}`, 'On foot: use / jump'),
+        row(`${keyHint('onfoot.attack')} / ${keyHint('onfoot.guard')}`, 'On foot: attack / guard (or left / right mouse)'),
+        row(`${keyHint('onfoot.draw')} / ${keyHint('onfoot.reload')}`, 'On foot: draw or sheathe / reload'),
+        row(`${keyHint('onfoot.prev')} ${keyHint('onfoot.next')}`, 'On foot: previous / next weapon (or mouse wheel)'),
+        row('Settings', 'Every key can be changed under Settings > Controls'),
         row('Enter', 'Chat'),
         row('Drag / wheel', 'Orbit / zoom camera')));
   }

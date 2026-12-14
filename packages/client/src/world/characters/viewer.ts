@@ -1,15 +1,19 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createCharacter, type Character, type Pose } from './index';
-import { REFERENCE_CAST } from './reference-cast';
+import { REFERENCE_CAST, referenceSpec, type ReferenceSpec } from './reference-cast';
+import { variantReferenceId, type ArchetypeId } from './archetypes';
 import { POSES } from './poses';
 import { surfaceMaps, surfaceUVs, woodMaterial } from '../textures';
 
 /** In-app review scene. Uses the exact meshes and animation code used on the ships. */
 export function createCastViewer() {
   // Scripted review (scripts/cast-closeups.ts): ?cast=1&id=<cast id>&pose=<pose>&view=front|side|back|hero|threeq
-  //   &focus=full|head|hands|handL|handR|torso|feet&q=low|medium|high&t=<seconds, freezes the clip>&ui=0 (stage only)
+  //   &focus=full|head|hands|handL|handR|torso|feet|cane&q=low|medium|high&t=<seconds, freezes the clip>&ui=0 (stage only)
   const params=new URLSearchParams(location.search);
+  // &npcs=cook:0,fisher:2 shows archetype variants ('npc:<archetype>:<slot>') instead of the ten reference models.
+  const npcList=(params.get('npcs')??'').split(',').filter(Boolean);
+  const CAST:readonly ReferenceSpec[]=npcList.length?npcList.map(x=>{const [a,sl]=x.split(':');return referenceSpec(variantReferenceId(a as ArchetypeId,Number(sl)));}):REFERENCE_CAST;
   const qp=params.get('q'),quality=qp==='low'||qp==='medium'?qp:'high';
   const focusName=params.get('focus')??'full',frozenAt=params.has('t')?Number(params.get('t')):undefined;
   const POSE_LIST=[...new Set(['idle','walk','wave','helm','cannons','repair','bail','fishing','trade','swim','climb','board',...Object.keys(POSES)])] as Pose[];
@@ -29,7 +33,8 @@ export function createCastViewer() {
     .cast-panel select{width:100%}.cast-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.cast-actions button{flex:1}.cast-panel img{width:100%;border-radius:5px;margin-top:10px;display:block}.cast-caption{font-size:11px!important;color:#aebbb9!important}
     .cast-rule{border:0;border-top:1px solid #b9975b44;margin:22px 0}.cast-badge{display:inline-block;border:1px solid #b9975b66;color:#d3af68;padding:5px 8px;font-size:10px;letter-spacing:1px}
     .cast-shell.cast-noui{grid-template-columns:1fr;height:100dvh}.cast-shell.cast-noui .cast-stage{height:100dvh}.cast-noui .cast-panel,.cast-noui .cast-help,.cast-noui .cast-brand{display:none!important}
-    @media(max-width:760px){.cast-shell{height:auto;grid-template-columns:1fr}.cast-stage{height:62dvh}.cast-panel{border-left:0;border-top:1px solid #b9975b55}.cast-brand b{font-size:30px}.cast-brand{left:16px;top:15px}}
+    @media(max-width:760px){.cast-shell{height:auto;grid-template-columns:1fr}.cast-stage{height:62dvh}.cast-panel{border-left:0;border-top:1px solid #b9975b55}.cast-brand b{font-size:30px}.cast-brand{left:16px;top:15px}}
+
     .cast-shell.cast-noui .cast-stage{height:100dvh}
   `;
   document.head.append(style);
@@ -37,7 +42,7 @@ export function createCastViewer() {
   const shell=document.createElement('main');shell.className='cast-shell';
   const stage=document.createElement('section');stage.className='cast-stage';stage.setAttribute('aria-label','Interactive 3D character preview');
   const panel=document.createElement('aside');panel.className='cast-panel';
-  panel.innerHTML=`<span class="cast-kicker">AHOY / Character dock</span><h1>Meet the crew</h1><span class="cast-badge">SCULPTED ASSET PASS</span><p>Ten rigged characters based on your turnaround sheets. Review their shapes, equipment and animation here.</p><label for="cast-select">CHARACTER</label><select id="cast-select"><option value="all">All 10 characters</option>${REFERENCE_CAST.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select><h1 id="cast-name"></h1><p id="cast-location"></p><label>VIEW</label><div class="cast-actions"><button data-view="hero">Hero</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="back">Back</button></div><label for="cast-pose">ANIMATION</label><select id="cast-pose">${POSE_LIST.map(p=>`<option>${p}</option>`).join('')}</select><div class="cast-actions"><button id="cast-pause">Pause</button><button id="cast-shot">Save image</button></div><hr class="cast-rule"><span class="cast-kicker">Your reference sheet</span><a id="cast-reference-link" target="_blank" rel="noopener" style="display:block;padding:0;border:0;background:none"><img id="cast-reference" alt="Original character turnaround sheet"></a><p class="cast-caption">The 3D model is procedural: sculpted faces, hands, hair and cloth folds, built in code with vertex colours. Exact likeness, embroidery and textures still need an artist.</p><div class="cast-actions"><a id="cast-download" hidden>Download GLB</a><a href="/">Enter game</a></div><p class="cast-caption" id="cast-download-note" hidden>GLB downloads are not bundled with this build. Run <code>npx tsx scripts/export-reference-cast.ts</code> to generate them.</p>`;
+  panel.innerHTML=`<span class="cast-kicker">AHOY / Character dock</span><h1>Meet the crew</h1><span class="cast-badge">SCULPTED ASSET PASS</span><p>Ten rigged characters based on your turnaround sheets. Review their shapes, equipment and animation here.</p><label for="cast-select">CHARACTER</label><select id="cast-select"><option value="all">All 10 characters</option>${CAST.map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}</select><h1 id="cast-name"></h1><p id="cast-location"></p><label>VIEW</label><div class="cast-actions"><button data-view="hero">Hero</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="back">Back</button></div><label for="cast-pose">ANIMATION</label><select id="cast-pose">${POSE_LIST.map(p=>`<option>${p}</option>`).join('')}</select><div class="cast-actions"><button id="cast-pause">Pause</button><button id="cast-shot">Save image</button></div><hr class="cast-rule"><span class="cast-kicker">Your reference sheet</span><a id="cast-reference-link" target="_blank" rel="noopener" style="display:block;padding:0;border:0;background:none"><img id="cast-reference" alt="Original character turnaround sheet"></a><p class="cast-caption">The 3D model is procedural: sculpted faces, hands, hair and cloth folds, built in code with vertex colours. Exact likeness, embroidery and textures still need an artist.</p><div class="cast-actions"><a id="cast-download" hidden>Download GLB</a><a href="/">Enter game</a></div><p class="cast-caption" id="cast-download-note" hidden>GLB downloads are not bundled with this build. Run <code>npx tsx scripts/export-reference-cast.ts</code> to generate them.</p>`;
   stage.innerHTML='<div class="cast-brand"><b>AHOY</b><p>THE CHARACTER DOCK</p></div><div class="cast-help">Drag to orbit · Scroll to zoom · Right-drag to pan</div>';
   if(params.get('ui')==='0')shell.classList.add('cast-noui');
   shell.append(stage,panel);document.body.append(shell);
@@ -82,7 +87,7 @@ export function createCastViewer() {
     for(const dx of [-.65,.65]){const window=new T.Mesh(new T.PlaneGeometry(.43,.6),openingMat);window.position.set(x+dx,h*.65,z+1.505);scene.add(window);}
     const door=new T.Mesh(new T.PlaneGeometry(.6,1.15),openingMat);door.position.set(x,.575,z+1.51);scene.add(door);
   }
-  const figures:Character[]=REFERENCE_CAST.map(spec=>{
+  const figures:Character[]=CAST.map(spec=>{
     const c=createCharacter({look:0,role:spec.role,owner:spec.owner,quality,referenceId:spec.id});
     c.root.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true;}});scene.add(c.root);return c;
   });
@@ -98,13 +103,13 @@ export function createCastViewer() {
   const FOCUS:Record<string,{bones:string[],offset:[number,number,number],dist:number}>={
     head:{bones:['ahoy_head'],offset:[0,.23,.03],dist:.78},hands:{bones:['ahoy_hdL','ahoy_hdR'],offset:[0,-.07,.01],dist:1.3},
     handL:{bones:['ahoy_hdL'],offset:[0,-.07,.01],dist:.5},handR:{bones:['ahoy_hdR'],offset:[0,-.07,.01],dist:.5},
-    torso:{bones:['ahoy_chest'],offset:[0,.02,0],dist:1.75},feet:{bones:['ahoy_ftL','ahoy_ftR'],offset:[0,-.04,.06],dist:1.25},
+    torso:{bones:['ahoy_chest'],offset:[0,.02,0],dist:1.75},cane:{bones:['ahoy_hdR'],offset:[0,-.42,.06],dist:1.5},feet:{bones:['ahoy_ftL','ahoy_ftR'],offset:[0,-.04,.06],dist:1.25},
   };
   const focus=FOCUS[focusName],focusTarget=new T.Vector3(),_fp=new T.Vector3();
   const viewAngle=(which:string)=>which==='side'?Math.PI/2:which==='back'?Math.PI:which==='hero'?.38:which==='threeq'?.75:0;
   function frameFocus() {
     if(!focus)return false;
-    const fig=figures[Math.max(0,REFERENCE_CAST.findIndex(c=>c.id===selected))];
+    const fig=figures[Math.max(0,CAST.findIndex(c=>c.id===selected))];
     fig.root.updateMatrixWorld(true);focusTarget.set(0,0,0);let n=0;
     for(const name of focus.bones){const b=fig.root.getObjectByName(name);if(!b)continue;focusTarget.add(b.localToWorld(_fp.set(...focus.offset)));n++;}
     if(!n)return false;focusTarget.divideScalar(n);
@@ -113,7 +118,7 @@ export function createCastViewer() {
   }
   function view(which:string) {
     currentView=which;
-    const all=selected==='all',dist=all?Math.max(23,8.2/(Math.tan(T.MathUtils.degToRad(19))*camera.aspect)):4.5,target=new T.Vector3(0,all?1:1.05,0);
+    const all=selected==='all',dist=all?Math.max(23,8.2/(Math.tan(T.MathUtils.degToRad(19))*camera.aspect))/Math.max(1,Number(params.get('zoom')??1)):4.5,target=new T.Vector3(0,all?1:1.05,0);
     controls.target.copy(target);
     const angle=viewAngle(which);
     camera.position.set(Math.sin(angle)*dist,all?5:1.7,Math.cos(angle)*dist);controls.update();
@@ -125,8 +130,8 @@ export function createCastViewer() {
     if(ready){download.href=`/models/reference-cast/${id}.glb`;download.download=`${id}.glb`;}
   }
   function choose() {
-    selected=select.value;const spec=REFERENCE_CAST.find(c=>c.id===selected);
-    figures.forEach((f,i)=>{f.root.visible=!spec||REFERENCE_CAST[i].id===selected;f.root.position.set(spec?0:(i-4.5)*1.48,0,0);});
+    selected=select.value;const spec=CAST.find(c=>c.id===selected);
+    figures.forEach((f,i)=>{f.root.visible=!spec||CAST[i].id===selected;f.root.position.set(spec?0:(i-(CAST.length-1)/2)*1.48,0,0);});
     panel.querySelector('#cast-name')!.textContent=spec?.name??'The complete cast';
     panel.querySelector('#cast-location')!.textContent=spec?.location??'1 player captain · 4 faction characters · 5 NPCs';
     const ref=panel.querySelector<HTMLImageElement>('#cast-reference')!,link=panel.querySelector<HTMLAnchorElement>('#cast-reference-link')!;
@@ -140,7 +145,7 @@ export function createCastViewer() {
   panel.querySelector<HTMLButtonElement>('#cast-pause')!.onclick=e=>{playing=!playing;(e.target as HTMLButtonElement).textContent=playing?'Pause':'Play';};
   panel.querySelector<HTMLButtonElement>('#cast-shot')!.onclick=()=>{renderer.render(scene,camera);const a=document.createElement('a');a.download=`ahoy-${selected}.png`;a.href=renderer.domElement.toDataURL('image/png');a.click();};
   const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();view(currentView);};new ResizeObserver(resize).observe(stage);resize();
-  const idParam=params.get('id');if(idParam&&(idParam==='all'||REFERENCE_CAST.some(c=>c.id===idParam)))select.value=idParam;
+  const idParam=params.get('id');if(idParam&&(idParam==='all'||CAST.some(c=>c.id===idParam)))select.value=idParam;
   choose();
   const poseParam=params.get('pose') as Pose|null;
   if(poseParam&&poseParam in POSES){panel.querySelector<HTMLSelectElement>('#cast-pose')!.value=poseParam;figures.forEach(c=>{c.setPose(poseParam);c.update(1,time);});}

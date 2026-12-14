@@ -46,7 +46,7 @@ export interface ShipClassStats {
 export const SAILING_SPEED_BOOST = 1.3;
 /** Hard ceiling on any ship's speed (m/s). The fastest class at full sail sits exactly on it; the others keep their
  *  original proportions below it, and acceleration is scaled the same way so time-to-top-speed is unchanged. */
-export const SHIP_SPEED_CAP = 5;
+export const SHIP_SPEED_CAP = 7;
 export const SAILING_TURN_BOOST = 1.1;
 
 const BASE_SHIP_CLASSES: Record<ShipClassId, ShipClassStats> = {
@@ -73,7 +73,7 @@ export const SAIL_SPEED_FACTOR = [0, 0.4, 0.7, 1.0, 1.5, 2.2] as const;
 /** Highest sail setting. Levels: 0 furled, 1-3 as before (up to the old 5 m/s), 4 fast, 5 = "Speed 5" (top). */
 export const MAX_SAIL_LEVEL = 5;
 /** Speed 5 is the only stop allowed above SHIP_SPEED_CAP: its own ceiling, SHIP_SPEED_CAP × its sail factor, so the
- *  fastest class reaches 11 m/s (+47 % over the previous 7.5 m/s Speed 5, +120 % over the old 5 m/s maximum) while sail 1-3 keep the 5 m/s cap unchanged. */
+ *  fastest class reaches 15.4 m/s while sail 1-3 stay at the 7 m/s cap (raised from 5 m/s: +40 % overall). */
 export const SPEED5_SAIL_LEVEL = 5;
 export const SHIP_SPEED5_CAP = SHIP_SPEED_CAP * SAIL_SPEED_FACTOR[SPEED5_SAIL_LEVEL];
 /** Per-level ceiling: levels 0-3 keep SHIP_SPEED_CAP; levels 4-5 may exceed it by their sail factor. */

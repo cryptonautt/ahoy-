@@ -6,17 +6,19 @@ import * as T from 'three';
 import { B } from './rig';
 import type { CharacterSurface } from './materials';
 import { HEAD, gold, darkGold, leather, rope, type RefCtx } from './sculpt';
+import { PAL, feather, hat } from './garments';
+import { npcHair, npcHeadwear } from './npc-head';
 import {
   add3, bandGeo, capGeo, clamp, faceR, facePt, gridGeo, hash, headEnv, latheGeo, lerp, lockGeo, mix3, norm3, polAt, skullAtY,
   skullN, skullPt, ss, table, type Env, type LockOpt, type V3,
 } from './hair-geo';
 
 const H = B.head, PI = Math.PI;
-const tint = (c: string, k: number) => new T.Color(c).multiplyScalar(k).getStyle();
+export const tint = (c: string, k: number) => new T.Color(c).multiplyScalar(k).getStyle();
 const blend = (a: string, b: string, t: number) => new T.Color(a).lerp(new T.Color(b), t).getStyle();
 
 /** Per-build helpers shared by the hair and headwear builders. */
-function kit(r: RefCtx) {
+export function kit(r: RefCtx) {
   const { s } = r, e = headEnv(r);
   /** 0 low, 1 medium, 2 high. */
   const L = s.low ? 0 : s.seg > 12 ? 2 : 1;
@@ -30,13 +32,13 @@ function kit(r: RefCtx) {
   const hairline = (pts: [number, number][]) => { const f = table(pts); return (az: number) => polAt(e, f(az)); };
   return { s, e, L, P, put, lock, LONG, SHORT, hairline };
 }
-type Kit = ReturnType<typeof kit>;
+export type Kit = ReturnType<typeof kit>;
 
 /**
  * Lock path rooted on the scalp at (az0, pol0) that lies `off` over the skull to (az1, pol1) and then hangs to `yEnd`
  * (skipped when yEnd is above that point), with optional flare, sideways wave and outward push.
  */
-function fall(e: Env, az0: number, pol0: number, az1: number, pol1: number, off: number, yEnd: number,
+export function fall(e: Env, az0: number, pol0: number, az1: number, pol1: number, off: number, yEnd: number,
   o: { flare?: number; wave?: number; waves?: number; ph?: number; out?: number; nS?: number; nH?: number; curl?: number } = {}): V3[] {
   const pts: V3[] = [], nS = o.nS ?? 3, nH = o.nH ?? 4;
   for (let k = 0; k <= nS; k++) { const t = k / nS; pts.push(skullPt(e, lerp(az0, az1, t), lerp(pol0, pol1, t), off * lerp(.5, 1, Math.sqrt(t)))); }
@@ -54,7 +56,7 @@ function fall(e: Env, az0: number, pol0: number, az1: number, pol1: number, off:
 }
 
 /** Braid as alternating fat lobes (fishtail read) along a centre line. */
-function braid(k: Kit, color: string, pts: V3[], w: number, n: number, out: V3 = [0, 0, -1]) {
+export function braid(k: Kit, color: string, pts: V3[], w: number, n: number, out: V3 = [0, 0, -1]) {
   const curve = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(...p)), false, 'centripetal');
   const o = new T.Vector3(...out);
   for (let j = 0; j < n; j++) {
@@ -69,7 +71,7 @@ function braid(k: Kit, color: string, pts: V3[], w: number, n: number, out: V3 =
 }
 
 /** Ringlet: a tapered helix hanging from `root` along `dir`. */
-function ringlet(k: Kit, color: string, root: V3, dir: V3, len: number, rad: number, turns: number, w: number, ph = 0) {
+export function ringlet(k: Kit, color: string, root: V3, dir: V3, len: number, rad: number, turns: number, w: number, ph = 0) {
   const d = norm3(dir), a = norm3([d[2], 0, -d[0]].some(v => v) ? [d[2], 0, -d[0]] : [1, 0, 0]);
   const b: V3 = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
   const pts: V3[] = [], n = 4 + Math.ceil(turns * 4);
@@ -82,7 +84,7 @@ function ringlet(k: Kit, color: string, root: V3, dir: V3, len: number, rad: num
 
 /** Beard: a surface that leaves the skin along its top edge, covers the jaw and hangs below it, then tucks back under
  *  the chin into the throat. Placed on the face surface computed from HEAD (skull ∪ jaw), never on face parts. */
-function beard(k: Kit, color: string, o: { azMax: number; top: (az: number) => number; bottom: (az: number) => number; thick: (az: number, v: number) => number; jut?: number; nu: number; nv: number; clump?: number }) {
+export function beard(k: Kit, color: string, o: { azMax: number; top: (az: number) => number; bottom: (az: number) => number; thick: (az: number, v: number) => number; jut?: number; nu: number; nv: number; clump?: number }) {
   const { e } = k, j = e.jaw, yj = j.cy - j.ry * .72;
   const cols: T.CatmullRomCurve3[] = [];
   for (let i = 0; i < o.nu; i++) {
@@ -109,7 +111,7 @@ function beard(k: Kit, color: string, o: { azMax: number; top: (az: number) => n
 }
 
 /** Moustache half: tapered lock from under the nose centre out to the side (`side` = ±1), points relative to HEAD. */
-function moustache(k: Kit, color: string, side: number, pts: [number, number, number][], w: number) {
+export function moustache(k: Kit, color: string, side: number, pts: [number, number, number][], w: number) {
   const { e } = k;
   // Each point: [x, y, offset over the face surface]; the azimuth that lands on x is found by fixed-point iteration.
   const path = pts.map(([x, y, off]) => {
@@ -121,7 +123,7 @@ function moustache(k: Kit, color: string, side: number, pts: [number, number, nu
 }
 
 /** Clumps laid over a beard surface from depth v0 down to its end, poking slightly past it. */
-function beardLocks(k: Kit, color: string, cols: T.CatmullRomCurve3[], idx: number[], v0: number, w: number, extra = .015) {
+export function beardLocks(k: Kit, color: string, cols: T.CatmullRomCurve3[], idx: number[], v0: number, w: number, extra = .015) {
   for (const i of idx) {
     const c = cols[i], pts: V3[] = [];
     for (let q = 0; q <= 4; q++) { const p = c.getPointAt(lerp(v0, .74, q / 4)); pts.push([p.x * 1.03, p.y - (q === 4 ? extra : 0), p.z + .006 + (q === 4 ? .004 : 0)]); }
@@ -131,8 +133,10 @@ function beardLocks(k: Kit, color: string, cols: T.CatmullRomCurve3[], idx: numb
 
 /** Scalp hair, fringes, braids/buns, moustaches and beards. */
 export function buildHair(r: RefCtx): void {
+  if (r.c.outfit) { npcHair(r); return; }
   const k = kit(r), { e, P, put, lock, hairline } = k, c = r.c, is = r.is, hair = c.hair;
   const dark = tint(hair, .78), light = tint(hair, 1.18);
+  if (r.id === 'player-captain') { seaCaptainHair(k, r); return; }
   const capRes = { nu: P(10, 20, 28), nv: P(4, 6, 8) };
 
   if (is('captain')) {
@@ -370,7 +374,7 @@ export function buildHair(r: RefCtx): void {
 const L2 = (k: Kit) => k.L === 2;
 
 /** Patch of hair between two heights per azimuth (horseshoe fringe, hair under a hat), tucked into the skin. */
-function patch(e: Env, o: { a0: number; a1: number; top: (az: number) => number; bot: (az: number) => number; thick: (az: number, v: number) => number; nu: number; nv: number; topTuck?: boolean }) {
+export function patch(e: Env, o: { a0: number; a1: number; top: (az: number) => number; bot: (az: number) => number; thick: (az: number, v: number) => number; nu: number; nv: number; topTuck?: boolean }) {
   return gridGeo(o.nu, o.nv, (u, v) => {
     const az = lerp(o.a0, o.a1, u), y = lerp(o.top(az), o.bot(az), v);
     const fade = (o.topTuck === false ? 1 : ss(0, .3, v)) * ss(1, .72, v) * ss(0, .12, u) * ss(1, .88, u);
@@ -379,7 +383,7 @@ function patch(e: Env, o: { a0: number; a1: number; top: (az: number) => number;
 }
 
 /** Lumpy little sphere: one clump of tight curls. */
-function curlBall(c: V3, rad: number, nu: number, nv: number, seed: number): T.BufferGeometry {
+export function curlBall(c: V3, rad: number, nu: number, nv: number, seed: number): T.BufferGeometry {
   return gridGeo(nu, nv, (u, v) => {
     const lon = u * PI * 2, lat = lerp(.35, PI - .35, v), bump = 1 + .16 * Math.sin(lon * 3 + seed) * Math.sin(lat * 3 + seed * .7);
     return [c[0] + Math.sin(lat) * Math.cos(lon) * rad * bump, c[1] + Math.cos(lat) * rad * bump, c[2] + Math.sin(lat) * Math.sin(lon) * rad * bump];
@@ -387,7 +391,7 @@ function curlBall(c: V3, rad: number, nu: number, nv: number, seed: number): T.B
 }
 
 /** Ribbon tie: wrap, two bow loops and two short tails (captain's braid). */
-function ribbon(k: Kit, color: string, at: V3) {
+export function ribbon(k: Kit, color: string, at: V3) {
   const { s } = k;
   s.paint(color, H, 'cloth').ring(at[0], at[1], at[2], .022, .0065, 1, 1, PI / 2 + .15);
   for (const side of [-1, 1]) {
@@ -399,14 +403,16 @@ function ribbon(k: Kit, color: string, at: V3) {
 }
 
 /** Orient a geometry built around +Y so +Y points along `dir`, then move it to `pos`. */
-function along(g: T.BufferGeometry, pos: V3, dir: V3) {
+export function along(g: T.BufferGeometry, pos: V3, dir: V3) {
   const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...norm3(dir)));
   return g.applyMatrix4(new T.Matrix4().compose(new T.Vector3(...pos), q, new T.Vector3(1, 1, 1)));
 }
 
 /** Signature headwear and face accessories. */
 export function buildHeadwear(r: RefCtx): void {
+  if (r.c.outfit) { npcHeadwear(r); return; }
   const k = kit(r), { s, e, P, put, lock } = k, c = r.c, is = r.is;
+  if (r.id === 'player-captain') { seaCaptainHat(k); return; }
 
   if (is('raider')) {
     // Knotted headband over the forehead and hair, with two long ragged tails.
@@ -531,7 +537,7 @@ export function buildHeadwear(r: RefCtx): void {
 
 /** Saboteur's deep hood: outer and inner shells with a rolled rim around the face opening, drape folds, a drooping back
  *  peak, and a cowl that flares over the shoulder mantle (reference-body.ts, top ring r = .10 at y = 1.66). */
-function hood(k: Kit, coat: string) {
+export function hood(k: Kit, coat: string) {
   const { e, P, put } = k;
   const rows: number[] = P([2.0, 1.92, 1.8, 1.7, 1.6], [2.012, 1.985, 1.94, 1.88, 1.82, 1.76, 1.70, 1.65, 1.6],
     [2.018, 2.0, 1.985, 1.96, 1.92, 1.88, 1.84, 1.80, 1.76, 1.72, 1.69, 1.655, 1.62, 1.585]);
@@ -567,4 +573,96 @@ function hood(k: Kit, coat: string) {
   rim.push(pt(0, 1.998, .004));
   for (let j = 0; j < edgeRows.length; j++) rim.push(pt(-open(edgeRows[j]), edgeRows[j], .004));
   k.lock(tint(coat, 1.12), rim, { w: .0075, th: .9, root: 1, tip: 1, full: .05 }, { seg: P(8, 16, 22), rad: P(3, 4, 5) }, 'cloth');
+}
+
+
+/**
+ * The video captain's hair and facial hair: dark hair going grey at the temples, receding, swept back over the ears and
+ * hanging behind to the collar; a salt-and-pepper goatee and moustache (stubble is a skin patch in reference-head.ts).
+ */
+function seaCaptainHair(k: Kit, r: RefCtx): void {
+  const { e, P, put, lock, hairline } = k, hair = r.c.hair, dark = tint(hair, .8), grey = '#6e6963', salt = '#5f5a54', pepper = '#3a3531';
+  const edge = hairline([[0, 1.932], [.35, 1.926], [.7, 1.902], [1.1, 1.884], [1.4, 1.873], [1.8, 1.86], [2.05, 1.78], [2.5, 1.70], [PI, 1.66]]);
+  put(capGeo(e, { nu: P(10, 20, 28), nv: P(4, 6, 8), edge, thick: (_az, pol) => .011 + .011 * ss(1.7, .4, pol) }), hair);
+  // Temples and sides, grey-streaked, combed back over the ears.
+  for (const side of [-1, 1]) for (const [j, az, yEnd, w] of P([[0, 1.55, 1.79, .024]], [[0, 1.45, 1.80, .022], [1, 1.75, 1.76, .026]], [[0, 1.35, 1.815, .02], [1, 1.6, 1.79, .022], [2, 1.85, 1.75, .026], [3, 2.1, 1.7, .028]]) as [number, number, number, number][])
+    lock(j % 3 === 1 ? grey : hair, fall(e, side * az, .95, side * (az + .25), 1.62, .012, Math.max(yEnd, 1.74), { flare: .06, wave: .006, ph: j }), { w, th: .5, root: .8, tip: .1 }, k.SHORT);
+  // Back: dark hair falling from under the hat to the collar, in loose waves.
+  const backs: [number, number, number][] = P([[2.4, 1.62, .034], [3.0, 1.60, .04]], [[1.9, 1.66, .03], [2.4, 1.62, .034], [2.8, 1.6, .036], [3.1, 1.58, .04]], [[1.85, 1.67, .028], [2.15, 1.64, .03], [2.45, 1.615, .033], [2.75, 1.6, .035], [3.0, 1.585, .038], [3.2, 1.58, .04]]);
+  let j = 0;
+  for (const side of [-1, 1]) for (const [az, yEnd, w] of backs) { j++; lock(j % 5 === 0 ? grey : j % 2 ? hair : dark, fall(e, side * az, 1.2, side * (az + .04), 1.78, .016, yEnd, { flare: .12, wave: .012, waves: 1.3, ph: j, nH: 5 }), { w, th: .5, root: .8, tip: .12 }); }
+  // Goatee: a soft grey-streaked chin beard that tapers to a rounded point, joined to a drooping moustache.
+  softGoatee(k, { base: '#706c66', streak: '#85827c', dark: '#64605b' });
+  for (const side of [-1, 1]) {
+    moustache(k, '#85827d', side, [[.004, 1.776, .012], [.03, 1.772, .017], [.054, 1.756, .015], [.063, 1.738, .012]], .0125);
+    if (r.detail) moustache(k, pepper, side, [[.008, 1.781, .006], [.036, 1.776, .012], [.058, 1.760, .011]], .0085);
+    // Moustache ends run down the mouth corners into the goatee (a circle beard).
+    k.lock('#77736d', [facePt(e, side * .5, 1.742, .013), facePt(e, side * .45, 1.716, .014), facePt(e, side * .34, 1.69, .014)], { w: .0095, th: .6, root: .9, tip: .5, full: .5, out: () => [0, -.1, 1] }, k.SHORT);
+  }
+}
+
+/**
+ * Soft goatee on the face surface from the lip to the chin: a smooth shell narrowing toward a rounded U-shaped end (no
+ * separate points), over which a few wide, blunt, overlapping tufts in two greys and a dark under-tone lie in layers.
+ */
+export function softGoatee(k: Kit, c: { base: string; streak: string; dark: string }): void {
+  const { e, P, put } = k, j = e.jaw, yBot = j.cy - j.ry + .004;
+  const azW = .46;
+  const sm = (x: number) => x * x * (3 - 2 * x);
+  const at = (uu: number, v: number, extra = 0): V3 => {
+    const aa = Math.abs(uu), a = uu * azW * (1 - .42 * sm(v)) * (1 - .1 * v);
+    const yTop = 1.733 + .03 * aa * aa;
+    const end = 1.618 + (1.708 - 1.618) * Math.pow(aa, 1.7);                      // U-shaped lower edge, lowest in the middle
+    const y = lerp(yTop, end, Math.pow(v, .9));
+    const tuck = 1 - sm(clamp((aa - .78) / .22));                                 // edges sink into the skin
+    // The top rows ease from slightly sunk (-3 mm) to the full shell over the first quarter, so the upper edge feathers into the
+    // skin along a smooth line instead of stepping out at the first row (which read as a jagged lip).
+    const th = (-.003 * (1 - ss(0, .26, v)) + (.007 + .013 * ss(0, .5, v) * (1 - .35 * aa)) * ss(0, .3, v)) * (.2 + .8 * tuck) + extra;
+    const yy = Math.max(y, yBot), base = faceR(e, a, yy);
+    return [Math.sin(a) * (base + th), y, Math.cos(a) * (base + th) + .006 * v * (1 - aa)];
+  };
+  const nu = P(7, 11, 15), nv = P(5, 8, 11);
+  put(gridGeo(nu, nv, (u, v) => at(u * 2 - 1, v)), c.base);
+  // Layered tufts: [azimuth, root y, end y, half width, layer offset, colour]. Wide and blunt (tip .45) so the edge stays soft.
+  const tufts: [number, number, number, number, number, string][] = [
+    [0, 1.728, 1.62, .026, .016, c.streak], [-.17, 1.726, 1.634, .02, .02, c.base], [.17, 1.726, 1.636, .02, .02, c.streak],
+    [-.33, 1.732, 1.665, .016, .017, c.dark], [.33, 1.732, 1.668, .016, .017, c.base], [0, 1.722, 1.642, .016, .027, c.dark],
+  ];
+  const nT = P(2, 4, 6);
+  tufts.slice(0, nT).forEach(([az, y0, y1, w, off, col]) => {
+    const pts: V3[] = [0, .35, .7, 1].map(q => {
+      const y = lerp(y0, y1, q), a = az * (1 - .45 * q), yy = Math.max(y, yBot);
+      const p = facePt(e, a, yy, off * (.6 + .5 * Math.sin(q * 1.6)) + .004);
+      return [p[0], y, p[2] + .004 * q];
+    });
+    put(lockGeo(pts, { w, th: .85, seg: P(3, 4, 6), rad: P(3, 5, 6), root: .8, tip: .5, full: .3, pow: 1.2, out: () => [0, .35, 1] }), col);
+  });
+}
+
+/**
+ * The video captain's black leather tricorn (garments.hat) with a brass pin and a feather on the feather bone, the black
+ * bandana underneath and its two cloth tails hanging behind from a nape knot (tail bones, so they swing).
+ */
+function seaCaptainHat(k: Kit): void {
+  const { s, e, P, put } = k, H = B.head;
+  hat(s, e, {
+    style: 'tricorn', colour: PAL.hat, band: '#1b1716', edge: '#4a3f38', seat: 1.955, crown: .086, crownTop: .9,
+    // Three distinct corners (peak at the front, one over each ear-back), the sides turned up and pinned against the crown.
+    brim: { reach: .222, lift: .082, droop: .014, sharp: 3.4, fold: .0 },
+    put: (g, col, surf = 'cloth') => put(g, col, surf),
+    onPin: (p) => feather(s, B.feather, p, [.2, .65, -.72], .13, '#171413', '#34302c'),
+  });
+  const black = '#171615';
+  put(bandGeo(e, { y: (az) => 1.926 + .012 * (1 - Math.cos(az)) / 2, gap: () => .005, h: .014, t: .007, nu: P(10, 20, 26), rad: P(4, 5, 6) }), black, 'cloth');
+  const kn = skullAtY(e, PI, 1.80, .03);
+  put(new T.SphereGeometry(1, P(5, 7, 8), P(4, 5, 6)).scale(.022, .017, .017).translate(kn[0], kn[1], kn[2] - .004), black, 'cloth');
+  for (const side of [-1, 1]) {
+    const bone = side > 0 ? B.tailL : B.tailR;
+    const tail = (dx: number, len: number, w: number, sway: number, col: string) =>
+      s.paint(col, bone, 'cloth').add(lockGeo([kn, add3(kn, [side * dx * .5, -.05, -.036]), add3(kn, [side * (dx + sway * .5), -len * .55, -.062]), add3(kn, [side * (dx + sway), -len, -.075])],
+        { w, th: .22, seg: P(4, 7, 9), rad: P(3, 4, 5), root: .7, tip: .28, full: .3, pow: 1, out: () => [0, 0, -1] }), 0, 0, 0);
+    tail(.02, .32, .021, .018, black);
+    tail(.034, .22, .017, .03, '#232120');
+  }
+  void H;
 }

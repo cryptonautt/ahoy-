@@ -1,11 +1,13 @@
 // Docking UI: the "Press B to moor" prompt, the B key (moor / cast off, captain only), a touch button and the mooring
 // toasts. The server judges everything (World.moor / castOff in server/src/world/world.ts, rules in shared docking.ts);
 // this file only sends `{ t: 'dock' }` and shows YouState.dock.
-// Key B: only while aboard (while overboard B is the SABOTAGE key, see ui/sabotage.ts and ui/keybind.ts).
+// Key B (rebindable): only while aboard (while overboard B is the SABOTAGE key, see ui/sabotage.ts and ui/keybind.ts).
 import { DOCK, type DockInfo } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
 import { button, h, isTypingTarget, setHidden } from './dom';
+import { keyMatches } from '../state/controls';
+import { keyHint } from '../state/controls';
 
 export interface DockPrompt { text: string; tone: 'go' | 'info' | 'warn' }
 
@@ -17,7 +19,7 @@ export function dockPrompt(info: DockInfo | null | undefined, isCaptain: boolean
   if (!info) return null;
   switch (info.state) {
     case 'near':
-      return isCaptain ? { text: `Press B to moor at ${info.village} pier`, tone: 'go' } : { text: `Near ${info.village} pier. Ask your captain to moor`, tone: 'info' };
+      return isCaptain ? { text: `Press ${keyHint('ship.dock')} to moor at ${info.village} pier`, tone: 'go' } : { text: `Near ${info.village} pier. Ask your captain to moor`, tone: 'info' };
     case 'mooring':
       return { text: 'Mooring…', tone: 'info' };
     case 'docked':
@@ -68,7 +70,7 @@ export class DockUI {
   private you() { return this.store.mode === 'sea' ? this.store.snapshot?.you ?? null : null; }
 
   private onKey = (e: KeyboardEvent): void => {
-    if (e.code !== 'KeyB' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
+    if (!keyMatches('ship.dock', e.code) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
     const you = this.you();
     if (!you || you.swimmer) return; // overboard B is the SABOTAGE key
     e.preventDefault();

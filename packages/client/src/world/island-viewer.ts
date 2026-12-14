@@ -1,11 +1,11 @@
 // Island viewer (?island=saltborn_cay): one island drawn by the real IslandLayer (terrain or Blender model, forest,
 // village, weather, night life) over a flat sea, to check environment models without sailing there.
-//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|peak|top&time=0..1&storm=0..3&models=0|1&animal=<species>
+//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|crag|peak|top|tree (kind=palm|broadleaf|pine|bush&n=0&side=0.8&d=2.3)&time=0..1&storm=0..3&models=0|1&animal=<species>
 // animal=<species> stands the camera next to the first animal of that species (the world clock is frozen so it stays put).
 // models=0 turns the Blender island / tree / building models off, to compare with the code-built island.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ISLANDS, animalAt, composeAtmosphere, groundY, islandHomes, villageOf } from '@ahoy/shared';
+import { ISLANDS, animalAt, composeAtmosphere, groundY, islandHomes, islandLayout, villageOf } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { IslandLayer } from './islands';
 import { setEnvModelsEnabled } from './env-models';
@@ -67,8 +67,26 @@ export function createIslandViewer(): void {
     controls.target.copy(at(def.x + Math.cos(a + 0.5) * R * 0.5, def.z + Math.sin(a + 0.5) * R * 0.5, 4));
   } else if (view === 'village') {
     const dx = vx - def.x, dz = vz - def.z, l = Math.hypot(dx, dz) || 1;
-    camera.position.copy(at(vx + (dx / l) * 34 + (dz / l) * 14, vz + (dz / l) * 34 - (dx / l) * 14, 11));
+    // &dist=<m> stands closer (the default looks over the whole village; speech bubbles show within ~40 m).
+    const d = Number(params.get('dist') ?? 34), k = d / 34;
+    camera.position.copy(at(vx + (dx / l) * d + (dz / l) * 14 * k, vz + (dz / l) * d - (dx / l) * 14 * k, 2 + 9 * k));
     controls.target.copy(at(vx, vz, 2.5));
+  } else if (view === 'crag') {
+    // Close to the island's first crag (a small rocky mountain), looking at it across the grass from 3x its height.
+    const c = islandLayout(def).rocks.find(r => r.cls === 'crag') ?? { x: def.x, z: def.z, y: 0, h: 8, r: 4 };
+    const a = Math.atan2(c.z - def.z, c.x - def.x) + Number(params.get('side') ?? 0.6);
+    camera.position.copy(at(c.x + Math.cos(a) * c.h * 2.4, c.z + Math.sin(a) * c.h * 2.4, 1.9));
+    controls.target.copy(at(c.x, c.z, c.h * 0.45));
+  } else if (view === 'tree') {
+    // Close to one tree (kind=palm|broadleaf|pine|bush, n=which of that kind, side=angle): to judge branches, leaves, bark and fruit.
+    const kind = params.get('kind') ?? 'broadleaf', n = Number(params.get('n') ?? 0);
+    const all = islandLayout(def).trees;
+    // The n-th most isolated tree of the kind (so nothing stands between the camera and it).
+    const room = (q: (typeof all)[number]): number => all.reduce((m, o) => (o === q ? m : Math.min(m, Math.hypot(o.x - q.x, o.z - q.z))), 1e9);
+    const t = all.filter(q => q.kind === kind && q.h >= (kind === 'bush' ? 1 : 8)).sort((p, q) => room(q) - room(p))[n] ?? all[0]!;
+    const a = Number(params.get('side') ?? 0.8), d = Number(params.get('d') ?? 2.3) * t.h;
+    camera.position.copy(at(t.x + Math.cos(a) * d, t.z + Math.sin(a) * d, t.h * 0.35));
+    controls.target.copy(at(t.x, t.z, t.h * (kind === 'bush' ? 0.4 : 0.5)));
   } else if (view === 'peak') { camera.position.copy(at(def.x + 4, def.z + 4, 5)); controls.target.copy(at(vx, vz, 2)); }
   else { camera.position.set(def.x + R * 1.55, R * 0.42, def.z + R * 1.3); controls.target.set(def.x, def.peak * 0.3, def.z); }
   const look = params.get('animal');
@@ -89,14 +107,14 @@ export function createIslandViewer(): void {
   const focus = new THREE.Vector3();
   const tick = (): void => {
     const now = performance.now();
-    layer.update((now - t0) / 1000, focus.copy(controls.target));
+    layer.update((now - t0) / 1000, focus.copy(controls.target), camera.position);
     animals.update({ t: (now - t0) / 1000, worldT: lookHome ? 0 : (now - t0) / 1000, focus: { x: controls.target.x, z: controls.target.z }, self: null, quality, atmo: sky });
     renderer.render(scene, camera);
     if (++frames % 30 === 0) { fps = 30000 / (now - last); last = now; }
     const v = layer.viewsById.get(def.id);
     const ri = renderer.info.render;
     info.textContent = `${def.name} · ${quality} · view ${view} · time ${time} · storm ${storm}\n`
-      + `island: ${v?.model ? 'Blender model' : 'code-built'}   trees: ${v?.forest.usesModels ? 'Blender models' : 'code-built'}   `
+      + `island: ${v?.model ? 'Blender model' : 'code-built'}   trees: ${v?.forest.usesModels ? 'tree models' : 'code-built'}   `
       + `buildings: ${v?.settle.stats.modelled ?? 0}/${v?.settle.stats.buildings ?? 0} from models\n`
       + `triangles ${ri.triangles.toLocaleString()} · draw calls ${ri.calls} · ${fps.toFixed(0)} fps`;
     (window as unknown as { __islandViewer: unknown }).__islandViewer = {

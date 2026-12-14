@@ -7,7 +7,9 @@ import * as THREE from 'three';
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import type { Quality } from '../../state/store';
 import { CharacterFigure } from './figure';
+import type { Locomotion } from './locomotion';
 import { referenceFor, useReferenceCast, type ReferenceId } from './reference-cast';
+import { archetypeDef, archetypeOfReference, archetypeReference, heldFor, referenceForNpc, type ArchetypeId } from './archetypes';
 
 /** Real-world human height (m). */
 export const HUMAN_HEIGHT = 1.75;
@@ -25,9 +27,10 @@ export type Pose =
   | 'attack' | 'hurt' | 'cheer' | 'haul'                            // boarding fights / sabotage, hit reaction, victory, sail mending
   | 'defeated'
   // Land combat (one-shot clips are driven with Character.play; guard/aim also hold as loops)
-  | 'guard' | 'parry' | 'slash' | 'stab' | 'lunge' | 'aim' | 'shoot' | 'reload' | 'stagger' | 'fall';                                                     // knocked out, floating face-up (water pose like 'tread')
+  | 'guard' | 'parry' | 'slash' | 'stab' | 'lunge' | 'aim' | 'shoot' | 'reload' | 'stagger' | 'fall'
+  | 'draw' | 'sheathe' | 'jump';                                                                  // weapon out / away, the hop                                                     // knocked out, floating face-up (water pose like 'tread')
 
-export type CombatProp = 'cutlass' | 'dagger' | 'pistol';
+export type CombatProp = 'cutlass' | 'dagger' | 'pistol' | 'rifle' | 'rustySword';
 
 export interface CharacterOptions {
   /** Named art-reference model, or custom to retain the original wardrobe kit. */
@@ -44,6 +47,18 @@ export interface CharacterOptions {
    * highlight is separate (setOwn).
    */
   own?: boolean;
+  /**
+   * Optional occupation (archetypes.ts) + a stable id: with either, the figure wears a deterministic archetype variant
+   * (body build, skin, hair, clothes) instead of the two-way harbor-hand split. Without both, nothing changes.
+   */
+  archetype?: ArchetypeId;
+  npcId?: string;
+  /** Players (own and remote): never hold a weapon in the idle stance; blades come out only when drawn / fighting. */
+  unarmedIdle?: boolean;
+  /** Players: idle, swim, tread, sword slash and pistol shot play the motion-captured clips. */
+  mocap?: boolean;
+  /** Only the combat clips (sword slashes, pistol shot) are the captured ones; idle, walk and the rest stay as they are. Enemy humanoids. */
+  mocapCombat?: boolean;
 }
 
 export interface Character {
@@ -61,6 +76,10 @@ export interface Character {
   setCarry(weapon: CombatProp | null): void;
   setDrawn(drawn: boolean): void;
   isDrawn(): boolean;
+  /** Players ashore: start the hop (false when it cannot: swimming, mid-attack, far away). */
+  jump?(): boolean;
+  /** Metres the body is lifted by a jump right now; the caller adds it to the root height. */
+  jumpLift?(): number;
   /**
    * Play a combat clip once over `durationSec` (its whole 0..1 phase), then return to the pose set with setPose.
    * `hold` freezes it at the clip's held frame (e.g. lying after 'fall') until stopPlay(). Replaces any current clip.
@@ -69,6 +88,15 @@ export interface Character {
   stopPlay(): void;
   /** The one-shot clip currently playing, or null. */
   playing(): Pose | null;
+  /**
+   * Optional: walking on terrain (locomotion.ts): distance-driven gait, ground-planted feet, slope/turn leans. Applies to
+   * the idle / walk / run poses only; null restores the in-place animation.
+   */
+  setLocomotion?(loco: Locomotion | null): void;
+  /** Optional head tracking: target yaw / pitch relative to the body (rad) and distance (m); null = look ahead. Clamped. */
+  setLookTarget?(relYaw: number | null, relPitch?: number, distance?: number): void;
+  /** Optional: gesture with the hands while talking (idle pose only). */
+  setTalking?(on: boolean): void;
   /** Advance animation. `dt` seconds since last frame, `t` absolute seconds (for phase offsets). */
   update(dt: number, t: number): void;
   /** Gold highlight for the local player's own character. */
@@ -85,5 +113,19 @@ export interface Character {
  * face ~0.3 m ahead (+Z). Station extras (helm wheel grip, etc.) are exported from './layout'.
  */
 export function createCharacter(opts: CharacterOptions): Character {
-  return new CharacterFigure({ ...opts, referenceId: opts.referenceId ?? (useReferenceCast() ? referenceFor(opts.role, opts.owner, opts.look, opts.own) : 'custom') }, CHARACTER_HEIGHT);
+  let ref: ReferenceId | 'custom' | undefined = opts.referenceId;
+  if (!ref) {
+    if (!useReferenceCast()) ref = 'custom';
+    else if (opts.archetype && !opts.own) ref = archetypeReference(opts.archetype, opts.npcId ?? opts.archetype);
+    else ref = opts.npcId && !opts.own ? referenceForNpc(opts.role, opts.owner, opts.look, opts.npcId) : referenceFor(opts.role, opts.owner, opts.look, opts.own);
+  }
+  const fig = new CharacterFigure({ ...opts, referenceId: ref }, CHARACTER_HEIGHT);
+  const carry = opts.archetype ? archetypeDef(opts.archetype).carry : null;
+  if (carry && opts.archetype === 'guard') fig.setCarry(carry);
+  // Elders lean on a cane, hermits on a staff, tavern keepers hold a mug, priests clasp their hands (never the player's own figure).
+  if (!opts.own && typeof ref === 'string') {
+    const a = archetypeOfReference(ref);
+    if (a) fig.setHeld(heldFor(a, Number(ref.slice(ref.lastIndexOf(':') + 1))));
+  }
+  return fig;
 }
