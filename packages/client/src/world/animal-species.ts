@@ -549,7 +549,8 @@ function standInQuad(id: AnimalId, o: { h: number; len: number; wid: number; nec
     add({ anim: 'eyes', pos: [0, o.h + o.neck * 0.5, hl], skin: 'eye', attach: { to: head, offset: [0, 0, 0] }, build: eyesPart(hr * 0.55, hr * 0.25, hr * 0.7, hr * 0.12) });
     add({ anim: 'tail', pos: [0, bodyY + br * 0.5, -hl], skin: 'fur', build: c => make(mb => body(mb, [st(0, 0, 0, br * 0.15, br * 0.15), st(0, -br * 0.9, -br * 0.3, br * 0.08, br * 0.08)], c, fur, { rings: 4, sides: 5 })) });
     const r = Math.max(0.02, o.wid * 0.1), half = legLen / 2;
-    const leg = (z: number) => ({ pos: [0, legLen, z] as V3, stance: hw * 0.65, len: legLen, knee: [0, -half, 0] as V3,
+    const leg = (z: number) => ({ pos: [0, legLen + r * 0.6, z] as V3, // the hoof sits below the shin's end: lift the joint so the feet stand on y = 0
+       stance: hw * 0.65, len: legLen, knee: [0, -half, 0] as V3,
       up: (c: BuildCtx) => legUpper(c, { len: half, rx0: r * 1.5, ry0: r * 1.7, rx1: r, ry1: r, col: fur }),
       low: (c: BuildCtx) => legLower(c, { len: half, r: r * 0.85, col: fur, end: 'hoof', endCol: hooves, w: r * 2.2 }) });
     quadLegs(add, { fl: 0, hr: 0, fr: 0.5, hl: 0.5 }, { skin: 'fur', fore: leg(hl * 0.7), hind: leg(-hl * 0.7) });

@@ -9,6 +9,11 @@ import { buildVillageFence } from './village-fence';
 import { buildHushwaterView } from './hushwater-view';
 import { buildHauntedView } from './haunted-view';
 import { buildIslandFolk } from './island-folk';
+import { buildTigerView } from './tigers';
+import { buildDomesticExtra } from './domestic-animals';
+import { buildPrimateView } from './primates';
+import { buildWolfView } from './wolves';
+import { buildCrocodileView } from './crocodiles';
 
 /** What every extra is told each frame. */
 export interface IslandExtraCtx {
@@ -36,7 +41,7 @@ export interface IslandExtra {
 
 export function buildIslandExtras(def: IslandDef, quality: Quality): IslandExtra[] {
   const out: IslandExtra[] = [];
-  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildIslandFolk]) {
+  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildIslandFolk, buildTigerView, buildPrimateView, buildWolfView, buildCrocodileView, buildDomesticExtra]) {
     const x = b(def, quality);
     if (x) out.push(x);
   }
