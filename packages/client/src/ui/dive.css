@@ -21,6 +21,12 @@
 .ahoy-ui .dive-log li.is-found { opacity: 1; }
 .ahoy-ui .dive-log small { display: block; color: var(--label-dim, #b9b09a); line-height: 1.35; }
 .ahoy-ui .dive-dot { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; border: 1px solid rgba(255, 255, 255, .4); }
+/* Stamina bar (ashore): slim, fades out when full, red and pulsing when winded. */
+.ahoy-ui .stam-bar { position: absolute; left: var(--edge, 12px); top: 46%; width: min(150px, 34vw); height: 6px; border-radius: 4px; background: rgba(0, 0, 0, .35); overflow: hidden; pointer-events: none; opacity: 1; transition: opacity .6s ease .4s; }
+.ahoy-ui .stam-bar.is-full { opacity: 0; }
+.ahoy-ui .stam-fill { height: 100%; background: #9fe07a; transition: width .15s linear, background .25s; }
+.ahoy-ui .stam-fill[data-level='low'] { background: #f2c94c; }
+.ahoy-ui .stam-fill[data-level='winded'] { background: #ff5a4a; animation: dive-pulse .45s ease-in-out infinite alternate; }
 @keyframes dive-pulse { from { opacity: 1; } to { opacity: .55; } }
 @media (max-width: 760px) { .ahoy-ui .dive-meter { top: 38%; } .ahoy-ui .dive-log-btn { left: auto; right: 12px; } }
 

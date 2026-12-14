@@ -8,6 +8,9 @@ export interface Clip { pose: Pose; sec: number; hold?: boolean; /** Hold `lead`
 /** The sword family shares the cutlass model and slash clip until it gets its own prop. */
 export const propFor = (w: Pick<WeaponDef, 'family'>): CombatProp => (w.family === 'deagle' ? 'pistol' : w.family === 'dagger' ? 'dagger' : 'cutlass');
 
+/** Prop carried for a weapon, or null for bare fists (nothing to carry or sheathe). */
+export const propOf = (w: Pick<WeaponDef, 'family'>): CombatProp | null => (w.family === 'fists' ? null : propFor(w));
+
 /** Clip for a swing/shot; timing comes from shared/combat/timing.ts so the visible cut matches the server's strike. */
 export function attackClip(w: WeaponDef, comboIndex: number): Clip {
   const t = weaponTiming(w, comboIndex);

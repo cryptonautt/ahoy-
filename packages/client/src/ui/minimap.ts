@@ -19,7 +19,7 @@ export class Minimap {
   private cssSize = 0;
   private dpr = 1;
   /** Settlement markers drawn last frame (canvas px), for the hover tooltip. */
-  private marks: { x: number; y: number; name: string; village: boolean; pier?: boolean }[] = [];
+  private marks: { x: number; y: number; name: string; village: boolean; landing?: boolean; pier?: boolean }[] = [];
 
   constructor() {
     this.canvas = h('canvas', 'minimap-canvas', { 'aria-label': 'Minimap' });
@@ -28,7 +28,7 @@ export class Minimap {
       const r = this.canvas.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       let best = '', bd = 81;
-      for (const m of this.marks) { const d = (m.x - x) ** 2 + (m.y - y) ** 2; if (d < bd) { bd = d; best = m.pier ? m.name : `${m.name} (${m.village ? 'village' : 'hamlet'})`; } }
+      for (const m of this.marks) { const d = (m.x - x) ** 2 + (m.y - y) ** 2; if (d < bd) { bd = d; best = m.pier ? m.name : `${m.name} (${m.village ? 'village' : m.landing ? 'landing' : 'hamlet'})`; } }
       if (this.canvas.title !== best) this.canvas.title = best;
     });
     this.el = h('div', 'minimap panel', null, this.canvas,
@@ -100,10 +100,14 @@ export class Minimap {
     for (const isl of ISLANDS) {
       for (const st of islandLayout(isl).settlements) {
         const x = px(st.x), y = pz(st.z), village = st.kind === 'village';
-        this.marks.push({ x, y, name: st.name, village });
+        this.marks.push({ x, y, name: st.name, village, landing: st.kind === 'landing' });
         if (village) {
           ctx.fillStyle = '#f3e3b8'; ctx.fillRect(x - 2.2, y - 1, 4.4, 3.2);
           ctx.fillStyle = '#b4503a'; ctx.beginPath(); ctx.moveTo(x - 3, y - 1); ctx.lineTo(x, y - 3.8); ctx.lineTo(x + 3, y - 1); ctx.closePath(); ctx.fill();
+          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
+        } else if (st.kind === 'landing') {
+          // A landing (an island without a village): a small campfire mark, named like a village so every island is labelled.
+          ctx.fillStyle = '#e9a24a'; ctx.beginPath(); ctx.moveTo(x - 2.6, y + 2); ctx.lineTo(x, y - 3.2); ctx.lineTo(x + 2.6, y + 2); ctx.closePath(); ctx.fill();
           if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
         } else {
           ctx.fillStyle = '#e8c88a'; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();

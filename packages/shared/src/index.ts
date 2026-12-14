@@ -28,6 +28,7 @@ export * from './mod/index.js';
 export * from './islands-mod/index.js';
 export * from './interact.js';
 export * from './land.js';
+export { STAMINA, MOTION, newWalker, canSprint, hungerRegenMult, cargoSpeedFactor, walkGrade, stepStamina as stepRunStamina, stepWalker as stepRunner, type WalkerState, type StaminaInput, type WalkInput } from './stamina.js';
 export * from './land-protocol.js';
 export * from './combat/index.js';
 export * from './quests/index.js';

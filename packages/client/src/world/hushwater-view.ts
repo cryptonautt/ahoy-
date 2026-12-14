@@ -17,7 +17,7 @@ export function buildHushwaterView(def: IslandDef, quality: Quality): IslandExtr
     name: 'hushwater',
     group,
     wetMaterials: [...falls.wetMaterials, ...trail.wetMaterials],
-    update(c: IslandExtraCtx) { falls.update(c.t, c.daylight, c.wind, c.rain, c.cam); },
+    update(c: IslandExtraCtx) { falls.update(c.t, c.daylight, c.wind, c.rain, c.cam, c.close); },
     dispose() { falls.dispose(); trail.dispose(); group.removeFromParent(); },
   };
 }

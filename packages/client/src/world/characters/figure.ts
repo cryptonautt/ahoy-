@@ -6,12 +6,16 @@ import { hashSeed } from '@ahoy/shared';
 import type { Character, CharacterOptions, CombatProp, Pose } from './index';
 import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
+import { setCharacterDetailQuality } from './surface-detail';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
 import { PROP_GRIP, ROD_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
-import { referenceDims, referenceSpec } from './reference-cast';
+import { baseReferenceId, referenceDims, referenceSpec } from './reference-cast';
+import { movementFor } from './archetypes';
+import { headTrack, idleOverlay, makeOverlay, talkOverlay, walkOverlay, type MovementProfile } from './movement-profile';
+import { accelLean, footPitchFor, groundLean, planFeet, slopeAngle, smoothK, steepness, turnBank, type Locomotion } from './locomotion';
 
 const BLEND_SEC = 0.32;
 /** Combat clips blend in quickly: a slash's wind-up is only ~0.25 s. */
@@ -179,10 +183,22 @@ export class CharacterFigure implements Character {
   /** Hem sample offsets from each skirt pivot (bind pose); empty = no skirt panels. */
   private hemL: THREE.Vector3[] = [];
   private hemR: THREE.Vector3[] = [];
+  /** Terrain-walking input (setLocomotion) and its smoothed state (feet, pelvis, leans). */
+  private loco: Locomotion | null = null;
+  private g = { init: false, yL: 0, yR: 0, pelvis: 0, pitch: 0, roll: 0, slope: 0, steep: 0, accel: 0, bank: 0, speed: 0, lean: 0, yaw: 0 };
+  private readonly gaitCtx = { phase: 0, stride: 1, speed: 0 };
+  /** Movement profile (archetype / model style, movement-profile.ts), overlay scratch, head-tracking and talking state. */
+  private readonly profile: MovementProfile;
+  private readonly ovl = makeOverlay();
+  private readonly seedN: number;
+  private readonly look = { tyaw: 0, tpitch: 0, yaw: 0, pitch: 0, on: false };
+  private readonly lookTmp = { yaw: 0, pitch: 0 };
+  private talking = false;
 
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
     this.quality = opts.quality;
+    setCharacterDetailQuality(opts.quality); // shared uniform: skin/cloth detail tier, no recompile
     const style = resolveStyle(opts.look, opts.role);
     const ref = opts.referenceId === 'custom' ? undefined : opts.referenceId;
     if (ref) style.dims = referenceDims(ref);
@@ -207,7 +223,9 @@ export class CharacterFigure implements Character {
     const seed = (hashSeed(`${opts.look}:${opts.role}:${opts.owner}`) ^ Math.imul(++instanceCounter, 0x9e3779b1)) >>> 0;
     this.phase = (seed % 10007) / 10007 * 97;
     this.rate = 0.93 + ((seed >>> 14) % 1000) / 1000 * 0.14;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref, rate: this.rate };
+    this.profile = movementFor(ref);
+    this.seedN = seed;
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle };
     this.update(0, 0);
   }
 
@@ -228,6 +246,15 @@ export class CharacterFigure implements Character {
   }
 
   setWeapon(weapon: CombatProp): void { this.ctx.weapon = weapon; }
+
+  /**
+   * Walking on terrain: distance-driven gait phase, ground-planted feet, slope / acceleration / turn leans. Applies to
+   * the idle, walk and run poses (and only while no one-shot clip plays); null = the old in-place animation.
+   */
+  setLocomotion(l: Locomotion | null): void {
+    if (!l && this.loco) this.g.init = false;
+    this.loco = l;
+  }
 
   /**
    * Weapon management for the local fighter. With a carried weapon the figure owns its visibility: the weapon rides in
@@ -269,17 +296,29 @@ export class CharacterFigure implements Character {
     if (this.started && !swapped && this.acc < (far ? FAR_TICK : TICK[this.quality] ?? 0)) return;
     dt = this.acc; this.acc = 0;
     const c = this.ctx;
-    c.T = t * this.rate + this.phase;
+    const inPlaceGait = (this.pose === 'walk' || this.pose === 'run') && !this.loco;
+    const cad = inPlaceGait ? this.profile.cadence : 1;
+    c.rate = this.rate * cad;
+    c.T = t * this.rate * cad + this.phase;
     const shot = this.shot;
     if (shot) {
       shot.t += dt;
       const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
       if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
-      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate + this.phase; }
+      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate * cad + this.phase; }
       else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
     }
+    const loco = this.loco && !shot && !far && (this.pose === 'walk' || this.pose === 'run' || this.pose === 'idle') ? this.loco : null;
+    if (loco && this.pose !== 'idle') {
+      const gc = this.gaitCtx;
+      gc.phase = loco.phase; gc.stride = loco.stride; gc.speed = loco.speed;
+      c.gait = gc;
+    } else c.gait = undefined;
     POSES[this.pose](this.P, c);
+    if (!shot) this.applyProfile(dt, t, loco, far);
+    if (loco) this.applyGround(loco, dt);
     if (this.carry) this.applyCarry(dt);
+    if (loco) this.swayProp(loco);
     this.solve();
     const bones = this.bones;
     if (this.blend < 1 && this.started) {
@@ -294,6 +333,112 @@ export class CharacterFigure implements Character {
     }
     this.started = true;
     this.placeProps();
+  }
+
+  /** Where to look: yaw / pitch relative to the body (rad) and the distance (m); null = neutral. Clamped (HEAD_TRACK). */
+  setLookTarget(relYaw: number | null, relPitch = 0, distance = 0): void {
+    if (relYaw === null) { this.look.tyaw = 0; this.look.tpitch = 0; this.look.on = false; return; }
+    headTrack(relYaw, relPitch, distance, this.lookTmp);
+    this.look.tyaw = this.lookTmp.yaw; this.look.tpitch = this.lookTmp.pitch; this.look.on = true;
+  }
+  /** Talking: adds hand gestures and head nods to the idle pose. */
+  setTalking(on: boolean): void { this.talking = on; }
+
+  /**
+   * Archetype movement on top of the solved pose (additive, bounded by MOVE_LIMITS): walk / run sway, twist, bob,
+   * posture, limp and foot drag; the occupation's idle gesture and weight shift when standing; talking gestures; head
+   * tracking. Far figures skip it (not visible at that range).
+   */
+  private applyProfile(dt: number, t: number, loco: Locomotion | null, far: boolean): void {
+    if (far) return;
+    const P = this.P, o = this.ovl, pr = this.profile, pose = this.pose;
+    let on = false;
+    if (pose === 'walk' || pose === 'run') {
+      const phase = loco ? loco.phase : (this.ctx.T / POSE_LOOP[pose]) % 1;
+      walkOverlay(pr, phase, 1, pose === 'run' ? 1 : 0, this.seedN % 97, t, o); on = true;
+    } else if (pose === 'idle') {
+      if (loco && loco.speed > 0.3) walkOverlay(pr, loco.phase, Math.min(1, loco.speed / 1.5), loco.speed > 3 ? 1 : 0, this.seedN % 97, t, o);
+      else if (this.talking) talkOverlay(t, this.seedN, o);
+      else idleOverlay(pr, t, this.seedN, o);
+      on = true;
+    }
+    const k = this.look;
+    if (k.on || Math.abs(k.yaw) + Math.abs(k.pitch) > 1e-3) {
+      const f = smoothK(6, dt);
+      k.yaw += (k.tyaw - k.yaw) * f; k.pitch += (k.tpitch - k.pitch) * f;
+      P.head.y += k.yaw * 0.8; P.chest.y += k.yaw * 0.2; P.head.x += k.pitch;
+    }
+    if (!on) return;
+    P.hipsPos.x += o.hipsX; P.hipsPos.y += o.hipsY;
+    P.hips.x += o.hipsRx; P.hips.y += o.hipsRy; P.hips.z += o.hipsRz;
+    P.chest.x += o.chestRx; P.chest.y += o.chestRy; P.chest.z += o.chestRz;
+    P.head.x += o.headRx; P.head.y += o.headRy; P.head.z += o.headRz;
+    for (const [a, side] of P.arms) {
+      const i = side > 0 ? 1 : 0;
+      if (a.ik) { a.target.x += o.armDx[i]; a.target.y += o.armDy[i]; a.target.z += o.armDz[i]; }
+      else { a.upper.x = a.upper.x * o.armScale + o.armUpperX[i]; a.elbow += o.armElbow[i]; }
+    }
+    for (const [l, side] of P.legs) {
+      const drag = side > 0 ? o.dragL : o.dragR;
+      if (drag > 0 && l.ik && l.target.y > 0.1) l.target.y = 0.1 + (l.target.y - 0.1) * (1 - 0.5 * drag);
+    }
+  }
+
+  /**
+   * Terrain contact on the solved pose: each ankle target follows the ground under its foot (sinking a little in soft
+   * ground), the pelvis settles toward the lower foot, soles pitch to the slope, and the body leans into hills, into
+   * acceleration and into turns. Everything is smoothed, so a step or a pier edge never pops.
+   */
+  private applyGround(L: Locomotion, dt: number): void {
+    const P = this.P, G = this.g;
+    const f = smoothK(16, dt), first = !G.init;
+    let dyL = 0, dyR = 0, slope = 0, side = 0;
+    if (L.groundAt) {
+      const gl = P.legL.target, gr = P.legR.target;
+      dyL = L.groundAt(gl.x, gl.z); dyR = L.groundAt(gr.x, gr.z);
+      slope = slopeAngle(L.groundAt(0, 0.45), L.groundAt(0, -0.45), 0.45);
+      side = Math.atan2(L.groundAt(-0.3, 0) - L.groundAt(0.3, 0), 0.6);   // + = higher on the character's left (+X)
+      side = -side;
+    }
+    const liftL = P.legL.target.y - 0.1, liftR = P.legR.target.y - 0.1;
+    const plan = planFeet(dyL, dyR, liftL, liftR, L.sink);
+    const lean = groundLean(slope, side);
+    // Acceleration from the speed change (low-passed: the speed itself is already eased by the caller).
+    const accel = dt > 1e-4 && !first ? (L.speed - G.speed) / dt : 0;
+    G.speed = L.speed;
+    const st = steepness(Math.tan(slope));
+    if (first) { G.init = true; G.yL = plan.yL; G.yR = plan.yR; G.pelvis = plan.pelvis; G.pitch = lean.pitch; G.roll = lean.roll; G.slope = slope; G.steep = st; G.accel = 0; G.bank = 0; G.lean = 0; G.yaw = 0; }
+    G.yL += (plan.yL - G.yL) * f; G.yR += (plan.yR - G.yR) * f; G.pelvis += (plan.pelvis - G.pelvis) * f;
+    G.pitch += (lean.pitch - G.pitch) * smoothK(8, dt); G.roll += (lean.roll - G.roll) * smoothK(8, dt);
+    G.slope += (slope - G.slope) * f; G.steep += (st - G.steep) * smoothK(4, dt);
+    G.accel += (accel - G.accel) * smoothK(5, dt);
+    G.lean += (accelLean(G.accel) - G.lean) * smoothK(7, dt);
+    G.bank += (turnBank(L.yawRate, L.speed) - G.bank) * smoothK(6, dt);
+    G.yaw += (Math.max(-0.35, Math.min(0.35, L.yawRate * 0.12)) - G.yaw) * smoothK(7, dt);
+    const moving = Math.min(1, L.speed / 1.5);
+    P.legL.target.y += G.yL; P.legR.target.y += G.yR;
+    if (P.legL.pitch !== null) P.legL.pitch += footPitchFor(G.slope, liftL);
+    if (P.legR.pitch !== null) P.legR.pitch += footPitchFor(G.slope, liftR);
+    P.hipsPos.y += G.pelvis;
+    // Lean: slope + acceleration (+ a cautious forward stoop when climbing steeply); the head keeps the eyes level.
+    const pitch = G.pitch * (0.6 + 0.4 * moving) + G.lean * moving + 0.16 * G.steep * Math.max(0, Math.sign(G.slope));
+    P.hips.x += pitch; P.hips.z += G.roll + G.bank * moving;
+    P.head.x -= 0.65 * pitch; P.head.y += G.yaw; P.head.z -= 0.5 * (G.roll + G.bank * moving);
+    // Steep ground: hands come out for balance (a careful gait: the slope already slowed the walker).
+    if (G.steep > 0.01) {
+      for (const [a, s] of P.arms) {
+        if (a.ik) { a.target.x += s * 0.16 * G.steep; a.target.y += 0.1 * G.steep; a.target.z += 0.08 * G.steep; }
+        else { a.upper.x -= 0.28 * G.steep; a.upper.z += s * 0.4 * G.steep; a.elbow -= 0.12 * G.steep; }
+      }
+    }
+  }
+
+  /** A carried / held prop rocks gently with the stride (after applyCarry has put it in the hand). */
+  private swayProp(L: Locomotion): void {
+    const P = this.P;
+    if (!P.propR || L.speed < 0.5) return;
+    P.propDir.y += Math.sin(L.phase * Math.PI * 4) * 0.035 * Math.min(1, L.speed / 1.5);
+    P.propDir.normalize();
   }
 
   private local(i: number, q: THREE.Quaternion, out: THREE.Matrix4): THREE.Matrix4 {

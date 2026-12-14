@@ -184,7 +184,8 @@ export class SailingInput {
       case 'KeyE': this.fire('starboard'); break;
       case 'Space': this.fire('bow'); break;
       case 'KeyF': this.primaryAction(); break;
-      case 'KeyR': if (this.onFoot?.state !== 'on_foot') this.returnToShip(); break; // on foot R belongs to combat (reload); reboard is a prompt
+      case 'Escape': if (this.autoReturn) this.cancelReturn(); else return; break;
+      case 'KeyR': if (this.onFoot?.state !== 'on_foot' || this.autoReturn) this.returnToShip(); break; // on foot R belongs to combat (reload); reboard is a prompt
       default: return;
     }
   };
@@ -283,12 +284,16 @@ export class SailingInput {
 
   /** Your on-foot walk intent for local prediction (world/walk-predict.ts): the exact direction this client sends in
    *  `swim`, at the server's speed (sprint ashore = LAND.sprintSpeed). Null when not walking ashore. */
-  ownWalkIntent(): { dx: number; dz: number; speed: number } | null {
+  ownWalkIntent(): { dx: number; dz: number; speed: number; sprint: boolean; cargo: number; hunger?: number } | null {
     if (!this.atSea() || !this.swimming() || this.onFoot?.state !== 'on_foot') return null;
     const v = this.swimVector();
     // Auto-return with no steering: the server moves you, so draw you like any moving figure (walk pose, facing, no slide).
     if (this.autoReturn && v.dx === 0 && v.dz === 0) return null;
-    return { dx: v.dx, dz: v.dz, speed: this.onFoot.sprinting ? LAND.sprintSpeed : BOARDING.swimSpeed };
+    const sw = this.swimmer(), you = this.store.snapshot?.you;
+    const cargo = sw ? Object.values(sw.carried ?? {}).reduce((n, c) => n + (c ?? 0), 0) : 0;
+    const ship = you ? this.store.snapshot?.ships.find((s) => s.id === you.shipId) as { hunger?: number } | undefined : undefined;
+    // `speed` is the constant fallback; `sprint` switches the predictor onto the shared stamina + momentum rules (shared/stamina.ts).
+    return { dx: v.dx, dz: v.dz, speed: this.onFoot.sprinting ? LAND.sprintSpeed : BOARDING.swimSpeed, sprint: !!this.onFoot.sprinting, cargo, hunger: ship?.hunger };
   }
 
   /** Swim input (keys or stick) is held: the swimming camera keeps its input frame latched (camera.ts). */
@@ -364,7 +369,19 @@ export class SailingInput {
 
   /** R: head back to your ship while swimming / boarding. */
   returnToShip(): void {
+    // Pressed again while the auto-return is under way: cancel it (you stop where you are).
+    if (this.autoReturn) { this.cancelReturn(); return; }
     if (this.context.canReturn) { this.autoReturn = this.swimming(); this.net.send({ t: 'return_to_ship' }); }
+  }
+
+  /** True while the automatic walk/swim back to the ship is running (the Back to Ship button then reads CANCEL). */
+  get returning(): boolean { return this.autoReturn; }
+
+  /** Cancel the automatic return: stop where you are. */
+  cancelReturn(): void {
+    if (!this.autoReturn) return;
+    this.autoReturn = false;
+    this.net.send({ t: 'cancel_return' });
   }
 
   /** Touch: analog steer -1..1 (aboard). */

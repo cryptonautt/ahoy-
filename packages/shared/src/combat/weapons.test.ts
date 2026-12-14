@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
-import { NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
+import { FISTS, FISTS_ID, weaponDef as lookupDef, NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
 
 describe('weapon table', () => {
   it('has 12 tiered weapons plus the Old Rusty Sword, all valid', () => {
@@ -43,5 +43,13 @@ describe('weapon table', () => {
     expect(validateWeapon({ ...WEAPONS.dagger_t1, id: 'x' })).not.toEqual([]);
     expect(validateWeapon({ ...WEAPONS.dagger_t1, damage: NaN })).not.toEqual([]);
     expect(validateWeaponTable({ dagger_t1: WEAPONS.dagger_t1 }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('built-in fists', () => {
+  it('are valid, outside WEAPONS, and the weakest, shortest, fastest, no pierce', () => {
+    expect(validateWeapon(FISTS)).toEqual([]); expect(WEAPONS[FISTS_ID]).toBeUndefined(); expect(lookupDef(FISTS_ID)).toBe(FISTS);
+    for (const w of Object.values(WEAPONS)) { expect(FISTS.damage).toBeLessThan(w.damage); expect(FISTS.reach).toBeLessThanOrEqual(w.reach); expect(FISTS.armorPierce).toBe(0); }
+    expect(FISTS.blockStaminaCost).toBe(0);
   });
 });

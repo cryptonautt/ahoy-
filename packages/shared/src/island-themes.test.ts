@@ -2,7 +2,7 @@
 // waterfall that hides a cave, Whisper Steps is a desolate haunted rock, and every island without a village keeps only a landing.
 import { describe, expect, it } from 'vitest';
 import {
-  FALLS_MOUTH, FALLS_POOL, ISLANDS, caveEntrancePadY, cavesOf, groundY, hasVillage, hushwaterPeaks, hushwaterTrail, islandById, islandLayout, landAt,
+  FALLS_MOUTH, FALLS_POOL, ISLANDS, caveAt, caveDepth, caveEntrancePadY, caveFloorY, caveRoofY, cavesOf, validateCaves, groundY, hasVillage, hushwaterPeaks, hushwaterTrail, islandById, islandLayout, landAt,
   pushOutOfStructures, villageOf, waterfallOf, type Building,
 } from './index.js';
 
@@ -154,5 +154,36 @@ describe('Whisper Steps: desolate and haunted', () => {
     const lush = islandLayout(def('lone_palm'));
     expect(l.trees.length / (d.radius * d.radius)).toBeLessThan(lush.trees.length / (def('lone_palm').radius ** 2));
     expect(lush.trees.some(t => t.dead)).toBe(false);
+  });
+
+  it('hides a deep cave behind the falls with a huge boss arena at the back', () => {
+    const cave = cavesOf('sleepers_isle').find(c => c.template === 'cavern')!;
+    expect(cave.arena, 'arena').toBeTruthy();
+    const a = cave.arena!;
+    expect(a.r).toBeGreaterThanOrEqual(30);
+    expect(a.z - cave.origin.z, 'depth to the arena centre').toBeGreaterThan(110);
+    expect(cave.bounds.z1 - cave.bounds.z0, 'whole cave depth').toBeGreaterThan(140);
+    expect(caveAt(a.x, a.z)?.id).toBe(cave.id);
+    expect(cave.bounds.z1).toBeLessThan(1160); expect(cave.bounds.x0).toBeGreaterThan(-1160); expect(cave.bounds.x1).toBeLessThan(1160);
+    // the arena is open floor with a high vault, and no wildlife or chests crowd it
+    expect(caveDepth(cave, a.x, a.z).d).toBeGreaterThan(30);
+    expect(caveRoofY(cave, a.x, a.z) - caveFloorY(cave, a.x, a.z)).toBeGreaterThan(14);
+    for (const c of cave.creatures) expect(Math.hypot(c.x - a.x, c.z - a.z), c.id).toBeGreaterThan(a.r);
+    for (const c of cave.containers) expect(Math.hypot(c.x - a.x, c.z - a.z), c.id).toBeGreaterThan(a.r);
+    expect(validateCaves()).toEqual([]);
+    // you can walk from where you arrive to the arena's centre, through the open space only
+    const C = 1, seen = new Set<number>(), key = (x: number, z: number): number => Math.round(x / C) * 100000 + Math.round(z / C);
+    const stack: [number, number][] = [[cave.spawn.x, cave.spawn.z]]; seen.add(key(cave.spawn.x, cave.spawn.z));
+    let reached = false;
+    while (stack.length && !reached) {
+      const [x, z] = stack.pop()!;
+      if (Math.hypot(x - a.x, z - a.z) < 3) reached = true;
+      for (const [dx, dz] of [[C, 0], [-C, 0], [0, C], [0, -C]] as const) {
+        const nx = x + dx, nz = z + dz, k = key(nx, nz);
+        if (seen.has(k) || caveDepth(cave, nx, nz).d < 0.9) continue;
+        seen.add(k); stack.push([nx, nz]);
+      }
+    }
+    expect(reached, 'arena reachable on foot').toBe(true);
   });
 });

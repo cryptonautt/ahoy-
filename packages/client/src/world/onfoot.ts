@@ -50,6 +50,9 @@ export class OnFootController implements OnFootApi {
   readonly overlay = new LandOverlay();
   state: FootState = 'sailing';
   sprinting = false;
+  /** Touch Run button tapped (not held): keep running until tapped again, winded, or off foot. */
+  private latched = false;
+  private runDownAt = 0;
   private face = 0;
   private last: { x: number; z: number } | null = null;
   private listeners = new Set<() => void>();
@@ -107,7 +110,10 @@ export class OnFootController implements OnFootApi {
       const was = this.state;
       this.state = next;
       if (was === 'on_foot' && this.sprinting) this.setSprint(false);
+      this.latched = false;
     }
+    // Out of breath: a latched run ends (the server ignores the key until you recover).
+    if (this.latched && you?.swimmer?.winded) { this.latched = false; this.setSprint(false); }
     if (this.store.mode !== 'sea') this.overlay.reset();
     this.overlay.update(this.now(), this.state);
     const p = this.prompt();
@@ -222,7 +228,9 @@ export class OnFootController implements OnFootApi {
     // Touch: a hold-to-run button in the contextual-action slot (only with touch controls up, only on foot).
     const offRun = registerContextAction({
       id: 'land:run', label: 'Run', icon: '🏃',
-      onPress: () => this.setSprint(true), onRelease: () => this.setSprint(false),
+      onPress: () => { if (this.latched) { this.latched = false; this.setSprint(false); this.runDownAt = 0; } else { this.runDownAt = this.now(); this.setSprint(true); } },
+      // A quick tap latches running on (tap again to stop); holding it runs only while pressed.
+      onRelease: () => { if (this.runDownAt && this.now() - this.runDownAt < 0.35) this.latched = true; else this.setSprint(false); this.runDownAt = 0; },
       visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls === 'on',
     });
     return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); offRun(); window.removeEventListener('mousedown', pdown); window.removeEventListener('mouseup', pup); window.removeEventListener('contextmenu', ctx); };

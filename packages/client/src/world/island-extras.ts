@@ -19,6 +19,8 @@ export interface IslandExtraCtx {
   daylight: number;
   /** Rain 0..1 and wind strength. */
   rain: number; wind: number;
+  /** Wind heading (rad, world xz: the direction it blows toward = (cos, sin)); optional, absent in older callers/tests. */
+  windDir?: number;
   /** True when the camera is within a few shorelines of the island. */
   close: boolean;
 }

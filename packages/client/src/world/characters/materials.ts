@@ -4,6 +4,7 @@
 // not copied by Material.copy) and every instance shares one compiled program.
 import * as THREE from 'three';
 import { PALETTE } from '../palette';
+import { characterDetailUniform, detailColor, detailEmissive, detailNormal, detailPars, detailWrap, WRAP_TARGET } from './surface-detail';
 
 /** Per-vertex surface response keeps the entire dressed figure in one draw call. */
 export const CHARACTER_SURFACES = {
@@ -31,11 +32,12 @@ export class CharMaterial extends THREE.MeshStandardMaterial {
     this.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = this.rimU;
       shader.uniforms.uSelfLit = this.selfLit;
+      shader.uniforms.uAhoyDetail = characterDetailUniform; // shared by every instance and clone: no per-instance recompiles
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 characterSurface;\nvarying vec3 vCharacterSurface;\nvarying vec3 vCharacterPosition;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCharacterSurface = characterSurface;\nvCharacterPosition = position;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('uniform vec3 emissive;', 'uniform vec3 emissive;\nuniform vec3 uRim;\nuniform float uSelfLit;\nvarying vec3 vCharacterSurface;\nvarying vec3 vCharacterPosition;')
+        .replace('uniform vec3 emissive;', 'uniform vec3 emissive;\nuniform vec3 uRim;\nuniform float uSelfLit;\nvarying vec3 vCharacterSurface;\nvarying vec3 vCharacterPosition;\n' + detailPars())
         .replace('#include <color_fragment>', [
           '#include <color_fragment>',
           // Bind-pose coordinates move with the character; derivatives fade fine detail at distance.
@@ -43,19 +45,23 @@ export class CharMaterial extends THREE.MeshStandardMaterial {
           'float surfaceFade = 1.0 - smoothstep(0.3, 1.5, max(max(fwidth(surfaceP.x), fwidth(surfaceP.y)), fwidth(surfaceP.z)));',
           'float surfaceGrain = sin(surfaceP.x) * sin(surfaceP.y * 1.31) * sin(surfaceP.z * 0.87);',
           'diffuseColor.rgb *= 1.0 + surfaceGrain * vCharacterSurface.z * surfaceFade;',
+          detailColor(),
         ].join('\n'))
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vCharacterSurface.x + surfaceGrain * 0.025 * surfaceFade, 0.28, 1.0);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vCharacterSurface.x + surfaceGrain * 0.025 * surfaceFade + aRough, 0.1, 1.0);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vCharacterSurface.y;')
         .replace('#include <emissivemap_fragment>', [
           '#include <emissivemap_fragment>',
           'totalEmissiveRadiance += diffuseColor.rgb * uSelfLit * (1.0 - vCharacterSurface.y);',
           'float ahoyRim = 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );',
           'totalEmissiveRadiance += uRim * ( ahoyRim * ahoyRim * ahoyRim );',
-        ].join('\n'));
+          detailEmissive(),
+        ].join('\n'))
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + detailNormal())
+        .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(WRAP_TARGET, detailWrap()));
     };
   }
 
-  override customProgramCacheKey(): string { return 'ahoy-char-v3-surfaces'; }
+  override customProgramCacheKey(): string { return 'ahoy-char-v4-skin-cloth-detail'; }
 
   override copy(source: CharMaterial): this {
     super.copy(source);

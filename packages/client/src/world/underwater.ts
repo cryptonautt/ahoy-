@@ -9,6 +9,7 @@ import { SEABED_CHESTS, creaturesNear, groundY, seabedDepth, surfaceCreatures } 
 import type { Quality } from '../state/store';
 import { SeaLife } from './sealife';
 import { waveHeight } from './waves';
+import { acquireDetailTexture, releaseDetailTexture } from './ocean-textures';
 
 /** Creatures drawn at the surface (seen from above the water) per quality. */
 export const SHALLOWS_CAP: Record<Quality, number> = { low: 22, medium: 22, high: 22 }; // Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness).
@@ -23,11 +24,11 @@ const PATCH_HALF = 96;
 const PATCH_CELL = 4;
 const SNAP = 8;
 
-interface QualityCfg { rocks: number; coral: number; grass: number; kelp: number; shafts: number; bubbles: number }
+interface QualityCfg { rocks: number; coral: number; grass: number; kelp: number; shafts: number; bubbles: number; snow?: number }
 const CFG: Record<Quality, QualityCfg> = {
-  low: { rocks: 30, coral: 40, grass: 80, kelp: 12, shafts: 3, bubbles: 30 },
-  medium: { rocks: 60, coral: 90, grass: 180, kelp: 26, shafts: 5, bubbles: 56 },
-  high: { rocks: 90, coral: 150, grass: 300, kelp: 44, shafts: 7, bubbles: 90 },
+  low: { rocks: 30, coral: 40, grass: 80, kelp: 12, shafts: 3, bubbles: 30, snow: 60 },
+  medium: { rocks: 60, coral: 90, grass: 180, kelp: 26, shafts: 5, bubbles: 56, snow: 120 },
+  high: { rocks: 90, coral: 150, grass: 300, kelp: 44, shafts: 7, bubbles: 90, snow: 220 },
 };
 
 /** Small integer hash → [0, 1). */
@@ -79,17 +80,38 @@ export function decorFor(cx: number, cz: number, half: number, cfg: QualityCfg):
 
 const SURFACE_VERT = /* glsl */ `varying vec3 vWorld; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const SURFACE_FRAG = /* glsl */ `
-uniform float uTime; uniform vec3 uCam; uniform vec3 uBright; uniform vec3 uFog;
+uniform float uTime; uniform vec3 uCam; uniform vec3 uBright; uniform vec3 uFog; uniform sampler2D uDetail;
 varying vec3 vWorld;
 void main(){
-  float d = distance(vWorld.xz, uCam.xz);
-  float rip = sin(vWorld.x*0.45 + uTime*1.1) * sin(vWorld.z*0.38 - uTime*0.9) + 0.5*sin(vWorld.x*0.9 - vWorld.z*0.7 + uTime*1.7);
-  vec3 c = mix(uBright * (0.9 + 0.18*rip), uFog, smoothstep(6.0, 140.0, d));
+  vec3 rel = vWorld - uCam;
+  float d = length(rel.xz);
+  vec3 vd = normalize(rel);
+  // Rippling surface slope from the shared detail map (two scales, opposite scroll).
+  vec2 s1 = texture2D(uDetail, vWorld.xz * 0.045 + uTime * vec2(0.012, 0.007)).xy * 2.0 - 1.0;
+  vec2 s2 = texture2D(uDetail, vWorld.xz * 0.16 - uTime * vec2(0.02, -0.015)).xy * 2.0 - 1.0;
+  vec2 sl = (s1 * 0.6 + s2 * 0.35) * (1.0 - smoothstep(20.0, 140.0, d) * 0.7);
+  vec3 n = normalize(vec3(sl.x, 1.0, sl.y));
+  // Snell: air is seen only inside a ~48.6 deg cone (sin(out) = 1.333 * sin(in) < 1); beyond it the surface mirrors the sea.
+  float cosI = clamp(dot(vd, n), 0.0, 1.0);
+  float sinO = 1.3333 * sqrt(1.0 - cosI * cosI);
+  float win = 1.0 - smoothstep(0.9, 1.04, sinO);
+  float rim = smoothstep(0.7, 0.98, sinO) * win;
+  float glint = pow(max(1.0 - sinO * 0.4, 0.0), 2.0);
+  vec3 sky = uBright * (0.85 + 0.35 * glint + 0.25 * (s1.x + s2.y)) + vec3(0.25, 0.3, 0.2) * rim * 0.4;
+  vec3 mirror = uFog * (0.55 + 0.25 * (s2.x + s1.y));
+  vec3 c = mix(mirror, sky, win);
+  c = mix(c, uFog, smoothstep(6.0, 140.0, d));
   gl_FragColor = vec4(c, 1.0);
 }`;
 const SHAFT_FRAG = /* glsl */ `
-uniform float uOpacity; varying vec2 vUv;
-void main(){ float across = 1.0 - abs(vUv.x*2.0-1.0); float down = 1.0 - vUv.y; gl_FragColor = vec4(vec3(0.75,1.0,0.95), uOpacity * across*across * down*down); }`;
+uniform float uOpacity; uniform float uTime; uniform float uSeed; varying vec2 vUv;
+void main(){
+  float across = 1.0 - abs(vUv.x*2.0-1.0);
+  float down = 1.0 - vUv.y;
+  // Soft, flickering streaks inside each shaft instead of one flat wedge.
+  float streak = 0.65 + 0.35 * sin(vUv.x * 23.0 + uSeed * 5.0 + uTime * 0.7) * sin(vUv.x * 9.0 - uSeed + uTime * 0.4 + vUv.y * 3.0);
+  gl_FragColor = vec4(vec3(0.75,1.0,0.95), uOpacity * across*across * down*down * streak);
+}`;
 const SHAFT_VERT = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
 
 export interface UnderwaterFrame {
@@ -138,6 +160,12 @@ export class Underwater {
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private tmpC = new THREE.Color();
+  private detail = acquireDetailTexture();
+  private lightU = { uCausMap: { value: this.detail as THREE.Texture }, uCausT: { value: 0 }, uCausAmt: { value: 1 } };
+  private snow: THREE.Points;
+  private snowPos: Float32Array;
+  private snowCount = 120;
+  private disposed = false;
 
   constructor(private scene: THREE.Scene) {
     this.life = new SeaLife(scene);
@@ -154,7 +182,7 @@ export class Underwater {
 
     this.surfaceMat = new THREE.ShaderMaterial({
       vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
-      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBright: { value: new THREE.Color('#9be8e0') }, uFog: { value: new THREE.Color() } },
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBright: { value: new THREE.Color('#9be8e0') }, uFog: { value: new THREE.Color() }, uDetail: { value: this.detail } },
     });
     this.surface = new THREE.Mesh(new THREE.CircleGeometry(330, 40).rotateX(Math.PI / 2), this.surfaceMat);
     this.surface.frustumCulled = false;
@@ -162,7 +190,7 @@ export class Underwater {
 
     const sg = new THREE.PlaneGeometry(5, 38).translate(0, -19, 0);
     for (let i = 0; i < 7; i++) {
-      const mat = new THREE.ShaderMaterial({ vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uOpacity: { value: 0.12 } } });
+      const mat = new THREE.ShaderMaterial({ vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uOpacity: { value: 0.12 }, uTime: { value: 0 }, uSeed: { value: i * 1.37 } } });
       const s = new THREE.Mesh(sg, mat);
       s.frustumCulled = false;
       s.renderOrder = 5;
@@ -177,6 +205,17 @@ export class Underwater {
     this.bubbles.frustumCulled = false;
     this.group.add(this.bubbles);
 
+    // Marine snow / plankton: drifts with a slow current, wrapped around the diver (no allocation per frame).
+    this.snowPos = new Float32Array(220 * 3);
+    for (let i = 0; i < 220; i++) { this.snowPos[i * 3] = (hash01(i, 1, 91) - 0.5) * 20; this.snowPos[i * 3 + 1] = (hash01(i, 2, 91) - 0.5) * 12; this.snowPos[i * 3 + 2] = (hash01(i, 3, 91) - 0.5) * 20; }
+    const sg2 = new THREE.BufferGeometry();
+    sg2.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
+    this.snow = new THREE.Points(sg2, new THREE.PointsMaterial({ color: '#d8f2ea', size: 0.07, transparent: true, opacity: 0.5, depthWrite: false, sizeAttenuation: true }));
+    this.snow.frustumCulled = false;
+    this.group.add(this.snow);
+
+    this.patchLighting(this.white, false);
+
     const sbGeo = new THREE.BufferGeometry();
     const cells = Math.round((PATCH_HALF * 2) / PATCH_CELL) + 1;
     sbGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cells * cells * 3), 3));
@@ -187,7 +226,9 @@ export class Underwater {
       if ((ix + iz) & 1) idx.push(a, c, b, b, c, d); else idx.push(a, c, d, a, d, b);
     }
     sbGeo.setIndex(idx);
-    this.seabed = new THREE.Mesh(sbGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const sbMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.patchLighting(sbMat, true);
+    this.seabed = new THREE.Mesh(sbGeo, sbMat);
     this.seabed.frustumCulled = false;
     this.seabed.userData.skipAutoShadow = true;
     this.group.add(this.seabed);
@@ -200,6 +241,41 @@ export class Underwater {
     this.chests.traverse(o => { o.userData.skipAutoShadow = true; });
     this.group.add(this.chests);
     scene.add(this.group);
+  }
+
+  /**
+   * Caustics, depth colour absorption (red goes first) and, on the seabed, sand-ripple normals, injected into a lit
+   * material. The uniforms are shared, so one update drives every patched material.
+   */
+  private patchLighting(mat: THREE.MeshLambertMaterial, sand: boolean): void {
+    const U = this.lightU;
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCW;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+  vec4 cwp = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  cwp = instanceMatrix * cwp;
+  #endif
+  vCW = (modelMatrix * cwp).xyz;`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCW; uniform sampler2D uCausMap; uniform float uCausT; uniform float uCausAmt;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float cdep = max(-vCW.y, 0.0);
+  float c1 = texture2D(uCausMap, vCW.xz * 0.11 + uCausT * vec2(0.02, 0.013)).b;
+  float c2 = texture2D(uCausMap, vCW.xz * 0.083 - uCausT * vec2(0.016, -0.021) + 0.5).b;
+  float caus = pow(clamp(c1 * c2 * 2.6, 0.0, 1.5), 1.3) * exp(-cdep * 0.06) * uCausAmt;
+  diffuseColor.rgb *= exp(-cdep * vec3(0.14, 0.045, 0.022)) * (1.0 + caus * 1.6);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  ${sand ? `{
+    vec4 sd = texture2D(uCausMap, vCW.xz * 0.23);
+    float rp = sin(dot(vCW.xz, vec2(0.8, 0.6)) * 3.4 + sd.a * 7.0) * 0.5 + sin(dot(vCW.xz, vec2(-0.3, 0.95)) * 6.1 + sd.b * 4.0) * 0.2;
+    vec2 sl = (sd.xy * 2.0 - 1.0) * 0.9 + vec2(0.8, 0.6) * rp * 0.35;
+    normal = normalize(normal + mat3(viewMatrix) * vec3(sl.x, 0.0, sl.y) * 0.6);
+  }` : ''}`);
+    };
+    mat.customProgramCacheKey = () => (sand ? 'uw-sand' : 'uw-decor');
   }
 
   private buildChests(): void {
@@ -248,6 +324,7 @@ export class Underwater {
     this.dome.position.copy(cam);
     this.surface.position.set(cam.x, 0, cam.z);
     this.surfaceMat.uniforms.uTime.value = f.t;
+    this.lightU.uCausT.value = f.t;
     this.surfaceMat.uniforms.uCam.value.copy(cam);
     (this.surfaceMat.uniforms.uFog.value as THREE.Color).copy(fg.color);
 
@@ -255,6 +332,7 @@ export class Underwater {
     this.updateDecor(cam.x, cam.z, f.t);
     this.updateShafts(cam, f.t);
     this.updateBubbles(cam, f.dt);
+    this.updateSnow(cam, f.dt, f.t);
     this.updateChests(cam, f.t);
     this.life.update(creaturesNear(f.x, f.z, f.worldT, 70), f.worldT, f);
   }
@@ -272,6 +350,8 @@ export class Underwater {
     const cfg = CFG[q];
     this.shafts.forEach((s, i) => { s.visible = i < cfg.shafts; });
     (this.bubbles.geometry as THREE.BufferGeometry).setDrawRange(0, cfg.bubbles);
+    this.snowCount = cfg.snow ?? 120;
+    this.snow.geometry.setDrawRange(0, this.snowCount);
     this.decorKey = '';
     const mk = (geo: THREE.BufferGeometry, n: number, old: THREE.InstancedMesh | null): THREE.InstancedMesh => {
       if (old) { old.removeFromParent(); old.dispose(); }
@@ -361,6 +441,7 @@ export class Underwater {
       const a = i * 2.4 + 0.7, r = 8 + (i % 4) * 7;
       s.position.set(cam.x + Math.cos(a) * r + Math.sin(t * 0.1 + i) * 2, 0, cam.z + Math.sin(a) * r);
       s.rotation.set(0.28, a, 0.12 * Math.sin(t * 0.2 + i));
+      (s.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       (s.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.09 + 0.06 * Math.sin(t * 0.6 + i * 1.9);
     });
   }
@@ -380,6 +461,23 @@ export class Underwater {
     (this.bubbles.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  private updateSnow(cam: THREE.Vector3, dt: number, t: number): void {
+    const p = this.snowPos, n = this.snowCount * 3, W = 20, H = 12;
+    // Slow current plus a gentle sink; each particle wobbles on its own phase.
+    const cx = Math.sin(t * 0.05) * 0.12 + 0.1, cz = Math.cos(t * 0.04) * 0.08;
+    for (let i = 0; i < n; i += 3) {
+      const k = i / 3;
+      p[i]! += (cx + Math.sin(t * 0.6 + k) * 0.03) * dt;
+      p[i + 1]! += (-0.02 + Math.sin(t * 0.4 + k * 1.7) * 0.02) * dt;
+      p[i + 2]! += (cz + Math.cos(t * 0.5 + k * 0.7) * 0.03) * dt;
+      // Wrap into a box around the camera (positions are stored world-space; offsets re-centre when the diver moves).
+      let dx = p[i]! - cam.x, dy = p[i + 1]! - cam.y, dz = p[i + 2]! - cam.z;
+      dx -= Math.floor((dx + W / 2) / W) * W; dz -= Math.floor((dz + W / 2) / W) * W; dy -= Math.floor((dy + H / 2) / H) * H;
+      p[i] = cam.x + dx; p[i + 1] = Math.min(cam.y + dy, -0.5); p[i + 2] = cam.z + dz;
+    }
+    (this.snow.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   private updateChests(cam: THREE.Vector3, t: number): void {
     this.chests.children.forEach((g, i) => {
       const c = g.userData.chest as { x: number; z: number };
@@ -390,9 +488,20 @@ export class Underwater {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.setActive(false);
     this.life.clear();
     this.group.removeFromParent();
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose();
+    });
+    this.white.dispose();
+    for (const g of [this.rockGeo, this.coralGeo, this.grassGeo, this.kelpGeo]) g.dispose();
+    releaseDetailTexture();
   }
 }
 

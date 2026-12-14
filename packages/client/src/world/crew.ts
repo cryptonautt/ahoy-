@@ -613,7 +613,7 @@ export class DeckCrew {
     const own = isOwnFigure(f.spec);
     const key = `${f.spec.look}|${f.spec.role}|${f.spec.owner}|${quality}|${own ? 1 : 0}`;
     if (f.char && f.charKey === key) return true;
-    const referenceId: ReferenceId | 'custom' = useReferenceCast() ? referenceFor(f.spec.role, f.spec.owner, f.spec.look, own) : 'custom';
+    const referenceId: ReferenceId | 'custom' = useReferenceCast() ? referenceForNpc(f.spec.role, f.spec.owner, f.spec.look, f.spec.id, own) : 'custom';
     const ref = referenceId === 'custom' ? undefined : referenceId;
     if (!bodyCached(f.spec.look, f.spec.role, f.spec.owner, quality, ref)) {
       if (buildsThisFrame >= MAX_BODY_BUILDS_PER_FRAME) return !!f.char; // keep the old body (if any) one more frame
