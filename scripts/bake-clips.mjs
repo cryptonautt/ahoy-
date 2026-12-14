@@ -48,6 +48,12 @@ export const SPECS = [
   { id: 'swim', file: 'Swimming.fbx', t0: 0, t1: 4.5333, fps: 20, loop: true, drift: true },
   { id: 'slashOut', file: 'Stable Sword Outward Slash.fbx', t0: 0.35, t1: 1.75, fps: 30, loop: false, impact: 0.9, prop: 'blade' },
   { id: 'slashIn', file: 'Stable Sword Inward Slash.fbx', t0: 0.7, t1: 1.9, fps: 30, loop: false, impact: 1.15, prop: 'blade' },
+  // Great Sword Slash.fbx holds three cuts in a row (blows near 0.8 s, 1.7 s and 2.6 s) and travels forward; the middle one is the third step of the combo.
+  { id: 'slashGreat', file: 'Great Sword Slash.fbx', t0: 1.3, t1: 2.5, fps: 30, loop: false, impact: 1.7, prop: 'blade', drift: true },
+  // Great Sword Casting.fbx: a rising two-handed overhead blow that drops into a kneeling slam (blow at ~2.3 s) and stands again: the combo's heavy fourth step.
+  { id: 'slashSlam', file: 'Great Sword Casting.fbx', t0: 1.8, t1: 4.3, fps: 24, loop: false, impact: 2.3, prop: 'blade' },
+  // The hop (jump.ts / figure.ts jump): Jump.fbx is a standing jump forward; its travel is removed (the body is lifted by the figure's root, see applyClip `grounded`).
+  { id: 'jump', file: 'Jump.fbx', t0: 0, t1: 0.87, fps: 30, loop: false, drift: true },
   { id: 'shoot', file: 'Shooting.fbx', t0: 0.2, t1: 1.17, fps: 30, loop: false, impact: 0.25, prop: 'gun' },
   // Putting a weapon away. `gripNear`: the instant the right hand is nearest that hip joint is the moment the weapon is in (or out of) its
   // sheath; stored as `impact`. Drawing plays the same clip backwards.

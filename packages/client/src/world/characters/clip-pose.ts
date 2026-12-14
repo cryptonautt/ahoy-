@@ -67,6 +67,8 @@ export interface ClipPlay {
   anchorY?: number;
   /** Likewise for the mean forward offset. */
   anchorZ?: number;
+  /** Take out the clip's own rise of the body (pelvis and feet) over its first frame: the caller lifts the whole figure instead (the hop). */
+  grounded?: boolean;
   /** Write the weapon direction (the pose names the prop). */
   prop?: boolean;
 }
@@ -75,9 +77,10 @@ export interface ClipPlay {
  * Pose `P` from clip `id` at `t` seconds. Everything the clip drives is overwritten (pelvis, torso, head, both arms and legs as IK
  * targets); the caller sets props and anything else it wants afterwards.
  */
+const _f0 = new Float64Array(51);
 export function applyClip(P: PoseState, d: BuildDims, id: ClipId, t: number, opt: ClipPlay = {}): void {
   const F = sampleClip(id, t), clip = CLIPS[id];
-  const dy = opt.anchorY !== undefined ? opt.anchorY - (Y.ankle + clip.mean[1] * LEG + HIP_DROP) : 0;
+  const dy = (opt.anchorY !== undefined ? opt.anchorY - (Y.ankle + clip.mean[1] * LEG + HIP_DROP) : 0) - (opt.grounded ? Math.max(0, F[C.hip + 1]! - sampleClip(id, 0, _f0)[C.hip + 1]!) * LEG : 0);
   const dz = opt.anchorZ !== undefined ? opt.anchorZ - clip.mean[2] * LEG : 0;
   _qH.set(F[C.qH]!, F[C.qH + 1]!, F[C.qH + 2]!, F[C.qH + 3]!);
   // The clip's pelvis is the midpoint of the hip joints: put ours there, then back up to the pelvis bone along the pelvis' own up axis.

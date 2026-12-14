@@ -4,11 +4,11 @@ import { WRAITH_TUNING } from './combat/enemies.js';
 import { makeRng } from './combat/rules.js';
 import { groundY, islandById, islandRel, landAt } from './islands.js';
 import { pierOf } from './docking.js';
-import { cavesOf } from './caves.js';
+import { cavesOf, caveDepth } from './caves.js';
 import { pushOutOfStructures } from './settlements.js';
 import { WHISPER_ISLAND_ID, altarCave } from './whisper-lair.js';
 
-export type WraithRole = 'roamer' | 'guard';
+export type WraithRole = 'roamer' | 'guard' | 'cave';
 export interface WraithSpawnPlan {
   id: string; role: WraithRole; x: number; z: number; heading: number;
   /** Roaming radius around home while idle, and the leash beyond which a target is dropped. */
@@ -82,6 +82,24 @@ export function wraithSpawnPlan(): WraithSpawnPlan[] {
       if (!okSpot(x, z, sep)) continue;
       out.push({ id: `wraith:roam:${i}`, role: 'roamer', x, z, heading: rng() * Math.PI * 2, wander: T.roamers.wander, leash: T.roamers.leash, respawnSec: T.roamers.respawnSec });
       placed = true;
+    }
+  }
+  // Cave ghosts: inside the altar cave, on the wide chambers of the way in (interior metres), clear of the boss arena.
+  const cave = altarCave();
+  if (cave) {
+    const arena = cave.arena;
+    const nodes = cave.main.filter((n, i) => i >= 1 && cave.nodes[n]!.r >= 5 && (!arena || Math.hypot(cave.nodes[n]!.x - arena.x, cave.nodes[n]!.z - arena.z) > arena.r + 30));
+    const placed: { x: number; z: number }[] = [];
+    for (let i = 0; i < T.cave.count && nodes.length; i++) {
+      const nd = cave.nodes[nodes[i % nodes.length]!]!;
+      let x = nd.x, z = nd.z;
+      for (let k = 0; k < 30; k++) {
+        const a = rng() * Math.PI * 2, d = nd.r * (0.15 + rng() * 0.45);
+        x = nd.x + Math.cos(a) * d; z = nd.z + Math.sin(a) * d;
+        if (caveDepth(cave, x, z).d > 2 && !placed.some(p => Math.hypot(p.x - x, p.z - z) < T.cave.minSeparation)) break;
+      }
+      placed.push({ x, z });
+      out.push({ id: `wraith:cave:${i}`, role: 'cave', x, z, heading: rng() * Math.PI * 2, wander: T.cave.wander, leash: T.cave.leash, respawnSec: T.cave.respawnSec });
     }
   }
   return out;

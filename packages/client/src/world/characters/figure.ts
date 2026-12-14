@@ -914,7 +914,7 @@ export class CharacterFigure implements Character {
 /** Length (s) of the captured draw / put-away, per weapon kind. */
 const DRAW_ANIM_SEC = { sword: { draw: 0.8, sheathe: 1.2 }, gun: { draw: 0.8, sheathe: 0.9 } } as const;
 /** The hop: seconds, and metres gained at the top. */
-const JUMP_SEC = 0.78, JUMP_HEIGHT = 0.62;
+const JUMP_SEC = 0.78, JUMP_HEIGHT = 0.75;
 /** Seconds to draw / sheathe a carried weapon. */
 const DRAW_SEC = 0.22;
 /** Props that are weapons (the carried-weapon override replaces these; tools such as the hammer are left alone). */

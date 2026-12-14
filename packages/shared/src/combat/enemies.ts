@@ -63,17 +63,27 @@ const P = (sight: number, hear: number, reactSec = 0.6, fov = 2.2, loseSec = 6):
  * shorten windupSec, widen sight / leash, add spawns. The preview values are deliberately gentle.
  */
 export const WRAITH_TUNING = {
-  hp: 14, armor: 0, poise: 1,
+  hp: 8, armor: 0, poise: 1,
   /** Slow drift while roaming / returning, and while chasing (both below a walking player). */
   moveSpeed: 0.9, chaseSpeed: 1.8,
   sightRange: 13, hearRange: 8, reactSec: 0.8, fov: 2.6, loseSec: 3,
   /** The hand swing: a wide, readable melee arc. */
-  swing: { windupSec: 0.9, activeSec: 0.2, recoverSec: 1.2, reach: 2, halfArc: 0.9, damage: 4, staggerPower: 1, knockback: 0.3, parryable: true },
+  swing: { windupSec: 0.9, activeSec: 0.2, recoverSec: 1.2, reach: 2, halfArc: 0.9, damage: 3, staggerPower: 1, knockback: 0.3, parryable: true },
+  /**
+   * Strength tiers. The base numbers above (hp / swing) are the ROAMERS: the stray ghosts across the island, one or two hits from any weapon.
+   * `guard` = the plaza in front of the cave mouth: several times tougher and hitting harder. `cave` = inside the Empress's cave: the toughest.
+   */
+  tiers: {
+    guard: { hp: 60, armor: 0.15, poise: 6, damage: 8, sightRange: 15 },
+    cave: { hp: 110, armor: 0.25, poise: 10, damage: 11, sightRange: 16 },
+  },
   lootTable: 'enemy.rumour_wraith',
   /** Roaming ghosts: how many, how far they drift from home, how far they may be kited, and how long until they come back. */
   roamers: { count: 16, wander: 8, leash: 22, respawnSec: 75, minSeparation: 20 },
   /** Guards on the summit plaza in front of the cave mouth. */
   guards: { count: 6, wander: 4, leash: 12, respawnSec: 90, ringRadius: 6 },
+  /** Ghosts inside the altar cave (on the chambers of the way in, clear of the boss arena). */
+  cave: { count: 6, wander: 5, leash: 14, respawnSec: 120, minSeparation: 4.5 },
   /** Roamers keep at least this far (m) from the pier / landing point and from any cave mouth. */
   safeFromLanding: 14, safeFromCaves: 8,
   /** Stay off the very edge of the island (fraction of the shoreline radius). */
@@ -90,14 +100,14 @@ export const WRAITH_TUNING = {
  */
 export const HUSHWATER_TUNING = {
   croc: {
-    hp: 40, armor: 0.1, poise: 6, moveSpeed: 1.4, chaseSpeed: 5.2,
+    hp: 22, armor: 0, poise: 3, moveSpeed: 1.4, chaseSpeed: 5.2,
     sightRange: 7, hearRange: 6, pursueRange: 10, giveUpRange: 16, reactSec: 0.5, fov: 3, loseSec: 3.5,
-    bite: { windupSec: 0.45, activeSec: 0.2, recoverSec: 0.8, reach: 1.6, halfArc: 0.7, damage: 9, staggerPower: 2, knockback: 0.4, parryable: true },
-    deathRoll: { windupSec: 0.8, activeSec: 0.4, recoverSec: 1.2, reach: 3.2, minDist: 1.8, halfArc: 0.6, damage: 13, staggerPower: 4, knockback: 1.2, parryable: true },
+    bite: { windupSec: 0.45, activeSec: 0.2, recoverSec: 0.8, reach: 1.6, halfArc: 0.7, damage: 5, staggerPower: 2, knockback: 0.4, parryable: true },
+    deathRoll: { windupSec: 0.8, activeSec: 0.4, recoverSec: 1.2, reach: 3.2, minDist: 1.8, halfArc: 0.6, damage: 7, staggerPower: 4, knockback: 1.2, parryable: true },
     lootTable: 'enemy.hushwater_croc', scale: 1,
   },
   guard: {
-    hp: 140, armor: 0.25, poise: 14, moveSpeed: 1.3, chaseSpeed: 3.6,
+    hp: 300, armor: 0.3, poise: 16, moveSpeed: 1.3, chaseSpeed: 3.6,
     sightRange: 16, hearRange: 10, reactSec: 0.9, fov: 2.4, loseSec: 5, callRadius: 12, wander: 3,
     overheadSlam: { windupSec: 1.1, activeSec: 0.25, recoverSec: 1.3, reach: 2.8, halfArc: 0.7, damage: 16, staggerPower: 10, knockback: 2.5, parryable: false },
     /** Wide arc; chains into the backhand when the target is still within `chainWithin` m afterwards. */
@@ -126,14 +136,14 @@ export const PRIMATE_TUNING = {
   /** Idle roaming radius round home, and the leash beyond which a target is dropped. */
   wander: 6, leash: 16, respawnSec: 90,
   chimp: {
-    hp: 30, armor: 0, poise: 3, moveSpeed: 1.5, chaseSpeed: 4.6, sightRange: 8, hearRange: 6, reactSec: 0.7, fov: 3, loseSec: 3.5, callRadius: 10,
-    grab: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 3, staggerPower: 2, knockback: 0.6, parryable: true, weight: 3, maxDist: 2.6 },
+    hp: 16, armor: 0, poise: 2, moveSpeed: 1.5, chaseSpeed: 4.6, sightRange: 8, hearRange: 6, reactSec: 0.7, fov: 3, loseSec: 3.5, callRadius: 10,
+    grab: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 2, staggerPower: 2, knockback: 0.6, parryable: true, weight: 3, maxDist: 2.6 },
     /** Leaping tackle: springs from 2.8..5.5 m, flies about 4.5 m in an arc and bowls the target over. Cannot be parried, only dodged. */
-    leap: { windupSec: 0.8, activeSec: 0.38, recoverSec: 1.3, reach: 4.5, halfArc: 0.55, damage: 4, staggerPower: 4, knockback: 2.2, parryable: false, weight: 2, minDist: 2.8, maxDist: 5.5 },
+    leap: { windupSec: 0.8, activeSec: 0.38, recoverSec: 1.3, reach: 4.5, halfArc: 0.55, damage: 3, staggerPower: 4, knockback: 2.2, parryable: false, weight: 2, minDist: 2.8, maxDist: 5.5 },
     lootTable: 'enemy.chimp', scale: 1,
   },
   gorilla: {
-    hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, sightRange: 9, hearRange: 7, reactSec: 0.9, fov: 3, loseSec: 4, callRadius: 12,
+    hp: 200, armor: 0.2, poise: 12, moveSpeed: 1.3, chaseSpeed: 3.8, sightRange: 9, hearRange: 7, reactSec: 0.9, fov: 3, loseSec: 4, callRadius: 12,
     grab: { windupSec: 0.9, activeSec: 0.25, recoverSec: 1.2, reach: 2.0, halfArc: 0.9, damage: 5, staggerPower: 3, knockback: 1.2, parryable: true, weight: 3 },
     /** Double-fist ground pound: only picked inside `poundWithin` m, one time in four (weight 1 against the grab's 3). */
     pound: { windupSec: 1.1, activeSec: 0.25, recoverSec: 1.4, reach: 2.2, halfArc: 1.0, damage: 6, staggerPower: 5, knockback: 1.8, parryable: false, weight: 1 },
@@ -146,7 +156,7 @@ export const PRIMATE_TUNING = {
   },
   /** The troop leader: a gorilla with more hp and a little more bite. */
   silverback: {
-    hp: 140, armor: 0.2, poise: 10, damageMult: 1.3, callRadius: 18, chargeKnockback: 4.2, lootTable: 'enemy.gorilla', scale: 1.75,
+    hp: 340, armor: 0.3, poise: 16, damageMult: 1.3, callRadius: 18, chargeKnockback: 4.2, lootTable: 'enemy.gorilla', scale: 1.75,
   },
   /** Where they live (shared/primate-spawns.ts): per island, one chimp troop and one gorilla family (a silverback and `gorillas` more). */
   spawns: {
@@ -171,20 +181,20 @@ export const WOLF_TUNING = {
   pursue: { keepRange: 10, giveUpRange: 18 },
   wander: 7, leash: 22, respawnSec: 120,
   lesser: {
-    hp: 45, armor: 0, poise: 4, moveSpeed: 1.8, chaseSpeed: 5.8, sightRange: 14, hearRange: 10, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 14, scale: 1.7, bodyRadius: 1.0,
-    bite: { windupSec: 0.6, activeSec: 0.25, recoverSec: 0.9, reach: 2.6, halfArc: 0.7, damage: 4, staggerPower: 2, knockback: 0.8, parryable: true, weight: 3, maxDist: 3.4 },
-    lunge: { windupSec: 0.8, activeSec: 0.4, recoverSec: 1.3, reach: 5.5, halfArc: 0.5, damage: 5, staggerPower: 4, knockback: 2.0, parryable: false, weight: 2, minDist: 3.4, maxDist: 7 },
+    hp: 24, armor: 0, poise: 3, moveSpeed: 1.8, chaseSpeed: 5.8, sightRange: 14, hearRange: 10, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 14, scale: 1.7, bodyRadius: 1.0,
+    bite: { windupSec: 0.6, activeSec: 0.25, recoverSec: 0.9, reach: 2.6, halfArc: 0.7, damage: 3, staggerPower: 2, knockback: 0.8, parryable: true, weight: 3, maxDist: 3.4 },
+    lunge: { windupSec: 0.8, activeSec: 0.4, recoverSec: 1.3, reach: 5.5, halfArc: 0.5, damage: 4, staggerPower: 4, knockback: 2.0, parryable: false, weight: 2, minDist: 3.4, maxDist: 7 },
     lootTable: 'enemy.wolf',
   },
   alpha: {
-    hp: 80, armor: 0.1, poise: 8, moveSpeed: 1.8, chaseSpeed: 6.2, sightRange: 16, hearRange: 12, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 18, scale: 2.1, bodyRadius: 1.3,
+    hp: 170, armor: 0.2, poise: 12, moveSpeed: 1.8, chaseSpeed: 6.2, sightRange: 16, hearRange: 12, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 18, scale: 2.1, bodyRadius: 1.3,
     bite: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.0, reach: 3.2, halfArc: 0.75, damage: 6, staggerPower: 3, knockback: 1.2, parryable: true, weight: 3, maxDist: 4.2 },
     lunge: { windupSec: 0.9, activeSec: 0.42, recoverSec: 1.4, reach: 6.5, halfArc: 0.5, damage: 8, staggerPower: 5, knockback: 2.6, parryable: false, weight: 2, minDist: 4.2, maxDist: 8.5 },
     lootTable: 'enemy.wolf',
   },
   /** The pack leader: far bigger and tougher; a long, slow-to-start lunge and a bite that can be parried. */
   boss: {
-    hp: 320, armor: 0.25, poise: 20, moveSpeed: 1.6, chaseSpeed: 5.4, sightRange: 20, hearRange: 14, reactSec: 0.8, fov: 3.4, loseSec: 6, callRadius: 26, scale: 3.5, bodyRadius: 2.2,
+    hp: 560, armor: 0.3, poise: 22, moveSpeed: 1.6, chaseSpeed: 5.4, sightRange: 20, hearRange: 14, reactSec: 0.8, fov: 3.4, loseSec: 6, callRadius: 26, scale: 3.5, bodyRadius: 2.2,
     bite: { windupSec: 0.85, activeSec: 0.3, recoverSec: 1.2, reach: 5.0, halfArc: 0.8, damage: 12, staggerPower: 6, knockback: 2.2, parryable: true, weight: 3, maxDist: 6.5 },
     lunge: { windupSec: 1.05, activeSec: 0.5, recoverSec: 1.8, reach: 10, halfArc: 0.5, damage: 15, staggerPower: 8, knockback: 3.6, parryable: false, weight: 2, minDist: 6.5, maxDist: 12 },
     lootTable: 'enemy.wolf_leader',
@@ -274,6 +284,14 @@ export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
   boar: { id: 'boar', name: 'Wild Boar', hp: 38, armor: 0, poise: 4, moveSpeed: 1.1, chaseSpeed: 4.6, perception: P(5, 6, 0.6, 2.2, 5), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.boar',
     attacks: [A({ id: 'gore', kind: 'melee', windupSec: 0.6, recoverSec: 1, reach: 1.5, halfArc: 0.6, damage: 10, staggerPower: 4, knockback: 1.2 })], kit: { build: 1, scale: 0.8, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'boar' }, xpTier: 1 },
 };
+
+/** Spawn variant for one Whisper Steps ghost tier (WRAITH_TUNING.tiers): roamers use the base wraith; guards and cave ghosts get more hp / armor / damage. */
+export function wraithVariant(role: 'roamer' | 'guard' | 'cave', wander?: number): Partial<EnemyDef> {
+  const base = ENEMIES.wraith, v: Partial<EnemyDef> = wander ? { wander } : {};
+  if (role === 'roamer') return v;
+  const t = WRAITH_TUNING.tiers[role];
+  return { ...v, hp: t.hp, armor: t.armor, poise: t.poise, perception: { ...base.perception, sightRange: t.sightRange }, attacks: base.attacks.map(a => ({ ...a, damage: t.damage })) };
+}
 
 export const getEnemy = (id: EnemyArchetypeId): EnemyDef | undefined => ENEMIES[id];
 /** Per-island tuning: shallow-merge numeric overrides onto an archetype (id kept). */

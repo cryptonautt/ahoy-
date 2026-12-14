@@ -17,7 +17,7 @@ import { PALETTE } from './palette';
 import type { ShipVisual } from './ships';
 import { waveHeight } from './waves';
 import { OwnWalkPredictor, type WalkIntent } from './walk-predict';
-import { cavePush, limitClimb, pushOutOfStructures } from '@ahoy/shared';
+import { cavePush, limitClimb, lowRockAhead, pushOutOfStructures } from '@ahoy/shared';
 import { clearPlayer, publishPlayer, pushOutOfAnimals } from './animal-solids';
 
 const SNAP_DIST = 40;
@@ -267,6 +267,8 @@ export class SwimmerLayer {
         x = q.x; z = q.z;
         publishPlayer(x, z);
         const len = Math.hypot(walk.dx, walk.dz);
+        // Low rocks are no obstacle (shared HOP_MAX_H): walking at one makes the figure hop it (the Jump.fbx clip), no button needed.
+        if (len > 1e-6 && this.predict.speed > 0.8 && e.fig.jumpLift() === 0 && lowRockAhead(x, z, walk.dx, walk.dz, 0.5 + this.predict.speed * 0.3)) e.fig.jump();
         const v = walk.sprint !== undefined ? this.predict.speed : len > 1e-6 ? walk.speed * Math.min(1, len) : 0;
         e.speed += (v - e.speed) * (1 - Math.exp(-c.dt * 12));
         if (len > 1e-6) e.facing += wrap(Math.atan2(walk.dx, walk.dz) - e.facing) * (1 - Math.exp(-c.dt * OWN_TURN_RATE));

@@ -2,7 +2,7 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
-  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
+  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, wraithVariant, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
   CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
@@ -94,7 +94,7 @@ export class IslandMod {
 
   /** Whisper Steps' ghosts: roamers across the island and guards on the summit plaza (plan + numbers: shared wraith-spawns.ts / WRAITH_TUNING). */
   private armWraiths(): void {
-    for (const w of wraithSpawnPlan()) this.combat.spawn({ id: w.id, archetype: 'wraith', x: w.x, z: w.z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: { wander: w.wander } });
+    for (const w of wraithSpawnPlan()) this.combat.spawn({ id: w.id, archetype: 'wraith', x: w.x, z: w.z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: wraithVariant(w.role, w.wander) });
   }
 
   /**

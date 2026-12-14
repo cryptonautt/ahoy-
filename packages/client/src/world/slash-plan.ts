@@ -34,8 +34,8 @@ export function slashStyle(comboIndex: number, comboLength: number, tier: number
   const fin = step === 2;
   return {
     step, core: STEP_COLORS[step][0], edge: STEP_COLORS[step][1],
-    width: (fin ? 1.35 : 1) * (1 + 0.07 * (t - 1)), alpha: Math.min(1, (fin ? 0.95 : 0.8) + 0.04 * (t - 1)),
-    life: fin ? 0.25 : 0.19 + 0.005 * t, sparks: fin ? 14 : 6,
+    width: (fin ? 1.6 : 1.3) * (1 + 0.07 * (t - 1)), alpha: Math.min(1, (fin ? 1 : 0.92) + 0.04 * (t - 1)),
+    life: fin ? 0.26 : 0.22 + 0.005 * t, sparks: fin ? 16 : 8,
   };
 }
 

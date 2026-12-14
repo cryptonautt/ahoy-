@@ -98,10 +98,13 @@ describe('the jump', () => {
     let peak = 0; for (let i = 0; i <= 100; i++) peak = Math.max(peak, jumpArc(i / 100)); expect(peak).toBeLessThanOrEqual(1 + 1e-9);
   });
   it('crouches before the push and again on landing, with the feet off the ground in between', () => {
-    const y = (u: number) => at('jump', { T: u * POSE_LOOP.jump }).hipsPos.y, foot = (u: number) => at('jump', { T: u * POSE_LOOP.jump }).legL.target.y;
+    const y = (u: number) => at('jump', { T: u * POSE_LOOP.jump, mocap: false }).hipsPos.y, foot = (u: number) => at('jump', { T: u * POSE_LOOP.jump, mocap: false }).legL.target.y;
     expect(y(0.18)).toBeLessThan(y(0) - 0.1); expect(y(0.5)).toBeGreaterThan(y(0.18) + 0.1); expect(y(0.78)).toBeLessThan(y(0.5) - 0.05);
     expect(foot(0.5)).toBeGreaterThan(Y.ankle + 0.05); expect(foot(0)).toBeCloseTo(Y.ankle, 3); expect(foot(1)).toBeCloseTo(Y.ankle, 2);
-    expect(at('jump', { T: 0 }).hipsPos.y).toBeCloseTo(Y.hips - 0.01, 3);
+    expect(at('jump', { T: 0, mocap: false }).hipsPos.y).toBeCloseTo(Y.hips - 0.01, 3);
+  });
+  it('the captured jump (Jump.fbx) is finite, stays on the figure (the root does the lifting) and tucks the feet in the air', () => {
+    for (let i = 0; i <= 30; i++) { const P = at('jump', { T: i / 30 * POSE_LOOP.jump, mocap: true }); expect([...P.hipsPos.toArray(), P.legL.target.y, P.legR.target.y].every(Number.isFinite)).toBe(true); expect(P.hipsPos.y).toBeLessThan(Y.hips + 0.12); }
   });
   it('is finite and starts and ends in the standing pose on every build', () => {
     for (const v of [0, 1, 2] as const) {

@@ -17,17 +17,17 @@ describe('primate archetypes', () => {
   });
   it('chimp: small, quick, a readable grab and a leaping tackle', () => {
     const c = ENEMIES.chimp!;
-    expect(c).toMatchObject({ hp: 30, armor: 0, poise: 3, moveSpeed: 1.5, chaseSpeed: 4.6, callRadius: 10, wander: 6 });
+    expect(c).toMatchObject({ hp: 16, armor: 0, poise: 2, moveSpeed: 1.5, chaseSpeed: 4.6, callRadius: 10, wander: 6 });
     expect(c.perception).toMatchObject({ sightRange: 8, hearRange: 6, reactSec: 0.7, loseSec: 3.5 });
     expect(c.kit.animal).toBe('chimp'); expect(c.kit.variant).toBeUndefined();
     expect(c.attacks.map(a => a.id)).toEqual(['grab', 'leap']);
     const leap = c.attacks[1]!;
     expect(leap).toMatchObject({ kind: 'pounce', parryable: false, minDist: 2.8 }); expect(leap.minDist).toBeGreaterThan(c.attacks[0]!.maxDist);
-    expect(c.attacks[0]).toMatchObject({ id: 'grab', kind: 'melee', windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 3, staggerPower: 2, knockback: 0.6, parryable: true });
+    expect(c.attacks[0]).toMatchObject({ id: 'grab', kind: 'melee', windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 2, staggerPower: 2, knockback: 0.6, parryable: true });
   });
   it('gorilla: bigger, with a grab, a rarer close-range ground pound and a long barrel charge', () => {
     const g = ENEMIES.gorilla!;
-    expect(g).toMatchObject({ hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, callRadius: 12 });
+    expect(g).toMatchObject({ hp: 200, armor: 0.2, poise: 12, moveSpeed: 1.3, chaseSpeed: 3.8, callRadius: 12 });
     expect(g.perception).toMatchObject({ sightRange: 9, hearRange: 7, reactSec: 0.9, loseSec: 4 });
     expect(g.kit.animal).toBe('gorilla'); expect(g.kit.scale).toBeGreaterThan(ENEMIES.chimp!.kit.scale);
     const grab = g.attacks.find(a => a.id === 'grab')!, pound = g.attacks.find(a => a.id === 'pound')!;
@@ -39,7 +39,7 @@ describe('primate archetypes', () => {
   });
   it('silverback: a gorilla with more hp, a bit more damage and a variant for the client', () => {
     const s = ENEMIES.silverback!, g = ENEMIES.gorilla!;
-    expect(s.hp).toBe(140); expect(s.hp).toBeGreaterThan(g.hp);
+    expect(s.hp).toBe(340); expect(s.hp).toBeGreaterThan(g.hp);
     expect(s.kit).toMatchObject({ animal: 'gorilla', variant: 'silverback' }); expect(s.kit.scale).toBeGreaterThan(g.kit.scale);
     expect(s.attacks.find(a => a.id === 'grab')!.damage).toBeGreaterThan(g.attacks.find(a => a.id === 'grab')!.damage);
   });

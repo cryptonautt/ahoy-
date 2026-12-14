@@ -16,7 +16,7 @@ describe('croc archetype', () => {
   it('is valid and registered', () => { expect(validateEnemy(c)).toEqual([]); expect(validateEnemyTable()).toEqual([]); expect(ENEMY_ARCHETYPES).toContain('croc'); });
   it('is a four-legged ambush predator with the asked numbers', () => {
     expect(c.kit.animal).toBe('croc');
-    expect([c.hp, c.armor, c.poise]).toEqual([40, 0.1, 6]);
+    expect([c.hp, c.armor, c.poise]).toEqual([22, 0, 3]);
     expect(c.perception.sightRange).toBe(7); expect(c.perception.hearRange).toBe(6); expect(c.perception.loseSec).toBe(3.5);
     expect(c.pursue).toEqual({ keepRange: 10, giveUpRange: 16 });
     expect(c.chaseSpeed).toBe(5.2); expect(c.chaseSpeed).toBeGreaterThan(2.5); expect(c.chaseSpeed).toBeLessThan(7.5);   // faster than a walk, slower than a run
@@ -24,8 +24,8 @@ describe('croc archetype', () => {
   });
   it('has a bite and a death roll', () => {
     const bite = c.attacks.find(a => a.id === 'bite')!, roll = c.attacks.find(a => a.id === 'death_roll')!;
-    expect(bite).toMatchObject({ kind: 'melee', windupSec: 0.45, reach: 1.6, halfArc: 0.7, damage: 9, recoverSec: 0.8 });
-    expect(roll).toMatchObject({ kind: 'pounce', windupSec: 0.8, damage: 13, knockback: 1.2 });
+    expect(bite).toMatchObject({ kind: 'melee', windupSec: 0.45, reach: 1.6, halfArc: 0.7, damage: 5, recoverSec: 0.8 });
+    expect(roll).toMatchObject({ kind: 'pounce', windupSec: 0.8, damage: 7, knockback: 1.2 });
     expect(roll.minDist).toBeGreaterThan(bite.reach);
   });
   it('wakes at 7 m, chases while the player stays within ~10 m and gives up past 16 m', () => {
@@ -59,7 +59,7 @@ describe('croc_brute (the Killer Croc guard)', () => {
   it('is valid, upright and lumbering', () => {
     expect(validateEnemy(b)).toEqual([]); expect(ENEMY_ARCHETYPES).toContain('croc_brute');
     expect(b.kit.animal).toBe('killer_croc');
-    expect([b.hp, b.armor, b.poise, b.moveSpeed, b.chaseSpeed]).toEqual([140, 0.25, 14, 1.3, 3.6]);
+    expect([b.hp, b.armor, b.poise, b.moveSpeed, b.chaseSpeed]).toEqual([300, 0.3, 16, 1.3, 3.6]);
     expect(b.chaseSpeed).toBeLessThan(7.5);
     expect(b.perception.sightRange).toBe(16); expect(b.callRadius).toBe(12); expect(b.blockChance).toBe(0); expect(b.flanks).toBe(false);
     expect(LOOT_BY_ID.get(b.lootTable)?.source).toBe('enemy'); expect(b.lootTable).toBe('enemy.hushwater_croc_guard');

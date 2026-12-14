@@ -93,7 +93,7 @@ describe('clip poses (players)', () => {
   });
   it('slash: the hand is fast through the blow, with the blade out in front; consecutive cuts alternate', () => {
     const speed = (u: number, combo: number) => { const a = at('slash', (u - 0.01) * POSE_LOOP.slash, { combo }), b = at('slash', (u + 0.01) * POSE_LOOP.slash, { combo }); return a.armR.target.distanceTo(b.armR.target) / 0.02; };
-    for (const combo of [0, 1]) {
+    for (const combo of [0, 1, 2, 3]) {
       const hit = speed(IMPACT_U.slash, combo);
       expect(hit, `combo ${combo}`).toBeGreaterThan(speed(0.05, combo) * 1.3);
       expect(hit).toBeGreaterThan(speed(0.95, combo) * 1.3);
@@ -101,7 +101,8 @@ describe('clip poses (players)', () => {
     const out = at('slash', 0.4, { combo: 0 }), inn = at('slash', 0.4, { combo: 1 });
     expect(out.propR).toBe('cutlass');
     expect(out.propDir.distanceTo(inn.propDir)).toBeGreaterThan(0.3);
-    expect(at('slash', 0.4, { combo: 2 }).propDir.distanceTo(out.propDir)).toBeLessThan(1e-9);
+    expect(at('slash', 0.4, { combo: 4 }).propDir.distanceTo(out.propDir)).toBeLessThan(1e-9);   // the chain wraps after four
+    for (const combo of [2, 3]) expect(at('slash', 0.4, { combo }).propDir.distanceTo(out.propDir), `combo ${combo}`).toBeGreaterThan(0.05);   // great slash and slam are their own cuts
     expect(out.propDir.z).toBeGreaterThan(0.5);      // the outward cut meets the target with the blade pointing forward
   });
   it('the dagger family keeps its own stab; the sword clip is for the cutlass slash', () => {

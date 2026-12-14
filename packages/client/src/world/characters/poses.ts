@@ -255,6 +255,7 @@ export const jumpArc = (u: number): number => { const s = (u - JUMP_AIR.from) / 
 function jump(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
   const u = frac(c.T / POSE_LOOP.jump);
+  if (c.mocap) { applyClip(P, d, 'jump', u * CLIPS.jump.duration, { grounded: true }); return; }   // Jump.fbx; the root is lifted by figure.jumpLift
   const wind = ss(u / 0.2) * (1 - ss((u - 0.2) / 0.05));                  // sink into the legs before the push
   const land = ss((u - 0.72) / 0.06) * (1 - ss((u - 0.8) / 0.2));         // take the landing in the knees
   const crouch = Math.max(wind, 0.9 * land);
@@ -1005,12 +1006,15 @@ function parry(P: PoseState, c: PoseCtx): void {
   aimDir(P.propDir, P.propUp, 0.45 - 1.5 * k, 1.15 - 0.55 * k);
   P.spine.y += -0.35 * k; P.hips.y += -0.1 * k; P.head.y += 0.3 * k;
 }
+/** The motion-captured cuts of a sword chain, by combo index: outward, inward, the forward great slash, then the kneeling slam (it wraps after the fourth). */
+export const SLASH_COMBO: readonly ClipId[] = ['slashOut', 'slashIn', 'slashGreat', 'slashSlam'];
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
   const u = frac(c.T / POSE_LOOP.slash);
   if (c.mocapCombat ?? c.mocap) {
     // Motion-captured cut, alternating outward / inward; its blow is placed at the shared impact phase so the visible hit lands with the server's.
-    applyClip(P, d, (c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', oneShotTime((c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', u, IMPACT_U.slash), { prop: true });
+    const id = SLASH_COMBO[(c.combo ?? 0) % SLASH_COMBO.length]!;
+    applyClip(P, d, id, oneShotTime(id, u, IMPACT_U.slash), { prop: true });
     weaponProp(P, c, 'cutlass');
     return;
   }

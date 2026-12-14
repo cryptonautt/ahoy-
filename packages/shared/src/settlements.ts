@@ -710,6 +710,30 @@ const SOLID: ReadonlySet<BuildingKind> = new Set(['house', 'longhouse', 'tavern'
 let recessProbe: ((x: number, z: number) => boolean) | null = null;
 export function setRecessProbe(fn: ((x: number, z: number) => boolean) | null): void { recessProbe = fn; }
 
+/** Rocks up to this high (m) are not obstacles: a walker steps over them, and the player's figure hops. Anything taller blocks. */
+export const HOP_MAX_H = 0.7;
+
+/**
+ * The nearest low rock (see HOP_MAX_H) in front of a walker at (x, z) heading (dx, dz): within `ahead` m along the heading and no more than half its footprint
+ * off to the side. The client starts the hop when this finds one. null when the way is clear.
+ */
+export function lowRockAhead(x: number, z: number, dx: number, dz: number, ahead = 1.5): { x: number; z: number; h: number; dist: number } | null {
+  const len = Math.hypot(dx, dz); if (len < 1e-6) return null;
+  const ux = dx / len, uz = dz / len;
+  let best: { x: number; z: number; h: number; dist: number } | null = null;
+  for (const def of ISLANDS) {
+    if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
+    for (const k of islandLayout(def).rocks) {
+      if (!k.solid || k.h > HOP_MAX_H) continue;
+      const rx = k.x - x, rz = k.z - z, along = rx * ux + rz * uz, side = Math.abs(rx * uz - rz * ux), r = rockSolidR(k);
+      if (along < -r || along - r > ahead || side > r + 0.35) continue;
+      const dist = Math.max(0, along - r);
+      if (!best || dist < best.dist) best = { x: k.x, z: k.z, h: k.h, dist };
+    }
+  }
+  return best;
+}
+
 /**
  * Push a walker of the given body radius out of any building footprint or tree trunk. Returns the corrected position and
  * whether anything was in the way. Buildings are oriented rectangles; trees are circles.
@@ -757,7 +781,7 @@ export function pushOutOfStructures(x: number, z: number, radius = 0.5): { x: nu
         }
       }
       for (const k of hollow ? [] : lay.rocks) {
-        if (!k.solid) continue;
+        if (!k.solid || k.h <= HOP_MAX_H) continue;     // a low rock is stepped over (the figure hops it, see lowRockAhead)
         const dx = x - k.x, dz = z - k.z;
         if (Math.abs(dx) > k.r + radius + 0.5 || Math.abs(dz) > k.r + radius + 0.5) continue;
         const r = rockSolidR(k) + radius, d = Math.hypot(dx, dz);

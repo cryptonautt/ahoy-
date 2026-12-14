@@ -57,8 +57,8 @@ describe('primates in combat', () => {
     expect(tels.some(t => t.attackId === 'pound')).toBe(true); expect(tels.some(t => t.attackId === 'grab')).toBe(true);
     expect(tels.filter(t => t.attackId === 'grab').length).toBeGreaterThan(tels.filter(t => t.attackId === 'pound').length);
     expect(c.enemy('gorilla:i:0')!.def.attacks.find(a => a.id === 'pound')!.parryable).toBe(false);
-    expect(c.enemy('gorilla:i:0')!.def.hp).toBe(90);
-    spawn(c, 'silverback:i:0', 'silverback'); expect(c.enemy('silverback:i:0')!.def.hp).toBe(140);
+    expect(c.enemy('gorilla:i:0')!.def.hp).toBe(200);
+    spawn(c, 'silverback:i:0', 'silverback'); expect(c.enemy('silverback:i:0')!.def.hp).toBe(340);
   });
   it('a chimp that is 4 m away springs at the player: a leaping tackle that carries it forward and can be dodged by stepping aside', () => {
     const f = host(); const c = new CombatSystem(f.h, 11); f.add('p', 0, 4); spawn(c, 'chimp:i:0', 'chimp');
