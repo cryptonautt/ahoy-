@@ -9,6 +9,7 @@ import type { Snapshot, Store } from '../state/store';
 import { Bar, button, fmtInt, h, html, setDisabled, setHidden, setText, setTitle, toggleClass } from './dom';
 import { CARGO_LABEL, ICONS } from './content';
 import { portrait, type PortraitOwner } from './portrait';
+import { keyHint } from '../state/controls';
 
 /** Mini portraits shown on the inspect card. */
 const INSPECT_FACES = 5;
@@ -308,7 +309,7 @@ export class BoardingPanel {
     else if (!boarding) setText(this.statusEl, phase === 'climbing' ? 'Hold on — you’ll be aboard in a moment.' : sw.canClimb ? 'Within reach of the hull.' : '');
     else if (runningDef?.action.kind === 'capture') setText(this.statusEl, 'Taking control — stay aboard. Defenders can stop you by repairing the helm.');
     else if (runningDef) setText(this.statusEl, `${runningDef.group === 'steal' ? 'Stealing' : runningDef.group === 'scout' ? 'Inspecting' : runningDef.group === 'damage' ? 'Damaging' : 'Planting'}: ${runningDef.label}`);
-    else if (full) setText(this.statusEl, 'Hands full — dive off (R) and swim home to bank your loot.');
+    else if (full) setText(this.statusEl, `Hands full — dive off (${keyHint('water.return')}) and swim home to bank your loot.`);
     else setText(this.statusEl, 'Choose an action (1–5 or click). Defenders can clear sabotage at their repair station.');
 
     this.updateInspect(inspFresh ?? insp, snap);

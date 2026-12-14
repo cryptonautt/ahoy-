@@ -9,11 +9,17 @@ type V3 = readonly [number, number, number];
 export class Mesher {
   readonly pos: number[] = [];
   readonly col: number[] = [];
+  /** Surface kind per vertex (0 timber, 1 plaster / stone, 2 thatch, 3 shingle / tile): picks the detail texture tile in the building shader. */
+  readonly mat: number[] = [];
+  private curMat = 0;
   private bx = 0; private by = 0; private bz = 0;
   private sin = 0; private cos = 1;
   private readonly c = new THREE.Color();
 
   get triangles(): number { return this.pos.length / 9; }
+
+  /** Surface kind of everything appended from now on (see `mat`). */
+  setMat(id: number): this { this.curMat = id; return this; }
 
   /** Place the local frame: origin at island-local (x, y, z), rotated by yaw. */
   base(x: number, y: number, z: number, yaw: number): this {
@@ -28,7 +34,7 @@ export class Mesher {
 
   tri(a: V3, b: V3, c: V3, color: string | number): this {
     this.c.set(color as THREE.ColorRepresentation);
-    for (const p of [a, b, c]) { this.pos.push(p[0], p[1], p[2]); this.col.push(this.c.r, this.c.g, this.c.b); }
+    for (const p of [a, b, c]) { this.pos.push(p[0], p[1], p[2]); this.col.push(this.c.r, this.c.g, this.c.b); this.mat.push(this.curMat); }
     return this;
   }
 
@@ -122,10 +128,27 @@ export class Mesher {
   /** Append a flat ground ribbon / free triangle directly in ISLAND-LOCAL coordinates (no local frame). */
   rawTri(a: V3, b: V3, c: V3, color: string | number): this { return this.tri(a, b, c, color); }
 
+  /**
+   * Append ready-made triangles (a Blender model part): `pos` is 9 numbers per triangle in LOCAL coordinates, `col` one
+   * linear RGB per vertex. Each point is scaled by (sx, sy, sz) before the local frame is applied; `tint` multiplies
+   * the colours (parts authored near-white, coloured per building).
+   */
+  addTriangles(pos: ArrayLike<number>, col: ArrayLike<number>, sx = 1, sy = 1, sz = 1, tint?: { r: number; g: number; b: number }): this {
+    const tr = tint ? tint.r : 1, tg = tint ? tint.g : 1, tb = tint ? tint.b : 1;
+    for (let i = 0; i + 2 < pos.length; i += 3) {
+      const lx = pos[i] * sx, ly = pos[i + 1] * sy, lz = pos[i + 2] * sz;
+      this.pos.push(this.bx + lx * this.cos + lz * this.sin, this.by + ly, this.bz - lx * this.sin + lz * this.cos);
+      this.col.push(col[i] * tr, col[i + 1] * tg, col[i + 2] * tb);
+      this.mat.push(this.curMat);
+    }
+    return this;
+  }
+
   toGeometry(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('aMat', new THREE.Float32BufferAttribute(this.mat, 1));
     g.computeVertexNormals(); // non-indexed: flat shading
     g.computeBoundingSphere();
     g.computeBoundingBox();

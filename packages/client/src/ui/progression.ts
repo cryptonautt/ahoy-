@@ -7,6 +7,8 @@ import {
 import type { Store } from '../state/store';
 import { Bar, button, fmtInt, h, html, setHidden, setText, setTitle, toggleClass } from './dom';
 import { ICONS, SKILL_INFO } from './content';
+import { keyKbd } from './key-hint';
+import { keyHint } from '../state/controls';
 
 /** Fraction of the way from `level` to `level + 1`, and the XP numbers for the label. */
 export function levelProgress(xp: number, level: number, max: number): { frac: number; into: number; need: number; maxed: boolean } {
@@ -86,11 +88,11 @@ export class SkillsPopover {
   onToggle: (open: boolean) => void = () => {};
 
   constructor(private store: Store) {
-    const close = button(html(ICONS.close), 'icon-btn', () => this.setOpen(false), { 'aria-label': 'Close skills', title: 'Close (K / Esc)' });
+    const close = button(html(ICONS.close), 'icon-btn', () => this.setOpen(false), { 'aria-label': 'Close skills', title: `Close (${keyHint('ui.skills')} / Esc)` });
     this.el = h('section', 'popover skills-pop panel interactive', { role: 'dialog', 'aria-label': 'Skills' },
       h('div', 'panel-head', null, h('span', 'panel-title', null, html(ICONS.skills), ' Captain’s log'), close),
       h('div', 'popover-body', null, this.view.el),
-      h('div', 'popover-foot muted small', null, h('kbd', null, null, 'K'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
+      h('div', 'popover-foot muted small', null, keyKbd('ui.skills'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
     this.el.hidden = true;
   }
 

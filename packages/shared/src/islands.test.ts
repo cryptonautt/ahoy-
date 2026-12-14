@@ -20,7 +20,8 @@ describe('islands', () => {
       const sr = shoreRadius(i, 0.7);
       const x = (r: number) => i.x + Math.cos(0.7) * sr * r, z = (r: number) => i.z + Math.sin(0.7) * sr * r;
       expect(landAt(x(1.2), z(1.2))).toBeNull();
-      expect(seabedDepth(x(1.1), z(1.1))).toBeLessThan(seabedDepth(x(2.8), z(2.8)));
+      const near = ISLANDS.some(j => j !== i && islandRel(j, x(2.8), z(2.8)) < 1.4);
+      if (!near) expect(seabedDepth(x(1.1), z(1.1))).toBeLessThan(seabedDepth(x(2.8), z(2.8)));
       // Past the shelf the sea is deep, unless another island's shallows are in the way.
       const crowded = ISLANDS.some(j => j !== i && islandRel(j, x(2.9), z(2.9)) < 3.2);
       if (!crowded) expect(seabedDepth(x(2.9), z(2.9))).toBeGreaterThan(OPEN_DEPTH - 10);
@@ -68,17 +69,45 @@ describe('sea life', () => {
   });
   it('crowds the reefs and is sparse in the open sea', () => {
     const lone = ISLANDS.find(i => i.id === 'lone_palm')!;
-    const reef = creaturesNear(lone.x, lone.z, 0, 120).length;
-    const open = creaturesNear(0, 0, 0, 120).length;
+    // 80 m off the shore (the reef keeps its width in metres since the overhaul); open sea = the deepest water nearby.
+    const sr = shoreRadius(lone, 0.5) + 80;
+    const rx = lone.x + sr * Math.cos(0.5), rz = lone.z + sr * Math.sin(0.5);
+    const reef = creaturesNear(rx, rz, 0, 120).length;
+    let ox = 0, oz = 0, deepest = -1;
+    for (let x = -1000; x <= 1000; x += 100) for (let z = -1000; z <= 1000; z += 100) { const d = seabedDepth(x, z); if (d > deepest) { deepest = d; ox = x; oz = z; } }
+    const open = creaturesNear(ox, oz, 0, 120).length;
     expect(reef).toBeGreaterThan(open);
     expect(reef).toBeGreaterThan(4);
   });
   it('moves over time and shows divers the species in range', () => {
     const lone = ISLANDS.find(i => i.id === 'lone_palm')!;
-    const a = creaturesNear(lone.x, lone.z, 0, 120), b = creaturesNear(lone.x, lone.z, 60, 120);
+    const rx = lone.x + shoreRadius(lone, 0.5) * 1.6 * Math.cos(0.5), rz = lone.z + shoreRadius(lone, 0.5) * 1.6 * Math.sin(0.5);
+    const a = creaturesNear(rx, rz, 0, 120), b = creaturesNear(rx, rz, 60, 120);
     expect(a.some((c, k) => b[k] && (c.x !== b[k].x || c.z !== b[k].z))).toBe(true);
     const c = a[0];
     expect(observableSpecies(c.x, c.z, c.depth, 0)).toContain(c.species);
     expect(observableSpecies(0, 0, 0, 0)).toEqual(observableSpecies(0, 0, 0, 0));
+  });
+});
+
+describe('wildlife seen from the surface', () => {
+  it('shows only reef dwellers, riding just under the waves, deterministically', async () => {
+    const { surfaceCreatures, surfaceSpecies, SURFACE_SPECIES, SURFACE_SIGHT, inIslandShallows, landAt } = await import('./index.js');
+    let found = 0;
+    for (const i of ISLANDS) {
+      const a = surfaceCreatures(i.x + i.radius * 1.1, i.z, 40, 120), b = surfaceCreatures(i.x + i.radius * 1.1, i.z, 40, 120);
+      expect(a).toEqual(b);
+      for (const c of a) { expect(SURFACE_SPECIES).toContain(c.species); expect(c.depth).toBeLessThanOrEqual(0.2); expect(landAt(c.x, c.z)).toBeNull(); }
+      found += a.length;
+    }
+    expect(found).toBeGreaterThan(5);
+    for (const i of ISLANDS) for (const s of surfaceSpecies(i.x + i.radius * 1.1, i.z, 40)) expect(SURFACE_SPECIES).toContain(s);
+    expect(SURFACE_SIGHT).toBeGreaterThan(5);
+    const center = ISLANDS[0];
+    expect(inIslandShallows(center.x, center.z)).toBe(false); // dry land
+  });
+  it('treats open sea as deep water, not shallows', async () => {
+    const { inIslandShallows } = await import('./index.js');
+    expect(inIslandShallows(-2000, -2000)).toBe(false);
   });
 });

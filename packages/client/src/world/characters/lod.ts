@@ -49,8 +49,12 @@ const blob = (w = 6, h = 4) => new T.SphereGeometry(1, w, h);
 export function buildFarBody(id: ReferenceId): T.BufferGeometry {
   const r = makeRefCtx(id, 'low');
   const { s, c, d, is, long, ragged, sleeveless, rolled, F } = r;
-  const pants = is('survivor') ? '#48463d' : is('merchant') ? '#4c3627' : is('saboteur') ? '#2c2b2e' : is('guide') ? '#30323d' : is('fisher') ? '#5a4636' : is('raider') ? '#4a4847' : '#393536';
-  const shoe = is('survivor') ? c.skin : is('fisher') ? '#5b3d2a' : boot;
+  const o = c.outfit;
+  /** Main garment colour: the outfit's coat layer or top (wardrobe NPCs), else the model's coat colour. */
+  const top = o ? (o.coat !== 'none' ? o.coatColour : o.topColour) : c.coat;
+  const pants0 = is('survivor') ? '#48463d' : is('merchant') ? '#4c3627' : is('saboteur') ? '#2c2b2e' : is('guide') ? '#30323d' : is('fisher') ? '#5a4636' : is('raider') ? '#4a4847' : '#393536';
+  const pants = o ? (o.legs === 'skirt' || o.legs === 'robe' ? o.topColour : o.legColour) : pants0;
+  const shoe = o ? (o.feet === 'bare' || o.feet === 'sandals' ? c.skin : o.footColour) : is('survivor') ? c.skin : is('fisher') ? '#5b3d2a' : boot;
   const dark = (hex: string, k: number) => new T.Color(hex).multiplyScalar(k).getStyle();
   const elbow = Y.shoulder - LEN.upperArm, wrist = elbow - LEN.foreArm;
 
@@ -58,7 +62,7 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
   for (const side of [-1, 1]) {
     const x = side * d.hw, th = side > 0 ? B.thL : B.thR, sh = side > 0 ? B.shL : B.shR, ft = side > 0 ? B.ftL : B.ftR;
     s.paint(pants, th).add(prism(d.leg * 1.3, d.leg * 1.1, Y.hipJoint + 0.06 - (Y.knee - 0.04), 6), x, (Y.hipJoint + 0.06 + Y.knee - 0.04) / 2, 0);
-    const bare = is('survivor');
+    const bare = is('survivor') || (!!o && (o.feet === 'bare' || o.feet === 'sandals' || o.legs === 'shorts' || o.legs === 'rolled'));
     s.paint(bare ? c.skin : is('fisher') ? '#5b3d2a' : boot, sh, bare ? 'skin' : 'leather').add(prism(d.leg * (bare ? 0.75 : 1.12), d.leg * (bare ? 0.6 : 0.9), Y.knee - Y.ankle + 0.03, 6), x, (Y.knee + Y.ankle) / 2, 0);
     s.paint(shoe, ft, bare ? 'skin' : 'leather').add(new T.BoxGeometry(d.leg * 2.1, 0.11, 0.3), x, 0.055, 0.055);
   }
@@ -66,8 +70,8 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
   s.paint(pants, B.hips).add(prism(d.ww * 1.02, d.ww * 1.05, 0.2, 6, false), 0, 0.92, 0, 1, 1, d.wd / d.ww);
   s.paint(c.accent, B.hips).add(prism(d.ww + 0.03, d.ww + 0.035, 0.12, 6), 0, 1.0, 0, 1, 1, (d.wd + 0.03) / (d.ww + 0.03));
   // Torso: waist → chest (coat colour), shirt front.
-  s.paint(c.coat, B.spine).add(prism(d.tw * 0.95, d.ww, 0.3, 6), 0, 1.16, 0, 1, 1, d.td / d.tw);
-  s.paint(c.coat, B.chest).add(prism(d.tw * 0.7, d.tw, 0.3, 6, false), 0, 1.45, 0, 1, 1, d.td / d.tw);
+  s.paint(top, B.spine).add(prism(d.tw * 0.95, d.ww, 0.3, 6), 0, 1.16, 0, 1, 1, d.td / d.tw);
+  s.paint(top, B.chest).add(prism(d.tw * 0.7, d.tw, 0.3, 6, false), 0, 1.45, 0, 1, 1, d.td / d.tw);
   if (is('raider')) s.paint(c.skin, B.chest, 'skin').add(new T.PlaneGeometry(d.tw * 0.8, 0.3), 0, 1.42, d.td * 0.88 + 0.012, 1, 1, 1, -0.13);
   else if (is('merchant')) s.paint('#c69a3e', B.chest).add(new T.PlaneGeometry(0.22, 0.5), 0, 1.3, d.td + 0.015);
   else s.paint(is('saboteur') ? '#2c2b2e' : linen, B.chest).add(new T.PlaneGeometry(0.13, 0.28), 0, 1.45, d.td * 0.85 + 0.01, 1, 1, 1, -0.13);
@@ -77,7 +81,7 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
   // Arms: sleeve/skin prisms, cuffs, hands.
   for (const side of [-1, 1]) {
     const x = side * d.sh, ua = side > 0 ? B.uaL : B.uaR, fa = side > 0 ? B.faL : B.faR, hd = side > 0 ? B.hdL : B.hdR;
-    const upper = sleeveless ? c.skin : rolled ? linen : c.coat, fore = rolled || sleeveless ? c.skin : c.coat;
+    const bareArm = !!o && o.sleeves === 'none', upper = bareArm || sleeveless ? c.skin : o ? o.topColour : rolled ? linen : top, fore = bareArm || (o ? o.sleeves === 'rolled' : rolled) || sleeveless ? c.skin : o ? (o.coat === 'jacket' || o.coat === 'justaucorps' ? o.coatColour : o.topColour) : top;
     s.paint(upper, ua, upper === c.skin ? 'skin' : undefined).add(prism(d.arm * 1.3, d.arm * 1.15, Y.shoulder + 0.05 - elbow, 5, false), x, (Y.shoulder + 0.05 + elbow) / 2, 0);
     s.paint(fore, fa, fore === c.skin ? 'skin' : undefined).add(prism(d.arm * 1.08, d.arm * 0.92, elbow - wrist + 0.02, 5), x, (elbow + wrist) / 2, 0);
     const cuff = is('captain') ? linen : is('merchant') ? gold : is('gunner') ? '#a37c3c' : is('quartermaster') ? c.coat : is('saboteur') ? '#8b8574' : leather;
@@ -90,7 +94,7 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
   s.paint(c.skin, B.head, 'skin').add(blob(7, 5), 0, 1.83, 0.005, hx, hy, hz);
   // Hair: scalp cap for everyone but the bald gunner, plus per-sheet masses.
   const hair = (geo: T.BufferGeometry, x: number, y: number, z: number, sx: number, sy: number, sz: number, rx = 0) => s.paint(c.hair, B.head, 'hair').add(geo, x, y, z, sx, sy, sz, rx);
-  if (!is('gunner')) {
+  if (!is('gunner') && !(o && (o.hair === 'bald' || o.hair === 'shaved'))) {
     // Scalp cap down to the brow line all round, plus a back mass so the nape reads as hair from behind.
     hair(new T.SphereGeometry(1, 7, 3, 0, Math.PI * 2, 0, Math.PI * 0.42), 0, 1.83, -0.006, hx + 0.014, hy + 0.014, hz + 0.016);
     hair(blob(5, 3), 0, 1.83, -0.055, hx + 0.008, 0.16, hz * 0.85);
@@ -112,8 +116,8 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
     s.paint(c.accent, B.head).add(prism(0.172, 0.172, 0.035, 6), 0, 2.035, -0.01, 1, 1, 0.9);
   }
   if (is('saboteur')) {
-    s.paint(c.coat, B.head).add(new T.SphereGeometry(1, 7, 4, Math.PI / 2 + 0.78, Math.PI * 2 - 1.56, 0, Math.PI * 0.72), 0, 1.875, -0.02, 0.185, 0.24, 0.175);
-    s.paint(c.coat, B.head).add(new T.PlaneGeometry(0.12, 0.12), 0, 2.03, -0.19, 1, 1, 1, -0.7);
+    s.paint(top, B.head).add(new T.SphereGeometry(1, 7, 4, Math.PI / 2 + 0.78, Math.PI * 2 - 1.56, 0, Math.PI * 0.72), 0, 1.875, -0.02, 0.185, 0.24, 0.175);
+    s.paint(top, B.head).add(new T.PlaneGeometry(0.12, 0.12), 0, 2.03, -0.19, 1, 1, 1, -0.7);
   }
   if (is('quartermaster')) s.paint(gold, B.head, 'metal').add(prism(0.15, 0.15, 0.03, 7), 0, 1.97, 0.0, 1, 1, 0.9, -0.3);
   if (is('shipwright')) s.paint(leather, B.head, 'leather').add(new T.BoxGeometry(0.22, 0.06, 0.05), 0, 1.98, 0.11);
@@ -140,21 +144,41 @@ export function buildFarBody(id: ReferenceId): T.BufferGeometry {
     const bottom = is('quartermaster') ? 0.33 : is('survivor') ? 0.4 : is('raider') ? 0.65 : 0.3;
     const flare = is('captain') ? 0.21 : is('gunner') ? 0.17 : long ? 0.15 : is('saboteur') ? 0.14 : 0.13;
     const open = is('captain', 'merchant') ? 0.36 : is('saboteur') ? 0.5 : 0.26;
-    skirts(bottom, 1.02, flare, open, 3, c.coat, ragged ? 0.1 : 0);
+    skirts(bottom, 1.02, flare, open, 3, top, ragged ? 0.1 : 0);
   }
   if (is('survivor')) {
     skirts(0.64, 1.06, 0.12, 0.1, 3, '#5a5a41', 0.07);
     s.paint('#6b5a40', B.chest).add(prism(0.1, d.sh + 0.07, 0.42, 7), 0, 1.45, 0, 1, 1, (d.td + 0.1) / (d.sh + 0.07));
   }
   if (is('saboteur')) {
-    s.paint(c.coat, B.chest).add(prism(0.1, d.sh + 0.035, 0.2, 7), 0, 1.56, 0, 1, 1, (d.td + 0.07) / (d.sh + 0.035));
-    s.paint(c.coat, B.chest).add(new T.PlaneGeometry(d.sh * 2, 0.5), 0, 1.27, -d.td - 0.05, 1, 1, 1, 0.08);
+    s.paint(top, B.chest).add(prism(0.1, d.sh + 0.035, 0.2, 7), 0, 1.56, 0, 1, 1, (d.td + 0.07) / (d.sh + 0.035));
+    s.paint(top, B.chest).add(new T.PlaneGeometry(d.sh * 2, 0.5), 0, 1.27, -d.td - 0.05, 1, 1, 1, 0.08);
   }
   // Hanging sash end (accent) on the right skirt bone, and the raider's rag strips.
   if (!is('merchant', 'quartermaster', 'saboteur')) s.paint(c.accent, B.skR).add(new T.PlaneGeometry(0.11, 0.5), -0.16, 0.76, d.wd + 0.1, 1, 1, 1, -0.12, 0, -0.2);
   if (is('raider')) s.paint(dark(c.accent, 0.8), B.skL).add(new T.PlaneGeometry(0.07, 0.3), 0.14, 0.85, d.wd + 0.06, 1, 1, 1, -0.1, 0, 0.15);
+  if (id === 'player-captain') {
+    // The video captain at distance: three-cornered black hat (triangular brim + crown), grey goatee, baldric across the chest.
+    s.paint('#2a2523', B.head).add(prism(0.25, 0.25, 0.014, 3, false), 0, 1.965, 0.0, 1, 1, 1, 0, Math.PI);
+    s.paint('#2a2523', B.head).add(prism(0.112, 0.12, 0.11, 6, false), 0, 2.02, 0, 1, 1, 0.92);
+    s.paint('#6a655f', B.head, 'hair').add(blob(5, 3), 0, 1.69, 0.095, 0.045, 0.07, 0.04);
+    s.paint('#2d231f', B.chest, 'leather').add(new T.PlaneGeometry(0.06, 0.78), 0.02, 1.27, d.td + 0.045, 1, 1, 1, -0.02, 0, 0.5);
+  }
   // Fisher's net bag at the hip.
   if (is('fisher')) s.paint('#aa8654', B.hips).add(blob(5, 3), -d.ww - 0.09, 0.8, 0.1, 0.11, 0.13, 0.07);
+  if (o) {
+    // Wardrobe NPC: skirt / robe, apron and headwear silhouettes from the outfit.
+    if (o.top === 'smock' || o.top === 'tunic' || o.top === 'dress' || o.top === 'robe') skirts(Math.max(.15, o.hem), 1.02, o.flare + .05, .12, 3, o.topColour, o.ragged ? .08 : 0);
+    else if (o.cloak !== 'none') skirts(o.cloak === 'shawl' ? 0.85 : 0.6, 1.1, .12, .5, 3, o.cloakColour, o.ragged ? .07 : 0);
+    if (o.apron === 'cook' || o.apron === 'leather' || o.apron === 'work') s.paint(o.apronColour, B.hips).add(new T.PlaneGeometry(d.ww * 1.9, o.apron === 'work' ? .45 : .8), 0, o.apron === 'work' ? .78 : .7, d.wd + .06);
+    const hc = o.hatColour;
+    if (o.hat === 'straw' || o.hat === 'sou-wester' || o.hat === 'felt' || o.hat === 'flat-hat' || o.hat === 'kettle') {
+      s.paint(hc, B.head).add(new T.CircleGeometry(o.hat === 'kettle' ? .26 : .3, 8), 0, 2.0, -0.01, 1, 0.87, 1, -Math.PI / 2);
+      s.paint(hc, B.head).add(prism(0.125, 0.17, 0.12, 6, false), 0, 2.06, -0.01, 1, 1, 0.9);
+    } else if (o.hat === 'tall-hat') s.paint(hc, B.head).add(prism(0.15, 0.17, 0.2, 6, false), 0, 2.07, 0, 1, 1, 0.9);
+    else if (o.hat === 'hood') s.paint(hc, B.head).add(new T.SphereGeometry(1, 7, 4, Math.PI / 2 + 0.78, Math.PI * 2 - 1.56, 0, Math.PI * 0.72), 0, 1.875, -0.02, 0.185, 0.24, 0.175);
+    else if (o.hat !== 'none') s.paint(hc, B.head).add(new T.SphereGeometry(1, 7, 3, 0, Math.PI * 2, 0, Math.PI * 0.42), 0, 1.84, -0.006, hx + 0.024, hy + 0.024, hz + 0.026);
+  }
   const geo = s.finish();
   geo.name = `${id}:far`;
   return geo;

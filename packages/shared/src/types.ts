@@ -22,8 +22,8 @@ export const STATIONS: Station[] = ['helm', 'cannons', 'repair', 'bail', 'fishin
 /** Which battery is being fired. Port = left, starboard = right, bow = forward chaser gun. */
 export type FireSide = 'port' | 'starboard' | 'bow';
 
-/** Sail setting. 0 = anchored/furled, 3 = full sail. */
-export type SailLevel = 0 | 1 | 2 | 3;
+/** Sail setting. 0 = anchored/furled, 3 = full sail, 5 = Speed 5 (top tier, balance.ts SAIL_SPEED_FACTOR). */
+export type SailLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** Cargo item kinds carried in a ship's hold. */
 export type CargoKind = 'fish' | 'materials' | 'trade_goods' | 'treasure';
@@ -92,6 +92,10 @@ export interface SwimmerPublic {
   look: number;
   /** Standing on an island's dry land (walking, not swimming). Absent = false. */
   ashore?: boolean;
+  /** Running stamina 0..1 (only while ashore; see stamina.ts). Absent = not on foot. */
+  stamina?: number;
+  /** Winded: out of breath, forced to walk until stamina recovers (absent = false). */
+  winded?: boolean;
   /** Diving under the surface, and how deep (m). Absent = at the surface. */
   diving?: boolean;
   depth?: number;

@@ -19,7 +19,7 @@
 // ammo crate can be held). Its wording comes from the UI lane's touchLabel() (ui/prompt.ts, DOM-free at import).
 // v4 ready rack (AMMO_RACK, when the server sends ShipPrivate.rack): fire buttons dim only when rack + magazine are
 // empty, and a thin outer ring shows the rack fill (rack / rackMax).
-import { CANNON, type FireSide } from '@ahoy/shared';
+import { CANNON, SPEED5_SAIL_LEVEL, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
@@ -63,6 +63,10 @@ const CSS = `
   background: radial-gradient(circle, rgba(10,24,40,.25) 0 55%, rgba(10,24,40,.45) 56% 100%);
   border: 2px solid rgba(232,214,170,.55); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .ahoy-touch .stick.hidden, .ahoy-touch .btn.hidden { display: none; }
+.ahoy-touch .stick.sprint { border-color: rgba(255,196,90,.95); }
+.ahoy-touch .stick.sprint .knob { background: radial-gradient(circle at 35% 30%, #fff0c8, #ffb347 60%, #b5651d); animation: ahoy-knob-pulse .5s ease-in-out infinite alternate; }
+@keyframes ahoy-knob-pulse { from { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 4px rgba(255,190,80,.4); } to { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 18px rgba(255,190,80,.9); } }
+@media (prefers-reduced-motion: reduce) { .ahoy-touch .stick.sprint .knob { animation: none; } }
 .ahoy-touch .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6dc, #d9b86a 60%, #8a6a2a); border: 2px solid rgba(40,26,8,.6);
   box-shadow: 0 3px 8px rgba(0,0,0,.45); will-change: transform; }
@@ -84,15 +88,23 @@ const CSS = `
 .ahoy-touch .btn.sail { width: 48px; height: 48px; border-radius: 12px; font-size: 22px; }
 .ahoy-touch .btn.ctx { width: 62px; height: 52px; border-radius: 14px; background: radial-gradient(circle at 40% 30%, rgba(40,120,140,.95), rgba(10,50,64,.95)); }
 .ahoy-touch .btn.ctx.ret { background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+.ahoy-touch .btn.ctx.ret.cancel { background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); }
 .ahoy-touch .btn.view { border-radius: 10px; padding: 0 3px; font-size: 10px; line-height: 1.1; letter-spacing: 0; text-align: center; overflow: hidden; }
 .ahoy-touch .btn.autofire { border-radius: 10px; font-size: 10px; }
 .ahoy-touch .btn.autofire.on { background: radial-gradient(circle at 40% 30%, rgba(60,150,80,.95), rgba(20,70,34,.95)); }
 .ahoy-touch .btn.autofire.off { background: radial-gradient(circle at 40% 30%, rgba(160,50,40,.95), rgba(70,18,14,.95)); }
 .ahoy-touch .sail-level { position: absolute; width: 48px; text-align: center; font: 800 11px/1.1 system-ui, sans-serif; color: #f3e6c6;
   text-shadow: 0 1px 2px #000; pointer-events: none; }
-.ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
+.ahoy-touch .ctxa { display: flex; flex-direction: column-reverse; flex-wrap: wrap-reverse; align-content: flex-start; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 100% 100%; }
 .ahoy-touch .ctxa .btn { position: relative; flex-direction: row; gap: 6px; padding: 0 14px; border-radius: 14px; font-size: 12px;
   background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
+/* Weapon-action button: steel/crimson so it reads as combat, same reserved slot as every action (no overlap), clear pressed state. */
+.ahoy-touch .ctxa .btn.ctx-weapon { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); border: 2px solid rgba(255,220,200,.55); }
+.ahoy-touch .ctxa .btn.ctx-jump { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(70,150,110,.97), rgba(20,70,52,.97)); border: 2px solid rgba(210,255,230,.5); }
+.ahoy-touch .ctxa .btn.ctx-jump.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(120,255,180,.7); }
+.ahoy-touch .ctxa .btn.ctx-weapon.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(255,120,90,.8); }
+.ahoy-touch .ctxa .btn.ctx-round { flex-direction: column; justify-content: center; align-items: center; gap: 2px; width: 66px; min-width: 66px; height: 66px; padding: 0 4px; border-radius: 50%; font-size: 9px; line-height: 1.05; text-align: center; letter-spacing: 0; }
+.ahoy-touch .ctxa .btn.ctx-round .ico { width: 22px; height: 22px; }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
 .ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
 
@@ -467,7 +479,7 @@ export class TouchControls {
       this.lastSig = sig;
       this.stick.classList.toggle('hidden', !stickOn);
       if (!stickOn) this.releaseStick();
-      this.stickLabel.textContent = swimming ? 'SWIM' : walk ? 'WALK' : 'STEER';
+      this.stickLabel.textContent = swimming ? (this.input.onFoot?.state === 'on_foot' ? 'MOVE' : 'SWIM') : walk ? 'WALK' : 'STEER';
       this.viewBtn.classList.toggle('hidden', !(ctx.aboard || (swimming && !!this.input.camera)));
       this.viewBtn.classList.toggle('dim', !this.input.camera && !ob?.available);
       this.viewBtn.textContent = this.input.camera ? `VIEW: ${this.input.camera.label().toUpperCase()}` : onboard ? 'SEA VIEW' : 'DECK';
@@ -477,7 +489,11 @@ export class TouchControls {
       prim.innerHTML = primaryLabel;
       prim.classList.toggle('hidden', !(ctx.aboard || swimming) || (onboard && !tl));
       prim.classList.toggle('dim', primaryDim);
-      this.btns.get('return')!.classList.toggle('hidden', !ctx.canReturn);
+      const retBtn = this.btns.get('return')!, returning = this.input.returning;
+      retBtn.classList.toggle('hidden', !ctx.canReturn && !returning);
+      retBtn.classList.toggle('cancel', returning);
+      const retLabel = returning ? 'CANCEL<small>RETURN</small>' : 'BACK<small>TO SHIP</small>';
+      if (retBtn.dataset.label !== retLabel) { retBtn.dataset.label = retLabel; retBtn.innerHTML = retLabel; }
     }
     const af = autoFireState(this.store);
     this.autoFireBtn.classList.toggle('hidden', !ctx.aboard || af === null);
@@ -488,7 +504,7 @@ export class TouchControls {
       if (this.autoFireBtn.innerHTML !== label) this.autoFireBtn.innerHTML = label;
     }
     if (!overboard) {
-      this.sailLevel.textContent = `SAIL ${this.input.localSail}`;
+      this.sailLevel.textContent = this.input.localSail >= SPEED5_SAIL_LEVEL ? 'SPEED 5' : `SAIL ${this.input.localSail}`;
       const ship = this.store.snapshot?.you?.ship;
       for (const side of ['port', 'bow', 'starboard'] as FireSide[]) {
         const rem = ship?.reload?.[side] ?? 0;
@@ -545,6 +561,9 @@ export class TouchControls {
         // Stacks upward from its bottom-right corner (scaled from there).
         el.style.right = `${Math.round(vp.w - b.left - b.w)}px`;
         el.style.bottom = `${Math.round(vp.h - b.top - b.h)}px`;
+        // Too many buttons for the height above the slot (on-foot combat adds up to 3): wrap into a second column to the
+        // left instead of running off the top of a short landscape screen. Unscaled px (the element is scaled).
+        el.style.maxHeight = `${Math.round(Math.max(b.h, b.top + b.h - 8) / (scale || 1))}px`;
       } else {
         // Base size, centred on the box; `scale` (centre origin) makes it the box's size.
         el.style.width = `${an.w}px`;
@@ -803,14 +822,14 @@ export class TouchControls {
   /** Registered contextual actions (shown only at sea with the controls up); <html data-ctx-actions> reserves the slot. */
   private renderContextActions(show: boolean): void {
     const list = show ? visibleContextActions() : [];
-    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}`).join('|');
+    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}:${a.cls ?? ''}`).join('|');
     if (key === this.ctxKey) return;
     this.ctxKey = key;
     if (list.length) document.documentElement.dataset.ctxActions = 'on';
     else delete document.documentElement.dataset.ctxActions;
     this.ctxWrap.replaceChildren(...list.map((a) => {
       const b = document.createElement('div');
-      b.className = 'tc btn ctxa-btn';
+      b.className = `tc btn ctxa-btn${a.cls ? ' ' + a.cls : ''}`;
       b.dataset.ctxAction = a.id;
       if (a.icon) {
         const ico = document.createElement('span');
@@ -825,7 +844,10 @@ export class TouchControls {
         b.classList.add('pressed');
         contextActions().find((x) => x.id === a.id)?.onPress();
       });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => b.classList.remove('pressed'));
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => {
+        if (b.classList.contains('pressed')) contextActions().find((x) => x.id === a.id)?.onRelease?.();
+        b.classList.remove('pressed');
+      });
       return b;
     }));
   }
@@ -870,13 +892,18 @@ export class TouchControls {
   private moveStick(e: PointerEvent): void {
     const r = this.stick.getBoundingClientRect();
     const R = r.width * 0.4;
-    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const rx = e.clientX - (r.left + r.width / 2), ry = e.clientY - (r.top + r.height / 2);
+    let dx = rx, dy = ry;
     const l = Math.hypot(dx, dy);
     if (l > R) { dx *= R / l; dy *= R / l; }
-    // The knob moves in the stick's own (unscaled) pixels.
+    // The knob moves in the stick's own (unscaled) pixels, and stays on its travel circle however far the thumb goes.
     const s = this.scale || 1;
     this.knob.style.transform = `translate(${(dx / s).toFixed(1)}px,${(dy / s).toFixed(1)}px)`;
-    this.input.setTouchStick(dx / R, -dy / R);
+    // The input gets the thumb's real distance in stick radii (it can be > 1): the input decides walk / run / sprint / lock from it.
+    const nx = rx / R, ny = -ry / R;
+    this.input.setTouchStick(nx, ny);
+    const ashore = this.input.onFoot?.state === 'on_foot';
+    this.stick.classList.toggle('sprint', ashore && this.input.stickIsRunning);
   }
 
   private releaseStick(): void {
@@ -886,6 +913,7 @@ export class TouchControls {
       try { this.stick.releasePointerCapture(id); } catch { /* ignore */ }
     }
     this.knob.style.transform = '';
+    this.stick.classList.remove('sprint');
     this.input.setTouchStick(0, 0);
   }
 }

@@ -40,7 +40,7 @@ describe('temperaments and stops', () => {
 });
 
 describe('awareness rates', () => {
-  const base = { dist: 120, speed: 6, length: 14, arc: 1, vigilance: 1, paused: false };
+  const base = { dist: 120, speed: 3, length: 14, arc: 1, vigilance: 1, paused: false };
   it('ships: instant at point blank, nothing beyond the detection range (not 160 m any more)', () => {
     expect(shipNoticeRate({ ...base, dist: NPC_AI.ship.instantRange - 1 })).toBe(Infinity);
     expect(shipNoticeRate({ ...base, dist: NPC_AI.ship.detectRange + 1 })).toBe(0);
@@ -50,7 +50,7 @@ describe('awareness rates', () => {
   it('ships: closer, faster, bigger, ahead and alert lookouts all notice sooner', () => {
     const r = shipNoticeRate(base);
     expect(shipNoticeRate({ ...base, dist: 80 })).toBeGreaterThan(r);
-    expect(shipNoticeRate({ ...base, speed: 14 })).toBeGreaterThan(r);
+    expect(shipNoticeRate({ ...base, speed: 5 })).toBeGreaterThan(r);
     expect(shipNoticeRate({ ...base, length: 28 })).toBeGreaterThan(r);
     expect(shipNoticeRate({ ...base, vigilance: 1.2 })).toBeGreaterThan(r);
     expect(shipNoticeRate({ ...base, paused: true })).toBeLessThan(r);

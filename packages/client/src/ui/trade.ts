@@ -1,12 +1,13 @@
 // Merchant trade window (GDD §8.3, §15.4). Buy supplies with purse gold; sell cargo at merchant rates.
 import {
-  CARGO_KINDS, MERCHANT_PRICES, MERCHANT_SELL_MULT, PRIZE_VALUE, SHIP_CLASSES, merchantSellValue,
-  type CargoKind, type MerchantItem, type PrizeShip, type ShipPrivate,
+  CARGO_KINDS, MERCHANT_PRICES, MERCHANT_SELL_MULT, PRIZE_VALUE, SHIP_CLASSES, marketRates, merchantSellValue,
+  type CargoKind, type MarketRates, type MerchantItem, type PrizeShip, type ShipPrivate,
 } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
 import { button, fmtDuration, fmtInt, h, html, setDisabled, setText, toggleClass } from './dom';
 import { CARGO_LABEL, ICONS, MERCHANT_ITEM_LABEL } from './content';
+import { currentSky } from '../world/islandlife';
 
 const BUY_ITEMS = Object.keys(MERCHANT_PRICES) as MerchantItem[];
 
@@ -14,6 +15,27 @@ const BUY_ITEMS = Object.keys(MERCHANT_PRICES) as MerchantItem[];
 export function marketLabel(merchantId: string | null, village: string | undefined): { title: string; village: boolean } {
   if (merchantId && merchantId.startsWith('dock_')) return { title: `${village ?? 'Village'} Market`, village: true };
   return { title: 'Merchant', village: false };
+}
+
+/** Rates of a merchant ship (plain) or of the village market for the current sky (night and storm rates). */
+export function ratesFor(merchantId: string | null, sky = currentSky()): MarketRates {
+  return merchantId && merchantId.startsWith('dock_') ? marketRates(sky) : { buy: 1, sell: 1, label: '' };
+}
+/** What the server charges: ceil(qty * price * buy). */
+export function displayBuyCost(price: number, qty: number, rates: Pick<MarketRates, 'buy'>): number { return Math.ceil(qty * price * rates.buy - 1e-9); }
+/** What the server pays: floor(value * sell). */
+export function displaySellValue(value: number, rates: Pick<MarketRates, 'sell'>): number { return Math.floor(value * rates.sell + 1e-9); }
+/** The most units of an item the purse can afford at these rates, within the market's stock (at least 1). */
+export function maxAffordable(price: number, rates: Pick<MarketRates, 'buy'>, purse: number, stock: number): number {
+  let n = Math.min(stock, Math.floor(purse / Math.max(0.01, price * rates.buy)));
+  while (n > 0 && displayBuyCost(price, n, rates) > purse) n--;
+  return Math.max(1, n);
+}
+/** "buy +25% · sell −20%" for a rates multiplier pair; empty when plain. */
+export function ratesNote(rates: Pick<MarketRates, 'buy' | 'sell'>): string {
+  const b = Math.round((rates.buy - 1) * 100), s = Math.round((rates.sell - 1) * 100);
+  if (b === 0 && s === 0) return '';
+  return `buy ${b >= 0 ? '+' : '−'}${Math.abs(b)}% · sell ${s >= 0 ? '+' : '−'}${Math.abs(s)}%`;
 }
 
 interface Row {
@@ -44,6 +66,9 @@ export class TradeWindow {
   private prizeKey = '';
   private buyPane: HTMLElement;
   private sellPane: HTMLElement;
+  private ratesEl = h('div', 'trade-rates muted small');
+  private buyPrice = new Map<MerchantItem, HTMLElement>();
+  private sellPrice = new Map<CargoKind, HTMLElement>();
   private buyRows = new Map<MerchantItem, Row>();
   private sellRows = new Map<CargoKind, Row>();
   private ship: ShipPrivate | null = null;
@@ -64,9 +89,10 @@ export class TradeWindow {
       const p = MERCHANT_PRICES[item];
       const row = this.makeRow(() => this.buy(item), 'Buy');
       row.el.dataset.item = item;
+      const priceEl = h('span', 'trade-price', null, `${p.price}g each`);
+      this.buyPrice.set(item, priceEl);
       row.el.prepend(h('div', 'trade-item', null,
-        h('span', 'trade-item-name', null, MERCHANT_ITEM_LABEL[item]?.label ?? item),
-        h('span', 'trade-price', null, `${p.price}g each`)));
+        h('span', 'trade-item-name', null, MERCHANT_ITEM_LABEL[item]?.label ?? item), priceEl));
       row.el.append(h('div', 'trade-desc muted small', null, MERCHANT_ITEM_LABEL[item]?.desc ?? ''));
       // Spec §2: how many repair supplies are already aboard.
       if (item === 'repair_kit' || item === 'materials') { row.info.className = 'trade-desc muted small trade-aboard'; row.el.append(row.info); }
@@ -76,9 +102,10 @@ export class TradeWindow {
     this.sellPane = h('div', 'trade-pane');
     for (const kind of CARGO_KINDS) {
       const row = this.makeRow(() => this.sell(kind), 'Sell');
+      const sellEl = h('span', 'trade-price', null, `${merchantSellValue(kind, 1)}g each`);
+      this.sellPrice.set(kind, sellEl);
       row.el.prepend(h('div', 'trade-item', null,
-        h('span', 'trade-item-name', null, CARGO_LABEL[kind]),
-        h('span', 'trade-price', null, `${merchantSellValue(kind, 1)}g each`)));
+        h('span', 'trade-item-name', null, CARGO_LABEL[kind]), sellEl));
       row.info.className = 'trade-desc muted small';
       row.el.append(row.info);
       this.sellRows.set(kind, row);
@@ -94,6 +121,7 @@ export class TradeWindow {
         this.relocEl,
         closeBtn),
       h('div', 'trade-purse', null, 'Ship’s purse: ', this.purseEl, ' gold'),
+      this.ratesEl,
       h('div', 'tabs', null, this.tabBuy, this.tabSell, this.tabPrizes),
       this.buyPane, this.sellPane, this.prizePane,
       h('div', 'trade-foot muted small', null, h('kbd', null, null, 'T'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
@@ -216,16 +244,22 @@ export class TradeWindow {
     setText(this.relocEl, label.village ? 'moored at the pier' : m && Number.isFinite(m.relocatesIn) ? `moves in ${fmtDuration(m.relocatesIn)}` : '');
     const nPrizes = this.prizes().length;
     setText(this.tabPrizes, nPrizes ? `Captured ships (${nPrizes})` : 'Captured ships');
+    // The village market keeps day, twilight, night and storm rates (shared marketRates); a merchant ship never changes.
+    const rates = ratesFor(this.merchantId);
+    this.ratesEl.hidden = !label.village;
+    if (label.village) setText(this.ratesEl, [rates.label, ratesNote(rates)].filter(Boolean).join(' · '));
     if (this.tab === 'prizes') { this.renderPrizes(); return; }
 
     if (this.tab === 'buy') {
       for (const item of BUY_ITEMS) {
         const row = this.buyRows.get(item)!;
         const price = MERCHANT_PRICES[item].price;
-        const max = Math.max(1, Math.min(MERCHANT_PRICES[item].stock, Math.floor(purse / price)));
+        const max = maxAffordable(price, rates, purse, MERCHANT_PRICES[item].stock);
         row.qty = Math.max(1, Math.min(row.qty, max));
         setText(row.qtyEl, row.qty);
-        const cost = row.qty * price;
+        const cost = displayBuyCost(price, row.qty, rates);
+        const unit = this.buyPrice.get(item);
+        if (unit) setText(unit, `${displayBuyCost(price, 1, rates)}g each`);
         setText(row.action, `Buy · ${fmtInt(cost)}g`);
         setDisabled(row.action, cost > purse);
         row.action.title = cost > purse ? 'Not enough gold in the purse' : '';
@@ -241,7 +275,9 @@ export class TradeWindow {
         row.qty = Math.max(1, Math.min(row.qty, Math.max(1, have)));
         setText(row.qtyEl, row.qty);
         setText(row.info, have > 0 ? `In hold: ${have}` : 'None in the hold');
-        setText(row.action, have > 0 ? `Sell · ${fmtInt(merchantSellValue(kind, Math.min(row.qty, have)))}g` : 'Sell');
+        setText(row.action, have > 0 ? `Sell · ${fmtInt(displaySellValue(merchantSellValue(kind, Math.min(row.qty, have)), rates))}g` : 'Sell');
+        const unit = this.sellPrice.get(kind);
+        if (unit) setText(unit, `${displaySellValue(merchantSellValue(kind, 1), rates)}g each`);
         setDisabled(row.action, have <= 0);
         setDisabled(row.minus, row.qty <= 1);
         setDisabled(row.plus, row.qty >= have);

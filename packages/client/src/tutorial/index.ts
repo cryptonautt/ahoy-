@@ -7,11 +7,12 @@
 // A second guide, NPC crew (CREW_STEPS), teaches hiring sailors in the Shipyard and assigning them to stations at sea;
 // it starts from How to play or the NPC crew panel (event detail { guide: 'crew' }). A third, Account (ACCOUNT_STEPS),
 // walks a guest through registering (Captain → Account → Register) and explains logging in on another device.
-import { EXTRACTION, FISHING, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
+import { EXTRACTION, FISHING, MAX_SAIL_LEVEL, NPC_CREW, type GameEvent, type ShipPublic } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
 import type { Snapshot, Store } from '../state/store';
 import { validatePassword, validateUsername } from '../ui/account';
 import './tutorial.css';
+import { keyHint } from '../state/controls';
 
 export const GUIDE_START_EVENT = 'ahoy:guide-start';
 export type GuideId = 'voyage' | 'crew' | 'account';
@@ -37,6 +38,8 @@ interface Step {
 
 const tap = (c: Ctx) => (c.touch ? 'Tap' : 'Click');
 const kbd = (k: string) => `<kbd>${k}</kbd>`;
+/** The player's current key for an action, as tutorial markup. */
+const act = (id: string) => kbd(keyHint(id));
 const station = (st: string, key: string, c: Ctx): Target => ({ sel: `.station[data-station="${st}"]`, label: c.touch ? 'TAP' : key });
 const touchBtn = (kind: string): Target => ({ sel: `.ahoy-touch [data-kind="${kind}"]`, label: 'TAP' });
 const sailKey = (c: Ctx, up: boolean): Target => (c.touch ? touchBtn(up ? 'sailUp' : 'sailDown') : { sel: '[data-ctl="sail"]', label: up ? 'W' : 'S' });
@@ -102,8 +105,8 @@ export const STEPS: Step[] = [
   {
     id: 'sail', where: 'sea', title: 'Raise the sail',
     text: (c) => c.touch
-      ? 'Sails make you move. Tap <b>+</b> to raise the sail — each tap adds speed (up to 3).'
-      : `Sails make you move. Press ${kbd('W')} to raise the sail — each press adds speed (up to 3).`,
+      ? `Sails make you move. Tap <b>+</b> to raise the sail — each tap adds speed (up to ${MAX_SAIL_LEVEL}).`
+      : `Sails make you move. Press ${act('move.forward')} to raise the sail — each press adds speed (up to ${MAX_SAIL_LEVEL}).`,
     targets: (c) => [sailKey(c, true)],
     done: (c) => !!c.ship && c.ship.sail > 0 && Math.abs(c.ship.speed) > 0.5,
   },
@@ -111,7 +114,7 @@ export const STEPS: Step[] = [
     id: 'steer', where: 'sea', title: 'Steer the ship',
     text: (c) => c.touch
       ? 'Drag the <b>wheel stick</b> left or right to turn. Let go to sail straight.'
-      : `Hold ${kbd('A')} or ${kbd('D')} to turn. Let go to sail straight.`,
+      : `Hold ${act('move.left')} or ${act('move.right')} to turn. Let go to sail straight.`,
     targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="stick"]', label: 'DRAG' }] : []),
     done: (c) => !!c.ship && turned(c.ship),
   },
@@ -119,14 +122,14 @@ export const STEPS: Step[] = [
     id: 'fire', where: 'sea', title: 'Fire your cannons',
     text: (c) => c.touch
       ? 'Your guns shoot sideways. Tap <b>PORT</b> (left side) or <b>STBD</b> (right side) to fire. Aim at open water for now.'
-      : `Your guns shoot sideways. Press ${kbd('Q')} (left side) or ${kbd('E')} (right side) to fire. ${kbd('Space')} fires the bow gun.`,
+      : `Your guns shoot sideways. Press ${act('ship.port')} (left side) or ${act('ship.starboard')} (right side) to fire. ${act('ship.bow')} fires the bow gun.`,
     targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="port"]', label: 'TAP' }, { sel: '.ahoy-touch [data-tc="starboard"]', label: 'TAP' }]
       : [{ sel: '.btn-fire[data-side="port"]', label: 'Q' }, { sel: '.btn-fire[data-side="starboard"]', label: 'E' }]),
     done: (_c, f) => f.fired,
   },
   {
     id: 'autofire', where: 'sea', title: 'Auto-fire',
-    text: (c) => `When <b>AUTO is ON</b>, your NPC sailors fire at enemies in range by themselves. ${c.touch ? 'Tap it' : `Press ${kbd('G')}`} to switch it off or on. Leave it on for now.`,
+    text: (c) => `When <b>AUTO is ON</b>, your NPC sailors fire at enemies in range by themselves. ${c.touch ? 'Tap it' : `Press ${act('ship.autofire')}`} to switch it off or on. Leave it on for now.`,
     targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="autoFire"]', label: 'AUTO' }] : [{ sel: '.hud-autofire', label: 'G' }]),
     next: 'Got it',
   },
@@ -134,7 +137,7 @@ export const STEPS: Step[] = [
     id: 'slow', where: 'sea', title: 'Slow down',
     text: (c) => c.touch
       ? 'Fishing only works when the ship is slow. Tap <b>−</b> until the sail is down (SAIL 0).'
-      : `Fishing only works when the ship is slow. Press ${kbd('S')} until the sail is down.`,
+      : `Fishing only works when the ship is slow. Press ${act('move.back')} until the sail is down.`,
     targets: (c) => [sailKey(c, false)],
     done: (c) => !!c.ship && c.ship.sail === 0 && Math.abs(c.ship.speed) < FISHING.maxSpeed,
   },
@@ -171,14 +174,14 @@ export const STEPS: Step[] = [
   },
   {
     id: 'repairs', where: 'sea', title: 'Keep her afloat',
-    text: (c) => `Cannonballs make holes and water comes in. Use <b>REPAIRS</b>${c.touch ? '' : ` (${kbd('H')})`}, or work the <b>hammer</b> (repair) and <b>bucket</b> (bail) stations.`,
+    text: (c) => `Cannonballs make holes and water comes in. Use <b>REPAIRS</b>${c.touch ? '' : ` (${act('ship.repair')})`}, or work the <b>hammer</b> (repair) and <b>bucket</b> (bail) stations.`,
     targets: (c) => [{ sel: '.hud-compact .dock-repairs' }, { sel: '.hud-roomy .hud-repairs' }, station('repair', '3', c), station('bail', '4', c)],
     next: 'Got it',
   },
   {
     id: 'merchant', where: 'sea', title: 'Visit a merchant',
     text: (c) => (c.you?.nearMerchantId
-      ? `You’re next to a merchant. ${c.touch ? 'The trade window opens by itself.' : `Press ${kbd('T')} if the trade window is closed.`}`
+      ? `You’re next to a merchant. ${c.touch ? 'The trade window opens by itself.' : `Press ${act('ship.trade')} if the trade window is closed.`}`
       : 'Raise the sail and steer toward a <b>gold coin</b> on the map (a ship with white sails). The trade window opens when you get close.'),
     targets: (c) => (mapNeedsOpening() ? [{ sel: '.tool-map' }] : c.ship && c.ship.sail === 0 ? [sailKey(c, true)] : []),
     done: () => visibleSel('.trade[role="dialog"]:not([hidden])'),
@@ -195,8 +198,8 @@ export const STEPS: Step[] = [
     id: 'extract', where: 'sea', title: 'Bring your loot home',
     text: (c) => {
       if (!c.you?.inExtractZone) return 'Loot only counts once it’s banked. Sail to <b>your harbour</b> (your colour on the map) or a <b>teal extraction circle</b>.';
-      if (c.ship && Math.abs(c.ship.speed) >= EXTRACTION.maxSpeed) return c.touch ? 'Safe waters! Tap <b>−</b> to lower the sail and slow down.' : `Safe waters! Press ${kbd('S')} to slow down.`;
-      return `${tap(c)} <b>Extract</b>${c.touch ? '' : ` (${kbd('X')})`} to bank everything you carry.`;
+      if (c.ship && Math.abs(c.ship.speed) >= EXTRACTION.maxSpeed) return c.touch ? 'Safe waters! Tap <b>−</b> to lower the sail and slow down.' : `Safe waters! Press ${act('move.back')} to slow down.`;
+      return `${tap(c)} <b>Extract</b>${c.touch ? '' : ` (${act('ship.extract')})`} to bank everything you carry.`;
     },
     targets: (c) => {
       if (!c.you?.inExtractZone) return mapNeedsOpening() ? [{ sel: '.tool-map' }] : c.ship && c.ship.sail === 0 ? [sailKey(c, true)] : [];
@@ -284,8 +287,8 @@ export const CREW_STEPS: Step[] = [
   {
     id: 'crew-open', where: 'sea', title: 'Open the NPC crew panel',
     text: (c) => (crewPanelOpen()
-      ? `The captain gives the NPC sailors their jobs. ${tap(c)} <b>NPC crew</b>${c.touch ? '' : ` (or press ${kbd('N')})`}.`
-      : `${tap(c)} <b>CREW</b>${c.touch ? '' : ` (or press ${kbd('N')} for NPC orders)`}.`),
+      ? `The captain gives the NPC sailors their jobs. ${tap(c)} <b>NPC crew</b>${c.touch ? '' : ` (or press ${act('ship.crew')})`}.`
+      : `${tap(c)} <b>CREW</b>${c.touch ? '' : ` (or press ${act('ship.crew')} for NPC orders)`}.`),
     targets: (c) => (crewPanelOpen() ? [{ sel: '.btn-npc', label: c.touch ? 'TAP' : 'N', scroll: true }] : [{ sel: '.tool-npc' }]),
     done: () => npcPopOpen(),
   },
@@ -318,7 +321,7 @@ export const CREW_STEPS: Step[] = [
   },
   {
     id: 'crew-autofire', where: 'sea', title: 'Gunners need AUTO on',
-    text: (c) => `Sailors on Cannons only shoot while <b>AUTO</b> fire is ON${c.touch ? '' : ` (${kbd('G')})`}. Switch it off when you want to hold fire.`,
+    text: (c) => `Sailors on Cannons only shoot while <b>AUTO</b> fire is ON${c.touch ? '' : ` (${act('ship.autofire')})`}. Switch it off when you want to hold fire.`,
     targets: (c) => (c.touch ? [{ sel: '.ahoy-touch [data-tc="autoFire"]', label: 'AUTO' }] : [{ sel: '.hud-autofire', label: 'G' }]),
     next: 'Got it',
   },
@@ -508,7 +511,7 @@ export function createTutorial(root: HTMLElement, store: Store, net: Connection)
     if (step.where === 'sea' && c.you?.swimmer) {
       return {
         title: 'Man overboard!',
-        text: c.touch ? 'You’re in the water. Tap <b>BACK</b> to swim to your ship.' : `You’re in the water. Press ${kbd('R')} to swim back to your ship.`,
+        text: c.touch ? 'You’re in the water. Tap <b>BACK</b> to swim to your ship.' : `You’re in the water. Press ${act('water.return')} to swim back to your ship.`,
         targets: c.touch ? [{ sel: '.ahoy-touch [data-tc="return"]', label: 'TAP' }] : [], next: null,
       };
     }

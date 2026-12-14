@@ -2,12 +2,19 @@
 // war results, connection overlay and the UI hotkeys (1–5, X, T, Enter, Esc, N, K, G — see docs/TASKS.md seam 7).
 import type { Connection } from '../net/connection';
 import type { Store } from '../state/store';
+import { keyMatches } from '../state/controls';
+import { getOnFoot } from '../world/onfoot';
 import { getOnboardApi, type OnboardApi } from '../world/onboard-api';
 import { BoardingPanel } from './boarding';
 import { CampaignUI } from './campaign';
 import { DiveUI } from './dive';
+import { mountQuests } from './quest-wiring';
+import { mountIslandShop } from './island-shop';
+import { mountVoyage } from './voyage-wiring';
+import { mountIslandHud } from './island-hud';
 import { DockUI } from './dock';
 import { Chat } from './chat';
+import { Clock } from './clock';
 import { ConnectionOverlay } from './connection';
 import { isTypingTarget } from './dom';
 import { Feed } from './feed';
@@ -43,6 +50,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   const lobby = new Lobby(store, net, modal, overlay, { openSettings: () => settings.setOpen(true), wardrobe });
   wardrobe.onToggle = (open) => lobby.setWardrobeOpen(open);
   const campaign = new CampaignUI(store, net);
+  const clock = new Clock(store);
   const settlementToasts = new SettlementToasts(store);
   const dive = new DiveUI(store, net);
   const dock = new DockUI(store, net);
@@ -56,17 +64,25 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
   // The two in-game popovers share a slot: opening one closes the other.
   npc.onToggle = (open) => { if (open) skills.setOpen(false); };
   skills.onToggle = (open) => { if (open) npc.setOpen(false); };
+  const quests = mountQuests(root, store, net, modal);
   const hud = new Hud(store, net, modal, {
     minimap: minimap.el, trade: trade.el, chat: chat.el, boarding: boarding.el,
     popovers: [npc.el, skills.el],
     tools: { skills: () => skills.toggle(), npc: () => npc.toggle(), settings: () => settings.toggle() },
+    quests: { tracker: quests.ui.tracker, toggleJournal: () => quests.ui.toggleJournal() },
   });
+  const journalHook = quests.ui.onJournal;
+  quests.ui.onJournal = open => { journalHook(open); hud.setJournalOpen(open); };
   if (onboard) hud.setOnboard(onboard);
   let boundOnboard: OnboardApi | null = onboard ?? null;
   feed.onboardView = () => (boundOnboard ?? getOnboardApi())?.view === 'onboard';
   warModal.onDismiss = (chooseFaction) => { if (chooseFaction && store.mode === 'lobby') lobby.focusFaction(); };
 
-  root.append(lobby.el, hud.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
+  root.append(lobby.el, hud.el, clock.el, campaign.el, dive.el, dock.el, feed.el, modal.el, warModal.el, settings.el, overlay.el);
+  root.append(quests.el); // keep the quest layer (journal / dialogue / toasts) after the HUD in DOM order, as before
+  mountIslandShop(root, store, net, quests.world, modal);
+  mountVoyage(net, quests.world, modal);
+  mountIslandHud(root, store, net, quests.world);
   const sabotage = new SabotageUI(store, net); // spec §3 SABOTAGE mini-game + §1 shark banner
   sabotage.mount(root);
   // The SABOTAGE key listens in the capture phase (ui/sabotage.ts); it stays quiet while a dialog is up.
@@ -91,6 +107,7 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
     }
     overlay.update(store);
     campaign.update();
+    clock.update();
     dive.update();
     dock.update();
     feed.update();
@@ -176,20 +193,20 @@ export function createUI(root: HTMLElement, store: Store, net: Connection, onboa
       else if (!boarding.active) hud.stationByIndex(Number(digit) - 1);
       return;
     }
-    const k = e.key.toLowerCase();
-    if (e.code === 'KeyN' || k === 'n') { npc.toggle(); return; }
-    if (e.code === 'KeyK' || k === 'k') { skills.toggle(); return; }
-    if (e.code === 'KeyG' || k === 'g') { hud.toggleAutoFire(); return; }
-    if (e.code === 'KeyX' || k === 'x') {
+    if (keyMatches('ui.skills', e.code)) { skills.toggle(); return; }
+    if (keyMatches('ship.crew', e.code)) { npc.toggle(); return; }
+    if (keyMatches('ship.autofire', e.code)) { hud.toggleAutoFire(); return; }
+    if (keyMatches('ship.extract', e.code)) {
+      if (getOnFoot()?.state === 'on_foot') return;   // on land the same key (X) draws the weapon
       hud.tryExtract();
       return;
     }
-    if (e.code === 'KeyH') { // spec §2: H = Patch, Shift+H = Overhaul
+    if (keyMatches('ship.repair', e.code)) { // spec §2: H = Patch, Shift+H = Overhaul
       const why = hud.tryRepair(e.shiftKey ? 'overhaul' : 'patch');
       if (why) feed.push(why, 'warn');
       return;
     }
-    if (e.code === 'KeyT' || k === 't') {
+    if (keyMatches('ship.trade', e.code)) {
       if (store.snapshot?.you?.nearMerchantId) trade.toggle();
       else if (performance.now() - lastNoMerchant > 2000) {
         lastNoMerchant = performance.now();
