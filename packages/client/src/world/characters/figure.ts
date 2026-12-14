@@ -7,6 +7,7 @@ import type { Character, CharacterOptions, CombatProp, Pose } from './index';
 import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
 import { setCharacterDetailQuality } from './surface-detail';
+import { acquireFabricTexture, releaseFabricTexture } from './fabric-texture';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
 import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, drawFrame, drawKindOf, jumpArc, type PoseCtx } from './poses';
 import { CANE_TIP, PROP_GRIP, ROD_TIP, STAFF_TIP, propGeometry, type PropId } from './props';
@@ -213,6 +214,7 @@ export class CharacterFigure implements Character {
   constructor(opts: CharacterOptions, height: number) {
     this.height = height;
     this.quality = opts.quality;
+    acquireFabricTexture(); // shared lazily-built cloth/leather tile; released in dispose()
     setCharacterDetailQuality(opts.quality); // shared uniform: skin/cloth detail tier, no recompile
     const style = resolveStyle(opts.look, opts.role);
     const ref = opts.referenceId === 'custom' ? undefined : opts.referenceId;
@@ -892,6 +894,7 @@ export class CharacterFigure implements Character {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    releaseFabricTexture();
     this.root.removeFromParent();
     this.fadeMat?.dispose();
     this.fadeMat = null;

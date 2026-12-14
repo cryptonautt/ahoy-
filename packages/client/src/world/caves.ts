@@ -29,8 +29,6 @@ import type { Quality } from '../state/store';
 import { EmpressView } from './empress-view';
 import { GorgathView } from './gorgath-view';
 import { MoonfangView } from './moonfang-view';
-import { CaveWolves } from './cave-wolves';
-import { WOLF_ISLAND } from './wolf-plan';
 import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
 const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
@@ -50,7 +48,7 @@ interface Interior {
   creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[]; rig?: CaveRig }[];
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
   /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
-  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView; moonfang?: MoonfangView; wolves?: CaveWolves;
+  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView; moonfang?: MoonfangView;
   /** Burning torches on the walls (cave-torches.ts), the daylight opening of the exit (cave-exit.ts) and the extra detail (cave-detail.ts). */
   torches?: TorchSet; exit?: ExitOpening; detail?: CaveDetail; landmarks?: CaveLandmarks;
 }
@@ -462,7 +460,6 @@ export class CaveLayer {
     if (it.cave.id === ALTAR_CAVE_ID) { it.empress = new EmpressView(it.cave, this.quality(), this.subscribe); it.group.add(it.empress.group); }   // the boss of Whisper Steps
     if (it.cave.id === ECHO_HOLLOW_ID) { it.gorgath = new GorgathView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.gorgath.group); }   // Gorgath, the Killer Croc of Hushwater
     if (it.cave.id === MOONFANG_CAVE_ID) { it.moonfang = new MoonfangView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.moonfang.group); }   // Fenrath the Moonfang of Turtle Cove
-    if (it.cave.islandId === WOLF_ISLAND) { it.wolves = new CaveWolves(it.cave, this.quality()); it.group.add(it.wolves.group); }   // the wolves that patrol the way in
   }
 
   private buildContainers(it: Interior): void {
@@ -523,7 +520,7 @@ export class CaveLayer {
 
   /** Free everything the layer built (interior dressing, entrance torches, lights, the fade overlay). */
   dispose(): void {
-    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.moonfang?.dispose(); it.wolves?.dispose(); it.group.removeFromParent(); }
+    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.moonfang?.dispose(); it.group.removeFromParent(); }
     this.interiors.clear(); this.outerTorches?.dispose(); this.outerTorches = null;
     this.tex.dispose(); this.fade.remove();
     for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.removeFromParent();
@@ -629,7 +626,6 @@ export class CaveLayer {
     it.empress?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
     it.gorgath?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
     it.moonfang?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
-    it.wolves?.update(f.dt, f.own);
     it.torches?.update(f.t, f.camera, 1);
     it.exit?.update(f.t, f.camera, sky, torchLit(false, sky.daylight));
     it.detail?.update(f.t, f.camera);

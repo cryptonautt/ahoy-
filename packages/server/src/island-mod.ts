@@ -2,7 +2,7 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
-  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, hushwaterSpawnPlan, primateSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
+  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
   CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
@@ -89,6 +89,7 @@ export class IslandMod {
     this.armWraiths();
     this.armHushwater();
     this.armPrimates();
+    this.armWolves();
   }
 
   /** Whisper Steps' ghosts: roamers across the island and guards on the summit plaza (plan + numbers: shared wraith-spawns.ts / WRAITH_TUNING). */
@@ -117,6 +118,23 @@ export class IslandMod {
    */
   private armPrimates(): void {
     for (const p of primateSpawnPlan()) this.combat.spawn({ id: p.id, archetype: p.archetype, x: p.x, z: p.z, heading: p.heading, respawnSec: p.respawnSec, radius: p.leash, variant: { wander: p.wander } });
+  }
+
+  /**
+   * Turtle Cove's wolves (plan + numbers: shared wolf-spawns.ts / WOLF_TUNING): a pack of 8 round the mouth of the boss cave, led by the huge boss wolf, and
+   * 6 inside the cave. They wander near home, hunt a player who comes close (the pack answers when one spots you), never leave their leash and return
+   * after dying. The ones outside are kept only on standable ground (a spot that is not is pulled toward the leader's spot until it is).
+   */
+  private armWolves(): void {
+    const plan = wolfSpawnPlan(), lead = plan.find(w => w.archetype === 'wolf_boss');
+    for (const w of plan) {
+      let { x, z } = w;
+      if (!w.inside) {
+        for (let k = 0; k < 10 && !islandTerrain.standable(x, z) && lead; k++) { x += (lead.x - x) * 0.25; z += (lead.z - z) * 0.25; }
+        if (!islandTerrain.standable(x, z)) continue;
+      }
+      this.combat.spawn({ id: w.id, archetype: w.archetype, x, z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: { wander: w.wander } });
+    }
   }
 
   /** Combat wildlife (separate from the decorative fauna): snakes in the caves, a boar defends each island's high ground. */

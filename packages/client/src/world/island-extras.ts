@@ -12,7 +12,6 @@ import { buildAltarSummitView } from './altar-summit';
 import { buildTigerView } from './tigers';
 import { buildDomesticExtra } from './domestic-animals';
 import { buildPrimateView } from './primates';
-import { buildWolfView } from './wolves';
 import { buildCrocodileView } from './crocodiles';
 import { buildSaltwickPitView } from './saltwick-pit-view';
 import { buildGorrakView } from './gorrak-view';
@@ -43,7 +42,7 @@ export interface IslandExtra {
 
 export function buildIslandExtras(def: IslandDef, quality: Quality): IslandExtra[] {
   const out: IslandExtra[] = [];
-  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildAltarSummitView, buildTigerView, buildPrimateView, buildWolfView, buildCrocodileView, buildSaltwickPitView, buildGorrakView, buildDomesticExtra]) {
+  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildAltarSummitView, buildTigerView, buildPrimateView, buildCrocodileView, buildSaltwickPitView, buildGorrakView, buildDomesticExtra]) {
     const x = b(def, quality);
     if (x) out.push(x);
   }

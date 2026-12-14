@@ -7,13 +7,13 @@ import { buildIslandExtras } from './island-extras';
 const cove = ISLANDS.find(i => i.id === WOLF_ISLAND)!;
 
 describe('wolf pack of Turtle Cove', () => {
-  it('lives on crescent_bay only (Turtle Cove), 4 / 3 / 2 by quality, and the layer is registered only there', () => {
+  it('lives on crescent_bay only (Turtle Cove), 4 / 3 / 2 by quality, and no decorative layer is registered any more (the wolves are server enemies now)', () => {
     expect(cove.name).toBeDefined();
     expect(WOLF_COUNTS).toEqual({ high: 4, medium: 3, low: 2 });
     for (const d of ISLANDS) {
       expect(wolfCount(d, 'high') > 0, d.id).toBe(d.id === WOLF_ISLAND);
       const ex = buildIslandExtras(d, 'low');
-      expect(ex.some(e => e.name === 'wolves'), d.id).toBe(d.id === WOLF_ISLAND);
+      expect(ex.some(e => e.name === 'wolves'), d.id).toBe(false);
       for (const e of ex) e.dispose();
     }
   });

@@ -48,7 +48,9 @@ export interface EnemyDef {
   /** Default drop table id (owned by islands-mod/items.ts LOOT_TABLES); zones override it per island via enemyVariant. */
   lootTable: string;
   /** Look kit for the procedural character (mapped outside Appearance packing). */
-  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean; /** Wildlife: drawn as this animal instead of a humanoid. */ animal?: 'snake' | 'boar' | 'wraith' | 'croc' | 'killer_croc' | 'chimp' | 'gorilla'; /** Look variant of the animal: 'silverback' = the troop leader (a bigger, grey-backed gorilla). */ variant?: 'silverback' };
+  /** Radius (m) of the body for the player's melee hits (default 0.4): the bigger animals can be hit from further away. */
+  bodyRadius?: number;
+  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean; /** Wildlife: drawn as this animal instead of a humanoid. */ animal?: 'snake' | 'boar' | 'wraith' | 'croc' | 'killer_croc' | 'chimp' | 'gorilla' | 'wolf'; /** Look variant of the animal: 'silverback' = the troop leader (a bigger, grey-backed gorilla). */ variant?: 'silverback' | 'lesser' | 'alpha' | 'boss' };
   xpTier: 1 | 2 | 3;
 }
 const A = (a: Partial<EnemyAttack> & Pick<EnemyAttack, 'id' | 'kind' | 'windupSec' | 'reach' | 'damage'>): EnemyAttack => ({
@@ -158,6 +160,37 @@ export const PRIMATE_TUNING = {
    */
   guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 13, gateInset: 7 },
 } as const;
+
+/**
+ * Turtle Cove's wolves (shared/wolf-spawns.ts): a pack at the mouth of the boss cave and another inside it. Three kinds, drawn at 1.7x / 2.1x / 3.5x
+ * (the client's WOLF_SIZE): the lesser wolf, the alpha, and the pack leader, the boss wolf. They are fast, bite, and spring at a target from a few
+ * metres (a pounce: dodge it, it cannot be parried); the pack answers a howl: whoever spots you calls the others (`callRadius`). They wander near home,
+ * never leave their leash and come back after dying.
+ */
+export const WOLF_TUNING = {
+  pursue: { keepRange: 10, giveUpRange: 18 },
+  wander: 7, leash: 22, respawnSec: 120,
+  lesser: {
+    hp: 45, armor: 0, poise: 4, moveSpeed: 1.8, chaseSpeed: 5.8, sightRange: 14, hearRange: 10, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 14, scale: 1.7, bodyRadius: 1.0,
+    bite: { windupSec: 0.6, activeSec: 0.25, recoverSec: 0.9, reach: 2.6, halfArc: 0.7, damage: 4, staggerPower: 2, knockback: 0.8, parryable: true, weight: 3, maxDist: 3.4 },
+    lunge: { windupSec: 0.8, activeSec: 0.4, recoverSec: 1.3, reach: 5.5, halfArc: 0.5, damage: 5, staggerPower: 4, knockback: 2.0, parryable: false, weight: 2, minDist: 3.4, maxDist: 7 },
+    lootTable: 'enemy.wolf',
+  },
+  alpha: {
+    hp: 80, armor: 0.1, poise: 8, moveSpeed: 1.8, chaseSpeed: 6.2, sightRange: 16, hearRange: 12, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 18, scale: 2.1, bodyRadius: 1.3,
+    bite: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.0, reach: 3.2, halfArc: 0.75, damage: 6, staggerPower: 3, knockback: 1.2, parryable: true, weight: 3, maxDist: 4.2 },
+    lunge: { windupSec: 0.9, activeSec: 0.42, recoverSec: 1.4, reach: 6.5, halfArc: 0.5, damage: 8, staggerPower: 5, knockback: 2.6, parryable: false, weight: 2, minDist: 4.2, maxDist: 8.5 },
+    lootTable: 'enemy.wolf',
+  },
+  /** The pack leader: far bigger and tougher; a long, slow-to-start lunge and a bite that can be parried. */
+  boss: {
+    hp: 320, armor: 0.25, poise: 20, moveSpeed: 1.6, chaseSpeed: 5.4, sightRange: 20, hearRange: 14, reactSec: 0.8, fov: 3.4, loseSec: 6, callRadius: 26, scale: 3.5, bodyRadius: 2.2,
+    bite: { windupSec: 0.85, activeSec: 0.3, recoverSec: 1.2, reach: 5.0, halfArc: 0.8, damage: 12, staggerPower: 6, knockback: 2.2, parryable: true, weight: 3, maxDist: 6.5 },
+    lunge: { windupSec: 1.05, activeSec: 0.5, recoverSec: 1.8, reach: 10, halfArc: 0.5, damage: 15, staggerPower: 8, knockback: 3.6, parryable: false, weight: 2, minDist: 6.5, maxDist: 12 },
+    lootTable: 'enemy.wolf_leader',
+  },
+} as const;
+
 const silverDamage = (n: number): number => Math.round(n * PRIMATE_TUNING.silverback.damageMult);
 
 /** World flag set when Gorgath falls: while it is set the cave guards no longer (re)spawn. */
@@ -223,6 +256,21 @@ export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
       A({ id: 'charge', kind: 'charge', ...PRIMATE_TUNING.gorilla.charge, damage: silverDamage(PRIMATE_TUNING.gorilla.charge.damage), knockback: PRIMATE_TUNING.silverback.chargeKnockback }),
     ],
     kit: { build: 2, scale: PRIMATE_TUNING.silverback.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'gorilla', variant: 'silverback' }, xpTier: 2 },
+  wolf_lesser: { id: 'wolf_lesser', name: 'Lesser Wolf', hp: WOLF_TUNING.lesser.hp, armor: WOLF_TUNING.lesser.armor, poise: WOLF_TUNING.lesser.poise, moveSpeed: WOLF_TUNING.lesser.moveSpeed, chaseSpeed: WOLF_TUNING.lesser.chaseSpeed, bodyRadius: WOLF_TUNING.lesser.bodyRadius,
+    perception: P(WOLF_TUNING.lesser.sightRange, WOLF_TUNING.lesser.hearRange, WOLF_TUNING.lesser.reactSec, WOLF_TUNING.lesser.fov, WOLF_TUNING.lesser.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: true, callRadius: WOLF_TUNING.lesser.callRadius, wander: WOLF_TUNING.wander,
+    pursue: WOLF_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: WOLF_TUNING.lesser.lootTable,
+    attacks: [A({ id: 'bite', kind: 'melee', ...WOLF_TUNING.lesser.bite }), A({ id: 'lunge', kind: 'pounce', ...WOLF_TUNING.lesser.lunge })],
+    kit: { build: 2, scale: WOLF_TUNING.lesser.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'wolf', variant: 'lesser' }, xpTier: 1 },
+  wolf: { id: 'wolf', name: 'Alpha Wolf', hp: WOLF_TUNING.alpha.hp, armor: WOLF_TUNING.alpha.armor, poise: WOLF_TUNING.alpha.poise, moveSpeed: WOLF_TUNING.alpha.moveSpeed, chaseSpeed: WOLF_TUNING.alpha.chaseSpeed, bodyRadius: WOLF_TUNING.alpha.bodyRadius,
+    perception: P(WOLF_TUNING.alpha.sightRange, WOLF_TUNING.alpha.hearRange, WOLF_TUNING.alpha.reactSec, WOLF_TUNING.alpha.fov, WOLF_TUNING.alpha.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: true, callRadius: WOLF_TUNING.alpha.callRadius, wander: WOLF_TUNING.wander,
+    pursue: WOLF_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: WOLF_TUNING.alpha.lootTable,
+    attacks: [A({ id: 'bite', kind: 'melee', ...WOLF_TUNING.alpha.bite }), A({ id: 'lunge', kind: 'pounce', ...WOLF_TUNING.alpha.lunge })],
+    kit: { build: 2, scale: WOLF_TUNING.alpha.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'wolf', variant: 'alpha' }, xpTier: 2 },
+  wolf_boss: { id: 'wolf_boss', name: 'Wolf Pack Leader', hp: WOLF_TUNING.boss.hp, armor: WOLF_TUNING.boss.armor, poise: WOLF_TUNING.boss.poise, moveSpeed: WOLF_TUNING.boss.moveSpeed, chaseSpeed: WOLF_TUNING.boss.chaseSpeed, bodyRadius: WOLF_TUNING.boss.bodyRadius,
+    perception: P(WOLF_TUNING.boss.sightRange, WOLF_TUNING.boss.hearRange, WOLF_TUNING.boss.reactSec, WOLF_TUNING.boss.fov, WOLF_TUNING.boss.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: true, callRadius: WOLF_TUNING.boss.callRadius, wander: WOLF_TUNING.wander,
+    pursue: WOLF_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: WOLF_TUNING.boss.lootTable,
+    attacks: [A({ id: 'bite', kind: 'melee', ...WOLF_TUNING.boss.bite }), A({ id: 'lunge', kind: 'pounce', ...WOLF_TUNING.boss.lunge })],
+    kit: { build: 2, scale: WOLF_TUNING.boss.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'wolf', variant: 'boss' }, xpTier: 3 },
   boar: { id: 'boar', name: 'Wild Boar', hp: 38, armor: 0, poise: 4, moveSpeed: 1.1, chaseSpeed: 4.6, perception: P(5, 6, 0.6, 2.2, 5), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.boar',
     attacks: [A({ id: 'gore', kind: 'melee', windupSec: 0.6, recoverSec: 1, reach: 1.5, halfArc: 0.6, damage: 10, staggerPower: 4, knockback: 1.2 })], kit: { build: 1, scale: 0.8, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'boar' }, xpTier: 1 },
 };

@@ -1,6 +1,6 @@
-// The player's captain (reference-cast id 'player-captain'). Outfit from the screen recording of a 3D viewer (Recording 2026-12-14):
-// a black leather long coat with brown leather trim and straps, a grey henley, black knee breeches, tall brown boots with
-// turned knee cuffs and buckled belts. Every garment comes from the parametrised pieces in garments.ts; the head (a face scan), the hands and
+// The player's captain (reference-cast id 'player-captain'). Outfit (screen recording of a 3D viewer, Recording 2026-12-14), in natural weathered fabrics:
+// a charcoal wool long coat, an undyed linen shirt, brown wool breeches, tall brown leather boots with turned knee cuffs, leather
+// belts, straps and bracers with iron buckles. Every garment comes from the parametrised pieces in garments.ts; the head (a face scan), the hands and
 // the tricorn + bandana (Jack Sparrow's) are baked offline by scripts/bake-captain-scan.mjs and decoded by captain-scan.ts.
 //
 // Region tallies (reference-budget.test.ts): body here, 'hands' / 'head' / 'headwear' from the scan parts (no separate hair: the scan is bald).
@@ -10,19 +10,19 @@ import type { RefCtx, Sculpt } from './sculpt';
 import { addScanParts, scanHandParts, scanHeadParts } from './captain-scan';
 import { COAT_FROCK, baldric, belt, boots, bracers, breeches, coat, shirt, sleeves } from './garments';
 
-/** The recording's outfit: black leather and brown leather, grey cotton. */
+/** The captain's outfit in weathered, muted natural dyes: charcoal wool coat, undyed linen shirt, brown wool breeches, vegetable-tanned leather. */
 export const OUTFIT = {
-  coat: '#1d1c1e', coatLight: '#3b3739', coatDark: '#111112', shirt: '#74777a', breeches: '#18181a',
-  band: '#5b3425', boot: '#59331f', bootCuff: '#3d2418', strap: '#6e4229', strapLight: '#865236', pouch: '#3a2519', iron: '#3c3d40', sole: '#17110f',
+  coat: '#35353a', coatLight: '#4a4a4d', coatDark: '#242427', shirt: '#b3a88f', breeches: '#40382e',
+  band: '#4d3626', boot: '#4a3324', bootCuff: '#3b281c', strap: '#5c4130', strapLight: '#725341', pouch: '#3b2b1f', iron: '#4b4c4f', sole: '#1f1914',
 } as const;
 
-/** The captain's coat: black leather with worn lighter edges, plain front (no buttons), turned cuffs, back vent, long skirt. */
-export const CAPTAIN_COAT = { ...COAT_FROCK, colour: OUTFIT.coat, light: OUTFIT.coatLight, dark: OUTFIT.coatDark, buttons: 0, length: .5, flare: .17, button: OUTFIT.iron, surface: 'leather' as const };
+/** The captain's coat: heavy wool with worn lighter edges, plain front (no buttons), turned cuffs, back vent, long skirt. */
+export const CAPTAIN_COAT = { ...COAT_FROCK, colour: OUTFIT.coat, light: OUTFIT.coatLight, dark: OUTFIT.coatDark, buttons: 0, length: .5, flare: .17, button: OUTFIT.iron, surface: 'cloth' as const };
 
 export function sculptCaptain(r: RefCtx): Sculpt {
   const { s, d, c } = r;
   s.tidy = true;                                  // tailored wool, linen and hat felt: no random sewn patches or salt streaks
-  for (const c of [OUTFIT.coat, OUTFIT.coatLight, OUTFIT.coatDark, OUTFIT.band, OUTFIT.boot, OUTFIT.bootCuff, OUTFIT.strap, OUTFIT.strapLight, OUTFIT.pouch]) s.surfaces.set(c, 'leather');
+  for (const c of [OUTFIT.band, OUTFIT.boot, OUTFIT.bootCuff, OUTFIT.strap, OUTFIT.strapLight, OUTFIT.pouch]) s.surfaces.set(c, 'leather');
   const elbow = Y.shoulder - LEN.upperArm, wrist = elbow - LEN.foreArm;
   // Lower body first (legs, boots, belt), then the trunk layers outward: shirt, coat, baldric, necklaces.
   breeches(s, d, { colour: OUTFIT.breeches, band: OUTFIT.band, baggy: 1.15 });
@@ -47,8 +47,12 @@ export function sculptCaptain(r: RefCtx): Sculpt {
 /** Marker so tests can tell the captain from archetype captains (npc:captain:*), which keep the generic captain builder. */
 export const isHeroCaptain = (id: string) => id === 'player-captain';
 
-/** The captain's head, hair and hat are drawn a little smaller than the shared head envelope (a lean man of fifty, not a chunky caricature). */
-export const HEAD_SCALE = .92;
+/**
+ * The face scan is 0.35 m from chin to crown (a real adult head is ~0.23-0.25 m): scaled by .72 about (0, 1.6, 0) the head is 0.25 m,
+ * the crown sits at 1.92 m and the head is ~1/7.7 of the body height, with the chin ~10 cm above the shoulder line. The neck cut
+ * (y 1.575) stays inside the shirt collar (it moves to 1.582).
+ */
+export const HEAD_SCALE = .72;
 function scaleAbout(parts: BufferGeometry[], k: number, cx: number, cy: number, cz: number): void {
   for (const g of parts) {
     const p = g.getAttribute('position');

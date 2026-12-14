@@ -234,7 +234,7 @@ export class CombatSystem {
   private meleeStrike(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {
     for (const e of this.enemies.values()) {
       if (e.self.hp <= 0) continue;
-      if (!inMeleeArc(p.weapon, from, aim, e.ai.pos) || this.host.occluded(from, e.ai.pos)) continue;
+      if (!inMeleeArc(p.weapon, from, aim, e.ai.pos, e.def.bodyRadius ?? 0.4) || this.host.occluded(from, e.ai.pos)) continue;
       this.hitEnemy(id, e, hit, p.weapon);
     }
     for (const b of this.bosses()) if (inMeleeArc(p.weapon, from, aim, b.pos, b.t.radius?.() ?? 0.4) && !this.host.occluded(from, b.pos)) b.t.hit(id, hit.damage);
