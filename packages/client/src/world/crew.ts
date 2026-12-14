@@ -24,6 +24,7 @@ import { NpcLoco } from './characters/npc-loco';
 import { createCharacter, type Character, type Pose } from './characters';
 import { createCrewCharacter } from './characters/model-character';
 import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
+import { referenceForNpc } from './characters/archetypes';
 import { bodyCached, warmReferenceBodies } from './characters/body';
 import { WALK_SPEED } from './characters/layout';
 import type { AnchorStation, DeckLayout, DeckSpot } from './deck';

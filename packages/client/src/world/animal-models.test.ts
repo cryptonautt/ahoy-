@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ANIMAL_IDS, ANIMALS, ISLANDS, animalAt, groundY, islandHomes } from '@ahoy/shared';
-import { AnimalLayer, animateModel, buildAnimalModel, disposeAnimalModel, setModelLod, tintModel } from './animals';
+import { AnimalLayer, WORLD_ANIMALS, animateModel, buildAnimalModel, disposeAnimalModel, setModelLod, tintModel } from './animals';
 import { body, coat, loft, make, MeshBuilder, resample, rgb, st, noise3 } from './animal-models';
 import { createSkinMaterial, disposeSkinTextures, furPixels, featherPixels, shellPixels, skinTexture, tintFor } from './animal-skins';
 import { speciesSpec } from './animal-species';
@@ -101,7 +101,7 @@ describe('animation never breaks the model', () => {
         for (const { mesh } of m.parts) {
           const p = mesh.position, q = mesh.quaternion;
           expect(Number.isFinite(p.x + p.y + p.z + q.x + q.y + q.z + q.w), `${sp} ${state}`).toBe(true);
-          expect(Math.hypot(p.x, p.y, p.z)).toBeLessThan(2.5);
+          expect(Math.hypot(p.x, p.y, p.z), sp).toBeLessThan(sp in WORLD_ANIMALS ? 4.6 : 2.5); // the big game and the creatures stand taller than a person
         }
       }
       disposeAnimalModel(m);
