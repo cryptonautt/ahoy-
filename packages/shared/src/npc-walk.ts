@@ -9,7 +9,7 @@ import { NPC_TRADE, npcDay, type NpcDay, type NpcTrade } from './npc-life.js';
 import type { NpcDef } from './quests/types.js';
 import { SALTBORN_NPCS, npcPosition } from './saltborn/npcs.js';
 import { NPC } from './saltborn/ids.js';
-import { VOYAGE_NPCS, VOYAGE_NPC_STYLE, voyageNpcPosition } from './voyage/npcs.js';
+import { VOYAGE_NPCS, VOYAGE_NPC_STYLE, saltbornInteractables, voyageNpcPosition } from './voyage/npcs.js';
 import { CASTAWAY_NPCS, castawayOf, castawayPosition } from './npcs-extra/castaways.js';
 
 /** Walking pace (m/s). */
@@ -60,15 +60,20 @@ function stopsOf(n: NpcDef): Stops {
   const stops: Stops = { post, errands: [], social: post, home: post, face: set ?? post };
   if (set) {
     const at = (b: Settlement['buildings'][number]): P => (b.kind === 'well' || b.kind === 'campfire' ? { x: b.x + 2.4, z: b.z + 1.2 } : doorOf(b));
+    // Nobody shares a spot: each NPC stands a little aside from the door / table they go to.
+    const jig = (p: P, k: number): P => ({ x: p.x + (hash(n.id, 200 + k) - 0.5) * 3.2, z: p.z + (hash(n.id, 300 + k) - 0.5) * 3.2 });
+    // On Saltborn Cay never stand on a prompt: keep clear of every container, gatherable, structure and other NPC's post.
+    const busy = n.island === 'saltborn_cay' ? saltbornInteractables().filter(o => Math.hypot(o.x - post.x, o.z - post.z) > 1.5) : [];
+    const clear = (p: P): boolean => busy.every(o => Math.hypot(o.x - p.x, o.z - p.z) >= 3.5);
+    const near = (p: P): boolean => Math.hypot(p.x - post.x, p.z - post.z) <= MAX_WALK && clear(p);
     const skip = new Set(['dock', 'lighthouse', 'watchtower', 'boat_shed', 'tent', 'fishing_rack']);
     const doors = set.buildings.filter(b => !skip.has(b.kind)).map(at)
       .filter(p => { const d = Math.hypot(p.x - post.x, p.z - post.z); return d > 3 && d < MAX_WALK; })
       .sort((a, b) => hash(n.id, Math.floor(a.x * 7 + a.z)) - hash(n.id, Math.floor(b.x * 7 + b.z)));
-    stops.errands = doors.slice(0, 3);
+    stops.errands = doors.map((p, k) => jig(p, k)).filter(near).slice(0, 3);
     const tav = set.buildings.find(b => b.kind === 'tavern') ?? set.buildings.find(b => b.kind === 'well');
     // Everything stays within a short walk of the post (walks are timed to finish inside WINDOW_MS).
-    const near = (p: P): boolean => Math.hypot(p.x - post.x, p.z - post.z) <= MAX_WALK;
-    if (tav && near(at(tav))) stops.social = at(tav);
+    if (tav && near(jig(at(tav), 9))) stops.social = jig(at(tav), 9);
     const houses = set.buildings.filter(b => b.kind === 'house' || b.kind === 'hut')
       .sort((a, b) => Math.hypot(a.x - post.x, a.z - post.z) - Math.hypot(b.x - post.x, b.z - post.z));
     const home = houses[Math.floor(hash(n.id, 9) * Math.min(3, houses.length))];

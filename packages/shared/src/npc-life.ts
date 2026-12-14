@@ -57,3 +57,25 @@ export function npcDay(id: string, trade: NpcTrade, a: AtmosphereState): NpcDay 
   if (s) return { doing: s.doing, what: s.what, resting: false, lamp };
   return idle(t < 12 ? 'getting ready for the day' : 'winding down for the evening');
 }
+
+// ───────── Ship crews ─────────
+
+export type CrewDuty = 'helm' | 'cannons' | 'repair' | 'bail' | 'fishing' | 'idle';
+/**
+ * What a hand of a generated crew (smugglers, merchant traders) does at the clock's hour: one at the helm round the
+ * clock, the rest rotating through the ship's chores every two hours by day (guns, patching, fishing, a breather),
+ * all hands to the pumps in a storm, a meal at noon and a quiet watch overnight. Pure; visual only.
+ */
+export function crewDuty(kind: 'smuggler' | 'merchant', index: number, a: AtmosphereState): CrewDuty {
+  const h = hourOf(a);
+  if (kind === 'smuggler') {
+    if (index === 0) return 'helm';
+    if (a.storm > 0.5) return 'bail';
+    if (h >= 21.5 || h < 4.5) return index === 1 ? 'helm' : 'idle';
+    if (h >= 12 && h < 13) return 'idle';
+    const chores: CrewDuty[] = ['cannons', 'repair', 'fishing', 'idle'];
+    return chores[(index + Math.floor(h / 2)) % chores.length];
+  }
+  if (h >= 21.5 || h < 5 || (h >= 12 && h < 13) || a.storm > 0.5) return 'idle';
+  return index === 1 ? (Math.floor(h / 2) % 2 ? 'idle' : 'repair') : 'repair';
+}

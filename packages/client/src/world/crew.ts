@@ -21,6 +21,8 @@ import { ConversationPlanner, SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHei
 import { SpeechBubbles } from './speech';
 import type { Quality } from '../state/store';
 import { NpcLoco } from './characters/npc-loco';
+import { npcNowMs } from './npc-clock';
+import { atmosphereAt, crewDuty } from '@ahoy/shared';
 import { createCharacter, type Character, type Pose } from './characters';
 import { createCrewCharacter } from './characters/model-character';
 import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
@@ -111,7 +113,7 @@ export class CrewBudget {
 // ───────── Crew lists ─────────
 
 /** Figures for a snapshot ship: its public crew list, or a generated smuggler crew for NPC ships. */
-export function shipCrewSpecs(s: ShipPublic, myPlayerId: string | null, ownAboard: boolean): CrewSpec[] {
+export function shipCrewSpecs(s: ShipPublic, myPlayerId: string | null, ownAboard: boolean, ms: number = npcNowMs()): CrewSpec[] {
   const cap = SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3;
   const owner: CrewOwner = s.faction;
   const list = s.crew ?? [];
@@ -121,7 +123,8 @@ export function shipCrewSpecs(s: ShipPublic, myPlayerId: string | null, ownAboar
     const out: CrewSpec[] = [];
     for (let i = 0; i < n; i++) {
       const id = `${s.id}:s${i}`;
-      out.push({ id, look: npcLook(id, 'smuggler'), role: 'smuggler', owner: 'npc', station: i === 0 ? 'helm' : 'cannons', priority: i === 0 ? 2 : 4 });
+      // Their day aboard (shared/npc-life.ts crewDuty): the helm, then chores in turn, meals, a quiet night watch.
+      out.push({ id, look: npcLook(id, 'smuggler'), role: 'smuggler', owner: 'npc', station: crewDuty('smuggler', i, atmosphereAt(ms)), priority: i === 0 ? 2 : 4 });
     }
     return out;
   }
@@ -139,13 +142,14 @@ export function shipCrewSpecs(s: ShipPublic, myPlayerId: string | null, ownAboar
 }
 
 /** Merchant ship hands (§8.1): 2–3 traders in white & gold, gesturing at the rail or idling. */
-export function merchantCrewSpecs(merchantId: string): CrewSpec[] {
+export function merchantCrewSpecs(merchantId: string, ms: number = npcNowMs()): CrewSpec[] {
   const n = 2 + (hashSeed(merchantId) % 2);
   const out: CrewSpec[] = [];
   for (let i = 0; i < n; i++) {
     const id = `${merchantId}:m${i}`;
     // Traders stand at the rails (one per side, facing outboard toward visiting ships); the third idles amidships.
-    out.push({ id, look: npcLook(id, 'merchant'), role: 'merchant', owner: 'merchant', station: i === 1 ? 'idle' : 'repair', pose: i === 1 ? 'idle' : 'trade', priority: i });
+    const duty = crewDuty('merchant', i, atmosphereAt(ms));
+    out.push({ id, look: npcLook(id, 'merchant'), role: 'merchant', owner: 'merchant', station: duty, pose: duty === 'repair' ? 'trade' : 'idle', priority: i });
   }
   return out;
 }

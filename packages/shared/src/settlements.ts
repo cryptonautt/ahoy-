@@ -53,7 +53,7 @@ export interface Fence {
   /** Gates: centre on the ring, the direction through the gate (radians; (sin yaw, cos yaw) points out of the village) and the clear width (m). */
   gates: { x: number; z: number; yaw: number; width: number }[];
 }
-export type VillagerRole = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder';
+export type VillagerRole = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder' | 'farmer';
 
 export interface Villager {
   x: number; z: number; role: VillagerRole; yaw: number;
@@ -238,6 +238,9 @@ function buildVillage(def: IslandDef, site: { x: number; z: number }, R: number,
   homes.forEach((h, i) => {
     if (hash(i, 14, def.seed) < 0.7) { const q = doorOf(h); villagers.push({ x: q.x + 2, z: q.z + 1, role: i % 2 ? 'child' : 'villager', yaw: h.yaw + Math.PI }); }
   });
+  // Some of the households farm: they keep a small herd of cattle on the pasture beyond the houses (island-life.ts farmerRoutine).
+  let plain = 0, farmers = 0;
+  for (const v of villagers) if (v.role === 'villager' && plain++ % 3 === 1 && farmers < 3) { v.role = 'farmer'; farmers++; }
   // Everyone lives somewhere: the households are dealt out across the houses (the elder and the guard get one too).
   if (homes.length) villagers.forEach((v, i) => { v.home = doorOf(homes[i % homes.length]); });
   return { id: `${def.id}.village`, islandId: def.id, name: VILLAGE_NAMES[def.id] ?? `${def.name} Village`, kind: 'village', x: cx, z: cz, radius: R, buildings: b, villagers };

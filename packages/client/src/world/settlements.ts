@@ -21,6 +21,7 @@ import type { Locomotion } from './characters/locomotion';
 import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
+import { Herd, herdTargets } from './herd';
 import { applyBuildingDetail } from './building-textures';
 import { detailedBoatShed, detailedHut, detailedWell, dockExtras, stallExtras, timberBuilding } from './building-detail';
 import { HAUNTED_ISLAND, ruinedBuilding } from './ruined-landing';
@@ -395,6 +396,8 @@ interface VillagerSlot {
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
   /** Distance-driven walk with ground-planted feet (characters/npc-loco.ts). */
   loco?: NpcLoco;
+  /** A farmer's cattle (herd.ts) and when to next try creating them. */
+  herd?: Herd; herdTry?: number;
 }
 
 /** Where a villager's household spot is: the tavern's staff become tavern keepers, the hall's resident a priest (archetypes.ts). */
@@ -409,7 +412,7 @@ function villagerPost(s: VillagerSlot): VillagerPost | undefined {
   return best;
 }
 
-const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave' };
+const ROLE_POSE: Record<Villager['role'], Pose> = { villager: 'idle', merchant: 'trade', fisher: 'haul', guard: 'idle', child: 'cheer', elder: 'wave', farmer: 'idle' };
 
 /** The pose a villager takes (some residents work instead of idling, deterministic by id). */
 export function villagerPose(id: string, role: Villager['role']): Pose {
@@ -421,7 +424,7 @@ export function villagerPose(id: string, role: Villager['role']): Pose {
 export function activityPose(id: string, role: Villager['role'], activity: VillagerRoutine['activity']): Pose {
   switch (activity) {
     case 'trade': return 'trade';
-    case 'guard': return 'idle';
+    case 'guard': case 'herd': return 'idle';
     case 'drink': case 'rest': return 'idle';
     case 'play': return 'cheer';
     case 'chat': return hashStr(id, 7) < 0.5 ? 'wave' : 'idle';
@@ -569,7 +572,26 @@ export class VillagerCrowd {
       (s.loco ??= new NpcLoco((x, z) => Math.max(groundY(x, z), 0.2))).apply(s.char, s.x, s.z, s.y, s.yaw, pose === 'walk' ? VILLAGER_WALK : 0, dt, s.scale);
       s.char.update(dt, t);
     }
+    this.tendHerds(dt, t, focus, cap, routines);
     this.converse(dt, focus);
+  }
+
+  /** Farmers' cattle: follow the farmer out to pasture, graze about them, and are penned behind the house when the farmer is in. */
+  private tendHerds(dt: number, t: number, focus: THREE.Vector3, cap: number, routines: Map<VillagerSlot, VillagerRoutine | null>): void {
+    for (const s of this.slots) {
+      if (s.v.role !== 'farmer') continue;
+      const d = Math.hypot(s.x - focus.x, s.z - focus.z);
+      if (cap === 0 || d > VILLAGER_FAR) { s.herd?.dispose(); s.herd = undefined; continue; }
+      if (!s.herd) {
+        if (d > VILLAGER_NEAR || t < (s.herdTry ?? 0)) continue;
+        s.herdTry = t + 1.5;
+        s.herd = new Herd(this.group, { x: this.def.x, z: this.def.z }, hashStr(s.id, 11));
+      }
+      if (s.herd.count === 0) { s.herd.ensure({ x: s.x, z: s.z }); if (s.herd.count === 0) continue; }
+      const r = routines.get(s);
+      const out = !!r && r.present && r.activity === 'herd';
+      s.herd.update(dt, t, herdTargets(s.settlement, s.v, { x: s.x, z: s.z }, out, t));
+    }
   }
 
   /** Run the village's conversations and float what is being said over the speakers' heads. */
@@ -616,7 +638,7 @@ export class VillagerCrowd {
     s.char?.dispose(); s.char = null;
   }
 
-  dispose(): void { this.disposed = true; this.speech.dispose(); for (const s of this.slots) this.remove(s); }
+  dispose(): void { this.disposed = true; this.speech.dispose(); for (const s of this.slots) { this.remove(s); s.herd?.dispose(); s.herd = undefined; } }
   get created(): number { return this.nCreated; }
   /** Standing height of a villager (m) — children are smaller. */
   static heightOf(role: Villager['role']): number { return CHARACTER_HEIGHT * (role === 'child' ? 0.64 : 1); }
