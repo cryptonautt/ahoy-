@@ -42,7 +42,7 @@ export function newAnimals(known: ReadonlySet<AnimalId>, seen: readonly AnimalId
 
 /** Where an undiscovered animal can be found, for the log. */
 export const ANIMAL_HABITAT: Record<(typeof ANIMALS)[AnimalId]['habitat'], string> = {
-  village: 'island villages and farms', forest: 'the island forests', beach: 'the beaches', highland: 'the high ground', coast_air: 'the sky over the coast',
+  village: 'island villages and farms', forest: 'the island forests', beach: 'the beaches', highland: 'the high ground', coast_air: 'the sky over the coast', wilds: 'the wild corners of one island or another',
 };
 
 /** Breath bar fill (0..1) and a state class for its colour. Pure. */
@@ -112,8 +112,7 @@ export class DiveUI {
     const now = performance.now();
     if (now < this.nextDiscover) return;
     this.nextDiscover = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
     for (const id of newSpecies(this.known, surface ? surfaceSpecies(x, z, worldT) : observableSpecies(x, z, depth, worldT))) {
       this.known.add(id);
       this.store.toast(`New species: ${SPECIES[id].name}. ${SPECIES[id].blurb}`, 'good');
@@ -127,13 +126,12 @@ export class DiveUI {
     const now = performance.now();
     if (now < this.nextSpot) return;
     this.nextSpot = now + DISCOVER_EVERY_MS;
-    const snap = this.store.snapshot;
-    const worldT = snap ? (snap.serverTime + (now - this.store.snapshotAt)) / 1000 : now / 1000;
+    const worldT = (this.store.serverNow(now) ?? now) / 1000;
     const fresh = newAnimals(this.knownAnimals, spottableAnimals(x, z, worldT));
     if (fresh.length === 0) return;
     for (const id of fresh) {
       this.knownAnimals.add(id);
-      this.store.toast(`New animal: ${ANIMALS[id].name}. ${ANIMALS[id].blurb}`, 'good');
+      this.store.toast(`${ANIMALS[id].creature ? 'New encounter' : 'New animal'}: ${ANIMALS[id].name}. ${ANIMALS[id].blurb}`, 'good');
     }
     this.lastLogKey = '';
     try { this.storage?.setItem(ANIMALS_KEY, JSON.stringify([...this.knownAnimals])); } catch { /* private mode */ }
@@ -211,7 +209,7 @@ export class DiveUI {
         button('×', 'ui-icon-btn', () => this.setLogOpen(false), { 'aria-label': 'Close' })),
       h('h4', 'dive-log-sec', null, `Sea life · ${this.known.size} / ${SPECIES_IDS.length}`),
       h('ul', null, null, ...rows),
-      h('h4', 'dive-log-sec', null, `Island animals · ${this.knownAnimals.size} / ${ANIMAL_IDS.length}`),
+      h('h4', 'dive-log-sec', null, `Island animals and strangers · ${this.knownAnimals.size} / ${ANIMAL_IDS.length}`),
       h('ul', null, null, ...animalRows));
   }
 }

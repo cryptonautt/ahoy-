@@ -144,8 +144,9 @@ export function createAtmosphere(scene: THREE.Scene, renderer: THREE.WebGLRender
   let scaledBase = 0, scaledStart = 0;
   const serverNow = (dt: number): number => {
     const snap = store.snapshot;
-    if (store.mode === 'sea' && snap && store.snapshotAt > 0) {
-      const target = snap.serverTime + (performance.now() - store.snapshotAt) - Date.now();
+    const sn = store.mode === 'sea' && snap && store.snapshotAt > 0 ? store.serverNow() : null;
+    if (sn !== null) {
+      const target = sn - Date.now();
       // Ease clock skew in over a few seconds; snap on first sync or after a huge jump.
       if (!synced || Math.abs(target - offset) > 120000) offset = target;
       else offset += (target - offset) * Math.min(1, dt * 0.4);

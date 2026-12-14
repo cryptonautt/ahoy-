@@ -5,7 +5,7 @@ import {
   BOARDING, NPC_AI, PROGRESSION, REPUTATION, SHARK, SHIP_CLASSES, WORLD_SIZE, sharkBitesBy, sharkFor,
   addCargo, applyBoardingAction, cargoValue, createBoarder, emptyCargo, portVec, stepBoarder, withinBoardingReach,
   type BoarderCommand, type BoarderState, type BoardingAction, type CargoKind, type CrewMember, type FactionId,
-  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding,
+  type SwimmerPublic, type Vec2, CARGO_KINDS, defaultLook, DIVE, inIslandShallows, landAt, seabedDepth, walksAt, islandNear, pushOutOfStructures, onPier, berthFor, ISLANDS, LAND, canReboard, findLanding, stepCaveWalker, caveAt,
 } from '@ahoy/shared';
 import { SERVER } from '../config.js';
 import { clamp, randId, round } from '../util.js';
@@ -267,7 +267,7 @@ function stepDive(sw: Swimmer, dt: number, breathMult = 1): void {
   let depth = sw.depth ?? 0, breath = sw.breath ?? DIVE.maxBreath;
   const bed = seabedDepth(s.x, s.z);
   // Walking vs swimming: dry land, the pier, or wading in water shallower than SHORE.wadeEnter (hysteresis up to wadeExit).
-  const ashore = walksAt(s.x, s.z, !!sw.ashore) || !!onPier(s.x, s.z);
+  const ashore = walksAt(s.x, s.z, !!sw.ashore) || !!onPier(s.x, s.z) || !!caveAt(s.x, s.z);
   sw.ashore = ashore;
   if (ashore || s.phase !== 'swimming' || bed < DIVE.minWater) sw.wantDive = false;
   if (breath <= 0) sw.wantDive = false;
@@ -481,11 +481,18 @@ export function stepSwimmers(world: World, dt: number): void {
     sw.state = res.state;
     clampToWorld(sw.state);
     // Walking ashore: houses, huts and tree trunks are solid.
-    if (sw.ashore && sw.state.phase === 'swimming') { const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z; const b = world.walkBlock?.(q.x, q.z); if (b) { sw.state.x = b.x; sw.state.z = b.z; } }
+    if (sw.ashore && sw.state.phase === 'swimming') {
+      const q = pushOutOfStructures(sw.state.x, sw.state.z, 0.5); sw.state.x = q.x; sw.state.z = q.z;
+      // Caves: entrance rock is solid, the recess leads in, the interior walls hold you, its mouth leads out (cave.ts in shared).
+      const cv = stepCaveWalker(sw.state.x, sw.state.z, 0.5);
+      sw.state.x = cv.x; sw.state.z = cv.z;
+      if (cv.moved) { sw.dir = { x: 0, z: 0 }; world.emit({ e: 'cave_pass', playerId: pid, cave: cv.cave, inside: cv.inside }); }
+      const b = world.walkBlock?.(sw.state.x, sw.state.z); if (b) { sw.state.x = b.x; sw.state.z = b.z; }
+    }
     if (sw.state.phase !== 'climbing') sw.grip = null;
 
     if (sw.state.phase === 'dead') {
-      dropChest(world, sw.state.x, sw.state.z, res.droppedCargo, sw.carriedGold);
+      { const inCv = caveAt(sw.state.x, sw.state.z); const dp = inCv ? inCv.outside : sw.state; dropChest(world, dp.x, dp.z, res.droppedCargo, sw.carriedGold); }
       sw.carriedGold = 0;
       world.emit({ e: 'swimmer_died', playerId: pid, x: round(sw.state.x), z: round(sw.state.z), ...(sw.lastHit === 'shark' ? { cause: 'shark' as const } : {}) });
       sw.respawnIn = GAMEPLAY.swimmerRespawnSec;
