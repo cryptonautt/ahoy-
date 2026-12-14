@@ -32,6 +32,8 @@ export interface CombatClientOpts {
   onDenied?(reason: string): void;
 }
 
+/** Seconds the figure keeps its weapon after combat stops being possible (see update). */
+const CARRY_GRACE_SEC = 2.5;
 export class CombatClient {
   readonly enemies: EnemyViews;
   readonly controller: CombatController;
@@ -108,12 +110,18 @@ export class CombatClient {
   }
   /** Screen shake amount 0..1 for the camera owner to apply. */
   get shake(): number { return this.fx.shake; }
+  private carryGrace = 0;
   update(dt: number, t: number, project?: Project): void {
     this.chain.clock += dt;
     this.controller.sync();
     // The figure can appear (or be rebuilt) after the weapon was chosen: keep its carried weapon in step every frame.
     const l = this.o.local(), wid = this.controller.weapon;
-    if (l) { const def = wid ? weaponDef(wid) : null; l.setCarry(def && this.o.active() ? propOf(def) : null); }
+    if (l) {
+      // The weapon is dropped from the figure only when fighting has been impossible for CARRY_GRACE_SEC: a momentary 'not active' (hit overlay, a prompt, a state change mid-fight) must not
+      // make the sword vanish from the hand while the swing clip is still playing.
+      if (this.o.active()) this.carryGrace = CARRY_GRACE_SEC; else this.carryGrace = Math.max(0, this.carryGrace - dt);
+      const def = wid ? weaponDef(wid) : null; l.setCarry(def && (this.o.active() || this.carryGrace > 0 || !!l.playing?.()) ? propOf(def) : null);
+    }
     const scaled = dt * timeScale(this.fx);
     this.controller.step(dt);
     this.enemies.update(scaled, t);
