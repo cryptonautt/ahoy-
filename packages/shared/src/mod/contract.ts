@@ -20,7 +20,14 @@ export type WeaponTier = typeof WEAPON_TIERS[number];
 /** Weapon ids follow `${family}_t${tier}`. */
 export const weaponId = (f: WeaponFamily, t: WeaponTier): WeaponId => `${f}_t${t}`;
 
-export const ENEMY_ARCHETYPES = ['scavenger', 'raider', 'stalker', 'ranged', 'brute', 'sentinel', 'beast', 'elite'] as const;
+/** Single-tier weapons found through exploration (not forgeable: no tiers, recipes or merchants). One slot family each. */
+export const FOUND_WEAPONS = ['old_rusty_sword', 'old_rifle'] as const;
+export type FoundWeaponId = typeof FOUND_WEAPONS[number];
+export const isFoundWeapon = (id: string): id is FoundWeaponId => (FOUND_WEAPONS as readonly string[]).includes(id);
+/** Equipment slot family: the forgeable families plus 'sword' (the Old Rusty Sword) and 'rifle' (the Old Rifle). */
+export type WeaponSlotFamily = WeaponFamily | 'sword' | 'rifle' | 'fists';
+
+export const ENEMY_ARCHETYPES = ['scavenger', 'raider', 'stalker', 'ranged', 'brute', 'sentinel', 'beast', 'elite', 'snake', 'boar', 'wraith', 'croc', 'croc_brute', 'chimp', 'gorilla', 'silverback', 'wolf_lesser', 'wolf', 'wolf_boss'] as const;
 
 export type ItemCategory = 'weapon' | 'ammo' | 'food' | 'utility' | 'material' | 'creature_drop'
   | 'quest' | 'key_relic' | 'treasure' | 'blueprint';

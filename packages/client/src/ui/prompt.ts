@@ -7,6 +7,7 @@ import type { OnboardApi, PromptTarget } from '../world/onboard-api';
 import { h, setText, toggleClass } from './dom';
 import { STATION_INFO } from './content';
 import { noteStationRequest } from './stations';
+import { keyHint } from '../state/controls';
 
 /** Window event C2's OnboardController dispatches for client-only props: detail.prop = 'cargo_hatch' | 'food_store'.
  *  The HUD opens the cargo panel on 'cargo_hatch' ("F: Open hold"). */
@@ -61,7 +62,7 @@ const BUSY: Record<Station, string> = {
 };
 
 const act = (text: string, touch: [string, string], hold = false): PromptView =>
-  ({ text: `F: ${text}`, actionable: true, hold, touch: { main: touch[0], sub: touch[1] } });
+  ({ text: `${keyHint('ship.primary')}: ${text}`, actionable: true, hold, touch: { main: touch[0], sub: touch[1] } });
 const info = (text: string): PromptView => ({ text, actionable: false, hold: false, touch: { main: '', sub: '' } });
 
 /** Copy for the current prompt (null = no prompt). */
@@ -96,7 +97,7 @@ export function promptView(p: PromptInfo, ctx: PromptCtx = {}): PromptView | nul
   // A kind / prop this client does not know yet (newer world code): show C2's own label.
   const label: string = (t as { label?: string }).label ?? '';
   if (!label) return null;
-  return act(label.replace(/^F:\s*/, ''), [label.toUpperCase(), '']);
+  return act(label.replace(/^\w+:\s*/, ''), [label.toUpperCase(), '']);
 }
 
 /** Touch context button label for the current prompt (C2's touch.ts): null = hide the button. */

@@ -7,6 +7,7 @@ import { button, h, html, setDisabled, setHidden, setText, setTitle, toggleClass
 import { ICONS, NPC_STATION_LABEL } from './content';
 import { RosterList, npcEntries } from './roster';
 import { awayCrewIds, noteStationRequest, npcCapTitle, npcSpotsNote, stationOccupancy, type Occupancy } from './stations';
+import { keyKbd } from './key-hint';
 
 /** How long an optimistic (not yet echoed) assignment is shown before falling back to the server value. */
 const PENDING_MS = 1500;
@@ -88,7 +89,7 @@ export class NpcPanel {
         // tutorial/index.ts: the NPC crew guide (highlights each button to press).
         button('How does NPC crew work?', 'ui-btn is-sm npc-guide-btn',
           () => window.dispatchEvent(new CustomEvent('ahoy:guide-start', { detail: { guide: 'crew' } })))),
-      h('div', 'popover-foot muted small', null, h('kbd', null, null, 'N'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
+      h('div', 'popover-foot muted small', null, keyKbd('ship.crew'), ' toggle · ', h('kbd', null, null, 'Esc'), ' close'));
     this.el.hidden = true;
   }
 

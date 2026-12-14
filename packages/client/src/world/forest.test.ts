@@ -24,12 +24,15 @@ describe('forest meshes', () => {
       const plan = forestPlan(def, q);
       expect(f.instances).toBe(plan.length);
       expect(f.counts).toEqual(countByKind(plan));
-      const meshes = f.group.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+      const meshes = f.group.getObjectByName('forest:near')!.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
       // Two meshes (trunk + crown) per tree kind, one for bushes.
-      const kinds = Object.values(f.counts).filter(n => n > 0).length;
-      expect(meshes.length).toBe(kinds * 2 - (f.counts.bush > 0 ? 1 : 0));
+      // (dead trees are counted but drawn by haunted-view.ts, not here)
+      const drawn = countByKind(plan.filter(t => !t.dead));
+      const nDrawn = plan.filter(t => !t.dead).length;
+      const kinds = Object.values(drawn).filter(n => n > 0).length;
+      expect(meshes.length).toBe(kinds * 2 - (drawn.bush > 0 ? 1 : 0));
       const crowns = meshes.reduce((a, m) => a + m.count, 0);
-      expect(crowns).toBe(plan.length * 2 - f.counts.bush);
+      expect(crowns).toBe(nDrawn * 2 - drawn.bush);
       const m4 = new THREE.Matrix4(), p = new THREE.Vector3();
       for (const im of meshes) for (let i = 0; i < im.count; i += 7) {
         im.getMatrixAt(i, m4); p.setFromMatrixPosition(m4);
@@ -46,13 +49,13 @@ describe('forest meshes', () => {
     const [lo, me, hi] = Q.map(q => buildForest(def, q));
     expect(lo.instances).toBe(hi.instances);
     expect(me.instances).toBe(hi.instances);
-    for (const f of [lo, me, hi]) expect(f.group.children.length).toBeLessThanOrEqual(7);
+    for (const f of [lo, me, hi]) expect(f.group.getObjectByName('forest:near')!.children.length).toBeLessThanOrEqual(7);
     [lo, me, hi].forEach(f => f.dispose());
   });
 
   it('colours crowns per tree (not one flat green)', () => {
     const f = buildForest(ISLANDS[0], 'high');
-    const crown = f.group.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && !!c.instanceColor);
+    const crown = f.group.getObjectByName('forest:near')!.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && !!c.instanceColor);
     expect(crown.length).toBeGreaterThan(0);
     const distinct = new Set<number>();
     const c = new THREE.Color();

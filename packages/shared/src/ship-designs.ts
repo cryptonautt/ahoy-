@@ -41,6 +41,10 @@ export const SHIP_DESIGNS = {
   emerald_viper: { name: 'Emerald Viper', description: 'Hand-built sloop-of-war: lean walnut hull with emerald sails.', hull: '#5a3d2a', sail: '#4a9a6e', trim: '#2f5e46', mastDelta: -1, tiers: 3, castle: true },
   phantom_wraith: { name: 'Phantom Wraith', description: 'Hand-built ghost ship: bleached grey timber, pale sails and green lanterns.', hull: '#4d524d', sail: '#c9d6cc', trim: '#65a08f', mastDelta: 0, tiers: 2, castle: true },
   royal_sovereign: { name: 'Royal Sovereign', description: 'Hand-built flagship: four masts, royal-blue bands and gold trim.', hull: '#5a3a24', sail: '#f2ead2', trim: '#254a8a', mastDelta: 1, tiers: 3, castle: true },
+  // ── Downloaded models (ship-models.ts): textured hulls with their own sails.
+  pirate_galleon: { name: 'Blackwater Galleon', description: 'A weathered pirate galleon: tarred planks, patched tan canvas and a lantern at the stern.', hull: '#4a3324', sail: '#d8c8a0', trim: '#8a6a3a', mastDelta: 0, tiers: 3, castle: true },
+  black_corsair: { name: 'Black Corsair', description: 'A lean black raider under dark sails. Seen at dusk, gone by morning.', hull: '#26211f', sail: '#3a3634', trim: '#9a2a22', mastDelta: 0, tiers: 2, castle: true },
+  pinnace: { name: 'Rover\'s Pinnace', description: 'A tall-masted pinnace with a carved stern gallery and cream sails.', hull: '#6a4a2e', sail: '#e8dcc0', trim: '#b8923e', mastDelta: 1, tiers: 3, castle: true },
 } as const satisfies Record<string, ShipDesign>;
 export type ShipDesignId = keyof typeof SHIP_DESIGNS;
 export const SHIP_DESIGN_IDS = Object.keys(SHIP_DESIGNS) as ShipDesignId[];
@@ -50,4 +54,13 @@ export function isShipDesign(value: unknown): value is ShipDesignId {
 /** A design's style with the optional pattern fields typed (the `as const` table narrows them away on plain designs). */
 export function shipDesign(id: ShipDesignId): ShipDesign {
   return SHIP_DESIGNS[id] as ShipDesign;
+}
+
+/** The designs the sea's own ships sail under (pirates, patrols and other NPC captains): the downloaded hulls. */
+export const NPC_SHIP_DESIGNS: readonly ShipDesignId[] = ['pirate_galleon', 'black_corsair', 'pinnace'];
+/** An NPC ship's design, stable for its id. */
+export function npcShipDesign(id: string): ShipDesignId {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return NPC_SHIP_DESIGNS[(h >>> 0) % NPC_SHIP_DESIGNS.length];
 }

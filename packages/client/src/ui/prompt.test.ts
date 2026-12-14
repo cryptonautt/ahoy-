@@ -105,3 +105,14 @@ describe('friendlyError', () => {
     expect(friendlyError('Man a gun or the helm')!.text).toMatch(/helm \(1\)/);
   });
 });
+
+describe('prompt key hint follows the binding', () => {
+  it('shows the current use key', async () => {
+    const { controls } = await import('../state/controls');
+    try {
+      controls.setKey('ship.primary', 'KeyG');   // G is the auto-fire key: they swap
+      expect(promptView(at(prop('cargo_hatch')))?.text).toBe('G: Open hold');
+    } finally { controls.resetAll(); }
+    expect(promptView(at(prop('cargo_hatch')))?.text).toBe('F: Open hold');
+  });
+});

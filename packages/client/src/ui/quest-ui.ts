@@ -3,7 +3,9 @@
 import type { QuestEffect } from '@ahoy/shared';
 import type { QuestWorld, QuestWorldHooks } from '../world/quest-world';
 import { button, h, setText } from './dom';
+import type { ConfirmCardOpts } from './confirm-card';
 import { journalView, trackerLine, type QuestCard } from './journal-model';
+import { NOTIFICATIONS } from './notifications';
 
 type DialogueView = NonNullable<Parameters<NonNullable<QuestWorldHooks['onDialogue']>>[0]>;
 
@@ -18,6 +20,8 @@ export class QuestUI {
   private npc: string | null = null;
   /** Host hook: the conversation closed (resume movement). */
   onClose: () => void = () => {};
+  /** Host hook: ask "Accept quest?" through the shared ConfirmCard before an accepting choice is sent (none = send straight away). */
+  confirm: ((o: ConfirmCardOpts) => void) | null = null;
   /** Host hook: journal opened/closed (pause on-foot movement while it is up). */
   onJournal: (open: boolean) => void = () => {};
   get dialogueOpen(): boolean { return !this.box.hidden; }
@@ -43,7 +47,12 @@ export class QuestUI {
   showDialogue(view: DialogueView | null): void {
     if (!view || (!view.text && !view.choices.length)) { this.box.hidden = true; this.npc = null; this.onClose(); return; }
     this.npc = view.npc;
-    const choices = view.choices.map(c => button(c.text, 'npc-choice', () => this.world.choose(view.npc, view.node, c.index)));
+    const choices = view.choices.map(c => button(c.text, 'npc-choice', () => {
+      const send = () => this.world.choose(view.npc, view.node, c.index);
+      const q = c.accept ? this.world.defs.get(c.accept) : undefined;
+      if (q && this.confirm) this.confirm({ title: 'Accept this quest?', itemLabel: q.name, info: [q.summary], onConfirm: send });
+      else send();
+    }));
     if (!choices.length) choices.push(button('Goodbye', 'npc-choice', () => this.close()));
     this.box.replaceChildren(h('div', 'npc-name', null, this.names.npc(view.npc)), h('div', 'npc-text', null, view.text), h('div', 'npc-choices', null, ...choices));
     this.box.hidden = false;
@@ -61,6 +70,7 @@ export class QuestUI {
       else if (e.t === 'item' && e.qty > 0) lines.push(`+${e.qty} ${this.names.item(e.item)}`);
     }
     if (!lines.length) return;
+    if (!NOTIFICATIONS.enabled) return;
     setText(this.toast, lines.slice(0, 3).join(' · '));
     this.toast.hidden = false;
     clearTimeout(this.toastTimer);

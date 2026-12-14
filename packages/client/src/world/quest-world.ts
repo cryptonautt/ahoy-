@@ -2,7 +2,7 @@
 // container, gatherable and structure of Saltborn Cay with the shared interaction registry (ahoy-eb's InteractRegistry),
 // so exactly one prompt ever wins. All actions go out as QuestC2S requests; the server decides.
 import {
-  SALTBORN_NPCS, SALTBORN_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, saltbornLayout,
+  CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_NPCS, SALTBORN_QUEST_DEFS, VOYAGE_NPCS, allCaveContainers, VOYAGE_QUEST_DEFS, emptyLandProgress, indexQuests, npcPosition, voyageNpcPosition, saltbornLayout,
   type InteractRegistry, type LandProgress, type QuestC2S, type QuestDefs, type QuestEffect, type QuestS2C,
 } from '@ahoy/shared';
 
@@ -14,13 +14,16 @@ export interface QuestWorldHooks {
   onProgress?: (p: LandProgress) => void;
 }
 
+/** Saltborn intro chain + the voyage loop (Tavern Guide chart fragments). */
+export const ALL_QUEST_DEFS: QuestDefs = new Map([...SALTBORN_QUEST_DEFS, ...VOYAGE_QUEST_DEFS]);
+
 export class QuestWorld {
   progress: LandProgress = emptyLandProgress();
   worldFlags = new Set<string>();
   readonly defs: QuestDefs;
   private off: (() => void)[] = [];
 
-  constructor(private readonly send: (m: QuestC2S) => void, private readonly hooks: QuestWorldHooks = {}, defs: QuestDefs = SALTBORN_QUEST_DEFS) {
+  constructor(private readonly send: (m: QuestC2S) => void, private readonly hooks: QuestWorldHooks = {}, defs: QuestDefs = ALL_QUEST_DEFS) {
     this.defs = defs ?? indexQuests([]);
   }
 
@@ -40,8 +43,8 @@ export class QuestWorld {
   register(reg: InteractRegistry): () => void {
     this.dispose();
     const L = saltbornLayout();
-    for (const n of SALTBORN_NPCS) {
-      const pos = npcPosition(n);
+    for (const n of [...SALTBORN_NPCS, ...VOYAGE_NPCS, ...CASTAWAY_NPCS]) {
+      const pos = castawayOf(n.id) ? castawayPosition(n.id) : VOYAGE_NPCS.includes(n) ? voyageNpcPosition(n.id) : npcPosition(n);
       this.off.push(reg.register({
         id: n.id, kind: n.services.includes('merchant') ? 'merchant' : 'npc', pos, range: n.range, priority: 20,
         prompt: `Talk to ${n.name}`, valid: () => true, activate: () => this.send({ t: 'npc_talk', npc: n.id }),
@@ -52,6 +55,15 @@ export class QuestWorld {
       this.off.push(reg.register({
         id: c.id, kind: 'container', pos: c, range: 2.6, priority: 10, prompt: `Search ${c.label.toLowerCase()}`,
         valid: () => !this.progress.claimedRewards.includes(key) && (!c.hiddenUntil || this.progress.flags.includes(c.hiddenUntil)),   // per-player, same rule as the server
+        activate: () => this.send({ t: 'search_container', id: c.id }),
+      }));
+    }
+    for (const c of allCaveContainers()) {
+      const key = `container:${c.id}`;
+      this.off.push(reg.register({
+        id: c.id, kind: 'container', pos: c, range: 2.4, priority: 10,
+        prompt: c.tier === 'sword' ? 'Take the rusted blade' : c.kind === 'chest' ? 'Open treasure chest' : `Search ${c.kind === 'barrel' ? 'old barrel' : 'old crate'}`,
+        valid: () => !this.progress.claimedRewards.includes(key),
         activate: () => this.send({ t: 'search_container', id: c.id }),
       }));
     }

@@ -100,7 +100,7 @@ export class Game {
     this.accounts = new Accounts(opts.dataDir ?? null);
     this.persistence = new VoyagePersistence(opts.dataDir ?? null);
     this.world = new World(this.rng, { onShipSunk: (ship, by, split) => onShipSunk(this, ship, by, split), onShipCaptured: (ship, byPlayerId) => onShipCaptured(this, ship, byPlayerId),
-      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => onPrizeTaken(this, playerId, prize) }, this.now());
+      onHullRepaired: (ship, done) => { this.campaign.onRepair(ship); onHullRepaired(this, ship, done); }, onPrizeTaken: (playerId, prize) => { onPrizeTaken(this, playerId, prize); this.island.onPrizeSeized(playerId); } }, this.now());
     this.campaign = new CampaignDirector(this);
     this.world.story = this.campaign;
     this.persistence.restore(this);
@@ -213,12 +213,13 @@ export class Game {
   /** Handle a decoded message (re-validated defensively, so tests may pass arbitrary objects). */
   handle(conn: Conn, input: ClientMessage | unknown): void {
     if (!this.conns.has(conn)) return;
-    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     const parsed = validate(input);
+    // Pings carry no account state: answer them even mid-login (the client measures RTT every 2 s).
+    if (parsed.ok && parsed.msg.t === 'ping') { conn.send({ t: 'pong', now: parsed.msg.now, serverTime: this.now() }); return; }
+    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     if (!parsed.ok) { conn.send({ t: 'error', message: parsed.error }); return; }
     const msg = parsed.msg;
     try {
-      if (msg.t === 'ping') { conn.send({ t: 'pong', now: msg.now, serverTime: this.now() }); return; }
       if (msg.t === 'hello') { this.onHello(conn, msg); return; }
       const player = conn.playerId ? this.players.get(conn.playerId) : undefined;
       if (!player) { conn.send({ t: 'error', message: 'Say hello first' }); return; }
