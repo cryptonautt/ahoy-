@@ -1,6 +1,6 @@
 // In-game HUD (GDD §15.2–15.3): ship, crew, cargo/risk panels, station bar, extract/abandon, controls strip.
 import {
-  AMMO_RACK, CANNON, CARGO_KINDS, EXTRACTION, FISHING, HUNGER, NPC_STATIONS, SHIP_CLASSES, STATIONS,
+  AMMO_RACK, CANNON, CARGO_KINDS, EXTRACTION, MAX_SAIL_LEVEL, FISHING, HUNGER, NPC_STATIONS, SHIP_CLASSES, STATIONS,
   extractionPayout, factionMods, hungerPenalty, sinkSplit,
   type CargoKind, type FireSide, type NpcStation, type SabotagePublic, type ShipClassId, type ShipPublic, type Station,
 } from '@ahoy/shared';
@@ -23,6 +23,8 @@ import { autoFireState, canToggleAutoFire, toggleAutoFire } from './autofire';
 import { createFullscreenButton } from '../platform/fullscreen';
 import { contextActions, onContextActionsChange, visibleContextActions } from './context-actions';
 import { createCenterLayer } from './center-layer';
+import { keyKbd, keyKbds } from './key-hint';
+import { keyHint } from '../state/controls';
 
 type You = NonNullable<Snapshot['you']>;
 type ClassStats = (typeof SHIP_CLASSES)[ShipClassId];
@@ -34,6 +36,9 @@ export interface HudExtras {
   boarding: HTMLElement;
   popovers: HTMLElement[];
   tools: { skills: () => void; npc: () => void; settings: () => void };
+  /** Quest journal: its toolbar-row button and the one-line quest tracker shown beside it (ui/quest-ui.ts). The row sits
+   *  in the right column under the toolbar so the layout keeps it clear of the other HUD controls on every screen. */
+  quests?: { tracker: HTMLElement; toggleJournal: () => void };
 }
 
 type PanelId = 'ship' | 'repairs' | 'crew' | 'cargo' | 'map';
@@ -71,10 +76,12 @@ const svgIcon = (body: string) =>
   `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const FULLSCREEN_SVG = svgIcon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>');
 const MAP_SVG = svgIcon('<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>');
+const JOURNAL_SVG = svgIcon('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>');
 const REPAIR_SVG = svgIcon('<path d="M14 4l6 6-3 3-6-6z"/><path d="M11 7l-8 8 3 3 8-8"/>');
 
 export class Hud {
   readonly el: HTMLDivElement;
+  private journalBtn: HTMLButtonElement | null = null;
   private waiting: HTMLDivElement;
   private body: HTMLDivElement;
   private sinkBanner: HTMLDivElement;
@@ -186,8 +193,8 @@ export class Hud {
 
     // ── Ship panel
     // data-ctl="sail": the sail readout (keyboard W / S; no on-screen sail buttons on desktop) for the layout check.
-    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S)', 'data-ctl': 'sail' });
-    for (let i = 0; i < 3; i++) { const p = h('span', 'pip'); this.sailPips.push(p); sailWrap.append(p); }
+    const sailWrap = h('span', 'sail-pips', { title: 'Sail level (W / S) — all five pips lit = Speed 5', 'data-ctl': 'sail' });
+    for (let i = 0; i < MAX_SAIL_LEVEL; i++) { const p = h('span', 'pip'); this.sailPips.push(p); sailWrap.append(p); }
     this.ammoRow = row('Ammo', this.ammoEl, 'ammo-row');
     const ship = panel('ship', 'ship-panel', 'Ship', ICONS.hull,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.hull), 'Hull'), this.hullBar.el),
@@ -198,13 +205,13 @@ export class Hud {
         row('Sail', sailWrap),
         row('Sails', this.sailsEl, 'sails-row'),
         this.ammoRow),
-      h('div', 'reload-row', { title: 'Cannon reload — Q port · Space bow · E starboard' },
+      h('div', 'reload-row', { title: `Cannon reload — ${keyHint('ship.port')} port · ${keyHint('ship.bow')} bow · ${keyHint('ship.starboard')} starboard` },
         this.reloadBars.port.el, this.reloadBars.bow.el, this.reloadBars.starboard.el),
       this.sabList);
     this.shipTitle = ship.titleEl;
 
     const batteryControls = h('div', 'battery-controls interactive', { role: 'toolbar', 'aria-label': 'Fire cannons' });
-    for (const [side, label, key] of [['port', 'Port', 'Q'], ['bow', 'Bow', 'Space'], ['starboard', 'Starboard', 'E']] as const) {
+    for (const [side, label, key] of [['port', 'Port', keyHint('ship.port')], ['bow', 'Bow', keyHint('ship.bow')], ['starboard', 'Starboard', keyHint('ship.starboard')]] as const) {
       const btn = button(label + ' · ' + key, 'ui-btn is-sm btn-fire', () => {
         if (this.you && !this.you.swimmer) this.net.send({ t: 'fire', side });
       }, { 'data-ctl': 'fire', 'data-side': side });
@@ -215,7 +222,7 @@ export class Hud {
 
     this.repairs = new RepairPanel(net);
     // ── Auto-fire toggle (spec §4): NPC gunners shoot on their own while ON; manual fire always works.
-    this.autoFireBtn = button(frag(h('span', 'ui-lbl hud-autofire-inner', null, 'Auto-fire ', this.autoFireVal), h('kbd', 'ui-kbd hud-autofire-key', null, 'G')),
+    this.autoFireBtn = button(frag(h('span', 'ui-lbl hud-autofire-inner', null, 'Auto-fire ', this.autoFireVal), keyKbd('ship.autofire', 'ui-kbd hud-autofire-key')),
       'ui-btn is-sm is-wide hud-autofire on interactive', () => this.toggleAutoFire(), { 'aria-pressed': 'true' });
     batteryControls.append(this.autoFireBtn);
     // Abandon lives at the foot of the Ship panel (rarely used; keeps the bottom of the screen clear).
@@ -223,8 +230,8 @@ export class Hud {
     ship.el.querySelector('.panel-body')!.append(this.abandonBtn);
 
     // ── Crew panel
-    this.npcBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.npc)), h('span', 'ui-lbl', null, 'NPC crew', this.npcBtnCount), h('kbd', 'ui-kbd', null, 'N')),
-      'ui-btn is-sm btn-npc', () => extras.tools.npc(), { title: 'NPC crew assignments (N)' });
+    this.npcBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.npc)), h('span', 'ui-lbl', null, 'NPC crew', this.npcBtnCount), keyKbd('ship.crew', 'ui-kbd')),
+      'ui-btn is-sm btn-npc', () => extras.tools.npc(), { title: `NPC crew assignments (${keyHint('ship.crew')})` });
     const crew = panel('crew', 'crew-panel', 'Crew', ICONS.crew,
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.food), 'Hunger'), this.hungerBar.el),
       h('div', 'bar-row', null, h('span', 'bar-caption', null, html(ICONS.fishing), 'Food'), this.foodBar.el),
@@ -276,18 +283,24 @@ export class Hud {
     }
 
     // ── The one primary action (bottom-right on keyboard screens; above the station bar on touch), in extraction zones.
-    this.extractBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.anchor)), h('span', 'ui-lbl', null, 'Extract'), h('kbd', 'ui-kbd', null, 'X')),
+    this.extractBtn = button(frag(h('span', 'ui-ico', null, html(ICONS.anchor)), h('span', 'ui-lbl', null, 'Extract'), keyKbd('ship.extract', 'ui-kbd')),
       'ui-btn is-primary is-lg btn-extract', () => this.tryExtract());
     this.actionCol = h('div', 'action-col interactive', null, this.extractBtn, this.extractHint);
 
     // ── Keyboard controls: a "?" card instead of the always-on strip.
     this.controlsExternal = h('div', 'controls-strip', null,
-      ...([['W/S', 'Sail'], ['A/D', 'Steer'], ['Q/E', 'Broadsides'], ['Space', 'Bow gun'], ['C', 'Camera'], ['1–5', 'Stations'], ['X', 'Extract'], ['T', 'Trade'], ['H', 'Repair'], ['F', 'Jump / climb'], ['N', 'NPC crew'], ['G', 'Auto-fire'], ['K', 'Skills'], ['Enter', 'Chat']] as const)
-        .map(([k, d]) => h('span', 'ctl', null, h('kbd', null, null, k), d)));
+      ...([
+        [keyKbds(['move.forward', 'move.back']), 'Sail'], [keyKbds(['move.left', 'move.right']), 'Steer'], [keyKbds(['ship.port', 'ship.starboard']), 'Broadsides'],
+        [keyKbds(['ship.bow']), 'Bow gun'], [keyKbds(['ui.camera']), 'Camera'], [['1–5'], 'Stations'], [keyKbds(['ship.extract']), 'Extract'], [keyKbds(['ship.trade']), 'Trade'],
+        [keyKbds(['ship.repair']), 'Repair'], [keyKbds(['ship.primary']), 'Jump / climb'], [keyKbds(['ship.crew']), 'NPC crew'], [keyKbds(['ship.autofire']), 'Auto-fire'],
+        [keyKbds(['ui.skills']), 'Skills'], [['Enter'], 'Chat'],
+      ] as const).map(([k, d]) => h('span', 'ctl', null, ...k.map((n) => (typeof n === 'string' ? h('kbd', null, null, n) : n)), d)));
 
     this.controlsOnboard = h('div', 'controls-strip', null,
-      ...([['WASD', 'Walk / steer at helm'], ['Shift', 'Run'], ['F', 'Interact'], ['V', 'External view'], ['H', 'Repair'], ['1–5', 'Stations'], ['G', 'Auto-fire'], ['Enter', 'Chat']] as const)
-        .map(([key, label]) => h('span', 'ctl', null, h('kbd', null, null, key), label)));
+      ...([
+        [keyKbds(['move.forward', 'move.left', 'move.back', 'move.right'], ''), 'Walk / steer at helm'], [keyKbds(['onfoot.sprint']), 'Run'], [keyKbds(['ship.primary']), 'Interact'],
+        [keyKbds(['ship.view']), 'External view'], [keyKbds(['ship.repair']), 'Repair'], [['1–5'], 'Stations'], [keyKbds(['ship.autofire']), 'Auto-fire'], [['Enter'], 'Chat'],
+      ] as const).map(([k, d]) => h('span', 'ctl', null, ...k.map((n) => (typeof n === 'string' ? h('kbd', null, null, n) : n)), d)));
     this.controlsOnboard.hidden = true;
     this.keysCard = h('section', 'hud-keys ui-panel interactive', { role: 'dialog', 'aria-label': 'Keyboard controls' },
       h('div', 'ui-panel-head', null, h('span', 'ui-panel-title', null, 'Controls'),
@@ -335,7 +348,7 @@ export class Hud {
     this.body = h('div', 'hud-body', null,
       dock,
       h('div', 'hud-left', null, ship.el, this.repairs.el, crew.el),
-      h('div', 'hud-right', null, tools, map, cargo.el),
+      h('div', 'hud-right', null, tools, ...this.questRow(extras), map, cargo.el),
       this.keysCard,
       extras.trade,
       ...extras.popovers,
@@ -438,7 +451,7 @@ export class Hud {
   /** Contextual actions (ui/context-actions.ts) as `.ui-btn`s; with touch controls on, world/touch.ts draws them. */
   private renderContextActions(): void {
     const list = this.touchMode ? [] : visibleContextActions();
-    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}`).join('|');
+    const key = list.map((a) => `${a.id}:${a.label}:${a.icon ?? ''}:${a.cls ?? ''}`).join('|');
     if (key === this.ctxKey) return;
     this.ctxKey = key;
     this.ctxWrap.replaceChildren(...list.map((a) => {
@@ -446,9 +459,13 @@ export class Hud {
       const press = () => contextActions().find((x) => x.id === a.id)?.onPress();
       // Fires on press, not on release: timing actions (the SABOTAGE meter) must not lag by the length of a click.
       // A keyboard "click" (detail 0: Enter / Space on the focused button) still works.
-      const btn = button(frag(icon, h('span', 'ui-lbl', null, a.label)), 'ui-btn hud-ctx-btn',
+      const btn = button(frag(icon, h('span', 'ui-lbl', null, a.label)), `ui-btn hud-ctx-btn${a.cls ? ' ' + a.cls : ''}`,
         (e) => { if (e.detail === 0) press(); }, { 'data-ctx-action': a.id, title: a.label });
-      btn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); press(); } });
+      btn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); btn.classList.add('pressed'); press(); } });
+      // Hold actions (attack, guard) must be released, or an auto-repeating attack would never stop.
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, () => {
+        if (btn.classList.contains('pressed')) { btn.classList.remove('pressed'); contextActions().find((x) => x.id === a.id)?.onRelease?.(); }
+      });
       return btn;
     }));
     setHidden(this.ctxWrap, list.length === 0);
@@ -488,6 +505,21 @@ export class Hud {
 
   /** Bind the on-board API explicitly (otherwise it is read from the world registry, getOnboardApi()). */
   setOnboard(api: OnboardApi | null): void { this.onboard = api; }
+
+  /** The quest row under the toolbar: tracker line + JOURNAL button (J). Empty without quests. */
+  private questRow(extras: HudExtras): HTMLElement[] {
+    const q = extras.quests;
+    if (!q) return [];
+    this.journalBtn = dockButton(JOURNAL_SVG, 'Journal', 'tool-journal', () => q.toggleJournal(),
+      { 'aria-expanded': 'false', 'aria-label': `Quest journal (${keyHint('ui.journal')})`, title: `Quest journal (${keyHint('ui.journal')})` });
+    return [h('div', 'hud-quest-row ui-row interactive', null, q.tracker, this.journalBtn)];
+  }
+
+  /** Mirror the journal's open state on its toolbar button. */
+  setJournalOpen(open: boolean): void {
+    this.journalBtn?.setAttribute('aria-expanded', String(open));
+    this.journalBtn?.classList.toggle('is-active', open);
+  }
 
   private onboardApi(): OnboardApi | null {
     return this.onboard ?? getOnboardApi();
@@ -780,12 +812,12 @@ export class Hud {
     const onboard = view === 'onboard';
     const touch = document.documentElement.dataset.touchControls === 'on';
     let hint = STATION_INFO[you.station]?.hint ?? '';
-    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : 'S'})`;
+    if (you.station === 'fishing' && me && Math.abs(me.speed) >= FISHING.maxSpeed) hint = `Too fast to fish — lower the sail (${touch ? '−' : keyHint('move.back')})`;
     const deckHint = you.swimmer ? null : deckStatusHint(status ?? (holding ? null : { kind: 'off_station' }), you.station, view);
     let line = deckHint ?? `${STATION_INFO[you.station]?.label ?? you.station}: ${hint}`;
     // The V-view hint, only while the on-board view can be entered (or you are in it).
     // (Touch play has the VIEW button instead.)
-    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ' · V: ship view' : ' · V: walk the deck';
+    if (api && !touch && (onboard || api.available !== false) && !you.swimmer) line += onboard ? ` · ${keyHint('ship.view')}: ship view` : ` · ${keyHint('ship.view')}: walk the deck`;
     setText(this.stationHint, line);
     toggleClass(this.stationHint, 'off-station', !!deckHint && !enRoute);
     toggleClass(this.stationHint, 'en-route', enRoute);

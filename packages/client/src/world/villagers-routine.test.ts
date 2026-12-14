@@ -92,8 +92,8 @@ describe('villagers follow the day', () => {
     expect(checked).toBeGreaterThan(5);
     c.dispose();
   });
-  it('shows none on low quality and works without a sky (everyone out, as before)', () => {
-    expect(VILLAGER_CAP.low).toBe(0);
+  it('shows villagers on every quality and works without a sky (everyone out, as before)', () => {
+    expect(VILLAGER_CAP.low).toBe(VILLAGER_CAP.high);
     const c = makeCrowd();
     for (let i = 0; i < 30; i++) c.update(0.1, i * 0.1, focus());
     expect(c.active).toBeGreaterThan(10);

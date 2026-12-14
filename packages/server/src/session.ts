@@ -1,8 +1,8 @@
 import { isShipDesign } from '@ahoy/shared';
 // Defensive parsing & validation of incoming client messages. Never throws.
 import {
-  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
-  type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
+  CARGO_KINDS, FACTION_IDS, MAX_CHAT_LEN, MAX_SAIL_LEVEL, SHIP_CLASS_ORDER, STATIONS, CANNON, SHIP_CLASSES, NPC_STATIONS, ACCOUNTS, STAGE_COUNT, isValidLook,
+  parseLandMessage, parseQuestMessage, parseCombatIntent, parseIslandsMessage, QUEST_C2S_TYPES, COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, type CargoKind, type ClientMessage, type FactionId, type MerchantItem, type SailLevel, type ShipClassId, type Station,
 } from '@ahoy/shared';
 import { SERVER } from './config.js';
 import { clamp } from './util.js';
@@ -99,7 +99,8 @@ export function validate(data: unknown): ParseResult {
     case 'jump_overboard':
     case 'climb':
     case 'heist_start':
-    case 'return_to_ship': return { ok: true, msg: { t: data.t } };
+    case 'return_to_ship':
+    case 'cancel_return': return { ok: true, msg: { t: data.t } };
     case 'heist_stop': {
       if (data.elapsedMs === null || data.elapsedMs === undefined) return { ok: true, msg: { t: 'heist_stop', elapsedMs: null } };
       const ms = num(data.elapsedMs);
@@ -146,7 +147,7 @@ export function validate(data: unknown): ParseResult {
       if (seq === null) return bad('seq');
       if (steer === null) return bad('steer');
       if (sail === null) return bad('sail');
-      return { ok: true, msg: { t: 'input', seq: Math.floor(seq), steer: clamp(steer, -1, 1), sail: clamp(Math.round(sail), 0, 3) as SailLevel } };
+      return { ok: true, msg: { t: 'input', seq: Math.floor(seq), steer: clamp(steer, -1, 1), sail: clamp(Math.round(sail), 0, MAX_SAIL_LEVEL) as SailLevel } };
     }
     case 'fire': {
       const side = oneOf(data.side, FIRE_SIDES);
@@ -229,7 +230,17 @@ export function validate(data: unknown): ParseResult {
       const now = num(data.now);
       return now === null ? bad('now') : { ok: true, msg: { t: 'ping', now } };
     }
-    default:
-      return { ok: false, error: 'Unknown message type' };
+    case 'disembark': case 'reboard': case 'sprint': {
+      const m = parseLandMessage(data);
+      return m ? { ok: true, msg: m } : bad('land message');
+    }
+    default: {
+      const t = data.t as string;
+      const m = (QUEST_C2S_TYPES as readonly string[]).includes(t) ? parseQuestMessage(data)
+        : (COMBAT_C2S_TYPES as readonly string[]).includes(t) ? parseCombatIntent(data)
+        : (ISLANDS_C2S_TYPES as readonly string[]).includes(t) ? parseIslandsMessage(data) : undefined;
+      if (m === undefined) return { ok: false, error: 'Unknown message type' };
+      return m ? { ok: true, msg: m } : bad('island message');
+    }
   }
 }

@@ -2,6 +2,7 @@
 // shared by the station bar (hud.ts), the NPC crew panel (npc.ts) and the event feed (feed.ts).
 import { NPC_STATIONS, STATIONS, stationSpots, type Hole, type NpcStation, type ShipClassId, type Station } from '@ahoy/shared';
 import { STATION_INFO, STATION_SPOT } from './content';
+import { keyHint } from '../state/controls';
 
 export interface StationSlot {
   station: Station;
@@ -178,9 +179,9 @@ export function deckStatusHint(st: DeckStatus | null, station: Station, view: 'e
   if (!st || st.kind === 'at_post') return null;
   const label = STATION_INFO[station]?.label ?? station;
   if (st.kind === 'en_route') return `En route to the ${label} — ${st.arriveIn.toFixed(1)} s`;
-  if (st.kind === 'loading') return 'Loading the guns at the ammo crate — release F to stop';
+  if (st.kind === 'loading') return `Loading the guns at the ammo crate — release ${keyHint('ship.primary')} to stop`;
   return view === 'onboard'
-    ? 'Off station — walk to a post and press F, or press 1–5'
+    ? `Off station — walk to a post and press ${keyHint('ship.primary')}, or press 1–5`
     : 'Off station — press 1–5 to take a post';
 }
 

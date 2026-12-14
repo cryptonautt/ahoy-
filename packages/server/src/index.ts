@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { DEFAULT_SERVER_PORT, NETWORK, encode, type ServerMessage } from '@ahoy/shared';
 import { SERVER } from './config.js';
 import { Game } from './game.js';
+import { originAllowed, parseOriginRules } from './origins.js';
 
 const port = Number(process.env.PORT ?? DEFAULT_SERVER_PORT);
 const baseDataDir = process.env.AHOY_PERSIST === '0' ? null : (process.env.AHOY_DATA_DIR ?? fileURLToPath(new URL('../../../.data/', import.meta.url)));
@@ -14,7 +15,7 @@ const baseDataDir = process.env.AHOY_PERSIST === '0' ? null : (process.env.AHOY_
 const dataDir = baseDataDir && !process.env.AHOY_DATA_DIR && port !== DEFAULT_SERVER_PORT ? join(baseDataDir, `port-${port}`) : baseDataDir;
 const game = new Game({ dataDir });
 const dist = resolve(fileURLToPath(new URL('../../client/dist/', import.meta.url)));
-const allowedOrigins = process.env.AHOY_ALLOWED_ORIGINS?.split(',').map(s => s.trim()).filter(Boolean);
+const allowedOrigins = parseOriginRules(process.env.AHOY_ALLOWED_ORIGINS);
 const trustProxy = process.env.AHOY_TRUST_PROXY === '1';
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary' };
 let shuttingDown = false;
@@ -42,6 +43,7 @@ const http = createServer((req, res) => {
   if (req.method === 'HEAD') { res.end(); return; }
   createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
+const SNAPSHOT_BACKLOG_BYTES = 64 * 1024;
 const wss = new WebSocketServer({ noServer: true, maxPayload: SERVER.maxPayload });
 const counts = new Map<string, number>();
 http.on('upgrade', (req, socket, head) => {
@@ -50,7 +52,7 @@ http.on('upgrade', (req, socket, head) => {
   try { pathname = new URL(req.url ?? '/', 'http://localhost').pathname; } catch { reject('400 Bad Request'); return; }
   if (pathname !== '/' && pathname !== '/ws') { reject('404 Not Found'); return; }
   if (shuttingDown || wss.clients.size >= NETWORK.maxPlayers) { reject('503 Service Unavailable'); return; }
-  if (allowedOrigins?.length && (!req.headers.origin || !allowedOrigins.includes(req.headers.origin))) { reject('403 Forbidden'); return; }
+  if (allowedOrigins.length && !originAllowed(req.headers.origin, allowedOrigins)) { reject('403 Forbidden'); return; }
   const forwarded = req.headers['x-forwarded-for'];
   const ip = (trustProxy && typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
   if ((counts.get(ip) ?? 0) >= NETWORK.maxConnectionsPerIp) { reject('429 Too Many Requests'); return; }
@@ -60,6 +62,8 @@ http.on('upgrade', (req, socket, head) => {
     const conn = game.connect((msg: ServerMessage) => {
       if (ws.readyState === WebSocket.OPEN) {
         if (ws.bufferedAmount > SERVER.maxPayload * 128) { ws.terminate(); return; }
+        // A slow client's send queue only grows (stale snapshots pile up and play back as lag); drop this one, the next is fresher.
+        if (msg.t === 'snapshot' && ws.bufferedAmount > SNAPSHOT_BACKLOG_BYTES) return;
         ws.send(encode(msg));
       }
     }, () => ws.close(), ip);
