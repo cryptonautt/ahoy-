@@ -37,17 +37,17 @@ describe('underwater helpers', () => {
     for (const d of land) expect(seabedDepth(d.x, d.z)).toBeGreaterThan(1.1);
   });
 
-  it('draws fewer creatures at lower quality', () => {
-    expect(CREATURE_CAP.low).toBeLessThan(CREATURE_CAP.medium);
-    expect(CREATURE_CAP.medium).toBeLessThan(CREATURE_CAP.high);
+  it('draws the same creatures on every quality (fairness)', () => {
+    expect(CREATURE_CAP.low).toBe(CREATURE_CAP.high);
+    expect(CREATURE_CAP.medium).toBe(CREATURE_CAP.high);
   });
 });
 
 describe('shallows wildlife', () => {
-  it('is off on low quality and capped on the others', async () => {
+  it('is the same on every quality (fairness)', async () => {
     const { SHALLOWS_CAP } = await import('./underwater');
-    expect(SHALLOWS_CAP.low).toBe(0);
-    expect(SHALLOWS_CAP.medium).toBeGreaterThan(0);
-    expect(SHALLOWS_CAP.medium).toBeLessThanOrEqual(SHALLOWS_CAP.high);
+    expect(SHALLOWS_CAP.high).toBeGreaterThan(0);
+    expect(SHALLOWS_CAP.low).toBe(SHALLOWS_CAP.high);
+    expect(SHALLOWS_CAP.medium).toBe(SHALLOWS_CAP.high);
   });
 });

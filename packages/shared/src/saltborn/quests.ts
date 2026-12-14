@@ -2,6 +2,7 @@
 import type { QuestDef } from '../quests/types.js';
 import { indexQuests } from '../quests/engine.js';
 import { FLAG, ITEM, NPC, QUEST, SALTBORN, ZONE } from './ids.js';
+import { WEAPON_ECONOMY } from '../balance.js';
 
 const island = SALTBORN;
 export const DEPART = 'saltborn_departed';   // `visit` event the client/server emits when the player's ship leaves the cay
@@ -30,6 +31,14 @@ export const SALTBORN_QUESTS: QuestDef[] = [
       { id: 'clear', kind: 'clear', target: 'enc_cove_scavengers', text: 'Clear the cove', zone: ZONE.cove },
       { id: 'report', kind: 'return', target: NPC.bladeHand, after: ['clear'], text: 'Report to the Blade-Hand' },
     ], rewards: { gold: 30, items: [{ item: ITEM.ammoPistol, qty: 6 }] }, worldChanges: [FLAG.coveCleared] },
+  // Weapon mission: a small, honest job for the Blade-Hand. The dirk is granted by the engine's one-shot quest claim
+  // (claimedRewards), only once both objectives are genuinely done, and it joins LandProgress.items like any found weapon.
+  { id: QUEST.blade, name: "The Blade-Hand's Errand", island, giver: NPC.bladeHand, prerequisites: { quests: [QUEST.landing] },
+    summary: 'Kest Ironhand will hand over a spare dirk to anyone who thins out the scavengers in the cove.',
+    objectives: [
+      { id: 'kill', kind: 'kill', target: 'scavenger', count: 2, text: 'Drive off two scavengers in the cove', zone: ZONE.cove },
+      { id: 'report', kind: 'return', target: NPC.bladeHand, after: ['kill'], text: 'Report back to Kest Ironhand' },
+    ], rewards: { gold: WEAPON_ECONOMY.missionGold, items: [{ item: ITEM.dagger, qty: 1 }] } },
   { id: QUEST.village, name: 'Saltwick Market', island, giver: NPC.merchant, autoStart: true, prerequisites: { quests: [QUEST.wreck] },
     summary: 'Sell what you salvaged and learn who is who in Saltwick.',
     objectives: [

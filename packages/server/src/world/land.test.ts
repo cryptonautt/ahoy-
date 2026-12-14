@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BOARDING, ISLANDS, LAND, PROTOCOL_VERSION, TICK_RATE, berthFor, islandById, landAt, standable } from '@ahoy/shared';
+import { BOARDING, ISLANDS, LAND, PROTOCOL_VERSION, STAMINA, TICK_RATE, berthFor, islandById, landAt, standable } from '@ahoy/shared';
 import { Game } from '../game.js';
+import { swimmerPublic } from './swimmers.js';
 
 function setup() {
   let now = 1_800_000_000_000, seed = 9;
@@ -163,6 +164,49 @@ describe('sprint', () => {
     expect(fast).toBeGreaterThan(walk * 1.2);
     expect(LAND.sprintSpeed).toBeGreaterThan(LAND.walkSpeed);
   });
+  it('running does not tire you: stamina stays full after a long sprint and nobody is winded', () => {
+    const t = setup();
+    shoreShip(t);
+    const sw = t.swim()!; sw.state.hp = BOARDING.maxHp;
+    t.steps(0.2);
+    t.send({ t: 'sprint', on: true });
+    const d = ISLANDS.find(i => Math.hypot(i.x - sw.state.x, i.z - sw.state.z) < 400)!;
+    const dx = d.x - sw.state.x, dz = d.z - sw.state.z, len = Math.hypot(dx, dz);
+    t.send({ t: 'swim', dx: dx / len, dz: dz / len });
+    t.steps(2); sw.state.hp = BOARDING.maxHp;
+    expect(swimmerPublic(sw).stamina).toBe(1);
+    expect(swimmerPublic(sw).winded).toBeUndefined();
+  });
+  it('with a drain set: drains stamina, goes winded at 0 (forced to walk, key ignored), and reports both in the snapshot', () => {
+    const saved = { drainPerSec: STAMINA.drainPerSec, uphillDrain: STAMINA.uphillDrain };
+    Object.assign(STAMINA, { drainPerSec: 18, uphillDrain: 1.5 });
+    try { drainScenario(); } finally { Object.assign(STAMINA, saved); }
+  });
+  function drainScenario(): void {
+    const t = setup();
+    shoreShip(t);
+    const sw = t.swim()!; sw.state.hp = BOARDING.maxHp;
+    t.steps(0.2);
+    expect(swimmerPublic(sw).stamina).toBe(1);
+    t.send({ t: 'sprint', on: true });
+    const d = ISLANDS.find(i => Math.hypot(i.x - sw.state.x, i.z - sw.state.z) < 400)!;
+    const dx = d.x - sw.state.x, dz = d.z - sw.state.z, len = Math.hypot(dx, dz);
+    t.send({ t: 'swim', dx: dx / len, dz: dz / len });
+    t.steps(2); sw.state.hp = BOARDING.maxHp;
+    expect(swimmerPublic(sw).stamina!).toBeLessThan(0.7);
+    expect(swimmerPublic(sw).winded).toBeUndefined();
+    // Terrain decides how fast it drains (uphill is dearer), so put the walker on its last breath.
+    sw.walker!.stamina = 2; sw.walker!.winded = false;
+    t.steps(0.5); sw.state.hp = BOARDING.maxHp;
+    expect(swimmerPublic(sw).winded).toBe(true);
+    t.steps(0.4); sw.state.hp = BOARDING.maxHp;      // slowing from a sprint is eased, not instant
+    expect(sw.walker!.speed).toBeLessThanOrEqual(LAND.walkSpeed + 1e-6);
+    t.steps(0.3);
+    expect(sw.walker!.speed).toBeLessThanOrEqual(LAND.walkSpeed + 1e-6); // the held key is ignored
+    sw.walker!.stamina = 30;
+    t.steps(0.1); sw.state.hp = BOARDING.maxHp;
+    expect(sw.walker!.winded).toBe(false); // recovered past 25
+  }
   it('rejects a malformed sprint message', () => {
     const t = setup();
     t.send({ t: 'sprint', on: 'yes' });

@@ -3,30 +3,34 @@
 // night and shelter in heavy rain. CPU work is one matrix per visible bird.
 import * as THREE from 'three';
 import type { AtmoFrame } from './atmosphere-look';
+import { speciesSpec } from './animal-species';
 
+/**
+ * The flock bird: the sculpted seagull of world/animal-species.ts (lofted body, head with bill, tail fan, and layered-feather
+ * wings: arm, coverts, secondaries, a splayed fan of black-tipped primaries) merged into one rest-pose (wings spread) geometry
+ * at the far level of detail. aFlap weights the wing by distance from the body (0 body, 0.55 elbow, 1 tip) for the shader.
+ */
 function gullGeometry(): THREE.BufferGeometry {
-  // Local frame: +Z forward, +X right wing. flap weight: 0 body, 0.55 elbow, 1 tip.
-  const v: number[] = [], c: number[] = [], w: number[] = [];
-  const body = [1, 1, 1], wing = [0.86, 0.88, 0.9], tip = [0.18, 0.18, 0.2];
-  const tri = (a: number[], b: number[], d: number[], col: number[][], fl: number[]) => {
-    v.push(...a, ...b, ...d); c.push(...col[0], ...col[1], ...col[2]); w.push(...fl);
-  };
-  // Body (two triangles, crossed so it reads from the side too).
-  tri([0, 0, 0.5], [-0.09, 0, -0.05], [0.09, 0, -0.05], [body, body, body], [0, 0, 0]);
-  tri([-0.09, 0, -0.05], [0, 0, -0.5], [0.09, 0, -0.05], [body, body, body], [0, 0, 0]);
-  tri([0, 0.07, 0.3], [0, -0.06, -0.1], [0, 0.02, -0.45], [body, body, body], [0, 0, 0]);
-  for (const s of [-1, 1]) {
-    const rf = [0.06 * s, 0, 0.13], rb = [0.06 * s, 0, -0.1];
-    const ef = [0.5 * s, 0.05, 0.1], eb = [0.48 * s, 0.05, -0.1];
-    const tp = [1.05 * s, -0.02, -0.2];
-    tri(rf, ef, rb, [wing, wing, wing], [0, 0.55, 0]);
-    tri(rb, ef, eb, [wing, wing, wing], [0, 0.55, 0.55]);
-    tri(ef, tp, eb, [wing, tip, wing], [0.55, 1, 0.55]);
-  }
+  const spec = speciesSpec('seagull');
+  const pos: number[] = [], col: number[] = [], nor: number[] = [], fl: number[] = [];
+  spec.parts.forEach(p => {
+    if (!['body', 'head', 'tail', 'wing', 'tip'].includes(p.anim)) return;
+    let ox = p.pos[0], oy = p.pos[1], oz = p.pos[2];
+    if (p.attach) { const par = spec.parts[p.attach.to]; ox = par.pos[0] + p.attach.offset[0]; oy = par.pos[1] + p.attach.offset[1]; oz = par.pos[2] + p.attach.offset[2]; }
+    const g = p.build({ lod: 1 });
+    const gp = g.getAttribute('position'), gc = g.getAttribute('color'), gn = g.getAttribute('normal');
+    for (let k = 0; k < gp.count; k++) {
+      const x = gp.getX(k) + ox, y = gp.getY(k) + oy, z = gp.getZ(k) + oz;
+      pos.push(x, y, z); col.push(gc.getX(k), gc.getY(k), gc.getZ(k)); nor.push(gn.getX(k), gn.getY(k), gn.getZ(k));
+      fl.push(Math.max(0, Math.min(1, (Math.abs(x) - 0.06) / 0.62)));
+    }
+    g.dispose();
+  });
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-  g.setAttribute('aFlap', new THREE.Float32BufferAttribute(w, 1));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aFlap', new THREE.Float32BufferAttribute(fl, 1));
   return g;
 }
 
@@ -35,6 +39,7 @@ attribute vec3 color;
 attribute float aFlap;
 attribute float iWing;
 varying vec3 vColor;
+varying float vShade;
 #include <fog_pars_vertex>
 void main() {
   vec3 p = position;
@@ -46,6 +51,9 @@ void main() {
     p.x = sign(p.x) * cos(ang) * ax;
   }
   vColor = color;
+  // Cheap hemisphere shading from the (unflapped) normal: pale undersides, brighter backs.
+  vec3 nw = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  vShade = 0.66 + 0.34 * nw.y;
   vec4 mvPosition = viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -55,9 +63,10 @@ void main() {
 const frag = /* glsl */ `
 uniform vec3 uLight;
 varying vec3 vColor;
+varying float vShade;
 #include <fog_pars_fragment>
 void main() {
-  gl_FragColor = vec4(vColor * uLight, 1.0);
+  gl_FragColor = vec4(vColor * uLight * (gl_FrontFacing ? vShade : 1.32 - vShade), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -143,7 +152,7 @@ export class Birds {
       const dx = -Math.sin(th) * Math.sign(b.w), dz = Math.cos(th) * Math.sign(b.w);
       this.e.set(Math.sin(t * 0.6 + b.ph) * 0.08, Math.atan2(dx, dz), -0.38 * Math.sign(b.w));
       this.q.setFromEuler(this.e);
-      const scale = 1.25 * Math.min(1, (present - b.rank) / 0.08);
+      const scale = 1.6 * Math.min(1, (present - b.rank) / 0.08);
       this.m.compose(this.p.set(x, y, z), this.q, this.s.setScalar(scale));
       this.mesh.setMatrixAt(n, this.m);
       // Flap bursts between glides.

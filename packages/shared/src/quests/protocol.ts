@@ -24,7 +24,8 @@ export const QUEST_C2S_TYPES = ['npc_talk', 'npc_choose', 'npc_end', 'search_con
 
 export interface DialogueView {
   npc: string; node: string; text: string;
-  choices: { index: number; text: string }[];
+  /** `accept` = the quest this choice would start, so the client can ask "Accept quest?" before sending it. */
+  choices: { index: number; text: string; accept?: string }[];
   /** UI the choice opened ('shop' | 'train' | 'board'), if any. */
   opens?: ('shop' | 'train' | 'board')[];
 }

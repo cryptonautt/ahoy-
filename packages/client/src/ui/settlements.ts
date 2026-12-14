@@ -6,7 +6,7 @@ import type { Store } from '../state/store';
 /** The toast text for a settlement: its name, what it is and which island it is on. */
 export function arrivalText(s: Pick<Settlement, 'name' | 'kind' | 'islandId'>): string {
   const island = islandById(s.islandId)?.name ?? 'the island';
-  return s.kind === 'village' ? `${s.name}: the village of ${island}. Walk the square, find the tavern and the market.` : `${s.name}: a small settlement on ${island}.`;
+  return s.kind === 'village' ? `${s.name}: the village of ${island}. Walk the square, find the tavern and the market.` : s.kind === 'landing' ? `${s.name}: a landing on ${island}. A merchant's shed, a campfire and a castaway who knows the island.` : `${s.name}: a small settlement on ${island}.`;
 }
 
 /** Given the settlement id you were in last frame and where you are now, say whether to announce something. */

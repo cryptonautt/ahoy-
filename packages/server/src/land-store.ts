@@ -1,6 +1,6 @@
 // Server-authoritative per-player land progression + shared island world state.
 // Kept beside (not inside) PlayerProfile so old saves load unchanged.
-import { emptyLandProgress, emptyIslandWorldState, type IslandWorldState, type ItemId, type LandProgress, type RewardBundle, type WorldFlagId } from '@ahoy/shared';
+import { emptyLandProgress, withStarterGear, emptyIslandWorldState, type IslandWorldState, type ItemId, type LandProgress, type RewardBundle, type WorldFlagId } from '@ahoy/shared';
 
 export interface LandSnapshot { version: 1; players: Record<string, LandProgress>; world: IslandWorldState }
 export type GrantResult = { ok: true } | { ok: false; reason: 'duplicate' | 'invalid' };
@@ -13,6 +13,9 @@ export class LandStore {
   progress(playerId: string): LandProgress {
     let p = this.players.get(playerId);
     if (!p) { p = emptyLandProgress(); this.players.set(playerId, p); }
+    // Default gear (Old Rusty Sword, Old Rifle, a few rounds): new players and old saves get it once, on first access.
+    const g = withStarterGear(p);
+    if (g !== p) { p = g; this.players.set(playerId, p); }
     return p;
   }
   /** Replace a player's progress (used by pure-engine hosts that return a new state). */

@@ -1,10 +1,10 @@
-import { isShipDesign, SHIP_CLASSES, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
+import { isShipDesign, SHIP_CLASSES, SNAPSHOT_RATE, type ShipDesignId, type ShipClassId } from '@ahoy/shared';
+import { SNAP_CLOCK, SnapshotClock } from './snap-clock';
 // Client-side state store. Owner: lead. CONTRACT for world/ and ui/ — read state, subscribe to changes.
 // The store never decides game outcomes; it only mirrors what the server sent.
 import type { CampaignRunPublic, CastId, GameEvent, HarborPublic, PlayerProfile, ServerMessage, SnapshotMessage, VoyageResult, WarInfo } from '@ahoy/shared';
 import { sanitizeNumber, sanitizeTouchLayout, TOUCH_OPACITY, TOUCH_SCALE, type TouchLayoutPrefs } from '../world/touch-layout';
 import { sanitizeHudLayout, type HudLayoutPrefs } from '../world/hud-layout';
-import { DEFAULT_SABOTAGE_KEY, sanitizeKey } from '../ui/keybind';
 
 /** A snapshot as seen by consumers: optional static lists are always filled in (carried over from the previous one). */
 export type Snapshot = Required<SnapshotMessage>;
@@ -13,7 +13,6 @@ export type WarEnded = Extract<ServerMessage, { t: 'war_ended' }>;
 export type Quality = 'low' | 'medium' | 'high';
 /** Per-device client settings, persisted in localStorage. UI edits them; world/audio read them. */
 export interface Settings {
-  quality: Quality;
   /** Master volume 0..1. */
   volume: number;
   muted: boolean;
@@ -32,20 +31,21 @@ export interface Settings {
   /** Player-placed HUD buttons (MAP, CREW, SKILLS, CARGO, REPAIRS, CHAT) per HUD layout (compact landscape /
    *  portrait, roomy); empty = in their toolbars (world/hud-layout.ts). */
   hudLayout: HudLayoutPrefs;
-  /** Desktop SABOTAGE key (KeyboardEvent.code; Settings → Controls). */
-  sabotageKey: string;
 }
 const SETTINGS_KEY = 'ahoy.settings';
-const DEFAULT_SETTINGS: Settings = { quality: 'high', volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
-  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {}, sabotageKey: DEFAULT_SABOTAGE_KEY };
+const DEFAULT_SETTINGS: Settings = { volume: 0.7, muted: false, touchControls: 'auto', tutorialPromptDismissed: false, cameraSway: 'reduced',
+  touchLayout: {}, touchScale: TOUCH_SCALE.def, touchOpacity: TOUCH_OPACITY.def, hudLayout: {} };
 function loadSettings(): Settings {
   try {
-    const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') };
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Record<string, unknown>;
+    // Graphics quality is no longer a setting (fixed High). Drop a legacy `quality` key, keep every other preference.
+    if ('quality' in saved) { delete saved.quality; try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch { /* ignore */ } }
+    const s: Settings = { ...DEFAULT_SETTINGS, ...saved };
     s.touchLayout = sanitizeTouchLayout(s.touchLayout);
     s.touchScale = sanitizeNumber(s.touchScale, TOUCH_SCALE);
     s.touchOpacity = sanitizeNumber(s.touchOpacity, TOUCH_OPACITY);
     s.hudLayout = sanitizeHudLayout(s.hudLayout);
-    s.sabotageKey = sanitizeKey(s.sabotageKey);
+    delete (s as { sabotageKey?: unknown }).sabotageKey; // moved to the key map (state/controls.ts migrates a saved one)
     return s;
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
@@ -86,6 +86,20 @@ export class Store {
   /** performance.now() when `snapshot` arrived. */
   snapshotAt = 0;
   prevSnapshotAt = 0;
+  /** Recent snapshots, oldest → newest (newest === snapshot), for jitter-free interpolation (state/snap-clock.ts). */
+  history: Snapshot[] = [];
+  /** Smooth server clock estimated from snapshot timing: use clock.serverNow(now) instead of serverTime + age. */
+  readonly clock = new SnapshotClock(1000 / SNAPSHOT_RATE);
+  /** Smoothed round-trip time to the server (ms), from ping/pong every 2 s. */
+  rttMs = 150;
+  private rttSamples = 0;
+  /** Smoothed server time now (ms), or null before the first snapshot of a voyage. */
+  serverNow(now = performance.now()): number | null { return this.snapshot && this.clock.synced ? this.clock.serverNow(now) : null; }
+  private clearSnapshots(): void {
+    this.snapshot = this.prevSnapshot = null;
+    this.history = [];
+    this.clock.reset();
+  }
   chat: ChatLine[] = [];
   /** Set when a war_ended message arrives; UI shows the results and clears it via dismissWarEnded(). */
   warEnded: WarEnded | null = null;
@@ -152,7 +166,7 @@ export class Store {
       case 'lobby': this.lobby = msg; this.war = msg.war; break;
       case 'voyage_start':
         this.mode = 'sea';
-        this.snapshot = this.prevSnapshot = null;
+        this.clearSnapshots();
         break;
       case 'voyage_end':
         this.mode = 'lobby';
@@ -164,7 +178,7 @@ export class Store {
         this.hails = [];
         if (msg.result.outcome === 'extracted') this.toast(extractionToast(msg.result), 'good');
         this.profile = msg.profile;
-        this.snapshot = this.prevSnapshot = null;
+        this.clearSnapshots();
         break;
       case 'snapshot': {
         const prev = this.snapshot;
@@ -178,6 +192,15 @@ export class Store {
         this.prevSnapshotAt = this.snapshotAt;
         this.snapshot = full;
         this.snapshotAt = performance.now();
+        // Out-of-order / duplicate packets never enter the interpolation timeline.
+        let last: Snapshot | undefined = this.history[this.history.length - 1];
+        // A big step back is a server restart, not reordering: start the timeline over.
+        if (last && full.serverTime < last.serverTime - 1000) { this.history = []; this.clock.reset(); last = undefined; }
+        if (!last || full.serverTime > last.serverTime) {
+          this.history.push(full);
+          if (this.history.length > SNAP_CLOCK.history) this.history.shift();
+          this.clock.observe(full.serverTime, this.snapshotAt);
+        }
         for (const e of msg.events) for (const l of this.eventListeners) l(e);
         break;
       }
@@ -199,7 +222,11 @@ export class Store {
         this.chat.push({ channel: msg.channel, from: msg.from, text: msg.text, at: Date.now() });
         if (this.chat.length > 50) this.chat.shift();
         break;
-      case 'pong': return;
+      case 'pong': {
+        const rtt = performance.now() - msg.now;
+        if (rtt >= 0 && rtt < 5000) this.rttMs = this.rttSamples++ === 0 ? rtt : this.rttMs * 0.75 + rtt * 0.25;
+        return;
+      }
     }
     this.emit();
   }

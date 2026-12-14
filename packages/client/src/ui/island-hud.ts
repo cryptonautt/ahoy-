@@ -7,6 +7,7 @@ import { interactRegistry } from '../world/interact';
 import { h, setText } from './dom';
 import { bossHud, gateToast, hazardToast, type BossHud } from './island-hud-model';
 import './island-hud.css';
+import { NOTIFICATIONS } from './notifications';
 
 const BOSS_IDLE_HIDE_MS = 8000;
 
@@ -25,7 +26,7 @@ export function mountIslandHud(root: HTMLElement, store: Store, net: Connection,
 
   let state: BossHud | null = null;
   let hideTimer = 0, toastTimer = 0;
-  const say = (text: string, ms = 3200) => { setText(toast, text); toast.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, ms); };
+  const say = (text: string, ms = 3200) => { if (!NOTIFICATIONS.enabled) return; setText(toast, text); toast.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.hidden = true; }, ms); };
 
   store.onMessage(m => {
     const r = m as IslandsRuntimeS2C;
@@ -42,13 +43,13 @@ export function mountIslandHud(root: HTMLElement, store: Store, net: Connection,
     else if (r.t === 'isl_gate') { const g = gateToast(r); store.toast(g.text, g.kind); }
   });
 
-  // One interactable per gate (positions differ, priority 10: world objects). Hidden once the island-wide flag is set.
+  // One interactable per gate (positions differ, priority 10: world objects). Hidden once the island-wide flag is set (cache gates stay until you have collected yours).
   for (const g of GATES) {
     const pos = gatePos(g);
     if (!pos) continue;
     interactRegistry.register({
       id: g.id, kind: 'door', pos, range: 3.2, priority: 10, prompt: g.prompt,
-      valid: () => !world.isFlag(g.opens), activate: () => net.send({ t: 'isl_gate', gateId: g.id }),
+      valid: () => !world.isFlag(g.opens) || (!!g.reward && !world.progress.claimedRewards.includes(`gate:${g.id}`)), activate: () => net.send({ t: 'isl_gate', gateId: g.id }),
     });
   }
   return el;

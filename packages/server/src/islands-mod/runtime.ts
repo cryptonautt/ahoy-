@@ -2,9 +2,11 @@
 // Host-injected and pure of Game/LandStore imports (like QuestService): the lead wires `RuntimeHost` to the real systems.
 // Everything here is server-authoritative; clients only receive IslandsRuntimeS2C notifications.
 import {
-  BIOMES, BOSS_ARENA_ZONE, BOSS_WRECK_CAPTAIN as BOSS, DIVE, FETCH_QUEST, GATES, ITEM_BY_ID, bossRewardBundle, createBoss, damageBoss, gateOpens,
+  BIOMES, BOSS_ARENA_ZONE, BOSS_MOONFANG, BOSS_GORILLA_KING, BOSS_KILLER_CROC, BOSS_WRECK_CAPTAIN as BOSS, DIVE, FETCH_QUEST, GATES, ITEM_BY_ID, bossRewardBundle, createBoss, damageBoss, gateOpens,
   rollLoot, stepBoss, zoneSite, type BossEvent, type BossState, type Gate, type IslandsRuntimeS2C, type LandProgress, type QuestEvent, type RewardBundle,
 } from '@ahoy/shared';
+
+import { LairEncounter, moonfangLairSite, hollowLairSite, realPitSite, type LairSite } from './lair.js';
 
 export interface Ashore { id: string; x: number; z: number }
 export interface RuntimeHost {
@@ -23,6 +25,8 @@ export interface RuntimeHost {
   damage(pid: string, amount: number, source: string): void;
   send(pid: string, msg: IslandsRuntimeS2C): void;
   rng(): number;
+  /** Optional: throw a player (metres, world axes). Used by Gorrak's grab / backhand; hosts without it only apply the damage. */
+  shove?(pid: string, dx: number, dz: number): void;
 }
 
 const RESET_AFTER_SEC = 20;
@@ -36,7 +40,22 @@ export class IslandRuntime {
   private warned = new Map<string, number>();
   private clock = 0;
 
-  constructor(private readonly host: RuntimeHost) {}
+  /** Whisper Steps' second boss (the Blackwing Empress): runs inside the summit altar cave. */
+  readonly lair: LairEncounter;
+  /** Hushwater's Gorgath, the Killer Croc: runs inside the waterfall cave (echo_hollow) and stays down once beaten. */
+  readonly hollow: LairEncounter;
+  /** Saltwick's Gorrak, the Mound King: runs in the open-air pit (not a cave) and stays down once beaten. */
+  readonly pit: LairEncounter;
+  /** Turtle Cove's Fenrath the Moonfang: runs inside Moonfang's Den (moonfang_den) and stays down once beaten. */
+  readonly moonfang: LairEncounter;
+  /** Every lair (Empress, Gorgath, Gorrak, Fenrath the Moonfang), for stepping and for combat's boss targets. */
+  get lairs(): readonly LairEncounter[] { return [this.lair, this.hollow, this.pit, this.moonfang]; }
+  constructor(private readonly host: RuntimeHost, lairSite?: LairSite, hollowSite?: LairSite, pitSite?: LairSite, moonfangSite?: LairSite) {
+    this.lair = new LairEncounter(host, undefined, lairSite);
+    this.hollow = new LairEncounter(host, BOSS_KILLER_CROC, hollowSite ?? hollowLairSite, { stayDown: true });
+    this.pit = new LairEncounter(host, BOSS_GORILLA_KING, pitSite ?? realPitSite, { stayDown: true });
+    this.moonfang = new LairEncounter(host, BOSS_MOONFANG, moonfangSite ?? moonfangLairSite, { stayDown: true });
+  }
 
   private arena() { return zoneSite(BOSS_ARENA_ZONE)!; }
   private defeated(): boolean { return this.host.worldFlags().includes(BOSS.reward.worldFlags[0]); }
@@ -49,6 +68,7 @@ export class IslandRuntime {
     const people = this.host.ashore();
     this.stepHazards(people, dt);
     this.stepBoss(people, dt);
+    for (const l of this.lairs) l.step(people, dt);
   }
 
   private stepHazards(people: Ashore[], dt: number): void {
@@ -156,6 +176,11 @@ export class IslandRuntime {
     const r = gateOpens(g, this.host.progress(pid).items, flags);
     if (!r.ok) return this.gateReply(pid, gateId, r);
     const opened = this.host.setWorldFlag(g.opens);
+    // Each player collects the gate's cache once (reward id is per player), even when someone else opened it first.
+    if (g.reward) {
+      const got = this.host.grantReward(pid, `gate:${g.id}`, g.reward);
+      if (got.ok && g.reward.gold) this.host.addGold(pid, g.reward.gold);   // items were granted by LandStore.grant
+    }
     return this.gateReply(pid, gateId, { ok: true, opened });
   }
   private gateReply(pid: string, gate: string, r: { ok: boolean; reason?: string; opened?: boolean }) { this.host.send(pid, { t: 'isl_gate', gate, ...r }); return r; }

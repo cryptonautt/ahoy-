@@ -100,7 +100,11 @@ export class World {
   /** Campaign director tap (null = no campaign). */
   story: StoryTap | null = null;
   /** Island-upgrade hooks (set by IslandMod): relic breath multiplier and the dive-quest pickup. */
-  diveHooks: { breathMult(pid: string): number; onDiver(pid: string, x: number, z: number, depth: number): void } | null = null;
+  diveHooks: { breathMult(pid: string): number; onDiver(pid: string, x: number, z: number, depth: number): void; /** In-world reason a player may NOT dive here (gear gates), else null. */ gate?(pid: string, x: number, z: number): string | null } | null = null;
+  /** Extra solid ground for walkers (set by IslandMod): returns the pushed-out position when (x,z) is inside a gear barrier, else null. */
+  walkBlock: ((x: number, z: number) => { x: number; z: number } | null) | null = null;
+  /** Home-port respawn (set by IslandMod): where a player who died ASHORE at (x,z) wakes instead of going back aboard, or null. */
+  respawnHook: ((pid: string, x: number, z: number) => { x: number; z: number } | null) | null = null;
   /** Events accumulated since the last snapshot broadcast. */
   events: GameEvent[] = [];
   tick = 0;

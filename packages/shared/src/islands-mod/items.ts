@@ -5,6 +5,7 @@
 import type { CargoKind } from '../types.js';
 import type { ItemCategory, ItemId } from '../mod/contract.js';
 import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
+import { VOYAGE } from '../voyage/config.js';
 
 export type { ItemCategory } from '../mod/contract.js';
 
@@ -28,6 +29,7 @@ export interface ItemDef {
 }
 
 const I = (d: ItemDef): ItemDef => d;
+const WEAPON_NAMES = { dagger: "Rigger's Dirk", cutlass: 'Pitted Deck Cutlass', deagle: 'Salvaged Hand-Cannon' } as const;
 
 export const ITEMS: readonly ItemDef[] = [
   // Food, supplies, tonics
@@ -52,6 +54,14 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'forge_ember', name: 'Forge Ember', desc: 'A coal that never cools. Tier III/IV crafting.', category: 'material', stack: 10, sell: 45 }),
   I({ id: 'trade_crate', name: 'Trade Crate', desc: 'Sealed cargo.', category: 'treasure', stack: 5, sell: 25, cargoKind: 'trade_goods' }),
   I({ id: 'gold_idol', name: 'Gold Idol', desc: 'Old and heavy.', category: 'treasure', stack: 3, sell: 120, cargoKind: 'treasure' }),
+  // Tier-I weapons: owned weapons are items (combat reads them through LandProgress.weaponTiers). One per family,
+  // never stackable, kept through death and sinking, not resellable (equipment, not cargo).
+  I({ id: 'dagger_t1', name: WEAPON_NAMES.dagger, desc: 'A rigger\'s dirk. Quick, light, and best from behind.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'cutlass_t1', name: WEAPON_NAMES.cutlass, desc: 'A pitted deck cutlass. Dependable, and it can guard.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'deagle_t1', name: WEAPON_NAMES.deagle, desc: 'A salvaged hand-cannon. Slow, loud, and it needs pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  // Found weapon: single tier, no recipes or merchants. Kept through death and sinking like the tiered weapons.
+  I({ id: 'old_rusty_sword', name: 'Old Rusty Sword', desc: 'Pitted and flaking, but the edge still bites. A slow, honest swing.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'old_rifle', name: 'Old Rifle', desc: 'A long flintlock, older than the wreck it came from. Slow to load, but it carries far. Uses pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
   ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
   // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.
@@ -67,6 +77,21 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'key_wreck_vault', name: 'Wreck Captain\'s Key', desc: 'Opens the sunken captain\'s vault.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'key_forge_gate', name: 'Cinder Seal', desc: 'Opens the forge ridge gate.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
   I({ id: 'relic_tide_charm', name: 'Tidecaller\'s Charm', desc: 'Passive: breath lasts a quarter longer and currents pull less.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true, effect: { breathMult: 1.25, currentResist: 0.5 } }),
+  // Voyage loop (Tavern Guide chart-fragment chain): fragments, the assembled chart and one gear piece per faction.
+  I({ id: 'chart_fragment_tide', name: 'Chart Fragment: Crescent Bay', desc: 'Half a torn chart. The compass rose points at Crescent Bay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_ember', name: 'Chart Fragment: Lone Palm', desc: 'A scorched chart scrap. It points at Lone Palm.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_salt', name: 'Chart Fragment: Saltborn Cay', desc: 'A salt-stiffened scrap. It points back at Saltborn Cay.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_fragment_storm', name: 'Chart Fragment: Rumour Rock', desc: 'A damp, ink-run scrap. It points at Rumour Rock.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'chart_voyage_assembled', name: 'The Whole Chart', desc: 'Four fragments joined. It points at the Sunken Anchorage off Sleeper\'s Isle.', category: 'quest', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_tide_charm', name: 'Reaver\'s Tide Charm', desc: 'Opens the deep water at Sleeper\'s Isle to a diver.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_ember_cannon', name: 'Ember Breaching Cannon', desc: 'A short cannon that can break the rock barrier at Rumour Rock.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_saltborn_lantern', name: 'Salt-ward Lantern', desc: 'Shows the hidden ways around Saltborn Cay.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'gear_stormcaller_sail', name: 'Stormcaller\'s Sail', desc: 'A sail that lets a ship pass through storm walls.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  I({ id: 'hull_plating', name: 'Reinforced Hull Plating', desc: 'Wright Tolliver\'s work: every ship you launch has a stronger hull.', category: 'key_relic', stack: 1, sell: 0, protected: true, persistent: true }),
+  // Voyage loop fishing economy (prices live in voyage/config.ts). Fish carry cargoKind 'fish' so every merchant that buys fish buys them.
+  I({ id: 'fishing_rod', name: 'Fishing Rod', desc: 'A sturdy rod. Cast it at any fishing rack with bait on the hook.', category: 'utility', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'bait', name: 'Bait', desc: 'A pinch of bait. One goes on the hook per cast.', category: 'utility', stack: VOYAGE.fishing.baitStackMax, sell: 0 }),
+  ...VOYAGE.fishing.fish.map(f => I({ id: f.id, name: f.name, desc: 'A fresh catch. The quartermaster pays by the fish.', category: 'food', stack: 30, sell: f.sell, cargoKind: 'fish' })),
 ];
 
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEMS.map(i => [i.id, i]));
@@ -103,6 +128,8 @@ export const LOOT_TABLES: readonly LootTable[] = [
   { id: 'zone.reef_shallows', source: 'zone', rolls: 1, nothing: 0.3, entries: [E('reef_fish', 6, 1, 3), E('herb_bundle', 2), E('crab_shell', 3)] },
   { id: 'enemy.shore_crab', source: 'enemy', rolls: 1, nothing: 0.4, entries: [E('crab_shell', 6), E('reef_fish', 1)] },
   { id: 'enemy.scavenger', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('scrap_iron', 4, 1, 2), E('sailcloth', 3), E('ration', 2), E('ammo_pistol', 2, 2, 6)] },
+  { id: 'enemy.snake', source: 'enemy', rolls: 1, nothing: 0.6, entries: [E('viper_fang', 3), E('herb_bundle', 1)] },
+  { id: 'enemy.boar', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('beast_hide', 5), E('ration', 3)] },
   { id: 'enemy.beast', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5), E('crab_claw', 2), E('reef_fish', 1)] },
   { id: 'enemy.brute', source: 'enemy', rolls: 1, nothing: 0.2, entries: [E('beast_hide', 3, 1, 2), E('tempered_steel', 2), E('scrap_iron', 3, 2, 3), E('healing_tonic', 1)] },
   { id: 'enemy.sentinel', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('obsidian_shard', 4), E('tempered_steel', 2), E('forge_ember', 0.3)] },
@@ -112,9 +139,25 @@ export const LOOT_TABLES: readonly LootTable[] = [
   { id: 'enemy.mire_stalker', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('beast_hide', 5), E('viper_fang', 3), E('antivenom', 0.5)] },
   { id: 'island.sleepers_isle', source: 'island', rolls: 1, nothing: 0.5, entries: [E('sailcloth', 3), E('scrap_iron', 3), E('herb_bundle', 2)] },
   { id: 'island.rumour_rock', source: 'island', rolls: 1, nothing: 0.5, entries: [E('obsidian_shard', 3), E('tempered_steel', 1), E('herb_bundle', 2)] },
+  { id: 'enemy.rumour_wraith', source: 'enemy', rolls: 1, nothing: 0.55, entries: [E('herb_bundle', 3), E('lantern_oil', 2), E('obsidian_shard', 1)] },
+  { id: 'enemy.hushwater_croc', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5), E('crab_claw', 1), E('reef_fish', 2), E('viper_fang', 1)] },
+  { id: 'enemy.hushwater_croc_guard', source: 'enemy', rolls: 2, nothing: 0.2, entries: [E('beast_hide', 4, 1, 3), E('tempered_steel', 3), E('healing_tonic', 2), E('scrap_iron', 3, 2, 3), E('gold_idol', 0.3)] },
+  { id: 'enemy.chimp', source: 'enemy', rolls: 1, nothing: 0.5, entries: [E('beast_hide', 4), E('herb_bundle', 3), E('ration', 2)] },
+  { id: 'enemy.wolf', source: 'enemy', rolls: 1, nothing: 0.4, entries: [E('beast_hide', 5, 1, 2), E('ration', 2), E('herb_bundle', 2)] },
+  { id: 'enemy.wolf_leader', source: 'enemy', rolls: 2, nothing: 0.1, entries: [E('beast_hide', 5, 2, 4), E('tempered_steel', 3, 1, 2), E('healing_tonic', 2), E('gold_idol', 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 3 }] },
+  { id: 'enemy.gorilla', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5, 1, 2), E('herb_bundle', 2), E('healing_tonic', 1), E('ration', 2)] },
+  { id: 'boss.gorilla_king', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
   { id: 'quest.fetch_rudder_pin', source: 'quest', rolls: 0, entries: [], guaranteed: [{ item: 'wreck_manifest', qty: 1 }, { item: 'healing_tonic', qty: 2 }] },
   { id: 'boss.wreck_captain', source: 'boss', rolls: 3, entries: [E('tempered_steel', 4, 2, 4), E('gold_idol', 2), E('forge_ember', 1), E('trade_crate', 3, 1, 2)],
     guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, { item: 'relic_tide_charm', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
+  { id: 'boss.blackwing_empress', source: 'boss', rolls: 2, nothing: 0.1, entries: [E('obsidian_shard', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('forge_ember', 1), E('gold_idol', 2), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'healing_tonic', qty: 3 }] },
+  { id: 'boss.killer_croc', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 4, 2, 4), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
+  { id: 'boss.moonfang', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('tempered_steel', 5, 2, 4), E('obsidian_shard', 4, 1, 3), E('beast_hide', 3, 1, 2), E('gold_idol', 3), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 2 }, { item: 'healing_tonic', qty: 3 }] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));

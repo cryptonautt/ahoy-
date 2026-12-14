@@ -13,7 +13,7 @@ describe('LandStore', () => {
     const s = new LandStore();
     expect(s.grant('p', 'q', { items: [{ item: 'a', qty: 1 }, { item: 'b', qty: -1 }] }).ok).toBe(false);
     expect(s.itemCount('p', 'a')).toBe(0);
-    expect(s.progress('p').claimedRewards).toEqual([]);
+    expect(s.progress('p').claimedRewards).not.toContain('q');   // (the default-gear mark is the only claim)
   });
   it('spend is all-or-nothing', () => {
     const s = new LandStore();
