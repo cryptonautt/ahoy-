@@ -26,7 +26,7 @@ describe('primates in combat', () => {
     expect(dist(c, 'chimp:i:0')).toBeLessThanOrEqual(P.wander + 0.5); expect(f.dmg.p).toBeUndefined();
   });
   it('a chimp that a player walks up to grabs after a readable 0.7 s telegraph, for scaled damage', () => {
-    const f = host(); const c = new CombatSystem(f.h); f.add('p', 0, 5); spawn(c, 'chimp:i:0', 'chimp');
+    const f = host(); const c = new CombatSystem(f.h); f.add('p', 0, 2); spawn(c, 'chimp:i:0', 'chimp');
     const ev = tick(c, 5);
     const tel = ev.find(e => e.t === 'combat_telegraph') as Extract<typeof ev[number], { t: 'combat_telegraph' }> | undefined;
     expect(tel).toMatchObject({ attackId: 'grab', kind: 'melee', windupSec: 0.7, reach: 1.7, halfArc: 0.8 });
@@ -59,6 +59,33 @@ describe('primates in combat', () => {
     expect(c.enemy('gorilla:i:0')!.def.attacks.find(a => a.id === 'pound')!.parryable).toBe(false);
     expect(c.enemy('gorilla:i:0')!.def.hp).toBe(90);
     spawn(c, 'silverback:i:0', 'silverback'); expect(c.enemy('silverback:i:0')!.def.hp).toBe(140);
+  });
+  it('a chimp that is 4 m away springs at the player: a leaping tackle that carries it forward and can be dodged by stepping aside', () => {
+    const f = host(); const c = new CombatSystem(f.h, 11); f.add('p', 0, 4); spawn(c, 'chimp:i:0', 'chimp');
+    const ev = tick(c, 2.6, 0.05); const tels = ev.filter(e => e.t === 'combat_telegraph') as Extract<typeof ev[number], { t: 'combat_telegraph' }>[];
+    expect(tels.some(t => t.attackId === 'leap')).toBe(true);
+    expect(c.enemy('chimp:i:0')!.ai.pos.z).toBeGreaterThan(0.5);                       // it moved in during the pounce
+    // a player who steps out of the narrow cone is not hit
+    const g = host(); const d = new CombatSystem(g.h, 11); g.add('p', 0, 4); spawn(d, 'chimp:i:0', 'chimp');
+    const evs = []; let px = 0;
+    for (let t = 0; t < 4; t += 0.05) { g.add('p', px, 4); const e = d.step(0.05); evs.push(...e); if (e.some(x => x.t === 'combat_telegraph' && x.attackId === 'leap')) px = 4; }   // the sidestep comes after the warning
+    expect(evs.some(e => e.t === 'combat_telegraph' && e.attackId === 'leap')).toBe(true);
+    expect(evs.some(e => e.t === 'combat_hit' && e.attackId === 'leap')).toBe(false);
+  });
+  it('a gorilla 6 m away charges: a long, loud windup, a 7 m rush that overshoots a sidestep, a long recovery', () => {
+    const f = host(); const c = new CombatSystem(f.h, 4); f.add('p', 0, 6); spawn(c, 'gorilla:i:0', 'gorilla');
+    const ev = tick(c, 6, 0.05); const tels = ev.filter(e => e.t === 'combat_telegraph') as Extract<typeof ev[number], { t: 'combat_telegraph' }>[];
+    const ch = tels.find(t => t.attackId === 'charge'); expect(ch).toBeTruthy(); expect(ch!.windupSec).toBeGreaterThanOrEqual(1.2);
+    expect(c.enemy('gorilla:i:0')!.def.attacks.find(a => a.id === 'charge')).toMatchObject({ parryable: false, kind: 'charge' });
+  });
+  it('the silverback chains a grab straight into a pound, and its charge hits harder than the gorilla\'s', () => {
+    const f = host(); const c = new CombatSystem(f.h, 2); spawn(c, 'silverback:i:0', 'silverback'); spawn(c, 'gorilla:i:0', 'gorilla', 50, 50);
+    const sb = c.enemy('silverback:i:0')!.def, gr = c.enemy('gorilla:i:0')!.def;
+    expect(sb.attacks.find(a => a.id === 'grab')!.chain).toEqual({ id: 'pound', within: P.gorilla.grabChainWithin });
+    expect(gr.attacks.find(a => a.id === 'grab')!.chain).toBeUndefined();
+    expect(sb.attacks.find(a => a.id === 'charge')!.damage).toBeGreaterThan(gr.attacks.find(a => a.id === 'charge')!.damage);
+    expect(sb.attacks.find(a => a.id === 'charge')!.knockback).toBeGreaterThan(gr.attacks.find(a => a.id === 'charge')!.knockback);
+    expect(sb.callRadius).toBeGreaterThan(gr.callRadius);
   });
   it('respawns 90 s after dying', () => {
     const f = host(); const c = new CombatSystem(f.h); spawn(c, 'chimp:i:0', 'chimp');

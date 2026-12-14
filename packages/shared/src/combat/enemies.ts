@@ -125,23 +125,38 @@ export const PRIMATE_TUNING = {
   wander: 6, leash: 16, respawnSec: 90,
   chimp: {
     hp: 30, armor: 0, poise: 3, moveSpeed: 1.5, chaseSpeed: 4.6, sightRange: 8, hearRange: 6, reactSec: 0.7, fov: 3, loseSec: 3.5, callRadius: 10,
-    grab: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 3, staggerPower: 2, knockback: 0.6, parryable: true },
+    grab: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 3, staggerPower: 2, knockback: 0.6, parryable: true, weight: 3, maxDist: 2.6 },
+    /** Leaping tackle: springs from 2.8..5.5 m, flies about 4.5 m in an arc and bowls the target over. Cannot be parried, only dodged. */
+    leap: { windupSec: 0.8, activeSec: 0.38, recoverSec: 1.3, reach: 4.5, halfArc: 0.55, damage: 4, staggerPower: 4, knockback: 2.2, parryable: false, weight: 2, minDist: 2.8, maxDist: 5.5 },
     lootTable: 'enemy.chimp', scale: 1,
   },
   gorilla: {
-    hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, sightRange: 9, hearRange: 7, reactSec: 0.9, fov: 3, loseSec: 4, callRadius: 10,
+    hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, sightRange: 9, hearRange: 7, reactSec: 0.9, fov: 3, loseSec: 4, callRadius: 12,
     grab: { windupSec: 0.9, activeSec: 0.25, recoverSec: 1.2, reach: 2.0, halfArc: 0.9, damage: 5, staggerPower: 3, knockback: 1.2, parryable: true, weight: 3 },
     /** Double-fist ground pound: only picked inside `poundWithin` m, one time in four (weight 1 against the grab's 3). */
     pound: { windupSec: 1.1, activeSec: 0.25, recoverSec: 1.4, reach: 2.2, halfArc: 1.0, damage: 6, staggerPower: 5, knockback: 1.8, parryable: false, weight: 1 },
     poundWithin: 1.8,
+    /** Barrel charge: rears up and beats its chest, drops onto its knuckles and bulldozes 7 m in a straight line (steer clear, it cannot turn). */
+    charge: { windupSec: 1.25, activeSec: 0.65, recoverSec: 1.6, reach: 7, halfArc: 0.45, damage: 8, staggerPower: 7, knockback: 3.4, parryable: false, weight: 2, minDist: 4.5, maxDist: 9 },
+    /** The silverback's follow-up: after a grab that lands in reach it goes straight into the pound (chain). */
+    grabChainWithin: 2.2,
     lootTable: 'enemy.gorilla', scale: 1.5,
   },
   /** The troop leader: a gorilla with more hp and a little more bite. */
   silverback: {
-    hp: 140, armor: 0.2, poise: 10, damageMult: 1.3, lootTable: 'enemy.gorilla', scale: 1.75,
+    hp: 140, armor: 0.2, poise: 10, damageMult: 1.3, callRadius: 18, chargeKnockback: 4.2, lootTable: 'enemy.gorilla', scale: 1.75,
   },
   /** Where they live (shared/primate-spawns.ts): per island, one chimp troop and one gorilla family (a silverback and `gorillas` more). */
-  spawns: { chimps: 4, gorillas: 2, silverbacks: 1, chimpSpread: [3, 7], familySpread: [3, 7], minSeparation: 2.2, safeFromLanding: 18, safeFromSettlement: 14, safeFromCaves: 10, safeFromPit: 15, minGroundY: 0.6, maxSlope: 0.5, seed: 0x9a11 },
+  spawns: {
+    /** Per troop / family. Each island has `chimpTroops` troops and `gorillaFamilies` families (homes at least `homeSeparation` m apart). */
+    chimps: 4, gorillas: 2, silverbacks: 1, chimpTroops: 3, gorillaFamilies: 3, homeSeparation: 42,
+    chimpSpread: [3, 7], familySpread: [3, 7], minSeparation: 2.2, safeFromLanding: 18, safeFromSettlement: 14, safeFromCaves: 10, safeFromPit: 15, minGroundY: 0.6, maxSlope: 0.5, seed: 0x9a11,
+  },
+  /**
+   * The Mound's honour guard (Saltwick only): silverbacks flank the gate, gorillas and chimps stand sentry inside the stones. They wake at the same
+   * range as any primate but call every guard within `callRadius`, so the whole ring turns on an intruder; the leash keeps them inside the arena.
+   */
+  guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 13, gateInset: 7 },
 } as const;
 const silverDamage = (n: number): number => Math.round(n * PRIMATE_TUNING.silverback.damageMult);
 
@@ -192,17 +207,21 @@ export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
   chimp: { id: 'chimp', name: 'Chimpanzee', hp: PRIMATE_TUNING.chimp.hp, armor: PRIMATE_TUNING.chimp.armor, poise: PRIMATE_TUNING.chimp.poise, moveSpeed: PRIMATE_TUNING.chimp.moveSpeed, chaseSpeed: PRIMATE_TUNING.chimp.chaseSpeed,
     perception: P(PRIMATE_TUNING.chimp.sightRange, PRIMATE_TUNING.chimp.hearRange, PRIMATE_TUNING.chimp.reactSec, PRIMATE_TUNING.chimp.fov, PRIMATE_TUNING.chimp.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: PRIMATE_TUNING.chimp.callRadius, wander: PRIMATE_TUNING.wander,
     pursue: PRIMATE_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: PRIMATE_TUNING.chimp.lootTable,
-    attacks: [A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.chimp.grab })],
+    attacks: [A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.chimp.grab }), A({ id: 'leap', kind: 'pounce', ...PRIMATE_TUNING.chimp.leap })],
     kit: { build: 1, scale: PRIMATE_TUNING.chimp.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'chimp' }, xpTier: 1 },
   gorilla: { id: 'gorilla', name: 'Gorilla', hp: PRIMATE_TUNING.gorilla.hp, armor: PRIMATE_TUNING.gorilla.armor, poise: PRIMATE_TUNING.gorilla.poise, moveSpeed: PRIMATE_TUNING.gorilla.moveSpeed, chaseSpeed: PRIMATE_TUNING.gorilla.chaseSpeed,
     perception: P(PRIMATE_TUNING.gorilla.sightRange, PRIMATE_TUNING.gorilla.hearRange, PRIMATE_TUNING.gorilla.reactSec, PRIMATE_TUNING.gorilla.fov, PRIMATE_TUNING.gorilla.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: PRIMATE_TUNING.gorilla.callRadius, wander: PRIMATE_TUNING.wander,
     pursue: PRIMATE_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: PRIMATE_TUNING.gorilla.lootTable,
-    attacks: [A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.gorilla.grab }), A({ id: 'pound', kind: 'melee', ...PRIMATE_TUNING.gorilla.pound, maxDist: PRIMATE_TUNING.gorilla.poundWithin })],
+    attacks: [A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.gorilla.grab }), A({ id: 'pound', kind: 'melee', ...PRIMATE_TUNING.gorilla.pound, maxDist: PRIMATE_TUNING.gorilla.poundWithin }), A({ id: 'charge', kind: 'charge', ...PRIMATE_TUNING.gorilla.charge })],
     kit: { build: 2, scale: PRIMATE_TUNING.gorilla.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'gorilla' }, xpTier: 2 },
   silverback: { id: 'silverback', name: 'Silverback', hp: PRIMATE_TUNING.silverback.hp, armor: PRIMATE_TUNING.silverback.armor, poise: PRIMATE_TUNING.silverback.poise, moveSpeed: PRIMATE_TUNING.gorilla.moveSpeed, chaseSpeed: PRIMATE_TUNING.gorilla.chaseSpeed,
-    perception: P(PRIMATE_TUNING.gorilla.sightRange, PRIMATE_TUNING.gorilla.hearRange, PRIMATE_TUNING.gorilla.reactSec, PRIMATE_TUNING.gorilla.fov, PRIMATE_TUNING.gorilla.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: PRIMATE_TUNING.gorilla.callRadius, wander: PRIMATE_TUNING.wander,
+    perception: P(PRIMATE_TUNING.gorilla.sightRange, PRIMATE_TUNING.gorilla.hearRange, PRIMATE_TUNING.gorilla.reactSec, PRIMATE_TUNING.gorilla.fov, PRIMATE_TUNING.gorilla.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: PRIMATE_TUNING.silverback.callRadius, wander: PRIMATE_TUNING.wander,
     pursue: PRIMATE_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: PRIMATE_TUNING.silverback.lootTable,
-    attacks: [A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.gorilla.grab, damage: silverDamage(PRIMATE_TUNING.gorilla.grab.damage) }), A({ id: 'pound', kind: 'melee', ...PRIMATE_TUNING.gorilla.pound, damage: silverDamage(PRIMATE_TUNING.gorilla.pound.damage), maxDist: PRIMATE_TUNING.gorilla.poundWithin })],
+    attacks: [
+      A({ id: 'grab', kind: 'melee', ...PRIMATE_TUNING.gorilla.grab, damage: silverDamage(PRIMATE_TUNING.gorilla.grab.damage), chain: { id: 'pound', within: PRIMATE_TUNING.gorilla.grabChainWithin } }),
+      A({ id: 'pound', kind: 'melee', ...PRIMATE_TUNING.gorilla.pound, damage: silverDamage(PRIMATE_TUNING.gorilla.pound.damage), maxDist: PRIMATE_TUNING.gorilla.poundWithin }),
+      A({ id: 'charge', kind: 'charge', ...PRIMATE_TUNING.gorilla.charge, damage: silverDamage(PRIMATE_TUNING.gorilla.charge.damage), knockback: PRIMATE_TUNING.silverback.chargeKnockback }),
+    ],
     kit: { build: 2, scale: PRIMATE_TUNING.silverback.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'gorilla', variant: 'silverback' }, xpTier: 2 },
   boar: { id: 'boar', name: 'Wild Boar', hp: 38, armor: 0, poise: 4, moveSpeed: 1.1, chaseSpeed: 4.6, perception: P(5, 6, 0.6, 2.2, 5), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.boar',
     attacks: [A({ id: 'gore', kind: 'melee', windupSec: 0.6, recoverSec: 1, reach: 1.5, halfArc: 0.6, damage: 10, staggerPower: 4, knockback: 1.2 })], kit: { build: 1, scale: 0.8, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'boar' }, xpTier: 1 },

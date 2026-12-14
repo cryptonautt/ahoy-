@@ -115,6 +115,21 @@ export class Minimap {
       }
     }
 
+    // Island names: always drawn (the small corner map too), above each island, with a dark halo so they read on sand and sea.
+    {
+      const fs = S >= 190 ? 10 : S >= 120 ? 8.5 : 7.5;
+      ctx.font = `700 ${fs}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(8, 20, 32, 0.9)'; ctx.fillStyle = '#fff4d6';
+      for (const isl of ISLANDS) {
+        let top = Infinity;
+        for (let i = 0; i < 16; i++) top = Math.min(top, pz(isl.z) + Math.sin((i / 16) * Math.PI * 2) * shoreRadius(isl, (i / 16) * Math.PI * 2) * k);
+        // Keep the label on the map: clamp inside the canvas.
+        const w = ctx.measureText(isl.name).width / 2 + 2;
+        const x = Math.max(w, Math.min(S - w, px(isl.x))), y = Math.max(fs + 1, top - 3);
+        ctx.strokeText(isl.name, x, y); ctx.fillText(isl.name, x, y);
+      }
+    }
+
     // Piers: a small anchor at each village pier, ringed in gold when you can moor there or are moored.
     for (const isl of ISLANDS) {
       const pier = pierOf(isl);

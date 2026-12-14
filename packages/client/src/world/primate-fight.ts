@@ -8,9 +8,13 @@
 //   strike   the arm lunges forward, the hand opens wide and then CLOSES into a grip while the head thrusts;
 //   recover  chimp: the grip is pulled in toward the chest, then released; gorilla: a heavy shove, then the arms come back.
 //   pound    (gorilla) rears onto its hind legs with both fists overhead (windup) and slams them down (strike): dust on impact.
+//   leap     (chimp) crouches low with the arms drawn back (windup), springs (strike: the body flies in an arc, see leapHop), arms thrown
+//            wide to clutch, then lands and clings (recover);
+//   charge   (gorilla) rears up and drums its chest with alternating fists (windup), drops onto its knuckles head-down and bulldozes
+//            forward (strike), then heaves, winded (recover): the long recovery is the player's opening.
 //
 // Arm targets are wrist offsets from the shoulder in arm lengths in the body frame (+x left, +y up, +z forward).
-export type PrimateAttack = 'grab' | 'pound';
+export type PrimateAttack = 'grab' | 'pound' | 'leap' | 'charge';
 export type PrimateKind = 'chimp' | 'gorilla';
 export interface AttackTimes { windup: number; active: number; recover: number }
 export interface ArmFx { w: number; x: number; y: number; z: number; curl: number }
@@ -60,6 +64,34 @@ const REST_Y = -0.84;
 /** The wrist keyframes of one arm (sg = +1 left, -1 right) for an attack. Exported for tests. */
 export function armKeys(kind: PrimateAttack, species: PrimateKind, T: AttackTimes, sg: number): Key[] {
   const W = T.windup, S = W + T.active, E = S + T.recover, R = T.recover, g = species === 'gorilla';
+  if (kind === 'leap') {
+    return [
+      key(0, sg * 0.12, REST_Y, 0.1, CURL.relaxed, 0, 0, 0),
+      key(W * 0.5, sg * 0.28, -0.45, -0.5, CURL.grip, 1, 0.38, 0.1),    // down into a crouch, arms coiled back, shoulders over the hips
+      key(W, sg * 0.3, -0.3, -0.7, CURL.grip, 1, 0.5, 0.25),            // the spring is wound
+      key(W + T.active * 0.35, sg * 0.18, 0.55, 1.2, CURL.open, 1, -0.25, -0.2),   // launched: arms thrown out, chest up
+      key(S, sg * 0.06, 0.15, 1.6, CURL.grip, 1, 0.2, 0.25),            // the clutch as it lands
+      key(S + R * 0.35, sg * -0.05, -0.2, 0.35, CURL.grip, 1, 0.3, 0.2), // clinging on
+      key(E, sg * 0.12, REST_Y, 0.1, CURL.relaxed, 0, 0, 0),
+    ];
+  }
+  if (kind === 'charge') {
+    // Alternating chest drumming: the left fist lands at .25/.55/.85 of the windup, the right at .4/.7/1.0 (up between beats).
+    const beat = sg > 0 ? [0.25, 0.55, 0.85] : [0.4, 0.7, 0.98];
+    const ks: Key[] = [key(0, sg * 0.12, REST_Y, 0.1, CURL.relaxed, 0, 0, 0)];
+    ks.push(key(W * 0.1, sg * 0.45, 0.35, 0.1, CURL.grip, 1, -0.2, -0.1));          // both arms up, rearing back
+    for (const b of beat) {
+      ks.push(key(W * (b - 0.07), sg * 0.5, 0.45, 0.05, CURL.grip, 1, -0.24, -0.25)); // fist raised
+      ks.push(key(W * b, sg * 0.12, 0.05, 0.28, CURL.grip, 1, -0.1, -0.05));        // thump on the chest
+    }
+    ks.push(key(W, sg * 0.15, -0.1, 0.1, CURL.grip, 1, 0.1, 0.1));
+    ks.push(key(W + T.active * 0.25, sg * 0.18, -0.95, 0.7, CURL.grip, 1, 0.6, 0.55)); // down onto the knuckles, head lowered
+    ks.push(key(S, sg * 0.2, -0.95, 0.9, CURL.grip, 1, 0.62, 0.6));
+    ks.push(key(S + R * 0.25, sg * 0.2, -0.95, 0.5, CURL.relaxed, 1, 0.4, 0.45));    // pulling up, heaving
+    ks.push(key(S + R * 0.7, sg * 0.15, -0.9, 0.2, CURL.relaxed, 0.8, 0.25, 0.3));
+    ks.push(key(E, sg * 0.12, REST_Y, 0.1, CURL.relaxed, 0, 0, 0));
+    return ks.sort((a, b) => a.t - b.t);
+  }
   if (kind === 'pound') {
     return [
       key(0, sg * 0.12, REST_Y, 0.1, CURL.relaxed, 0, 0, 0),
@@ -102,7 +134,7 @@ const _k: Key = key(0, 0, 0, 0, 0, 0, 0, 0), _k2: Key = key(0, 0, 0, 0, 0, 0, 0,
  */
 export function attackFx(kind: PrimateAttack, species: PrimateKind, t: number, T: AttackTimes, arm: 0 | 1, out: PrimateFx = newFx()): PrimateFx | null {
   if (t >= attackDuration(T)) return null;
-  const both = species === 'gorilla' || kind === 'pound';
+  const both = species === 'gorilla' || kind === 'pound' || kind === 'leap' || kind === 'charge';
   const winding = clamp01(t / T.windup);
   for (const sd of [0, 1] as const) {
     const a = out.arms[sd];
@@ -114,9 +146,19 @@ export function attackFx(kind: PrimateAttack, species: PrimateKind, t: number, T
   if (!both) { const k = sample(armKeys(kind, species, T, arm === 0 ? 1 : -1), t, _k); out.lean = k.lean; out.head = k.head; }
   // The chimp's shriek: the head shakes while the arm is drawn back.
   out.headYaw = species === 'chimp' && t < T.windup + T.active ? Math.sin(t * 38) * 0.14 * smooth(winding * 2) : 0;
-  out.biped = kind === 'pound' && t < T.windup + T.active + T.recover * 0.5;
+  out.biped = (kind === 'pound' && t < T.windup + T.active + T.recover * 0.5) || (kind === 'charge' && t < T.windup * 0.97);
   return out;
 }
+
+/** The leap's flight: height above the ground (m) `t` s after the telegraph, a parabola over the strike; 0 before and after. */
+export function leapHop(t: number, T: AttackTimes, peak = 1.3): number {
+  const u = (t - T.windup) / Math.max(1e-6, T.active);
+  return u <= 0 || u >= 1 ? 0 : 4 * peak * u * (1 - u);
+}
+/** The charge's drum roll is ON while the windup runs; and its stampede (dust and a rumble) while the strike runs. */
+export const chargeRunning = (t: number, T: AttackTimes): boolean => t >= T.windup && t < T.windup + T.active;
+/** The moment a charge ends (it slams to a halt: dust and a shake). */
+export const chargeEndAt = (T: AttackTimes): number => T.windup + T.active;
 /** 0..1: how closed the hand (first finger set) is at time t; used by tests and nothing else. */
 export const gripAt = (kind: PrimateAttack, species: PrimateKind, t: number, T: AttackTimes): number => {
   const o = attackFx(kind, species, t, T, 1); return o ? clamp01((o.arms[1].curl - CURL.open) / (CURL.grip - CURL.open)) : 0;

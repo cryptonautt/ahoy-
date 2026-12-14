@@ -110,9 +110,10 @@ export class IslandMod {
   }
 
   /**
-   * Saltwick's and Lone Palm's chimpanzees (one troop of 4 each), gorillas (2 each) and the silverback leading each gorilla family: server-side enemies
-   * (plan + numbers: shared primate-spawns.ts / PRIMATE_TUNING). They wander near home, fight only when a player comes close, never leave their 16 m
-   * leash and come back 90 s after dying.
+   * Saltwick's and Lone Palm's chimpanzee troops (3 of 4 each), gorilla families (3 each: a silverback and 2 gorillas) and, on Saltwick, the honour
+   * guard of the boss Mound (2 silverbacks at the gate, gorillas and chimps inside the stones): server-side enemies (plan + numbers: shared
+   * primate-spawns.ts / PRIMATE_TUNING). They wander near home, fight only when a player comes close, never leave their leash (16 m; 30 m for the
+   * guard, which keeps them in the arena) and come back after dying (90 s; 150 s for the guard).
    */
   private armPrimates(): void {
     for (const p of primateSpawnPlan()) this.combat.spawn({ id: p.id, archetype: p.archetype, x: p.x, z: p.z, heading: p.heading, respawnSec: p.respawnSec, radius: p.leash, variant: { wander: p.wander } });

@@ -6,7 +6,8 @@
 //   chase       the run gait at chase speed (the animator switches by speed);
 //   telegraph   'grab': the nearest arm (both for a gorilla) rears back, the body leans back; at the strike the arm lunges, the hand opens
 //               wide, then closes, and is pulled to the chest (chimp, shrieking) or shoved (gorilla); 'pound' (gorilla): rears up and
-//               slams both fists down with a puff of dust and a camera shake. The timings come from the archetype's attack numbers;
+//               slams both fists down with a puff of dust and a camera shake; 'leap' (chimp): crouches, springs in an arc (the body is lifted
+//               off the ground) and clutches; 'charge' (gorilla): rears up drumming its chest, then bulldozes forward kicking up dust. The timings come from the archetype's attack numbers;
 //   hit         white-red flash; a stagger recoils; death slumps forward with the arms trailing, held, then fades.
 // It stands in for a Character in EnemyViews (root, height, setWeapon, play, stopPlay, playing, setPose, update, dispose) plus drive/telegraph/setFlash.
 import * as THREE from 'three';
@@ -17,7 +18,7 @@ import type { DustFx } from './hushwater-fx';
 import { loadPrimateAsset, PrimateRig, type PrimateAsset } from './primates';
 import type { PoseName } from './primate-gait';
 import type { Species } from './primate-rig';
-import { attackFx, attackDuration, deathOpacity, newFx, poundImpactAt, slumpFx, DISPLAY_SEC, type AttackTimes, type PrimateAttack, type PrimateFx, type PrimateKind } from './primate-fight';
+import { attackFx, attackDuration, chargeEndAt, chargeRunning, deathOpacity, leapHop, newFx, poundImpactAt, slumpFx, DISPLAY_SEC, type AttackTimes, type PrimateAttack, type PrimateFx, type PrimateKind } from './primate-fight';
 import { publishSolid, removeSolid } from './animal-solids';
 
 export type PrimateArchetype = 'chimp' | 'gorilla' | 'silverback';
@@ -69,7 +70,9 @@ export class PrimateFigure {
   rig: PrimateRig | null = null;
   /** Debug/test readouts. */
   mode: 'calm' | 'display' | 'attack' | 'stagger' | 'dead' = 'calm';
-  attack: { kind: PrimateAttack; t: number; T: AttackTimes; arm: 0 | 1; impact: boolean } | null = null;
+  attack: { kind: PrimateAttack; t: number; T: AttackTimes; arm: 0 | 1; impact: boolean; dust: number } | null = null;
+  /** Height (m) the body is lifted off the ground this frame (the chimp's leap). */
+  hop = 0;
   lastPose: PoseName = 'stand';
   fxNow: PrimateFx = newFx();
   private disposed = false;
@@ -106,8 +109,8 @@ export class PrimateFigure {
   setWeapon(): void { /* nothing to hold */ }
   setPose(_p: Pose): void { /* driven by the AI state through drive() */ }
   play(pose: Pose, _sec: number, _hold = false): void {
-    if (pose === 'fall') { if (this.deadT < 0) this.deadT = 0; this.mode = 'dead'; this.attack = null; }
-    else if (pose === 'stagger' && this.deadT < 0) { this.stagger = 0.55; this.attack = null; }
+    if (pose === 'fall') { if (this.deadT < 0) this.deadT = 0; this.mode = 'dead'; this.attack = null; this.hop = 0; }
+    else if (pose === 'stagger' && this.deadT < 0) { this.stagger = 0.55; this.attack = null; this.hop = 0; }
   }
   stopPlay(): void { if (this.deadT >= 0) { this.deadT = -1; this.mode = 'calm'; this.opacityNow = 1; this.applyOpacity(); this.root.visible = true; } }
   playing(): Pose | null { return this.deadT >= 0 ? 'fall' : this.stagger > 0 ? 'stagger' : this.attack ? 'slash' : null; }
@@ -120,14 +123,15 @@ export class PrimateFigure {
   /** The server announced a swing (combat_telegraph). */
   telegraph(id: string, windup: number): void {
     if (this.deadT >= 0) return;
-    const kind: PrimateAttack | null = id === 'grab' ? 'grab' : id === 'pound' && this.species === 'gorilla' ? 'pound' : null;
+    const gorilla = this.species === 'gorilla';
+    const kind: PrimateAttack | null = id === 'grab' ? 'grab' : id === 'pound' && gorilla ? 'pound' : id === 'leap' && !gorilla ? 'leap' : id === 'charge' && gorilla ? 'charge' : null;
     if (!kind) return;
     const T = attackTimes(this.archetype, id, windup);
     if (!T) return;
     // the arm nearest the target (+x is the animal's left)
     const tg = this.env.viewer?.(), h = this.root.rotation.y;
     const lat = tg ? (tg.x - this.root.position.x) * Math.cos(h) - (tg.z - this.root.position.z) * Math.sin(h) : 0;
-    this.attack = { kind, t: 0, T, arm: lat >= 0 ? 0 : 1, impact: false };
+    this.attack = { kind, t: 0, T, arm: lat >= 0 ? 0 : 1, impact: false, dust: 0 };
     this.displayT = 0;
   }
   setFlash(v: number): void { this.flash = v; this.applyFlash(); }
@@ -154,9 +158,20 @@ export class PrimateFigure {
       if (fx) {
         this.mode = 'attack';
         if (a.kind === 'pound' && !a.impact && a.t >= poundImpactAt(a.T)) { a.impact = true; this.impact(); }
-        return { pose: a.kind === 'pound' ? 'biped' : 'stand', fx, look: tg };
+        if (a.kind === 'leap') {
+          this.hop = leapHop(a.t, a.T, 1.3 * this.renderScale);
+          // landing: a small puff where the paws touch down
+          if (!a.impact && a.t >= a.T.windup + a.T.active) { a.impact = true; this.impact(0.55, 0.12); }
+        }
+        if (a.kind === 'charge') {
+          // The stampede: a trail of dust kicked up by the knuckles, then a slam to a halt.
+          if (chargeRunning(a.t, a.T)) { a.dust -= dt; if (a.dust <= 0) { a.dust = 0.09; this.kick(); } }
+          if (!a.impact && a.t >= chargeEndAt(a.T)) { a.impact = true; this.impact(1.2, 0.22); }
+        }
+        const stand = a.kind === 'pound' || (a.kind === 'charge' && a.t < a.T.windup * 0.97);
+        return { pose: stand ? 'biped' : a.kind === 'charge' ? 'beat' : 'stand', fx, look: tg };
       }
-      this.attack = null;
+      this.attack = null; this.hop = 0;
     }
     if (this.stagger > 0) {
       this.stagger -= dt; this.mode = 'stagger';
@@ -180,11 +195,17 @@ export class PrimateFigure {
     return { pose: idlePoseAt(this.idleT, this.seed, this.species), fx: null, look: null };
   }
 
-  private impact(): void {
-    const p = this.root.position, h = this.root.rotation.y, reach = 1.5 * this.renderScale;
-    const x = p.x + Math.sin(h) * reach, z = p.z + Math.cos(h) * reach, y = this.env.ground(x, z);
+  private impact(reach = 1.5, shake = 0.3): void {
+    const p = this.root.position, h = this.root.rotation.y, r = reach * this.renderScale;
+    const x = p.x + Math.sin(h) * r, z = p.z + Math.cos(h) * r, y = this.env.ground(x, z);
     this.env.fx?.().puff(x, y, z, { count: 7, spread: 1.6, size: 0.8, opacity: 0.45, life: 0.9 }, x * 3.1 + z);
-    this.env.shake?.(0.3, x, z);
+    this.env.shake?.(shake, x, z);
+  }
+  /** One clod-and-dust puff under the charging gorilla's knuckles. */
+  private kick(): void {
+    const p = this.root.position, y = this.env.ground(p.x, p.z);
+    this.env.fx?.().puff(p.x, y, p.z, { count: 3, spread: 0.9, size: 0.55, opacity: 0.4, life: 0.7 }, p.x * 7.3 + p.z * 1.7);
+    this.env.shake?.(0.08, p.x, p.z);
   }
 
   update(dt: number, _t: number): void {
@@ -214,7 +235,7 @@ export class PrimateFigure {
     this.pendingDt += dt;
     if (far && this.attack === null && ++this.frame % 3 !== 0) return;
     const step = this.pendingDt; this.pendingDt = 0;
-    rig.root.position.set(0, -this.root.position.y, 0);
+    rig.root.position.set(0, -this.root.position.y + this.hop, 0);
     rig.update(step, { x: this.root.position.x, z: this.root.position.z, yaw, speed: this.speed, turn: this.turn, pose: pl.pose, look: pl.look, ground: this.env.ground, fx: pl.fx });
   }
 

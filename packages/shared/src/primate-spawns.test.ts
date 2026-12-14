@@ -7,7 +7,7 @@ import { groundY, islandById, landAt } from './islands.js';
 import { pierOf } from './docking.js';
 import { cavesOf } from './caves.js';
 import { pushOutOfStructures } from './settlements.js';
-import { PIT_ARENA_R, saltwickPit } from './saltwick-pit.js';
+import { PIT_ARENA_R, PIT_MOUND_R, saltwickPit } from './saltwick-pit.js';
 import { primateSpawnPlan, PRIMATE_ISLAND_IDS } from './primate-spawns.js';
 
 describe('primate archetypes', () => {
@@ -15,23 +15,27 @@ describe('primate archetypes', () => {
     for (const id of ['chimp', 'gorilla', 'silverback']) { expect(ENEMY_ARCHETYPES).toContain(id); expect(validateEnemy(ENEMIES[id]!)).toEqual([]); }
     expect(validateEnemyTable()).toEqual([]);
   });
-  it('chimp: small, quick, one readable grab', () => {
+  it('chimp: small, quick, a readable grab and a leaping tackle', () => {
     const c = ENEMIES.chimp!;
     expect(c).toMatchObject({ hp: 30, armor: 0, poise: 3, moveSpeed: 1.5, chaseSpeed: 4.6, callRadius: 10, wander: 6 });
     expect(c.perception).toMatchObject({ sightRange: 8, hearRange: 6, reactSec: 0.7, loseSec: 3.5 });
     expect(c.kit.animal).toBe('chimp'); expect(c.kit.variant).toBeUndefined();
-    expect(c.attacks).toHaveLength(1);
+    expect(c.attacks.map(a => a.id)).toEqual(['grab', 'leap']);
+    const leap = c.attacks[1]!;
+    expect(leap).toMatchObject({ kind: 'pounce', parryable: false, minDist: 2.8 }); expect(leap.minDist).toBeGreaterThan(c.attacks[0]!.maxDist);
     expect(c.attacks[0]).toMatchObject({ id: 'grab', kind: 'melee', windupSec: 0.7, activeSec: 0.25, recoverSec: 1.1, reach: 1.7, halfArc: 0.8, damage: 3, staggerPower: 2, knockback: 0.6, parryable: true });
   });
-  it('gorilla: bigger, with a grab and a rarer close-range ground pound', () => {
+  it('gorilla: bigger, with a grab, a rarer close-range ground pound and a long barrel charge', () => {
     const g = ENEMIES.gorilla!;
-    expect(g).toMatchObject({ hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, callRadius: 10 });
+    expect(g).toMatchObject({ hp: 90, armor: 0.15, poise: 8, moveSpeed: 1.3, chaseSpeed: 3.8, callRadius: 12 });
     expect(g.perception).toMatchObject({ sightRange: 9, hearRange: 7, reactSec: 0.9, loseSec: 4 });
     expect(g.kit.animal).toBe('gorilla'); expect(g.kit.scale).toBeGreaterThan(ENEMIES.chimp!.kit.scale);
     const grab = g.attacks.find(a => a.id === 'grab')!, pound = g.attacks.find(a => a.id === 'pound')!;
     expect(grab).toMatchObject({ windupSec: 0.9, reach: 2, halfArc: 0.9, damage: 5, knockback: 1.2 });
     expect(pound).toMatchObject({ windupSec: 1.1, activeSec: 0.25, recoverSec: 1.4, reach: 2.2, halfArc: 1, damage: 6, staggerPower: 5, knockback: 1.8, parryable: false });
     expect(pound.maxDist).toBeLessThanOrEqual(2); expect(grab.maxDist).toBe(2);
+    const charge = g.attacks.find(a => a.id === 'charge')!;
+    expect(charge).toMatchObject({ kind: 'charge', parryable: false, reach: 7 }); expect(charge.minDist).toBeGreaterThan(grab.maxDist); expect(charge.windupSec).toBeGreaterThanOrEqual(1);
   });
   it('silverback: a gorilla with more hp, a bit more damage and a variant for the client', () => {
     const s = ENEMIES.silverback!, g = ENEMIES.gorilla!;
@@ -78,13 +82,13 @@ describe('primate spawn plan', () => {
     expect(new Set(plan.map(p => p.id)).size).toBe(plan.length);
     for (const p of plan) expect(p.id.split(':')[0]).toBe(p.archetype);
   });
-  it('gives each island 4 chimps, 2 gorillas and 1 silverback', () => {
-    expect(plan).toHaveLength(14);
+  const roaming = plan.filter(p => p.group !== 'mound-guard'), guards = plan.filter(p => p.group === 'mound-guard');
+  it('gives each island 3 chimp troops of 4 and 3 gorilla families (a silverback and 2 gorillas each)', () => {
     for (const isl of PRIMATE_ISLAND_IDS) {
-      const here = plan.filter(p => p.island === isl);
-      expect(here.filter(p => p.archetype === 'chimp')).toHaveLength(4);
-      expect(here.filter(p => p.archetype === 'gorilla')).toHaveLength(2);
-      expect(here.filter(p => p.archetype === 'silverback')).toHaveLength(1);
+      const here = roaming.filter(p => p.island === isl);
+      expect(here.filter(p => p.archetype === 'chimp')).toHaveLength(P.spawns.chimpTroops * P.spawns.chimps);
+      expect(here.filter(p => p.archetype === 'gorilla')).toHaveLength(P.spawns.gorillaFamilies * P.spawns.gorillas);
+      expect(here.filter(p => p.archetype === 'silverback')).toHaveLength(P.spawns.gorillaFamilies * P.spawns.silverbacks);
     }
     expect(PRIMATE_ISLAND_IDS).toEqual(['saltborn_cay', 'lone_palm']);
   });
@@ -92,25 +96,51 @@ describe('primate spawn plan', () => {
     for (const p of plan) {
       expect(landAt(p.x, p.z)?.id).toBe(p.island); expect(groundY(p.x, p.z)).toBeGreaterThanOrEqual(P.spawns.minGroundY);
       expect(pushOutOfStructures(p.x, p.z, 0.45).blocked).toBe(false);
-      expect(p.wander).toBe(6); expect(p.leash).toBe(16); expect(p.respawnSec).toBe(90);
     }
+    for (const p of roaming) { expect(p.wander).toBe(6); expect(p.leash).toBe(16); expect(p.respawnSec).toBe(90); }
   });
-  it('keeps clear of the pier, the caves and the boss pit', () => {
+  it('keeps the roaming troops clear of the pier, the caves and the boss pit', () => {
     const pit = saltwickPit();
-    for (const p of plan) {
+    for (const p of roaming) {
       const pier = pierOf(islandById(p.island)!);
       if (pier) expect(Math.hypot(p.x - pier.x, p.z - pier.z)).toBeGreaterThanOrEqual(P.spawns.safeFromLanding);
       for (const c of cavesOf(p.island)) expect(Math.hypot(p.x - c.x, p.z - c.z)).toBeGreaterThanOrEqual(P.spawns.safeFromCaves);
       if (p.island === 'saltborn_cay') expect(Math.hypot(p.x - pit.mound.x, p.z - pit.mound.z)).toBeGreaterThanOrEqual(PIT_ARENA_R + P.spawns.safeFromPit);
     }
   });
-  it('keeps the two groups of an island apart and the members together', () => {
+  it('keeps the groups of an island apart and their members together', () => {
     for (const isl of PRIMATE_ISLAND_IDS) {
-      const chimps = plan.filter(p => p.island === isl && p.archetype === 'chimp'), apes = plan.filter(p => p.island === isl && p.archetype !== 'chimp');
-      const c0 = chimps[0]!, a0 = apes.find(a => a.archetype === 'silverback')!;
-      expect(Math.hypot(c0.x - a0.x, c0.z - a0.z)).toBeGreaterThanOrEqual(60);
-      for (const c of chimps) expect(Math.hypot(c.x - c0.x, c.z - c0.z)).toBeLessThanOrEqual(8);
-      for (const a of apes) expect(Math.hypot(a.x - a0.x, a.z - a0.z)).toBeLessThanOrEqual(8);
+      const here = roaming.filter(p => p.island === isl), leaders = here.filter(p => p.index === 0);
+      expect(leaders).toHaveLength(P.spawns.chimpTroops + P.spawns.gorillaFamilies);
+      for (let i = 0; i < leaders.length; i++) for (let j = i + 1; j < leaders.length; j++) expect(Math.hypot(leaders[i]!.x - leaders[j]!.x, leaders[i]!.z - leaders[j]!.z)).toBeGreaterThanOrEqual(P.spawns.homeSeparation * 0.6 - 1e-6);
+      // Members follow their leader in the plan: every animal is within 8 m of the nearest preceding leader of its group kind.
+      let lead = here[0]!;
+      for (const p of here) { if (p.index === 0) lead = p; expect(Math.hypot(p.x - lead.x, p.z - lead.z)).toBeLessThanOrEqual(8); }
     }
   });
+});
+
+describe("the Mound's honour guard", () => {
+  const pit = saltwickPit(), plan = primateSpawnPlan(), guards = plan.filter(p => p.group === 'mound-guard');
+  it('stands on Saltwick only: silverbacks at the gate, gorillas and chimps inside the stones', () => {
+    expect(guards.every(g => g.island === 'saltborn_cay')).toBe(true);
+    expect(guards.filter(g => g.archetype === 'silverback')).toHaveLength(P.guards.silverbacks);
+    expect(guards.filter(g => g.archetype === 'gorilla')).toHaveLength(P.guards.gorillas);
+    expect(guards.filter(g => g.archetype === 'chimp')).toHaveLength(P.guards.chimps);
+  });
+  it('is inside the arena, off the mound, and every guard can still reach the boss', () => {
+    for (const g of guards) {
+      const d = Math.hypot(g.x - pit.mound.x, g.z - pit.mound.z);
+      expect(d).toBeGreaterThan(PIT_MOUND_R); expect(d).toBeLessThan(PIT_ARENA_R);
+      expect(g.leash).toBe(P.guards.leash); expect(g.wander).toBe(P.guards.wander);
+    }
+  });
+  it('keeps the silverbacks on the gate side of the arena, facing out', () => {
+    const gx = Math.sin(pit.yaw), gz = Math.cos(pit.yaw);
+    for (const g of guards.filter(g => g.archetype === 'silverback')) {
+      expect((g.x - pit.x) * gx + (g.z - pit.z) * gz).toBeGreaterThan(8);
+      expect(Math.cos(g.heading - pit.yaw)).toBeGreaterThan(0.99);
+    }
+  });
+  it('has unique ids that never collide with the roaming troops', () => { expect(new Set(plan.map(p => p.id)).size).toBe(plan.length); });
 });

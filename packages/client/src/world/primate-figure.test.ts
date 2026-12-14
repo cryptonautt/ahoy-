@@ -183,3 +183,29 @@ describe('the client-only troop is not mounted any more (the server enemies are 
     }
   });
 });
+
+describe('the leap and the charge', () => {
+  it('a chimp leap lifts the body off the ground in an arc and lands it again; a gorilla ignores a leap telegraph', async () => {
+    const c = await make('chimp'), g = await make('gorilla');
+    g.telegraph('leap', 0.8); expect(g.attack).toBeNull();
+    c.telegraph('leap', 0.8); expect(c.attack?.kind).toBe('leap');
+    let peak = 0;
+    for (let i = 0; i < 90; i++) { c.update(1 / 30, 0); peak = Math.max(peak, c.hop); if (c.attack === null) break; }
+    expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThan(1.5); expect(c.hop).toBe(0);
+  });
+  it('a gorilla charge rears up, kicks up dust only while it runs, and slams to a halt', async () => {
+    let puffs = 0, shakes = 0;
+    const g = await make('silverback', { fx: () => ({ puff: () => { puffs++; } }) as never, shake: () => { shakes++; } });
+    g.telegraph('charge', 1.25); expect(g.attack?.kind).toBe('charge');
+    for (let i = 0; i < 30; i++) g.update(1 / 30, 0);       // 1.0 s: still drumming
+    expect(g.lastPose).toBe('biped'); expect(puffs).toBe(0);
+    for (let i = 0; i < 30; i++) g.update(1 / 30, 0);       // up to 2.0 s: past the strike
+    expect(puffs).toBeGreaterThanOrEqual(4); expect(shakes).toBeGreaterThanOrEqual(2);
+    const chimp = await make('chimp'); chimp.telegraph('charge', 1.25); expect(chimp.attack).toBeNull();
+  });
+  it('being staggered cancels the leap and drops the body back to the ground', async () => {
+    const c = await make('chimp'); c.telegraph('leap', 0.8);
+    for (let i = 0; i < 27; i++) c.update(1 / 30, 0);
+    expect(c.hop).toBeGreaterThan(0); c.play('stagger', 0.5); expect(c.hop).toBe(0);
+  });
+});

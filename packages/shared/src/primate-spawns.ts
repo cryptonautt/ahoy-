@@ -1,8 +1,9 @@
 // Where Saltwick's and Lone Palm's chimpanzees and gorillas stand (server-authoritative enemies since the preview build). Pure and
 // deterministic (seeded): the server spawns exactly this plan and tests check it. All numbers live in PRIMATE_TUNING (combat/enemies.ts).
 //
-// Each island has one chimpanzee troop (`spawns.chimps` animals) and one gorilla family (one silverback, the leader, and `spawns.gorillas`
-// gorillas). A group's home is a seeded spot on dry, gentle ground, away from the pier, the village, the cave mouths and (Saltwick) the boss
+// Each island has `spawns.chimpTroops` chimpanzee troops (`spawns.chimps` animals each) and `spawns.gorillaFamilies` gorilla families (one
+// silverback, the leader, and `spawns.gorillas` gorillas each). Saltwick also has the Mound's honour guard (PRIMATE_TUNING.guards): silverbacks at the
+// gate and gorillas and chimps standing sentry inside the stones round the boss mound. A group's home is a seeded spot on dry, gentle ground, away from the pier, the village, the cave mouths and (Saltwick) the boss
 // pit; the members stand 3-7 m round it. The two groups of an island are at least 60 m apart. Ids are `${archetype}:${island}:${index}` so a
 // kill reports the archetype ('chimp' | 'gorilla' | 'silverback') to the quest engine, like every other enemy.
 import { PRIMATE_TUNING } from './combat/enemies.js';
@@ -11,19 +12,20 @@ import { groundY, islandById, islandRel, landAt } from './islands.js';
 import { pierOf } from './docking.js';
 import { cavesOf } from './caves.js';
 import { islandLayout, pushOutOfStructures } from './settlements.js';
-import { PIT_ARENA_R, SALTWICK_ISLAND_ID, saltwickPit } from './saltwick-pit.js';
+import { PIT_ARENA_R, PIT_GATE_W, PIT_MOUND_R, SALTWICK_ISLAND_ID, saltwickPit } from './saltwick-pit.js';
 
 /** Every island with primates: Saltwick (`saltborn_cay`) and Lone Palm (village Palmrest). */
 export const PRIMATE_ISLAND_IDS: readonly string[] = [SALTWICK_ISLAND_ID, 'lone_palm'];
 export type PrimateArchetype = 'chimp' | 'gorilla' | 'silverback';
 export interface PrimateSpawnPlan {
-  id: string; archetype: PrimateArchetype; island: string; group: 'chimp-troop' | 'gorilla-family'; index: number;
+  id: string; archetype: PrimateArchetype; island: string; group: 'chimp-troop' | 'gorilla-family' | 'mound-guard'; index: number;
   x: number; z: number; heading: number;
   /** Idle roaming radius round home, the leash beyond which a target is dropped, and the respawn delay (s). */
   wander: number; leash: number; respawnSec: number;
 }
 
 const T = PRIMATE_TUNING.spawns;
+const G = PRIMATE_TUNING.guards;
 
 function pierDistance(islandId: string, x: number, z: number): number {
   const def = islandById(islandId); const pier = def && pierOf(def);
@@ -58,16 +60,20 @@ export function primateSpawnPlan(): PrimateSpawnPlan[] {
     const def = islandById(islandId); if (!def) continue;
     const rng = makeRng(T.seed ^ (islandId.length * 7919) ^ [...islandId].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0));
     const homes: { x: number; z: number }[] = [];
-    const groups: { group: PrimateSpawnPlan['group']; kinds: PrimateArchetype[]; spread: readonly number[] }[] = [
-      { group: 'chimp-troop', kinds: Array.from({ length: T.chimps }, () => 'chimp' as const), spread: T.chimpSpread },
-      { group: 'gorilla-family', kinds: [...Array.from({ length: T.silverbacks }, () => 'silverback' as const), ...Array.from({ length: T.gorillas }, () => 'gorilla' as const)], spread: T.familySpread },
-    ];
+    const groups: { group: PrimateSpawnPlan['group']; kinds: PrimateArchetype[]; spread: readonly number[] }[] = [];
+    // Interleave troops and families so neither kind claims all the good ground.
+    for (let n = 0; n < Math.max(T.chimpTroops, T.gorillaFamilies); n++) {
+      if (n < T.chimpTroops) groups.push({ group: 'chimp-troop', kinds: Array.from({ length: T.chimps }, () => 'chimp' as const), spread: T.chimpSpread });
+      if (n < T.gorillaFamilies) groups.push({ group: 'gorilla-family', kinds: [...Array.from({ length: T.silverbacks }, () => 'silverback' as const), ...Array.from({ length: T.gorillas }, () => 'gorilla' as const)], spread: T.familySpread });
+    }
     const counts: Record<PrimateArchetype, number> = { chimp: 0, gorilla: 0, silverback: 0 };
     for (const g of groups) {
       let home: { x: number; z: number } | null = null;
-      for (let k = 0; k < 600 && !home; k++) {
+      for (let k = 0; k < 900 && !home; k++) {
         const a = rng() * Math.PI * 2, d = def.radius * (0.15 + rng() * 0.6), x = def.x + Math.cos(a) * d, z = def.z + Math.sin(a) * d;
-        if (homes.some(h => Math.hypot(h.x - x, h.z - z) < 60)) continue;
+        // The separation relaxes on a crowded island rather than dropping the group.
+        const sep = T.homeSeparation * (k < 450 ? 1 : 0.6);
+        if (homes.some(h => Math.hypot(h.x - x, h.z - z) < sep)) continue;
         if (primateSpotOk(islandId, x, z)) home = { x, z };
       }
       if (!home) continue;
@@ -87,6 +93,50 @@ export function primateSpawnPlan(): PrimateSpawnPlan[] {
         out.push({ id: `${kind}:${islandId}:${counts[kind]++}`, archetype: kind, island: islandId, group: g.group, index: i, x: p.x, z: p.z, heading, wander: PRIMATE_TUNING.wander, leash: PRIMATE_TUNING.leash, respawnSec: PRIMATE_TUNING.respawnSec });
       });
     }
+    if (islandId === SALTWICK_ISLAND_ID) out.push(...moundGuards(counts));
+  }
+  return out;
+}
+
+/** True on open arena ground: inside the stones, outside the mound's dome, not inside a stone's collision. */
+function guardSpotOk(x: number, z: number): boolean {
+  const pit = saltwickPit(), m = pit.mound, d = Math.hypot(x - m.x, z - m.z);
+  if (d < PIT_MOUND_R + 3 || d > PIT_ARENA_R - 3) return false;
+  return !pushOutOfStructures(x, z, 0.8).blocked;
+}
+
+/**
+ * The Mound's honour guard. The silverbacks stand just inside the gate, one each side of the way in, facing out; the gorillas and chimps are spread
+ * round the arena on alternating places of a ring `ringRadius` m from the mound (chimps between the gorillas), facing the gate.
+ */
+export function moundGuards(counts: Record<PrimateArchetype, number>): PrimateSpawnPlan[] {
+  const pit = saltwickPit(), out: PrimateSpawnPlan[] = [];
+  const sx = Math.sin(pit.yaw), sz = Math.cos(pit.yaw);       // centre -> gate
+  const px = sz, pz = -sx;                                    // across the gate
+  const put = (archetype: PrimateArchetype, x: number, z: number, facing: number, index: number): void => {
+    // Nudge towards the centre until the spot is clear.
+    for (let k = 0; k < 12; k++) {
+      const t = k * 0.7, nx = x + (pit.x - x) * (t / Math.max(1, Math.hypot(pit.x - x, pit.z - z))), nz = z + (pit.z - z) * (t / Math.max(1, Math.hypot(pit.x - x, pit.z - z)));
+      if (!guardSpotOk(nx, nz)) continue;
+      out.push({ id: `${archetype}:${SALTWICK_ISLAND_ID}:${counts[archetype]++}`, archetype, island: SALTWICK_ISLAND_ID, group: 'mound-guard', index, x: nx, z: nz, heading: facing, wander: G.wander, leash: G.leash, respawnSec: G.respawnSec });
+      return;
+    }
+  };
+  const gateFacing = Math.atan2(sx, sz);
+  for (let i = 0; i < G.silverbacks; i++) {
+    const side = G.silverbacks <= 1 ? 0 : (i / (G.silverbacks - 1) - 0.5) * 2;     // -1 .. 1
+    const r = PIT_ARENA_R - G.gateInset + 2;
+    put('silverback', pit.x + sx * r + px * side * (PIT_GATE_W * 0.75), pit.z + sz * r + pz * side * (PIT_GATE_W * 0.75), gateFacing, i);
+  }
+  // The ring: gorillas and chimps alternate, starting a quarter turn from the gate so the first thing through the gate meets the silverbacks.
+  const ring = Math.max(G.gorillas + G.chimps, 1);
+  let gi = 0, ci = 0;
+  for (let i = 0; i < ring; i++) {
+    const a = pit.yaw + Math.PI * 0.35 + (i / ring) * Math.PI * 2 * 0.86;
+    const x = pit.x + Math.sin(a) * G.ringRadius, z = pit.z + Math.cos(a) * G.ringRadius;
+    const gorilla = (i % 2 === 0 && gi < G.gorillas) || ci >= G.chimps;
+    if (gorilla) put('gorilla', x, z, a + Math.PI, G.silverbacks + gi++);
+    else put('chimp', x, z, a + Math.PI, G.silverbacks + G.gorillas + ci++);
   }
   return out;
 }
