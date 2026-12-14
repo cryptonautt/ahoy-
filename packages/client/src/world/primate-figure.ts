@@ -27,15 +27,18 @@ export const isPrimateArchetype = (a: string): a is PrimateArchetype => a === 'c
 /** "Make the gorillas bigger": gorillas and the silverback are drawn this much larger than the server's kit.scale (chimps as is). */
 export const GORILLA_RENDER = 1.2;
 /** Rig scale (the old roaming gorillas were 0.74..1.15): chimp 1, gorilla 1.5 x 1.2 = 1.8 (shoulders ~1.6 m), silverback 1.75 x 1.2 = 2.1. */
-export function primateRenderScale(a: PrimateArchetype): number {
+export function primateRenderScale(a: PrimateArchetype, guard = false): number {
   const k = ENEMIES[a].kit.scale;
-  return a === 'chimp' ? k : k * GORILLA_RENDER;
+  return (a === 'chimp' ? k : k * GORILLA_RENDER) * (guard ? (a === 'chimp' ? GUARD_RENDER.chimp : GUARD_RENDER.ape) : 1);
 }
+/** The Mound's honour guard (server ids contain ':guard:') is drawn bigger so it towers over the roaming troops: gorillas and silverbacks 1.4x on top of GORILLA_RENDER (silverback rig scale 2.1 x 1.4 = 2.94), chimps 1.25x. */
+export const GUARD_RENDER = { ape: 1.4, chimp: 1.25 } as const;
+export const isGuardId = (id: string): boolean => id.includes(':guard:');
 export const primateSpecies = (a: PrimateArchetype): Species => (a === 'chimp' ? 'chimpanzee' : 'gorilla');
 /** Top of the head on all fours per unit of rig scale (measured on the rig: chimpanzee 0.79, gorilla 1.17), + a little for the health bar. */
-export const primateHeight = (a: PrimateArchetype): number => (a === 'chimp' ? 0.79 : 1.17) * primateRenderScale(a) + 0.15;
+export const primateHeight = (a: PrimateArchetype, guard = false): number => (a === 'chimp' ? 0.79 : 1.17) * primateRenderScale(a, guard) + 0.15;
 /** Footprint radius (m) of the solid body the player cannot walk through. */
-export const primateBodyRadius = (a: PrimateArchetype): number => (a === 'chimp' ? 0.42 : 0.42 * primateRenderScale(a));
+export const primateBodyRadius = (a: PrimateArchetype, guard = false): number => (a === 'chimp' ? 0.42 * (guard ? GUARD_RENDER.chimp : 1) : 0.42 * primateRenderScale(a, guard));
 
 /** The animal's own idle: stands, looks about, now and then scratches (chimp) or sits (gorilla); deterministic per seed. */
 export function idlePoseAt(t: number, seed: number, species: Species): PoseName {
@@ -89,10 +92,10 @@ export class PrimateFigure {
   private pendingDt = 0; private frame = 0;
   private opacityNow = 1;
 
-  constructor(readonly archetype: PrimateArchetype, seed: number, private env: PrimateEnv, quality: Quality = 'medium') {
+  constructor(readonly archetype: PrimateArchetype, seed: number, private env: PrimateEnv, quality: Quality = 'medium', readonly guard = false) {
     this.species = primateSpecies(archetype);
-    this.renderScale = primateRenderScale(archetype);
-    this.height = primateHeight(archetype);
+    this.renderScale = primateRenderScale(archetype, guard);
+    this.height = primateHeight(archetype, guard);
     this.seed = seed;
     this.key = `enemy-primate:${++serial}`;
     this.root.name = `primate-${archetype}`;
@@ -221,7 +224,7 @@ export class PrimateFigure {
     this.lastPose = pl.pose;
     if (this.flash > 0) { this.flash = Math.max(0, this.flash - dt); this.applyFlash(); }
     // solid body (the player cannot walk through it) while alive
-    if (this.deadT < 0) publishSolid(this.key, this.root.position.x, this.root.position.z, primateBodyRadius(this.archetype)); else removeSolid(this.key);
+    if (this.deadT < 0) publishSolid(this.key, this.root.position.x, this.root.position.z, primateBodyRadius(this.archetype, this.guard)); else removeSolid(this.key);
     if (this.deadT >= 0) {
       const o = deathOpacity(this.deadT);
       if (Math.abs(o - this.opacityNow) > 0.01) { this.opacityNow = o; this.applyOpacity(); }

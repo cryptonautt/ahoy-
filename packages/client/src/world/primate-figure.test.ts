@@ -5,7 +5,7 @@ import { BONE } from './primate-rig';
 import { loadPrimateAsset, resetPrimateAsset, buildPrimateView } from './primates';
 import { PRIMATE_ISLANDS } from './primate-plan';
 import { chimpSource } from './primate-fixture';
-import { GORILLA_RENDER, PrimateFigure, attackTimes, idlePoseAt, primateBodyRadius, primateHeight, primateRenderScale, primateSpecies, isPrimateArchetype } from './primate-figure';
+import { GORILLA_RENDER, PrimateFigure, isGuardId, attackTimes, idlePoseAt, primateBodyRadius, primateHeight, primateRenderScale, primateSpecies, isPrimateArchetype } from './primate-figure';
 import { EnemyViews } from './enemies-view';
 import { buildIslandExtras } from './island-extras';
 import { solidCount, clearSolids, pushOutOfAnimals, setSolidClock } from './animal-solids';
@@ -207,5 +207,18 @@ describe('the leap and the charge', () => {
     const c = await make('chimp'); c.telegraph('leap', 0.8);
     for (let i = 0; i < 27; i++) c.update(1 / 30, 0);
     expect(c.hop).toBeGreaterThan(0); c.play('stagger', 0.5); expect(c.hop).toBe(0);
+  });
+});
+
+describe("the Mound's guard is drawn bigger", () => {
+  it('guard ids are recognised, and guards are 1.4x (apes) / 1.25x (chimps) larger, taller and wider than the roaming ones', () => {
+    expect(isGuardId('silverback:saltborn_cay:guard:0')).toBe(true); expect(isGuardId('silverback:saltborn_cay:0')).toBe(false);
+    expect(primateRenderScale('silverback', true)).toBeCloseTo(primateRenderScale('silverback') * 1.4);
+    expect(primateRenderScale('chimp', true)).toBeCloseTo(1.25);
+    for (const a of ['chimp', 'gorilla', 'silverback'] as const) { expect(primateHeight(a, true)).toBeGreaterThan(primateHeight(a)); expect(primateBodyRadius(a, true)).toBeGreaterThan(primateBodyRadius(a)); }
+  });
+  it('a guard figure carries the larger scale', async () => {
+    const g = new PrimateFigure('gorilla', 7, { ground: flat }, 'medium', true); await Promise.resolve(); await Promise.resolve();
+    expect(g.renderScale).toBeCloseTo(primateRenderScale('gorilla') * 1.4); expect(g.guard).toBe(true);
   });
 });

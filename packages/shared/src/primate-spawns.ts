@@ -118,7 +118,7 @@ export function moundGuards(counts: Record<PrimateArchetype, number>): PrimateSp
     for (let k = 0; k < 12; k++) {
       const t = k * 0.7, nx = x + (pit.x - x) * (t / Math.max(1, Math.hypot(pit.x - x, pit.z - z))), nz = z + (pit.z - z) * (t / Math.max(1, Math.hypot(pit.x - x, pit.z - z)));
       if (!guardSpotOk(nx, nz)) continue;
-      out.push({ id: `${archetype}:${SALTWICK_ISLAND_ID}:${counts[archetype]++}`, archetype, island: SALTWICK_ISLAND_ID, group: 'mound-guard', index, x: nx, z: nz, heading: facing, wander: G.wander, leash: G.leash, respawnSec: G.respawnSec });
+      out.push({ id: `${archetype}:${SALTWICK_ISLAND_ID}:guard:${counts[archetype]++}`, archetype, island: SALTWICK_ISLAND_ID, group: 'mound-guard', index, x: nx, z: nz, heading: facing, wander: G.wander, leash: G.leash, respawnSec: G.respawnSec });
       return;
     }
   };

@@ -9,7 +9,7 @@ import { AnimalFigure, type AnimalKind } from './animal-figure';
 import { WraithFigure } from './wraith-figure';
 import { CrocFigure } from './croc-figure';
 import { KillerCrocFigure } from './killer-croc-figure';
-import { PrimateFigure, isPrimateArchetype } from './primate-figure';
+import { PrimateFigure, isGuardId, isPrimateArchetype } from './primate-figure';
 import { DustFx } from './hushwater-fx';
 import { shakeFalloff } from './hushwater-fight';
 import { enemyAttackClip, enemyLook, kitProp, reactionClip, type Clip } from './combat-anim';
@@ -72,7 +72,7 @@ export class EnemyViews {
     const ch = animal === 'wraith' ? new WraithFigure(this.quality, seed) as unknown as Character
       : animal === 'croc' ? new CrocFigure(seed, this.quality) as unknown as Character
       : animal === 'killer_croc' ? new KillerCrocFigure(def.kit.scale, this.quality, { fx: this.dustFx, shake: (a, x, z) => this.onShake?.(a, x, z), viewer: () => this.viewer?.() ?? null }) as unknown as Character
-      : primate ? new PrimateFigure(v.archetype as 'chimp' | 'gorilla' | 'silverback', seed, { ground: this.groundY, fx: this.dustFx, shake: (a, x, z) => this.onShake?.(a, x, z), viewer: () => this.viewer?.() ?? null }, this.quality) as unknown as Character
+      : primate ? new PrimateFigure(v.archetype as 'chimp' | 'gorilla' | 'silverback', seed, { ground: this.groundY, fx: this.dustFx, shake: (a, x, z) => this.onShake?.(a, x, z), viewer: () => this.viewer?.() ?? null }, this.quality, isGuardId(v.id)) as unknown as Character
       : def.kit.animal ? new AnimalFigure(animal as AnimalKind, seed) as unknown as Character : createCharacter({ look: enemyLook(v.id, def.kit), role: 'npc_sailor', owner: 'npc', quality: this.quality, mocapCombat: true });
     ch.setWeapon(kitProp(def.kit));
     ch.root.scale.setScalar(selfScaled ? 1 : def.kit.scale);
