@@ -26,10 +26,15 @@ export interface ShipModelDef {
   deckY: number;
   /** Model space → game space: rotation about Y (radians), offset along the model's keel axis (metres, model space,
    *  added before scaling: centres the hull on the origin) and extra lift above the waterline (game metres). */
-  transform: { rotationY: number; keelOffset: number; lift: number };
+  transform: { rotationY: number; keelOffset: number; lift: number;
+    /** Extra model-space offset (x, y, z, before rotation and scaling) for files whose origin is not on the keel line at
+     *  the waterline (the downloaded ships below). */
+    offset?: readonly [number, number, number] };
   /** Base colours by glTF material name. The Blender export left the wood and canvas materials plain white, so the
    *  game colours them here. Materials not listed keep the colour in the file. */
   tints: Partial<Record<'HullWood' | 'DarkWood' | 'MastWood' | 'DeckWood' | 'BandWood' | 'Sail' | 'SailSkull', string>>;
+  /** Blend every material's base colour toward `color` by `amount` (0..1): lifts a model that is too dark to read. */
+  wash?: { color: string; amount: number };
 }
 
 /** Bow along +X → game forward (+Z). */
@@ -65,6 +70,29 @@ export const SHIP_MODELS: Partial<Record<ShipDesignId, ShipModelDef>> = {
     hullLength: 41.902, hullBeam: 11.739, deckY: 2.7,
     transform: { rotationY: BOW_X_TO_Z, keelOffset: -0.841, lift: 0 },
     tints: { HullWood: '#5a3a24', DarkWood: '#2e1d12', MastWood: '#7a5a3a', DeckWood: '#b8925e', BandWood: '#254a8a', Sail: '#f2ead2', SailSkull: '#f2ead2' },
+  },
+  // ── Downloaded ships (incoming-models/ships/, optimised by tools/models/optimize-models.mjs). Their sails and flags
+  //    are part of the model (no furling), their textures are their own (no tints), and each file has its own axes,
+  //    units and origin: `transform` carries all of it. Numbers measured in the ship dock (?ships=1&design=<id>).
+  pirate_galleon: {
+    name: 'Blackwater Galleon', path: '/models/world/ships/pirate_galleon.glb', source: 'incoming-models/ships/pirate_ship.glb',
+    hullLength: 12.7, hullBeam: 3.5, deckY: 0.8,
+    transform: { rotationY: BOW_X_TO_Z, keelOffset: -0.155, lift: 0 },
+    tints: {},
+  },
+  black_corsair: {
+    name: 'Black Corsair', path: '/models/world/ships/black_corsair.glb', source: 'incoming-models/ships/pirate_ship_1.glb',
+    // Modelled in centimetre-like units with the bow toward −Z; its materials are plain black, washed toward tarred oak.
+    hullLength: 3890, hullBeam: 950, deckY: 180,
+    transform: { rotationY: Math.PI, keelOffset: 0, lift: 0, offset: [11, 0, -291] },
+    tints: {}, wash: { color: '#6a5646', amount: 0.45 },
+  },
+  pinnace: {
+    name: 'Rover\'s Pinnace', path: '/models/world/ships/pinnace.glb', source: 'incoming-models/ships/pirate_ship_rigged.glb',
+    // The file floats on its keel: sunk 1.5 units to a sailing waterline.
+    hullLength: 39, hullBeam: 8, deckY: 4,
+    transform: { rotationY: 0, keelOffset: 0, lift: 0, offset: [0, -1.5, -0.94] },
+    tints: {},
   },
 };
 

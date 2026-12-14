@@ -11,6 +11,7 @@ import { GroundFx, contactStrength, footSurface } from './ground-fx';
 import { GaitState, type Locomotion } from './characters/locomotion';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character } from './characters';
+import { createCrewCharacter } from './characters/model-character';
 import { FadeState } from './fade';
 import type { Labels } from './labels';
 import { PALETTE } from './palette';
@@ -52,7 +53,7 @@ export class SwimmerFigure {
   labelY = CHARACTER_HEIGHT + 0.55;
 
   constructor(faction: FactionId, readonly look: number, readonly quality: Quality) {
-    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true });
+    this.char = createCrewCharacter({ look, role: 'crew', owner: faction, quality });
     this.root.add(this.char.root);
   }
 
