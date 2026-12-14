@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { InteractRegistry, VOYAGE_NPC, emptyLandProgress, voyageNpcPosition, saltbornLayout, allCaveContainers, type QuestC2S } from '@ahoy/shared';
+import { InteractRegistry, VOYAGE_NPC, emptyLandProgress, VOYAGE_NPCS, npcPlaceAt, saltbornLayout, allCaveContainers, type QuestC2S } from '@ahoy/shared';
 import { QuestWorld } from './quest-world';
+import { npcNowMs } from './npc-clock';
 
 const L = saltbornLayout();
 describe('QuestWorld interactables', () => {
@@ -10,7 +11,7 @@ describe('QuestWorld interactables', () => {
     const reg = new InteractRegistry();
     w.register(reg);
     expect(reg.size).toBe(6 + 4 /* the Gullet, Old Marrow, Quartermaster Vess, Wright Tolliver (voyage loop) */ + 3 /* the castaways */ + L.containers.length + allCaveContainers().length /* island caves */ + L.gatherables.length + L.structures.length);
-    const g = voyageNpcPosition(VOYAGE_NPC.guide);
+    const g = npcPlaceAt(VOYAGE_NPCS.find(n => n.id === VOYAGE_NPC.guide)!, npcNowMs());   // the Gullet walks about by the clock
     expect(reg.interact({ x: g.x, z: g.z })?.id).toBe(VOYAGE_NPC.guide);
     expect(sent.pop()).toEqual({ t: 'npc_talk', npc: VOYAGE_NPC.guide });
     const c = L.containers.find(x => x.id === 'cont_wreck_barrel')!;

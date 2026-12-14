@@ -70,6 +70,7 @@ const CAST: Record<VillagerRole, readonly WorldModelId[]> = {
   guard: ['crimson_warlord', 'mercenary_captain'],
   child: ['sellsword', 'bounty_hunter'],
   elder: ['dwarf_runesmith'],
+  farmer: ['bounty_hunter', 'crimson_pirate', 'sellsword'],
 };
 
 /** The model a villager is drawn with (stable for an id). */

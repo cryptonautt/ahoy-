@@ -4,8 +4,8 @@
 
 import type { AtmosphereState } from './atmosphere.js';
 import type { IslandDef } from './islands.js';
-import { hash } from './islands.js';
-import { doorOf, islandLayout, type Settlement, type Villager } from './settlements.js';
+import { groundY, hash } from './islands.js';
+import { doorOf, islandLayout, pushOutOfStructures, type Settlement, type Villager } from './settlements.js';
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -84,7 +84,7 @@ export interface VillagerRoutine {
   z: number;
   yaw: number;
   /** What they are doing, for the pose. */
-  activity: 'work' | 'chat' | 'trade' | 'guard' | 'drink' | 'idle' | 'play' | 'rest';
+  activity: 'work' | 'chat' | 'trade' | 'guard' | 'drink' | 'idle' | 'play' | 'rest' | 'herd';
   /** Carries a torch or lantern (after dark). */
   lamp: boolean;
 }
@@ -184,6 +184,14 @@ export function villagerRoutine(s: Settlement, v: Villager, index: number, a: At
       if (evening) return porch('rest');
       return { ...base, activity: 'chat' };
     }
+    case 'farmer': {
+      // Out with the herd at first light, home at noon, back to the pasture, and the cattle driven in at dusk.
+      if (waking) return porch('work');
+      if (lunch) return porch('rest');
+      if (h >= 18.4) return porch('rest');
+      const pen = h >= 17.4, spot = pen ? farmerPen(s, v) : farmerPasture(s, v, index);
+      return { ...base, x: spot.x, z: spot.z, yaw: Math.atan2(s.x - spot.x, s.z - spot.z) + Math.PI, activity: 'herd' };
+    }
     case 'fisher': {
       if (waking || lunch) return porch(waking ? 'work' : 'rest');
       if (h >= 17) return porch('rest');
@@ -201,6 +209,30 @@ export function villagerRoutine(s: Settlement, v: Villager, index: number, a: At
       return u < 0.8 ? plaza(slot) : stroll(slot);
     }
   }
+}
+
+const pastureMemo = new Map<string, { x: number; z: number }>();
+/** A farmer's pasture: open dry ground 18-30 m from the village centre, out past their own door. Same everywhere. */
+export function farmerPasture(s: Settlement, v: Villager, index: number): { x: number; z: number } {
+  const key = `${s.x}:${s.z}:${index}`;
+  const hit = pastureMemo.get(key);
+  if (hit) return hit;
+  const home = v.home ?? { x: v.x, z: v.z };
+  const out = Math.atan2(home.z - s.z, home.x - s.x);
+  let p = { x: home.x + Math.cos(out) * 20, z: home.z + Math.sin(out) * 20 };
+  for (let k = 0; k < 40; k++) {
+    const a = out + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35, r = 18 + (k % 5) * 3;
+    const q = { x: s.x + Math.cos(a) * (Math.hypot(home.x - s.x, home.z - s.z) + r), z: s.z + Math.sin(a) * (Math.hypot(home.x - s.x, home.z - s.z) + r) };
+    if (groundY(q.x, q.z) > 1.4 && !pushOutOfStructures(q.x, q.z, 1.5).blocked) { p = q; break; }
+  }
+  pastureMemo.set(key, p);
+  return p;
+}
+/** Where a farmer's herd spends the night: a few steps behind their house. */
+export function farmerPen(s: Settlement, v: Villager): { x: number; z: number } {
+  const home = v.home ?? { x: v.x, z: v.z };
+  const d = Math.hypot(home.x - s.x, home.z - s.z) || 1;
+  return { x: home.x + ((home.x - s.x) / d) * 6, z: home.z + ((home.z - s.z) / d) * 6 };
 }
 
 /** All villagers of an island's settlements with their routines for the moment. */

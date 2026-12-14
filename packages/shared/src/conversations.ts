@@ -6,7 +6,7 @@
 // speech bubbles is the client's job (world/speech.ts). Nothing here is networked: talk is scenery, each client has its own.
 
 /** Who is talking: a villager role, or a ship's hand / captain. */
-export type SpeakerKind = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder' | 'sailor' | 'captain';
+export type SpeakerKind = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder' | 'farmer' | 'sailor' | 'captain';
 
 export interface Speaker {
   id: string;
@@ -41,7 +41,7 @@ export interface Exchange {
   island?: string;
 }
 
-const ADULTS: readonly SpeakerKind[] = ['villager', 'merchant', 'fisher', 'guard', 'elder'];
+const ADULTS: readonly SpeakerKind[] = ['villager', 'merchant', 'fisher', 'guard', 'elder', 'farmer'];
 const HANDS: readonly SpeakerKind[] = ['sailor', 'captain'];
 
 export const EXCHANGES: readonly Exchange[] = [
@@ -125,6 +125,7 @@ export const GREETINGS: Readonly<Record<SpeakerKind, readonly string[]>> = {
   guard: ['Keep the peace here, captain.', 'No trouble, now.', 'Good {time}. Move along.', 'I have my eye on you.'],
   child: ['Are you a real pirate?', 'Is that your ship?!', 'Can I see your sword?', 'Take me with you!'],
   elder: ['Good {time}, young captain.', 'I knew the sea before you did.', 'Tread gently here.', 'The island remembers its guests.'],
+  farmer: ['Mind the cattle, captain.', 'Good {time}. The herd is restless.', 'Grass is good this season.', 'Cows have the right of way here.'],
   sailor: ['Captain.', 'Aye, captain?', 'All well, captain.', 'Good {time}, captain.'],
   captain: ['Fair winds to you.', 'Good {time}.'],
 };

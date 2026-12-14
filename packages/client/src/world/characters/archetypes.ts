@@ -281,7 +281,7 @@ export function archetypeFor(role: CharacterRole, owner: FactionId | 'npc' | 'me
   return harbor[h % harbor.length];
 }
 
-export type VillagerKind = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder';
+export type VillagerKind = 'villager' | 'merchant' | 'fisher' | 'guard' | 'child' | 'elder' | 'farmer';
 /** Archetype of an island villager (shared VillagerRole) by id. */
 export type VillagerPost = 'tavern' | 'hall';
 /**
@@ -295,6 +295,7 @@ export function archetypeForVillager(kind: VillagerKind, npcId: string, post?: V
   switch (kind) {
     case 'merchant': return h % 5 === 0 ? 'assistant' : 'merchant';
     case 'fisher': return 'fisher';
+    case 'farmer': return 'farmer';
     case 'guard': return 'guard';
     case 'child': return 'child';
     case 'elder': return h % 3 === 0 ? 'healer' : 'elder';
