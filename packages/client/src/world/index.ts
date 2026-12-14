@@ -21,6 +21,7 @@ import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
 import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
+import { setNpcClock } from './npc-clock';
 import { CastawayLayer } from './castaway-props';
 import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
@@ -102,6 +103,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
   const fish = new Fish(scene);
+  setNpcClock(() => store.serverNow() ?? Date.now()); // named NPCs walk by the server's clock (shared/npc-walk.ts)
   const harbors = new HarborLayer(scene);
   const lobbyShip = new LobbyShip(scene);
   const labels = new Labels(host);

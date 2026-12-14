@@ -1,7 +1,7 @@
 // Voyage loop on the REAL Game (same harness as islands-mod/runtime-game.test.ts): Guide -> fragment -> champion -> defeat line
 // -> turn-in -> reward, then persistence through the land snapshot.
 import { describe, expect, it } from 'vitest';
-import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, DAY_LENGTH_MS, VOYAGE_HULL_READY_FLAG, VOYAGE_QUEST, VOYAGE_ITEM as VI, TOLLIVER, restPoints, readyDay, voyageDay, bindPoints, bindOf, clearOfIslands, BOARDING, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
+import { GATES, PROTOCOL_VERSION, TICK_RATE, VOYAGE, VOYAGE_CHAIN, VOYAGE_GATE, VOYAGE_ITEM, VOYAGE_NPC, championSpot, gatePos, gulletPosition, GULLET, VOYAGE_NPCS, npcPlaceAt, fishingSpots, voyageNpcPosition, VOYAGE_MERCHANT, VOYAGE_BAIT, VOYAGE_ROD, MERCHANT_SELL_MULT, DAY_LENGTH_MS, VOYAGE_HULL_READY_FLAG, VOYAGE_QUEST, VOYAGE_ITEM as VI, TOLLIVER, restPoints, readyDay, voyageDay, bindPoints, bindOf, clearOfIslands, BOARDING, islandById, islandNear, seabedDepth, DIVE, stormWall } from '@ahoy/shared';
 import { Game } from './game.js';
 import { SHIP_CLASSES } from '@ahoy/shared';
 import { LandStore } from './land-store.js';
@@ -29,7 +29,7 @@ function setup() {
   const last = (t: string) => [...msgs].reverse().find(m => m.t === t);
   /** Talk to the Gullet and pick the choice containing `pick`; returns what she said. */
   const talk = (pick?: string): string => {
-    const g = gulletPosition(); place(g.x, g.z);
+    const g = npcPlaceAt(GULLET, now); place(g.x, g.z);
     send({ t: 'npc_talk', npc: VOYAGE_NPC.guide });
     const view = last('dialogue').view;
     const said = view.text;
@@ -175,7 +175,8 @@ describe('gear that opens places (real Game)', () => {
 
 describe('fishing economy (real Game)', () => {
   const F = VOYAGE.fishing;
-  const landing = () => voyageNpcPosition(VOYAGE_NPC.fisher);
+  const walker = (id: string, t: { game: { now(): number } }) => npcPlaceAt(VOYAGE_NPCS.find(n => n.id === id)!, t.game.now());   // NPCs walk about by the clock
+  const landing = (t: { game: { now(): number } }) => walker(VOYAGE_NPC.fisher, t);
   const spot = () => fishingSpots().find(s => s.islandId === 'saltborn_cay')!;
   it('buy rod + bait from Old Marrow, cast, sell the catch to the Quartermaster, and it all persists', () => {
     const t = setup();
@@ -188,7 +189,7 @@ describe('fishing economy (real Game)', () => {
     t.send({ t: 'isl_fish', spot: sp.id });
     expect(t.last('quest_result').message).toMatch(/fishing rod/);
     // buy the tackle at Net Landing
-    const m = landing(); t.place(m.x, m.z);
+    const m = landing(t); t.place(m.x, m.z);
     t.send({ t: 'isl_buy', merchantId: VOYAGE_MERCHANT.fisher, item: VOYAGE_ROD, qty: 1 });
     expect(t.last('isl_tx')).toMatchObject({ ok: true });
     t.send({ t: 'isl_buy', merchantId: VOYAGE_MERCHANT.fisher, item: VOYAGE_BAIT, qty: 20 });
@@ -314,10 +315,10 @@ describe('home port / bind point (real Game)', () => {
 
 describe('shipwright + tavern rest (real Game)', () => {
   const S = VOYAGE.shipwright;
-  const wright = () => voyageNpcPosition(VOYAGE_NPC.wright);
+  const wright = (t: { game: { now(): number } }) => npcPlaceAt(VOYAGE_NPCS.find(n => n.id === VOYAGE_NPC.wright)!, t.game.now());
   const rest = () => restPoints().find(r => r.islandId === 'saltborn_cay')!;
   const talkTo = (t: ReturnType<typeof setup>, pick?: string) => {
-    const w = wright(); t.place(w.x, w.z);
+    const w = wright(t); t.place(w.x, w.z);
     t.send({ t: 'npc_talk', npc: VOYAGE_NPC.wright });
     const view = t.last('dialogue').view;
     if (pick) { const c = view.choices.find((x: any) => x.text.includes(pick)); expect(c, pick).toBeTruthy(); t.send({ t: 'npc_choose', npc: VOYAGE_NPC.wright, node: view.node, index: c.index }); }

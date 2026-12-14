@@ -5,12 +5,14 @@
 // handful of boxes sharing two materials; figures are one skinned draw call each (6 NPCs). The whole group is built
 // lazily when the camera first nears the cay and hidden when far, so open sea pays nothing.
 import * as THREE from 'three';
-import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
+import { npcPlaceAt, FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { Character } from './characters';
 import { createCrewCharacter } from './characters/model-character';
 import type { WorldModelId } from './model-library';
 import { hashStr } from './mesher';
+import { npcNowMs } from './npc-clock';
+import type { Pose } from './characters';
 import { archetypeForQuestNpc } from './characters/archetypes';
 import type { QuestWorld } from './quest-world';
 
@@ -33,7 +35,7 @@ const mat = (c: number, rough = 0.9) => new THREE.MeshStandardMaterial({ color: 
 export class QuestPropsLayer {
   readonly group = new THREE.Group();
   private built = false;
-  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number }[] = [];
+  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number; doing: string }[] = [];
   private containers!: THREE.InstancedMesh;
   private containerData: Container[] = [];
   private gather!: THREE.InstancedMesh;
@@ -62,7 +64,16 @@ export class QuestPropsLayer {
     if (!this.group.visible) return;
     this.syncWorld();
     for (const o of this.npcs) {
-      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) o.ch.update(dt, t);
+      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) {
+        // Their day: they walk between post, errands, tavern and home by the server's clock (shared/npc-walk.ts).
+        const w = npcPlaceAt(o.n, npcNowMs());
+        o.x = w.x; o.z = w.z;
+        o.ch.root.position.set(w.x, groundY(w.x, w.z), w.z);
+        o.ch.root.rotation.y = w.yaw;
+        const pose: Pose = w.moving ? 'walk' : w.doing;
+        if (pose !== o.doing) { o.doing = pose; o.ch.setPose(pose); }
+        o.ch.update(dt, t);
+      }
     }
   }
 
@@ -86,7 +97,7 @@ export class QuestPropsLayer {
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(n.services.includes('merchant') ? 'trade' : n.services.includes('training') ? 'attack' : 'idle');
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, doing: '' });
       this.owned.push(ch);
     }
     // Voyage-loop NPCs (Tavern Guide, Old Marrow, Quartermaster Vess) reuse the existing cast reference models.
@@ -97,7 +108,7 @@ export class QuestPropsLayer {
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(style.pose);
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, doing: '' });
       this.owned.push(ch);
     }
     const board = SALTBORN_NPCS.find(n => n.services.includes('board'));
