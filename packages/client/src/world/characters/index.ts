@@ -54,6 +54,8 @@ export interface CharacterOptions {
   npcId?: string;
   /** Players (own and remote): never hold a weapon in the idle stance; blades come out only when drawn / fighting. */
   unarmedIdle?: boolean;
+  /** Players: idle, swim, tread, sword slash and pistol shot play the motion-captured clips. */
+  mocap?: boolean;
 }
 
 export interface Character {

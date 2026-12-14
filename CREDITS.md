@@ -108,3 +108,21 @@ included in the repository or the game.
   speed (faster playback for a trot, one held frame of the clip for standing), and its separate ground-disc mesh is hidden. ND forbids
   derivative works: this use should be reviewed against the licence before release (the way the clip is played, scaled and shown may or
   may not count as adaptation); if it is judged a derivative, replace the model or obtain permission from the author.
+
+## Island trees (public/models/flora/flora.glb)
+
+Built by `scripts/build-flora.mjs` from two files supplied with the project:
+
+- `gravel_rally_tree_pack_27_trees_3_seasons.glb`: tree species in spring, summer and autumn (beech, birch, oak, poplar, plane, walnut, fruit tree, cypress, pine, tall black pine, bare oak, dead pine). Author and licence: not confirmed (the file does not record them).
+- `pine_forest_at_sunset.glb`: the ponderosa pines. Author and licence: not confirmed.
+
+Each tree is baked, scaled to one unit tall, cut to three detail tiers (meshoptimizer) and keeps only its base-colour pictures; the large pine pictures are scaled to 512 px.
+
+## Player animation clips (characters/clip-data.ts, gait-data.ts run table)
+
+Baked by `scripts/bake-clips.mjs` and `scripts/bake-gait.mjs` from Mixamo animation downloads kept in the repository root (git-excluded, never shipped; only the baked motion is stored):
+
+- Run cycle: `Fast Run.fbx`.
+- Idle, treading water, swimming, outward and inward sword slashes, pistol shot: `Standing Idle 03.fbx`, `Treading Water.fbx`, `Swimming.fbx`, `Stable Sword Outward Slash.fbx`, `Stable Sword Inward Slash.fbx`, `Shooting.fbx`.
+
+Source and licence terms are not recorded in the files; Mixamo animations are Adobe's, so check their terms of use before shipping.

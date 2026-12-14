@@ -9,7 +9,8 @@ import { islandLayout, type IslandDef, type Tree, type TreeKind } from '@ahoy/sh
 import type { Quality } from '../state/store';
 import { hashStr } from './mesher';
 import { applyWindSway, type WindUniforms } from './islandweather';
-import { canLoadModels, treeModelsNow, type TreeModel, type TreeModels, type TreeTier } from './env-models';
+import { canLoadModels, floraModelsNow, loadFloraModels, treeModelsNow, type FloraModels, type TreeModel, type TreeModels, type TreeTier } from './env-models';
+import { floraPalette, isFloraKind, populateFlora } from './flora';
 import { FRUIT_CHANCE, isRealistic, realisticTreeModels } from './tree-models';
 import { leafTexture } from './tree-textures';
 import { applySurfaceDetail } from './surface-detail';
@@ -181,7 +182,7 @@ function configureLeaves(fm: ForestMaterials, useModels: boolean, real: boolean)
 }
 
 /** Build the forest of one island (island-local coordinates: the caller positions the group at the island centre). */
-export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms, models: TreeModels | null | undefined = treeModelsNow()): ForestView {
+export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms, models: TreeModels | null | undefined = treeModelsNow(), onMaterial?: (m: THREE.MeshStandardMaterial) => void): ForestView {
   const planned = forestPlan(def, quality);
   const trees = planned.filter(t => !t.dead);   // dead trees (Whisper Steps) are drawn by world/haunted-view.ts
   const counts = countByKind(trees);
@@ -199,12 +200,22 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   near.name = 'forest:near'; distant.name = 'forest:far'; distant.visible = false;
   group.add(near, distant);
   const tier = treeTier(quality);
+  // The textured tree species (flora.ts) draw the broadleaf and pine trees of the islands that have a palette, once their file
+  // has loaded; palms and bushes (and everything, until then) stay with the forest's own models.
+  const palette = floraPalette(def.id);
+  let flora: FloraModels | null = null, lastModels: TreeModels | null = null;
   const show = (m: TreeModels | null): void => {
     current?.dispose(); farSet?.dispose(); farSet = null;
+    lastModels = m;
     const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[tier][k].length > 0);
     // Model leaves carry shading in their vertex colours; the code-built shapes have no colour attribute.
     configureLeaves(fm, useModels, useModels && isRealistic(m));
-    current = useModels ? (isRealistic(m) ? populateLod(near, def, trees, fm, m, quality) : populateModels(near, def, trees, tier, fm, m!)) : populateShapes(near, def, trees, quality, fm);
+    const own = flora && palette ? trees.filter(t => !isFloraKind(t.kind)) : trees;
+    const base: TreeSet = useModels ? (isRealistic(m) ? populateLod(near, def, own, fm, m, quality) : populateModels(near, def, own, tier, fm, m!)) : populateShapes(near, def, own, quality, fm);
+    if (flora && palette) {
+      const fs = populateFlora(near, def, trees, flora, palette, LOD_RADII[quality], wind, onMaterial);
+      current = { get triangles() { return base.triangles + fs.triangles; }, update(x, z) { base.update?.(x, z); fs.update(x, z); }, dispose() { base.dispose(); fs.dispose(); } };
+    } else current = base;
     usesModels = useModels; loaded = useModels ? m : null;
     if (viewer && current.update) { current.update(viewer.x, viewer.z); viewerAt = { ...viewer }; }
     apply();
@@ -222,6 +233,12 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   if (models === undefined && canLoadModels()) {
     const id = setTimeout(() => { if (!disposed) show(realisticTreeModels()); }, 0);
     owned.push({ dispose() { clearTimeout(id); } });
+  }
+  // The flora file (a few MB) loads once for the whole game; when it arrives the island's broadleaf and pine trees swap to it.
+  if (palette && canLoadModels()) {
+    const ready = floraModelsNow();
+    const adopt = (f: FloraModels | null): void => { if (disposed || !f || flora) return; flora = f; show(lastModels); };
+    if (ready) adopt(ready); else loadFloraModels().then(adopt, () => { /* keep the forest's own trees */ });
   }
 
   return {

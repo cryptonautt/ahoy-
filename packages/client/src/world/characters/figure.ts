@@ -240,7 +240,7 @@ export class CharacterFigure implements Character {
     this.captain = ref === 'player-captain';
     this.cloth = this.captain ? new ClothMotion() : null;
     this.seedN = seed;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle || usesGenericIdle(ref) };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle || usesGenericIdle(ref), mocap: !!opts.mocap };
     this.update(0, 0);
   }
 
@@ -290,6 +290,7 @@ export class CharacterFigure implements Character {
   play(pose: Pose, durationSec: number, hold = false): void {
     const dur = Math.max(0.05, Number.isFinite(durationSec) ? durationSec : 0.5);
     const base = this.shot ? this.shot.base : this.pose;
+    if (pose === 'slash') this.ctx.combo = (this.ctx.combo ?? 0) + 1;
     this.shot = { pose, base, t: 0, dur, hold };
     // Restart even if the same clip is already showing; blend quickly so the telegraph reads.
     this.switchTo(pose, SHOT_BLEND_SEC, true);

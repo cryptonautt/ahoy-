@@ -74,7 +74,7 @@ describe('poses', () => {
         if (flat && prev !== null) { expect(Math.abs(world - prev)).toBeLessThan(2e-3); planted++; }   // within 2 mm per 1/400 cycle
         prev = flat ? world : null;
       }
-      expect(planted).toBeGreaterThan(pose === 'walk' ? 80 : 20);
+      expect(planted).toBeGreaterThan(pose === 'walk' ? 80 : 10);   // a sprint spends less of the cycle on a flat foot
     }
   });
 });

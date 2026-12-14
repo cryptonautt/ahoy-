@@ -57,7 +57,7 @@ export class SwimmerFigure {
    * one he has at the helm) instead of his faction's crew model; remote players keep their faction look.
    */
   constructor(faction: FactionId, readonly look: number, readonly quality: Quality, readonly ownModel = false) {
-    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, ...(ownModel ? { referenceId: 'player-captain' as const, own: true } : {}) });
+    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, mocap: true, ...(ownModel ? { referenceId: 'player-captain' as const, own: true } : {}) });
     this.root.add(this.char.root);
   }
 

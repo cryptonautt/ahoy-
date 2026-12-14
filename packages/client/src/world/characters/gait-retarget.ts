@@ -66,7 +66,8 @@ const smooth = (x: number) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 
 /** Stride may stretch or shrink to this fraction of the natural stride, at (speed / natural speed)^exp. */
 const STRIDE_RULE: Record<GaitName, { exp: number; lo: number; hi: number }> = {
   walk: { exp: 0.55, lo: 0.55, hi: 1.4 },
-  run: { exp: 0.6, lo: 0.7, hi: 1.4 },
+  // lo keeps the run's shortest stride above the walk's longest (about 2.1 m), so the walk -> run cross-fade never shortens the stride
+  run: { exp: 0.6, lo: 0.85, hi: 1.4 },
 };
 /**
  * Ground distance per cycle (m) at a ground speed: the natural stride scaled by (speed / natural speed)^exp within the

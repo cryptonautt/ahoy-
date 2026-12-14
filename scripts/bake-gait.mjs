@@ -2,7 +2,8 @@
 // Offline gait baker (Node only, no dependencies). Reads two motion-capture clips and writes the retargeting tables
 //   packages/client/src/world/characters/gait-data.ts
 // Run from the repo root:   node scripts/bake-gait.mjs [--walk path/to/mr_man_walking.glb] [--run path/to/low_poly_pirate_rigged_model.glb] [--check]
-// Defaults: ./mr_man_walking.glb and ./low_poly_pirate_rigged_model.glb (git-excluded; the meshes are never copied).
+// Defaults: ./mr_man_walking.glb and ./Fast Run.fbx (a Mixamo download; a .glb run clip such as low_poly_pirate_rigged_model.glb also works).
+// The source files are git-excluded; only the motion tables are committed, the meshes are never copied.
 // It is deterministic (no clock, no randomness): the output header carries a fixed bake date, so running it twice gives
 // an identical file. `--check` re-bakes in memory and fails if the committed gait-data.ts differs.
 //
@@ -17,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FbxClip } from './lib/fbx-clip.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -25,7 +27,7 @@ const BAKE_DATE = '2026-12-12';
 const args = process.argv.slice(2);
 const argv = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const WALK_FILE = path.resolve(argv('--walk', path.join(ROOT, 'mr_man_walking.glb')));
-const RUN_FILE = path.resolve(argv('--run', path.join(ROOT, 'low_poly_pirate_rigged_model.glb')));
+const RUN_FILE = path.resolve(argv('--run', path.join(ROOT, 'Fast Run.fbx')));
 
 // ───────── tiny linear algebra (column-major 4x4 like glTF; vectors are [x,y,z]) ─────────
 const I4 = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -151,6 +153,12 @@ const RIGS = {
     L: { hip: /mixamorig:LeftUpLeg/, knee: /mixamorig:LeftLeg/, ankle: /mixamorig:LeftFoot/, toe: /mixamorig:LeftToeBase/, sh: /mixamorig:LeftArm/, el: /mixamorig:LeftForeArm/, wr: /mixamorig:LeftHand_/ },
     R: { hip: /mixamorig:RightUpLeg/, knee: /mixamorig:RightLeg/, ankle: /mixamorig:RightFoot/, toe: /mixamorig:RightToeBase/, sh: /mixamorig:RightArm/, el: /mixamorig:RightForeArm/, wr: /mixamorig:RightHand_/ },
   },
+  // Mixamo FBX downloads: exact bone names without the glTF colon / suffix.
+  mixamofbx: {
+    hips: /^mixamorigHips$/, chest: /^mixamorigSpine2$/, neck: /^mixamorigNeck$/, head: /^mixamorigHead$/,
+    L: { hip: /^mixamorigLeftUpLeg$/, knee: /^mixamorigLeftLeg$/, ankle: /^mixamorigLeftFoot$/, toe: /^mixamorigLeftToeBase$/, sh: /^mixamorigLeftArm$/, el: /^mixamorigLeftForeArm$/, wr: /^mixamorigLeftHand$/ },
+    R: { hip: /^mixamorigRightUpLeg$/, knee: /^mixamorigRightLeg$/, ankle: /^mixamorigRightFoot$/, toe: /^mixamorigRightToeBase$/, sh: /^mixamorigRightArm$/, el: /^mixamorigRightForeArm$/, wr: /^mixamorigRightHand$/ },
+  },
   pirate: {
     hips: /^spine_01/, chest: /^spine\.002_03|^chest_04/, neck: /^chest_04/, head: /^head_06/,
     L: { hip: /^thigh\.L/, knee: /^shin\.L/, ankle: /^foot\.L/, toe: /^toe\.L_0/, sh: /^upper_arm\.L/, el: /^forearm\.L/, wr: /^hand\.L/ },
@@ -198,7 +206,7 @@ function unwrapAng(a) { const o = [a[0]]; for (let i = 1; i < a.length; i++) { l
 // ───────── analysis ─────────
 const DENSE = 240;
 function analyse(file, rigName, N, label) {
-  const clip = new Clip(file), rig = RIGS[rigName];
+  const clip = file.endsWith('.fbx') ? new FbxClip(file) : new Clip(file), rig = RIGS[rigName];
   const { frames: F } = capture(clip, rig, DENSE);
   const T = clip.duration, dt = T / DENSE;
   // Leg length L: thigh + shin, averaged over time and legs.
@@ -353,9 +361,11 @@ function emit(tbl, name) {
 
 function build() {
   const walk = analyse(WALK_FILE, 'mixamo', 32, 'WALK: Mr Man Walking (Mixamo rig, 1.033 s loop)');
-  const run = analyse(RUN_FILE, 'pirate', 24, 'RUN: Low Poly Pirate Rigged Model (retargeted Mixamo run, 0.633 s loop)');
+  const runFbx = RUN_FILE.endsWith('.fbx');
+  const run = analyse(RUN_FILE, runFbx ? 'mixamofbx' : 'pirate', 24, runFbx ? `RUN: ${path.basename(RUN_FILE, '.fbx')} (Mixamo, loop of the downloaded clip)` : 'RUN: Low Poly Pirate Rigged Model (retargeted Mixamo run, 0.633 s loop)');
+  if (args.includes('--report')) for (const [n, t] of [['walk', walk], ['run', run]]) console.error(`${n}: duration ${t.duration.toFixed(3)} s, stride ${t.strideLL.toFixed(2)} L, legUnit ${t.legUnit.toFixed(1)}, speed ${t.speedLL.toFixed(2)} L/s, lean ${t.lean.toFixed(3)}, hipH ${t.hipHeightMean.toFixed(3)}`);
   const head = `// GENERATED FILE: do not edit by hand. Re-generate with:  node scripts/bake-gait.mjs   (from the repo root; needs the two
-// source GLBs next to the script's parent folder: mr_man_walking.glb and low_poly_pirate_rigged_model.glb, which are
+// source clips next to the script's parent folder: mr_man_walking.glb and Fast Run.fbx, which are
 // git-excluded and are never shipped. --check verifies this file is up to date.)
 //
 // Motion-reference tables for the walk and run cycles of every character (player, crews, villagers, enemies). Only the
@@ -363,8 +373,7 @@ function build() {
 // is stored or shipped. Baked ${BAKE_DATE} by scripts/bake-gait.mjs.
 //   WALK  'Mr Man Walking' by Instinto Ideal Studio, CC-BY-4.0
 //         https://sketchfab.com/3d-models/mr-man-walking-98ccac2b0e2845789b6f789978ca06ed
-//   RUN   'Low Poly Pirate Rigged Model' by prorookie123, CC-BY-4.0
-//         https://sketchfab.com/3d-models/low-poly-pirate-rigged-model-219521f67c1c42d0aa56349153ebbd2f
+//   RUN   'Fast Run' (Mixamo animation download; licence terms not recorded in the file, see /CREDITS.md)
 //   License text: https://creativecommons.org/licenses/by/4.0/  (credited in /CREDITS.md)
 //
 // Conventions (character frame: x = the character's left, y = up, z = forward; units = leg lengths L, hip joint to

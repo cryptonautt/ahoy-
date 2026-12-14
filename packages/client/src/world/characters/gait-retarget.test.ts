@@ -25,7 +25,7 @@ describe('gait-data tables', () => {
 
   it('uses the source cycle times', () => {
     expect(WALK_TABLE.duration).toBeCloseTo(1.033, 2);
-    expect(RUN_TABLE.duration).toBeCloseTo(0.633, 2);
+    expect(RUN_TABLE.duration).toBeCloseTo(0.533, 2);
   });
 
   it.each(KINDS)('%s: left / right symmetric (right = left shifted half a cycle, lateral axes mirrored)', (k) => {
@@ -47,7 +47,8 @@ describe('gait-data tables', () => {
     expect(planted).toBeGreaterThanOrEqual(k === 'walk' ? 10 : 3);
     expect(Math.abs(fz[0] - Math.max(...fz))).toBeLessThan(0.1);
     // Pelvis turns toward the swinging (right) leg at left strike: the left hip is forward so yaw < 0 (about +Y), the chest counter-rotates.
-    expect(t.ch.pyaw[0]).toBeLessThan(-0.03);
+    // (A sprint keeps the pelvis nearly square and does all the counter-twist in the chest, so only the walk pins the pelvis.)
+    if (k === 'walk') expect(t.ch.pyaw[0]).toBeLessThan(-0.03);
     expect(t.ch.cyaw[0]).toBeGreaterThan(0.03);
   });
 

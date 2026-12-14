@@ -9,12 +9,14 @@
 // Every clip is EXACTLY periodic in T with period POSE_LOOP[pose] (every oscillation is a whole number of cycles per
 // loop), so exported GLB loops are seamless. Irregular-looking motion comes from co-prime cycle counts within a loop.
 import * as THREE from 'three';
-import type { CharacterRole } from '@ahoy/shared';
+import { IMPACT_U, type CharacterRole } from '@ahoy/shared';
 import type { Pose } from './index';
 import { LEN, Y, type BuildDims } from './rig';
 import type { PropId } from './props';
 import { gaitPoseOut, runWeight, solveGait, type GaitDims } from './gait-retarget';
 import { RUN_ENTER, RUN_EXIT } from './locomotion';
+import { CLIPS } from './clip-data';
+import { applyClip, oneShotTime } from './clip-pose';
 
 export interface ArmSpec { ik: boolean; target: THREE.Vector3; pole: THREE.Vector3; upper: THREE.Euler; elbow: number; hand: THREE.Euler }
 export interface LegSpec { ik: boolean; target: THREE.Vector3; pole: THREE.Vector3; thigh: THREE.Euler; knee: number; /** Foot pitch vs flat (+ = toes down); null = follow shin. */ pitch: number | null }
@@ -64,6 +66,10 @@ export interface PoseCtx {
   /** A player's figure: the reference idle stances that hold weapons (twin cutlasses, daggers, harpoon, saber) are skipped,
    *  so a standing player never has a blade in hand. Weapons appear only through the draw / combat poses. */
   unarmedIdle?: boolean;
+  /** Players: idle, swimming, treading, sword slashes and the pistol shot play the motion-captured clips (clip-data.ts). */
+  mocap?: boolean;
+  /** Counts the sword swings played, so consecutive slashes alternate the outward and the inward cut. */
+  combo?: number;
 }
 
 // ───────── helpers ─────────
@@ -155,7 +161,7 @@ function weaponOf(ref: string | undefined): Weapon {
 /** Loop length (T units) of every clip. All periodic terms of a pose complete whole cycles in it. */
 export const POSE_LOOP: Record<Pose, number> = {
   idle: 12, helm: 12, cannons: 6.5, repair: 4, bail: 3.3, fishing: 11, trade: 12, wave: 4,
-  tread: 12, swim: 3, climb: 2.4, board: 12, work: 5, walk: 1.1,
+  tread: 12, swim: CLIPS.swim.duration, climb: 2.4, board: 12, work: 5, walk: 1.1,
   run: 0.68, attack: 3, hurt: 2.4, defeated: 6, cheer: 3, haul: 2.4,
   // Combat clips: 1 T unit = 1 s. A one-shot is driven with u = elapsed / duration, so these only set the loop used by
   // guard/aim holds; every clip starts and ends in the fight stance.
@@ -170,6 +176,7 @@ const breath = (w: number) => Math.sin(3 * w + 0.45 * Math.sin(3 * w));
 function idle(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { applyClip(P, d, 'idle', frac(T / POSE_LOOP.idle) * CLIPS.idle.duration); return; }
   const w = (TAU * T) / POSE_LOOP.idle, u = frac(T / POSE_LOOP.idle);
   const b = breath(w);
   // Weight shift: sits on one leg for a while, then the other (tanh plateaus, uneven by the 3rd harmonic).
@@ -507,6 +514,7 @@ function wave(P: PoseState, c: PoseCtx): void {
 function tread(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { applyClip(P, d, 'tread', T % CLIPS.tread.duration, { anchorY: -0.44 }); for (const [l] of P.legs) l.pitch = null; return; }
   const w = (TAU * T) / POSE_LOOP.tread;
   P.hipsPos.set(0, -0.44 + 0.05 * Math.sin(4 * w), 0);
   P.hips.x = 0.1; P.spine.x = 0.04;
@@ -527,6 +535,7 @@ function tread(P: PoseState, c: PoseCtx): void {
 function swim(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
+  if (c.mocap) { applyClip(P, d, 'swim', T % CLIPS.swim.duration, { anchorY: -0.12, anchorZ: -0.5 }); for (const [l] of P.legs) l.pitch = null; return; }
   const w = (TAU * T) / POSE_LOOP.swim, a = 2 * w;
   P.hipsPos.set(0, -0.12, -0.5);
   P.hips.set(1.36, 0.32 * Math.sin(a), 0);
@@ -896,7 +905,14 @@ function parry(P: PoseState, c: PoseCtx): void {
 }
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
-  const u = frac(c.T / POSE_LOOP.slash), k = spline(u, SLASH_KEYS, KV);
+  const u = frac(c.T / POSE_LOOP.slash);
+  if (c.mocap) {
+    // Motion-captured cut, alternating outward / inward; its blow is placed at the shared impact phase so the visible hit lands with the server's.
+    applyClip(P, d, (c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', oneShotTime((c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', u, IMPACT_U.slash), { prop: true });
+    weaponProp(P, c, 'cutlass');
+    return;
+  }
+  const k = spline(u, SLASH_KEYS, KV);
   fightFeet(P, d, 0.1 * k[6]);
   P.hipsPos.set(-0.02, Y.hips - 0.08, 0.03 + 0.2 * k[7]);
   P.hips.set(0.06, 0.22 + 0.3 * k[6], 0); P.spine.set(0.08 + 0.3 * k[7], 0.5 * k[6], 0); P.chest.set(0.05, 0.5 * k[6], 0);
@@ -929,8 +945,29 @@ function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
   weaponProp(P, c, 'pistol'); P.propDir.set(0, 0.02, 1).normalize(); P.propUp.set(0, 1, -0.02);
   P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3);
 }
-function aim(P: PoseState, c: PoseCtx): void { pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim))); }
+function aim(P: PoseState, c: PoseCtx): void {
+  if (c.mocap) {
+    // Held stance: the settled part of the shooting clip, breathing back and forth through a few frames of it (a smooth loop in POSE_LOOP.aim).
+    stand(P, c.d);
+    applyClip(P, c.d, 'shoot', 0.45 + 0.4 * (0.5 - 0.5 * Math.cos(TAU * frac(c.T / POSE_LOOP.aim))), { prop: true });
+    weaponProp(P, c, 'pistol');
+    return;
+  }
+  pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim)));
+}
 function shoot(P: PoseState, c: PoseCtx): void {
+  if (c.mocap) {
+    stand(P, c.d);
+    const u = frac(c.T / POSE_LOOP.shoot);
+    applyClip(P, c.d, 'shoot', oneShotTime('shoot', u, IMPACT_U.shoot), { prop: true });
+    weaponProp(P, c, 'pistol');
+    // The captured recoil is faint: add the snap of the muzzle and the shove of the body that the shot should have.
+    const kick = u < 0.1 ? ss(u / 0.1) : 1 - ss((u - 0.1) / 0.55);
+    for (const [a] of P.arms) { a.target.y += 0.07 * kick; a.target.z -= 0.09 * kick; }
+    P.propDir.y += 0.4 * kick; P.propDir.normalize();
+    P.spine.x -= 0.12 * kick; P.chest.x -= 0.06 * kick; P.hipsPos.z -= 0.05 * kick; P.head.x -= 0.08 * kick;
+    return;
+  }
   pistolStance(P, c, 0);
   const u = frac(c.T / POSE_LOOP.shoot);
   const kick = u < 0.1 ? ss(u / 0.1) : 1 - ss((u - 0.1) / 0.55); // snap up, settle back
