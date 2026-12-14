@@ -3,6 +3,10 @@
 // arena hazards (collapsing deck), group scaling. The server owns the state and validates all damage.
 
 import type { RewardBundle } from '../mod/contract.js';
+import { EMPRESS_ID, EMPRESS_NAME, WHISPER_ISLAND_ID } from '../whisper-lair.js';
+import { KILLER_CROC_ID, KILLER_CROC_NAME, HUSHWATER_ISLAND_ID } from '../hushwater-lair.js';
+import { KILLER_CROC_DOWN_FLAG } from '../combat/enemies.js';
+import { GORILLA_KING_ID, GORILLA_KING_NAME, SALTWICK_ISLAND_ID } from '../saltwick-pit.js';
 import { LOOT_BY_ID } from './items.js';
 
 export interface BossAttack {
@@ -15,8 +19,44 @@ export interface BossAttack {
   /** Seconds the boss is stunned/exposed afterwards: the fair damage window. */
   recover: number;
   cue: string;
+  /** Floor marks (world positions chosen at telegraph time) instead of a burst around the boss. `radius` is then the mark radius. */
+  marks?: {
+    /** 'lock' = one mark per nearest player (extras scatter near the first), 'ring' = a ring round one target player. */
+    kind: 'lock' | 'ring' | 'crack'; count: number;
+    /** Ring only: distance of the marks from the target (m). The ring's own centre is safe. */
+    ringRadius?: number;
+  };
+  /** Combo: when this attack's strike lands the boss goes straight into attack `chain` (its own telegraph, no recovery in between). */
+  chain?: string;
+  /** Mark attacks only: players hit are thrown this many metres away from the boss (the server moves them; see LairEncounter). */
+  knockback?: number;
+  /** Mark attacks only: a second burst of `radius` m round the LAST mark (a leaping slam's landing), `damage` to anyone inside it. */
+  landing?: { radius: number; damage: number };
 }
 export interface BossPhase { id: number; /** Enters when hp fraction <= this. */ below: number; attacks: string[]; cue: string }
+
+/** A floor position (world / interior metres) a boss attack lands on. */
+export interface BossMark { x: number; z: number }
+/** Everything the encounter needs about the boss's surroundings when it picks an attack. Optional: without it marks fall back to the centre. */
+export interface BossCtx {
+  /** Where the boss stands (arena centre). */ centre: BossMark;
+  /** Players the boss may target (already filtered to those in the fight). */ players: readonly BossMark[];
+  rng?: () => number;
+}
+/** Data shape of an island boss. BOSS_WRECK_CAPTAIN and BOSS_BLACKWING_EMPRESS both satisfy it. */
+export interface BossDef {
+  id: string; name: string; island: string; zone?: string;
+  hp: number; hpPerExtraPlayer: number; exposedMult: number;
+  intro: string; defeat: string;
+  attacks: Readonly<Record<string, BossAttack>>;
+  phases: readonly BossPhase[];
+  phaseStagger: number;
+  /** Optional eruption: when the fight wakes the boss is untargetable and silent for `sec` seconds (mode 'rising'), then roars (a 'phase' event with `roar`) and the fight begins. */
+  rise?: { sec: number; roar: string };
+  /** Optional hit radius (m) of a huge body: melee and shots reach him this far beyond his centre (default 0.4 / 2). */
+  bodyRadius?: number;
+  reward: { rewardId: string; lootTable: string; gold?: number; playerFlags: readonly string[]; worldFlags: readonly string[] };
+}
 
 export const BOSS_WRECK_CAPTAIN = {
   id: 'boss_wreck_captain',
@@ -46,6 +86,7 @@ export const BOSS_WRECK_CAPTAIN = {
   reward: {
     rewardId: 'boss:boss_wreck_captain',
     lootTable: 'boss.wreck_captain',
+    gold: 250,
     /** Per player (LandProgress.flags): Tier IV forge gates + captain down. */
     playerFlags: ['flag_wreck_captain_down', 'flag_forge_dagger_t4', 'flag_forge_cutlass_t4', 'flag_forge_deagle_t4'],
     /** Island-wide (LandStore.setWorldFlag): the forge ridge gate and wreck vault open for everyone. */
@@ -53,25 +94,76 @@ export const BOSS_WRECK_CAPTAIN = {
   },
 } as const;
 
-export type BossMode = 'idle' | 'telegraph' | 'strike' | 'recover' | 'stagger' | 'dead';
+export type BossMode = 'rising' | 'idle' | 'telegraph' | 'strike' | 'recover' | 'stagger' | 'dead';
 export interface BossState {
   hp: number; maxHp: number; phase: number; mode: BossMode; t: number; attack: string | null; pick: number;
+  /** The floor marks of the attack being telegraphed / struck (mark attacks only). */
+  marks?: BossMark[];
 }
 export type BossEvent =
-  | { t: 'telegraph'; attack: string; cue: string; seconds: number; radius: number }
-  | { t: 'strike'; attack: string; radius: number; damage: number }
+  | { t: 'telegraph'; attack: string; cue: string; seconds: number; radius: number; marks?: BossMark[]; rMark?: number; /** Attacks with a landing burst: where and how big. */ landing?: { x: number; z: number; radius: number }; /** Second half of a combo: follows the previous strike without a pause. */ chained?: boolean }
+  | { t: 'strike'; attack: string; radius: number; damage: number; marks?: BossMark[]; rMark?: number; /** Players hit are thrown this far (m) away from the boss. */ knock?: number; /** Second burst round the last mark. */ landing?: { x: number; z: number; radius: number; damage: number } }
   | { t: 'phase'; phase: number; cue: string }
   | { t: 'defeated'; text: string };
 
-export function createBoss(players: number): BossState {
-  const maxHp = Math.round(BOSS_WRECK_CAPTAIN.hp * (1 + BOSS_WRECK_CAPTAIN.hpPerExtraPlayer * Math.max(0, players - 1)));
+export function createBoss(players: number, def: BossDef = BOSS_WRECK_CAPTAIN): BossState {
+  const maxHp = Math.round(def.hp * (1 + def.hpPerExtraPlayer * Math.max(0, players - 1)));
+  if (def.rise) return { hp: maxHp, maxHp, phase: 1, mode: 'rising', t: def.rise.sec, attack: null, pick: 0 };
   return { hp: maxHp, maxHp, phase: 1, mode: 'idle', t: 1.5, attack: null, pick: 0 };
 }
 
-const phaseFor = (frac: number): BossPhase => [...BOSS_WRECK_CAPTAIN.phases].reverse().find(p => frac <= p.below) ?? BOSS_WRECK_CAPTAIN.phases[0];
+const phaseFor = (frac: number, def: BossDef = BOSS_WRECK_CAPTAIN): BossPhase => [...def.phases].reverse().find(p => frac <= p.below) ?? def.phases[0];
+
+/** Pick the floor marks of a mark attack from the live player positions (nearest first). Pure; `ctx.rng` makes the scatter reproducible. */
+export function pickMarks(a: BossAttack, ctx: BossCtx | undefined, pick: number): BossMark[] {
+  const cfg = a.marks!;
+  const c = ctx?.centre ?? { x: 0, z: 0 };
+  let k = pick * 7 + 1;
+  const rng = ctx?.rng ?? (() => { k = (k * 1664525 + 1013904223) >>> 0; return k / 4294967296; });
+  const near = [...(ctx?.players ?? [])].sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z));
+  if (cfg.kind === 'lock') {
+    const out: BossMark[] = [];
+    for (let i = 0; i < cfg.count; i++) {
+      const p = near[i];
+      if (p) { out.push({ x: p.x, z: p.z }); continue; }
+      // Fewer players than orbs: the spare orbs fall in a loose ring round the first player (or the centre), never on top of them.
+      const base = near[0] ?? c, ang = rng() * Math.PI * 2, d = 2.6 + rng() * 2;
+      out.push({ x: base.x + Math.sin(ang) * d, z: base.z + Math.cos(ang) * d });
+    }
+    return out;
+  }
+  if (cfg.kind === 'crack') {
+    // Cracks run from the boss across the floor to the nearest players (at most two lines), their marks evenly spaced and the last one
+    // on the player's spot at telegraph time. Nobody nearby: one crack in a random direction, 3.5 m between marks.
+    const lines = Math.max(1, Math.min(near.length, 2, cfg.count));
+    const out: BossMark[] = [];
+    for (let l = 0; l < lines; l++) {
+      const n = Math.floor(cfg.count / lines) + (l < cfg.count % lines ? 1 : 0);
+      const p = near[l];
+      const dx = p ? p.x - c.x : 0, dz = p ? p.z - c.z : 0;
+      const d = p ? Math.hypot(dx, dz) : 3.5 * n;
+      const ang = p && d > 0.001 ? Math.atan2(dx, dz) : rng() * Math.PI * 2;
+      for (let i = 1; i <= n; i++) out.push({ x: c.x + Math.sin(ang) * d * (i / n), z: c.z + Math.cos(ang) * d * (i / n) });
+    }
+    return out;
+  }
+  const t = near.length ? near[Math.floor(rng() * near.length) % near.length] : c;
+  const a0 = rng() * Math.PI * 2, rr = cfg.ringRadius ?? 3.5;
+  return Array.from({ length: cfg.count }, (_, i) => ({ x: t.x + Math.sin(a0 + (i / cfg.count) * Math.PI * 2) * rr, z: t.z + Math.cos(a0 + (i / cfg.count) * Math.PI * 2) * rr }));
+}
+
+/** The landing burst of a mark attack (round the last mark) for its telegraph / strike event, or nothing. */
+function landingTel(a: BossAttack, marks: BossMark[]): { landing?: { x: number; z: number; radius: number } } {
+  const last = marks[marks.length - 1];
+  return a.landing && last ? { landing: { x: last.x, z: last.z, radius: a.landing.radius } } : {};
+}
+function landingHit(a: BossAttack, marks: BossMark[]): { landing?: { x: number; z: number; radius: number; damage: number } } {
+  const last = marks[marks.length - 1];
+  return a.landing && last ? { landing: { x: last.x, z: last.z, radius: a.landing.radius, damage: a.landing.damage } } : {};
+}
 
 /** Advance the encounter by dt seconds. Returns the new state (never mutates) and the events to broadcast. */
-export function stepBoss(s: BossState, dt: number): { state: BossState; events: BossEvent[] } {
+export function stepBoss(s: BossState, dt: number, def: BossDef = BOSS_WRECK_CAPTAIN, ctx?: BossCtx): { state: BossState; events: BossEvent[] } {
   const st = { ...s };
   const events: BossEvent[] = [];
   if (st.mode === 'dead') return { state: st, events };
@@ -81,22 +173,43 @@ export function stepBoss(s: BossState, dt: number): { state: BossState; events: 
   while (st.t <= 0 && guard-- > 0) {
     const carry = st.t;
     switch (st.mode) {
+      case 'rising': {
+        // The eruption is over: he roars (a 'phase' event carrying the roar text) and the fight starts after a short breath.
+        st.mode = 'idle'; st.t = carry + 0.8;
+        events.push({ t: 'phase', phase: st.phase, cue: def.rise?.roar ?? def.phases[0].cue });
+        break;
+      }
       case 'idle': case 'stagger': {
-        const ph = BOSS_WRECK_CAPTAIN.phases.find(p => p.id === st.phase)!;
+        const ph = def.phases.find(p => p.id === st.phase)!;
         const id = ph.attacks[st.pick % ph.attacks.length];
         st.pick++;
-        const a = BOSS_WRECK_CAPTAIN.attacks[id];
+        const a = def.attacks[id];
         st.mode = 'telegraph'; st.attack = id; st.t = carry + a.telegraph;
-        events.push({ t: 'telegraph', attack: id, cue: a.cue, seconds: a.telegraph, radius: a.radius });
+        if (a.marks) {
+          st.marks = pickMarks(a, ctx, st.pick);
+          events.push({ t: 'telegraph', attack: id, cue: a.cue, seconds: a.telegraph, radius: a.radius, marks: st.marks, rMark: a.radius, ...landingTel(a, st.marks) });
+        } else events.push({ t: 'telegraph', attack: id, cue: a.cue, seconds: a.telegraph, radius: a.radius });
         break;
       }
       case 'telegraph': {
-        const a = BOSS_WRECK_CAPTAIN.attacks[st.attack!];
+        const a = def.attacks[st.attack!];
         st.mode = 'strike'; st.t = carry + 0.15;
-        events.push({ t: 'strike', attack: a.id, radius: a.radius, damage: a.damage });
+        if (a.marks && st.marks) events.push({ t: 'strike', attack: a.id, radius: a.radius, damage: a.damage, marks: st.marks, rMark: a.radius, ...(a.knockback ? { knock: a.knockback } : {}), ...landingHit(a, st.marks) });
+        else events.push({ t: 'strike', attack: a.id, radius: a.radius, damage: a.damage, ...(a.knockback ? { knock: a.knockback } : {}) });
         break;
       }
-      case 'strike': { const a = BOSS_WRECK_CAPTAIN.attacks[st.attack!]; st.mode = 'recover'; st.t = carry + a.recover; break; }
+      case 'strike': {
+        const a = def.attacks[st.attack!];
+        delete st.marks;
+        const nx = a.chain ? def.attacks[a.chain] : undefined;
+        if (nx) {
+          // Combo: the next swing starts at once, with its own full telegraph.
+          st.mode = 'telegraph'; st.attack = nx.id; st.t = carry + nx.telegraph; st.pick++;
+          if (nx.marks) { st.marks = pickMarks(nx, ctx, st.pick); events.push({ t: 'telegraph', attack: nx.id, cue: nx.cue, seconds: nx.telegraph, radius: nx.radius, marks: st.marks, rMark: nx.radius, ...landingTel(nx, st.marks), chained: true }); }
+          else events.push({ t: 'telegraph', attack: nx.id, cue: nx.cue, seconds: nx.telegraph, radius: nx.radius, chained: true });
+        } else { st.mode = 'recover'; st.t = carry + a.recover; }
+        break;
+      }
       case 'recover': st.mode = 'idle'; st.attack = null; st.t = carry + 0.6; break;
     }
   }
@@ -104,36 +217,187 @@ export function stepBoss(s: BossState, dt: number): { state: BossState; events: 
 }
 
 /** Apply player damage. Exposed (recovering/staggered) bosses take bonus damage; telegraphing bosses take it normally. */
-export function damageBoss(s: BossState, amount: number): { state: BossState; events: BossEvent[]; dealt: number } {
-  if (s.mode === 'dead' || amount <= 0) return { state: s, events: [], dealt: 0 };
-  const mult = s.mode === 'recover' || s.mode === 'stagger' ? BOSS_WRECK_CAPTAIN.exposedMult : 1;
+export function damageBoss(s: BossState, amount: number, def: BossDef = BOSS_WRECK_CAPTAIN): { state: BossState; events: BossEvent[]; dealt: number } {
+  if (s.mode === 'dead' || s.mode === 'rising' || amount <= 0) return { state: s, events: [], dealt: 0 };   // still breaking out of the ground: untouchable
+  const mult = s.mode === 'recover' || s.mode === 'stagger' ? def.exposedMult : 1;
   const dealt = Math.min(s.hp, Math.round(amount * mult));
   const st = { ...s, hp: s.hp - dealt };
   const events: BossEvent[] = [];
-  if (st.hp <= 0) { st.mode = 'dead'; st.attack = null; events.push({ t: 'defeated', text: BOSS_WRECK_CAPTAIN.defeat }); return { state: st, events, dealt }; }
-  const ph = phaseFor(st.hp / st.maxHp);
+  if (st.hp <= 0) { st.mode = 'dead'; st.attack = null; events.push({ t: 'defeated', text: def.defeat }); return { state: st, events, dealt }; }
+  const ph = phaseFor(st.hp / st.maxHp, def);
   if (ph.id > st.phase) {
-    st.phase = ph.id; st.mode = 'stagger'; st.attack = null; st.t = BOSS_WRECK_CAPTAIN.phaseStagger;
+    st.phase = ph.id; st.mode = 'stagger'; st.attack = null; st.t = def.phaseStagger; delete st.marks;
     events.push({ t: 'phase', phase: ph.id, cue: ph.cue });
   }
   return { state: st, events, dealt };
 }
 
-export function validateBossData(): string[] {
+/** Problems with a boss's data (empty = fair and valid). No argument: every boss in BOSSES. */
+export function validateBossData(defs: readonly BossDef[] = BOSSES): string[] {
   const e: string[] = [];
-  const B = BOSS_WRECK_CAPTAIN;
-  for (const p of B.phases) for (const a of p.attacks) if (!B.attacks[a]) e.push(`phase ${p.id}: unknown attack ${a}`);
-  for (const a of Object.values(B.attacks)) {
-    if (a.telegraph < 0.6) e.push(`${a.id}: telegraph too short to read (<0.6s)`);
-    if (a.recover < 1) e.push(`${a.id}: no fair damage window`);
+  for (const B of defs) {
+    for (const p of B.phases) for (const a of p.attacks) if (!B.attacks[a]) e.push(`${B.id} phase ${p.id}: unknown attack ${a}`);
+    for (const a of Object.values(B.attacks)) {
+      if (a.telegraph < 0.6) e.push(`${a.id}: telegraph too short to read (<0.6s)`);
+      if (a.recover < 1) e.push(`${a.id}: no fair damage window`);
+      if (a.marks && (a.marks.count < 1 || a.radius <= 0)) e.push(`${a.id}: mark attack needs count >= 1 and a mark radius`);
+      if (a.chain && (!B.attacks[a.chain] || B.attacks[a.chain]!.chain)) e.push(`${a.id}: chain must name an attack that does not chain on`);
+      if (a.landing && (!a.marks || a.landing.radius <= 0)) e.push(`${a.id}: a landing burst needs a mark attack and a radius`);
+      if (a.marks?.kind === 'ring' && (a.marks.ringRadius ?? 0) <= a.radius * 0.5) e.push(`${a.id}: ring too tight to have a safe centre`);
+    }
+    if (B.rise && !(B.rise.sec >= 1)) e.push(`${B.id}: rise needs sec >= 1`);
+    for (let i = 1; i < B.phases.length; i++) if (B.phases[i].below >= B.phases[i - 1].below) e.push(`${B.id}: phases must descend`);
+    if (!LOOT_BY_ID.has(B.reward.lootTable)) e.push(`${B.id}: unknown loot table ${B.reward.lootTable}`);
   }
-  for (let i = 1; i < B.phases.length; i++) if (B.phases[i].below >= B.phases[i - 1].below) e.push('phases must descend');
   return e;
 }
 
 /** The ONLY place boss rewards are defined. The server grants it once per player via LandStore.grant(playerId, reward.rewardId, bundle)
  *  and sets `reward.worldFlags` with LandStore.setWorldFlag. The random part of the loot table is rolled on top (rollLoot). */
-export function bossRewardBundle(): RewardBundle {
-  const t = LOOT_BY_ID.get(BOSS_WRECK_CAPTAIN.reward.lootTable);
-  return { gold: 250, items: (t?.guaranteed ?? []).map(g => ({ ...g })), flags: [...BOSS_WRECK_CAPTAIN.reward.playerFlags] };
+export function bossRewardBundle(def: BossDef = BOSS_WRECK_CAPTAIN): RewardBundle {
+  const t = LOOT_BY_ID.get(def.reward.lootTable);
+  return { gold: def.reward.gold ?? 0, items: (t?.guaranteed ?? []).map(g => ({ ...g })), flags: [...def.reward.playerFlags] };
 }
+
+// ═════════════════════════════ The Blackwing Empress (Whisper Steps, preview build) ═════════════════════════════
+// CONTRACT FOR THE CLIENT. She fights only for players inside the summit altar cave (whisper-lair.ts: ALTAR_CAVE_ID, centre of the
+// arena = altarArena()). She is announced and driven entirely by `isl_boss` messages (boss: EMPRESS_ID, hp, maxHp, phase 1..3,
+// x/z = her position in interior metres, event). event.attack is one of:
+//   'intro'        telegraph only, seconds 2, radius 0: she rises and starts to float. No marks.
+//   'light_orbs'   telegraph then strike. event.marks = 3 floor positions locked on the nearest players when the telegraph began; each
+//                  mark has radius event.rMark (2.2 m). The strike (>= 1.1 s later) hurts players standing within rMark of any mark.
+//   'light_volley' phase 2+. event.marks = 6 positions on a ring (radius 3.5 m) round one player, rMark 2 m: the ring's own centre is safe.
+//   'radiant_nova' phase 3. No marks: a burst of event.radius (7 m) around HER, telegraph 1.8 s. The long recovery after it is the window.
+// Every telegraph carries its warning time in `seconds`, then a `strike` event with the same attack/marks arrives. Marks never move
+// between telegraph and strike. Phase changes arrive as event.t 'phase' (she staggers 2 s), death as event.t 'defeated'.
+// Players take the strike damage on the server; the client only draws the glowing marks / ring / burst from this data.
+export const BOSS_BLACKWING_EMPRESS = {
+  id: EMPRESS_ID,
+  name: EMPRESS_NAME,
+  island: WHISPER_ISLAND_ID,
+  /** Preview-build health (a few minutes with starter gear). Raise for hard mode. */
+  hp: 360,
+  hpPerExtraPlayer: 0.6,
+  exposedMult: 1.5,
+  intro: 'The Blackwing Empress lifts from her broken altar and the cave fills with a cold glow.',
+  defeat: 'The Empress unravels into pale light. The whispering stops.',
+  attacks: {
+    light_orbs: { id: 'light_orbs', telegraph: 1.1, radius: 2.2, damage: 9, recover: 1.5, cue: 'Glowing orbs fix on you: move off the marks.', marks: { kind: 'lock', count: 3 } },
+    light_volley: { id: 'light_volley', telegraph: 1.3, radius: 2, damage: 8, recover: 1.4, cue: 'A ring of light closes round her target: stand in the middle.', marks: { kind: 'ring', count: 6, ringRadius: 3.5 } },
+    radiant_nova: { id: 'radiant_nova', telegraph: 1.8, radius: 7, damage: 12, recover: 2.6, cue: 'She gathers all her light: get away from her.' },
+  } as Record<string, BossAttack>,
+  phases: [
+    { id: 1, below: 1, attacks: ['light_orbs'], cue: 'Phase 1: the Empress casts orbs of light.' },
+    { id: 2, below: 0.66, attacks: ['light_orbs', 'light_volley'], cue: 'Phase 2: rings of light.' },
+    { id: 3, below: 0.33, attacks: ['light_volley', 'light_orbs', 'radiant_nova'], cue: 'Phase 3: she pours out all her light.' },
+  ] as BossPhase[],
+  phaseStagger: 2,
+  reward: {
+    rewardId: `boss:${EMPRESS_ID}`,
+    lootTable: 'boss.blackwing_empress',
+    gold: 300,
+    playerFlags: ['flag_empress_down'],
+    worldFlags: ['flag_empress_down'],
+  },
+} as const;
+
+// ═════════════════════════════ Gorgath, the Killer Croc (Hushwater, the waterfall cave) ═════════════════════════════
+// CONTRACT FOR THE CLIENT. He fights only for players inside 'sleepers_isle.echo_hollow' (hushwater-lair.ts: echoArena(), 34 m arena) and within
+// the arena radius + 3 m. Announced and driven by `isl_boss` messages (boss: KILLER_CROC_ID, hp, maxHp, phase 1..3, x/z = his position =
+// the arena centre, interior metres, event). He is an upright brute fighting with his ARMS; strikes are bursts of `radius` metres round HIM
+// (no occlusion) except the earthshaker, whose marks are floor positions. event.attack is one of:
+//   'intro'            telegraph only, seconds 2, radius 0: he rises from the water and roars.
+//   'overhead_slam'    telegraph 1.3 s, strike radius 5, damage 16. Both fists hammer the floor: step well back.
+//   'sweeping_haymaker' telegraph 1.1 s, radius 6.5, damage 14: one huge spinning arm sweep: only the far side of the arena is safe.
+//   'backhand'         telegraph 0.9 s, radius 4.5, damage 9, CHAINS into 'overhead_slam' (a second telegraph event with chained: true, 1.3 s).
+//   'earthshaker'      phase 2+. telegraph 1.2 s. event.marks = 4 crack marks (rMark 2.2, damage 11) evenly spaced from him to the nearest
+//                      player(s) (<= 2 lines, last mark on the player's spot at telegraph time). Marks never move between telegraph and strike.
+//   'frenzy_slam'      phase 3, telegraph 0.9 s, radius 5.4, damage 19, CHAINS into 'frenzy_sweep' (telegraph 0.9 s, radius 6.8, damage 16).
+// Phase changes arrive as event.t 'phase' (he roars and staggers phaseStagger = 2.5 s), death as event.t 'defeated'.
+export const BOSS_KILLER_CROC = {
+  id: KILLER_CROC_ID,
+  name: KILLER_CROC_NAME,
+  island: HUSHWATER_ISLAND_ID,
+  zone: 'sleepers_echo_hollow',
+  hp: 700,
+  hpPerExtraPlayer: 0.6,
+  exposedMult: 1.5,
+  intro: 'The pool behind the falls breaks open. Gorgath rises on two legs, scarred and enormous, and pounds his chest until the cavern rings.',
+  defeat: 'Gorgath topples into the shallows. The echoes die away, and for the first time the falls sound like only water.',
+  attacks: {
+    overhead_slam: { id: 'overhead_slam', telegraph: 1.3, radius: 5, damage: 16, recover: 1.8, cue: 'He locks his fists overhead: get away from him.' },
+    sweeping_haymaker: { id: 'sweeping_haymaker', telegraph: 1.1, radius: 6.5, damage: 14, recover: 1.6, cue: 'He winds a huge arm back for a sweep: get out of its reach.' },
+    backhand: { id: 'backhand', telegraph: 0.9, radius: 4.5, damage: 9, recover: 1.2, cue: 'A backhand, and his fists are already rising: keep moving.', chain: 'overhead_slam' },
+    earthshaker: { id: 'earthshaker', telegraph: 1.2, radius: 2.2, damage: 11, recover: 1.8, cue: 'He pounds the floor: cracks race toward you, step aside.', marks: { kind: 'crack', count: 4 } },
+    frenzy_slam: { id: 'frenzy_slam', telegraph: 0.9, radius: 5.4, damage: 19, recover: 1.2, cue: 'Enraged: a slam, and another swing right behind it.', chain: 'frenzy_sweep' },
+    frenzy_sweep: { id: 'frenzy_sweep', telegraph: 0.9, radius: 6.8, damage: 16, recover: 1.5, cue: 'The second swing: a wide sweep, get clear.' },
+  } as Record<string, BossAttack>,
+  phases: [
+    { id: 1, below: 1, attacks: ['overhead_slam', 'sweeping_haymaker', 'backhand'], cue: 'Phase 1: Gorgath fights with his fists.' },
+    { id: 2, below: 0.65, attacks: ['sweeping_haymaker', 'earthshaker', 'backhand', 'overhead_slam'], cue: 'Phase 2: he pounds the floor and cracks it open.' },
+    { id: 3, below: 0.3, attacks: ['frenzy_slam', 'earthshaker', 'frenzy_sweep', 'backhand'], cue: 'Phase 3: Gorgath roars, enraged: faster, harder, and the blows come in pairs.' },
+  ] as BossPhase[],
+  phaseStagger: 2.5,
+  reward: {
+    rewardId: `boss:${KILLER_CROC_ID}`,
+    lootTable: 'boss.killer_croc',
+    gold: 400,
+    playerFlags: [KILLER_CROC_DOWN_FLAG],
+    /** Island-wide: also stops the cave guards from respawning (server combat `noRespawnFlag`). */
+    worldFlags: [KILLER_CROC_DOWN_FLAG],
+  },
+} as const;
+
+// ═════════════════════════════ Gorrak, the Mound King (Saltwick, the pit) ═════════════════════════════
+// CONTRACT FOR THE CLIENT. He lies buried under the mound at the centre of Saltwick's pit (saltwick-pit.ts: saltwickPit().mound, arena r 22 m, the ring
+// of standing stones round it). The fight wakes when a player walks inside the pit ring (island ground, not a cave) and resets 20 s after nobody is inside;
+// once beaten (world flag flag_gorilla_king_down) he stays down. Announced and driven by `isl_boss` messages (boss: GORILLA_KING_ID, hp, maxHp, phase 1..3,
+// x/z = the mound centre, WORLD metres). He is enormous (client scale ~5.5 m); the mound collision keeps players >= 5.1 m from his centre, so his burst
+// radii and the hit radius (`bodyRadius` 5.2) include his body. event.attack is one of:
+//   'intro'         telegraph only, seconds 7, radius 0: the ERUPTION. Ground shaking, he breaks out of the mound gradually. He is untargetable and does
+//                   not attack until it ends; then a 'phase' event (phase 1, cue = rise.roar) arrives: he roars, and the first attack follows ~0.8 s later.
+//   'ground_pound'  telegraph 1.3 s, burst radius 8 round HIM, damage 12: a double fist slam.
+//   'swipe'         telegraph 1.0 s, burst radius 9.5 round him, damage 11, knock 3 m: a wide backhand.
+//   'seize'         telegraph 1.2 s. event.marks = 1 mark (rMark 2.4) locked on the nearest player's spot. At the strike anyone inside is grabbed:
+//                   damage 10 and thrown 6 m away from him (strike event.knock = 6; the server moves the player, the client plays the fling).
+//   'boulder_hurl'  phase 2+. telegraph 1.4 s. event.marks = 2 (rMark 2.6) on the two nearest players, damage 13: he rips a boulder from the ground.
+//   'rampage'       phase 3. telegraph 1.5 s. event.marks = 2 (rMark 2.6, damage 14) + event.landing {x,z,radius 5} round the LAST mark (a leaping slam;
+//                   strike event.landing adds damage 12), CHAINS into 'ground_pound' (a second telegraph with chained: true).
+// Phase changes arrive as event.t 'phase' (he rears up and pounds his chest: staggered phaseStagger = 2.5 s, takes 1.5x), death as event.t 'defeated'.
+export const BOSS_GORILLA_KING = {
+  id: GORILLA_KING_ID,
+  name: GORILLA_KING_NAME,
+  island: SALTWICK_ISLAND_ID,
+  /** Preview-build health (gentle). Raise for hard mode. */
+  hp: 600,
+  hpPerExtraPlayer: 0.6,
+  exposedMult: 1.5,
+  intro: 'The ground shakes. The mound splits, and an arm the size of a mast claws out of the earth: Gorrak, the Mound King, is waking.',
+  defeat: 'Gorrak sways, falls to his knees, and the mound takes him back. The stones stop humming.',
+  attacks: {
+    ground_pound: { id: 'ground_pound', telegraph: 1.3, radius: 8, damage: 12, recover: 1.8, cue: 'He raises both fists: get clear of him.' },
+    swipe: { id: 'swipe', telegraph: 1.0, radius: 9.5, damage: 11, recover: 1.6, knockback: 3, cue: 'A huge arm draws back for a backhand: back away.' },
+    seize: { id: 'seize', telegraph: 1.2, radius: 2.4, damage: 10, recover: 2.0, knockback: 6, cue: 'His hand reaches for you: step out of the shadow.', marks: { kind: 'lock', count: 1 } },
+    boulder_hurl: { id: 'boulder_hurl', telegraph: 1.4, radius: 2.6, damage: 13, recover: 2.0, cue: 'He tears a boulder from the ground: watch the marks.', marks: { kind: 'lock', count: 2 } },
+    rampage: { id: 'rampage', telegraph: 1.5, radius: 2.6, damage: 14, recover: 2.2, cue: 'He leaps: get off the marks and away from where he lands.', marks: { kind: 'lock', count: 2 }, landing: { radius: 5, damage: 12 }, chain: 'ground_pound' },
+  } as Record<string, BossAttack>,
+  phases: [
+    { id: 1, below: 1, attacks: ['ground_pound', 'seize', 'swipe'], cue: 'Phase 1: Gorrak fights with his fists and grabs.' },
+    { id: 2, below: 0.65, attacks: ['swipe', 'boulder_hurl', 'seize', 'ground_pound'], cue: 'Phase 2: he tears boulders from the earth.' },
+    { id: 3, below: 0.3, attacks: ['rampage', 'boulder_hurl', 'seize', 'swipe'], cue: 'Phase 3: Gorrak is in a rage: he leaps, and the blows come in pairs.' },
+  ] as BossPhase[],
+  phaseStagger: 2.5,
+  rise: { sec: 7, roar: 'Gorrak tears free of the mound and roars: the whole pit shakes.' },
+  bodyRadius: 5.2,
+  reward: {
+    rewardId: `boss:${GORILLA_KING_ID}`,
+    lootTable: 'boss.gorilla_king',
+    gold: 350,
+    playerFlags: ['flag_gorilla_king_down'],
+    /** Island-wide: he stays down for good (LairOptions.stayDown). */
+    worldFlags: ['flag_gorilla_king_down'],
+  },
+} as const;
+
+export const BOSSES: readonly BossDef[] = [BOSS_WRECK_CAPTAIN, BOSS_BLACKWING_EMPRESS, BOSS_KILLER_CROC, BOSS_GORILLA_KING];
+export const bossById = (id: string): BossDef | undefined => BOSSES.find(b => b.id === id);

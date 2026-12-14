@@ -1,3 +1,5 @@
+// NOTE: the live chimpanzees/gorillas are now server enemies drawn by primate-figure.ts (this file's PrimateRig body). The autonomous
+// island add-on below is switched off (AUTONOMOUS_PRIMATES) so there are no doubles; what follows describes that old client-only troop.
 // Chimpanzees and gorillas on Saltwick (`saltborn_cay`): a purely visual island add-on (island-extras.ts). They roam in two small groups,
 // rest, forage, run in short bursts when startled or at play, and look at the player; they NEVER attack, chase, damage or collide with
 // the player and are not fauna as far as spotting, quests or the server go (same rules as the roaming tigers). See primate-plan.ts.
@@ -226,7 +228,7 @@ export class PrimateRig {
   readonly scale: number;
   /** True when the model comes from a real gorilla.glb. */
   readonly fromGlb: boolean;
-  private material: THREE.MeshStandardMaterial;
+  readonly material: THREE.MeshStandardMaterial;
   private skeleton: THREE.Skeleton;
   private disposed = false;
 
@@ -293,9 +295,15 @@ export interface PrimateView extends IslandExtra {
   load(): Promise<void>;
 }
 
-/** The primates of one island; null for every island but Saltwick. `asset` is injectable (tests, preview). */
-export function buildPrimateView(def: IslandDef, quality: Quality, asset?: Promise<PrimateAsset | null>): PrimateView | null {
-  if (!isPrimateIsland(def)) return null;
+/**
+ * The server now simulates the chimpanzees, gorillas and silverbacks (combat enemies drawn by primate-figure.ts), so the island add-on no
+ * longer mounts its own client-only troops (they would be doubles). The autonomous troop stays available for the preview and the tests
+ * with `autonomous = true`.
+ */
+export const AUTONOMOUS_PRIMATES = false;
+/** The autonomous (client-only) primates of one island; null unless `autonomous` (the default is AUTONOMOUS_PRIMATES = false). `asset` is injectable (tests, preview). */
+export function buildPrimateView(def: IslandDef, quality: Quality, asset?: Promise<PrimateAsset | null>, autonomous: boolean = AUTONOMOUS_PRIMATES): PrimateView | null {
+  if (!autonomous || !isPrimateIsland(def)) return null;
   const group = new THREE.Group();
   group.name = 'primates';
   const roamers: Roamer[] = [];

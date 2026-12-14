@@ -14,17 +14,18 @@ import { groundY, hash as ihash, islandLayout, islandRel, shoreRadius, type Isla
 import type { Quality } from '../state/store';
 
 export interface WraithTier { count: number; near: number; detail: 0 | 1 | 2; range: number; minDist: number }
+// Counts were 6 / 18 / 32 before the real (server) ghosts of Whisper Steps joined them; these ambient ones now keep the island haunted without doubling the crowd.
 export const WRAITH_TIERS: Record<Quality, WraithTier> = {
-  low: { count: 6, near: 1, detail: 0, range: 60, minDist: 22 },
-  medium: { count: 18, near: 3, detail: 1, range: 80, minDist: 18 },
-  high: { count: 32, near: 5, detail: 2, range: 120, minDist: 14 },
+  low: { count: 4, near: 1, detail: 0, range: 60, minDist: 22 },
+  medium: { count: 12, near: 3, detail: 1, range: 80, minDist: 18 },
+  high: { count: 20, near: 5, detail: 2, range: 120, minDist: 14 },
 };
 /** Triangle budget of one wraith per detail level. */
 export const WRAITH_TRI_BUDGET = [900, 2500, 6000] as const;
 
 /** Wraiths never come closer than this (m) to the pier or the landing point, and neither do their drift loops. */
 export const LANDING_CLEARANCE = 10;
-const MODEL_HEIGHT = 2.2;
+export const MODEL_HEIGHT = 2.2;
 
 const clamp = (x: number, a: number, b: number): number => (x < a ? a : x > b ? b : x);
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -379,14 +380,14 @@ export function wraithGeometry(detail: 0 | 1 | 2): THREE.BufferGeometry {
 
 // ───────────────────────── Shaders ─────────────────────────
 
-const VERT = /* glsl */ `
+export const VERT = /* glsl */ `
 attribute vec4 aData;   // part, sway (0..1 along a strip; fingertip glow for bones), random id, arm side (-1/0/1)
 attribute vec3 aAttach; // where a sleeve strip hangs from (pre-pose)
 attribute vec4 aInstA;  // phase, tint, fade, 0
 attribute vec4 aPose;   // left pitch, left roll, right pitch, right roll
 attribute vec4 aWind;   // relative wind in the wraith frame (x, z), gust, vertical bob speed
 uniform float uTime;
-varying vec3 vN; varying vec3 vWP; varying vec4 vData; varying vec3 vInst; varying float vSide;
+varying vec3 vN; varying vec3 vWP; varying vec4 vData; varying vec3 vInst; varying float vSide; varying float vFlash;
 #include <fog_pars_vertex>
 mat3 rotX(float a){ float c = cos(a), s = sin(a); return mat3(1.,0.,0., 0.,c,s, 0.,-s,c); }
 mat3 rotZ(float a){ float c = cos(a), s = sin(a); return mat3(c,s,0., -s,c,0., 0.,0.,1.); }
@@ -450,15 +451,15 @@ void main(){
   mat4 M = modelMatrix * instanceMatrix;
   vec4 wp = M * vec4(p, 1.);
   vWP = wp.xyz; vN = normalize(mat3(M) * n);
-  vData = vec4(part, sw, rnd, ly0); vInst = aInstA.xyz; vSide = side;
+  vData = vec4(part, sw, rnd, ly0); vInst = aInstA.xyz; vSide = side; vFlash = aInstA.w;
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
 
-const FRAG = /* glsl */ `
+export const FRAG = /* glsl */ `
 uniform float uNight, uAlpha; uniform vec3 uRim;
-varying vec3 vN; varying vec3 vWP; varying vec4 vData; varying vec3 vInst; varying float vSide;
+varying vec3 vN; varying vec3 vWP; varying vec4 vData; varying vec3 vInst; varying float vSide; varying float vFlash;
 #include <fog_pars_fragment>
 void main(){
   int part = int(vData.x + 0.5);
@@ -501,6 +502,7 @@ void main(){
     alpha = mix(.28, 1., smoothstep(0., .5, ly));
   }
   if (soft) alpha *= uAlpha;
+  col += vec3(.55, .7, 1.) * vFlash * (part == 1 ? 0.3 : 1.);   // hit flash (server wraith enemies; ambient ones leave aInstA.w at 0)
   alpha *= vInst.z;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(col, alpha);

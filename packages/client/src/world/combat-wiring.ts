@@ -38,6 +38,8 @@ export interface CombatMount {
   /** Call every frame after the camera has been placed. */
   update(dt: number, t: number, width: number, height: number): void;
   readonly installed: InstalledCombat;
+  /** A jolt from a scripted blow (Gorgath): raises the combat camera shake (0..1). */
+  shake(amp: number): void;
   dispose(): void;
 }
 
@@ -87,6 +89,8 @@ export function mountCombat(o: { scene: THREE.Scene; host: HTMLElement; store: S
   });
   return {
     installed,
+    /** A jolt from a scripted blow (Gorgath): raises the combat camera shake. */
+    shake(amp: number) { cc.fx.shake = Math.max(cc.fx.shake, Math.min(0.8, amp)); },
     update(dt, t, width, height) {
       w = width; h = height;
       const onFoot = stanceCanFight(stance());   // on land or walking the deck: the combat HUD and enemy views follow

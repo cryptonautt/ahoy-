@@ -14,6 +14,7 @@
 //     free (non-planted) arms, cross-faded by springs.
 // Frames: bone transforms are in the animal's own frame (+Z forward, +X left, y = world height); the owner places it at (x, z) and yaw.
 import * as THREE from 'three';
+import type { PrimateFx } from './primate-fight';
 import { BONE, side, type SkeletonDef, type V3 } from './primate-rig';
 import {
   GAITS, POSES, RUN_FROM, Spring, clamp, deriveProfile, footPitch, gaitSample, lerp, smoothstep, stanceOf, twoBone, wrapAngle,
@@ -30,6 +31,8 @@ export interface AnimInput {
   look: { x: number; z: number } | null;
   /** Ground height (the terrain). */
   ground: (x: number, z: number) => number;
+  /** A fight overlay (primate-fight.ts): free-arm targets, a torso lean and a head offset layered over the pose. */
+  fx?: PrimateFx | null;
 }
 
 interface LimbState {
@@ -274,7 +277,8 @@ export class PrimateAnimator {
     this.lagX.update(clamp(-0.02 * inp.turn * clamp(v / 2, 0, 1), -0.05, 0.05) * P.scale, dt);
     this.lagZ.update(-clamp(0.012 * this.accel, -0.06, 0.06) * P.scale, dt);
     const bend = s.spine * (this.kind === 'run' ? 1 : 0.6) * (0.5 + 0.5 * gw) + breathe;
-    const pitchP = alpha0 + this.pitchBias.x - bend * 0.5 + s.pitch, pitchC = alpha0 + this.pitchBias.x * 0.5 + bend * 0.5 + s.pitch;
+    const fxl = inp.fx?.lean ?? 0;
+    const pitchP = alpha0 + this.pitchBias.x - bend * 0.5 + s.pitch + fxl * 0.4, pitchC = alpha0 + this.pitchBias.x * 0.5 + bend * 0.5 + s.pitch + fxl;
     euler(pitchP, yawP, rollP, this.Qp); euler(pitchC, yawC, rollC, this.Qc);
 
     // head
@@ -291,8 +295,8 @@ export class PrimateAnimator {
     }
     const quad = 1 - this.upright.x;
     const thrust = P.species === 'gorilla' ? 0.2 : 0.12;   // head carried forward and low while walking on all fours
-    const tHeadPitch = lerp(pose.headPitch, thrust, gw * quad) + lookPitch + s.headPitch;
-    const tHeadYaw = lookYaw + s.headYaw - yawC * 0.5 + 0.1 * clamp(inp.turn, -2, 2) * clamp(v / 1.5, 0, 1);
+    const tHeadPitch = lerp(pose.headPitch, thrust, gw * quad) + lookPitch + s.headPitch + (inp.fx?.head ?? 0);
+    const tHeadYaw = lookYaw + (inp.fx?.headYaw ?? 0) + s.headYaw - yawC * 0.5 + 0.1 * clamp(inp.turn, -2, 2) * clamp(v / 1.5, 0, 1);
     if (first) { this.headYaw.reset(tHeadYaw); this.headPitch.reset(tHeadPitch); }
     this.headYaw.update(tHeadYaw, dt); this.headPitch.update(tHeadPitch, dt); this.headRoll.update(s.headRoll - rollC * 0.5, dt);
     // The head's own orientation (level, counter-rotating): relative to the body frame, not the torso.
@@ -344,7 +348,9 @@ export class PrimateAnimator {
       {
         const li = 2 + sd, L = this.limbs[li]!, sm = s.limbs[li]!;
         root3.copy(o[b.upperarm]!).applyQuaternion(this.Qc).add(Pc);
-        const free = this.armFree[sd]!.x;
+        const afx = inp.fx?.arms[sd];
+        const fxw = afx ? afx.w : 0;
+        const free = Math.max(this.armFree[sd]!.x, fxw);
         // knuckle-walking hand: the wrist above and behind the knuckle, the hand pointing forward and down, fingers curled under
         const swing = L.stance ? 0 : Math.sin(Math.PI * sm.s);
         const fwdDown = lerp(0.5, 0.85, swing);
@@ -353,6 +359,7 @@ export class PrimateAnimator {
         const wx = cx - hdir.x * P.hand, wy = L.wy + P.knuckleR - hdir.y * P.hand, wz = cz - hdir.z * P.hand;
         // free arm target (offsets from the shoulder in the body frame)
         this.freeArmTarget(inp.pose, sd, root3, this.armTarget[sd]!);
+        if (afx && fxw > 0) { const A = P.armLen; this.armTarget[sd]!.set(lerp(this.armTarget[sd]!.x, root3.x + afx.x * A, fxw), lerp(this.armTarget[sd]!.y, root3.y + afx.y * A, fxw), lerp(this.armTarget[sd]!.z, root3.z + afx.z * A, fxw)); }
         tgt3.set(lerp(wx, this.armTarget[sd]!.x, free), lerp(wy, this.armTarget[sd]!.y, free), lerp(wz, this.armTarget[sd]!.z, free));
         pole.set(sg * 0.6, -0.1, -0.8);
         twoBone([root3.x, root3.y, root3.z], [tgt3.x, tgt3.y, tgt3.z], P.upper, P.fore, [pole.x, pole.y, pole.z], this.ik);
@@ -366,7 +373,8 @@ export class PrimateAnimator {
         const back = stmp.set(-sg * 0.15, 0, -1).addScaledVector(hd, 0);
         frameQ(hd, back, q); W[b.hand]!.copy(q).multiply(this.restInv[b.hand]!);
         const fist = free > 0.5 && inp.pose === 'beat';
-        const curl = free > 0.5 ? (fist ? 1.7 : 0.9) : lerp(1.15, 1.75, L.stance ? 1 : 1 - swing);
+        let curl = free > 0.5 ? (fist ? 1.7 : 0.9) : lerp(1.15, 1.75, L.stance ? 1 : 1 - swing);
+        if (afx && fxw > 0) curl = lerp(curl, afx.curl, fxw);
         const sh = stmp.clone().projectOnPlane(hd).normalize();
         const df = hd.clone().multiplyScalar(Math.cos(curl)).addScaledVector(sh, Math.sin(curl));
         const sf = sh.clone().multiplyScalar(Math.cos(curl)).addScaledVector(hd, -Math.sin(curl));

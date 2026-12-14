@@ -5,7 +5,7 @@
 // 9 m (or you look at it within 14 m) it turns and runs back into the sea, sinks out of sight, and stays away for 60 to 180 s.
 // One crocodile per island, only on an island with a usable beach, and never on Whisper Steps (the haunted island). Deterministic:
 // seeded by the island id and the visit number (no Math.random).
-import { HAUNTED_ISLAND, groundY, shoreRadius, type IslandDef } from '@ahoy/shared';
+import { HAUNTED_ISLAND, HUSHWATER_ID, groundY, shoreRadius, type IslandDef } from '@ahoy/shared';
 import { blockedByStructure, rng, seedOf, type Point } from './tiger-plan';
 
 export { LOAD_RANGE } from './tiger-plan';
@@ -36,7 +36,8 @@ export const CROC_TUNING = {
   bodyRadius: 0.6, endRadius: 0.4, end: 1.35,
 } as const;
 
-export const isCrocIsland = (def: Pick<IslandDef, 'id'>): boolean => def.id !== HAUNTED_ISLAND;
+/** Not Whisper Steps (haunted) and not Hushwater: its crocodiles are real enemies now (croc-figure.ts), so the decorative one would be a duplicate. */
+export const isCrocIsland = (def: Pick<IslandDef, 'id'>): boolean => def.id !== HAUNTED_ISLAND && def.id !== HUSHWATER_ID;
 
 // ───────── Beaches ─────────
 

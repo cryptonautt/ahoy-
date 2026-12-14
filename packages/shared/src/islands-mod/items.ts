@@ -139,9 +139,20 @@ export const LOOT_TABLES: readonly LootTable[] = [
   { id: 'enemy.mire_stalker', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('beast_hide', 5), E('viper_fang', 3), E('antivenom', 0.5)] },
   { id: 'island.sleepers_isle', source: 'island', rolls: 1, nothing: 0.5, entries: [E('sailcloth', 3), E('scrap_iron', 3), E('herb_bundle', 2)] },
   { id: 'island.rumour_rock', source: 'island', rolls: 1, nothing: 0.5, entries: [E('obsidian_shard', 3), E('tempered_steel', 1), E('herb_bundle', 2)] },
+  { id: 'enemy.rumour_wraith', source: 'enemy', rolls: 1, nothing: 0.55, entries: [E('herb_bundle', 3), E('lantern_oil', 2), E('obsidian_shard', 1)] },
+  { id: 'enemy.hushwater_croc', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5), E('crab_claw', 1), E('reef_fish', 2), E('viper_fang', 1)] },
+  { id: 'enemy.hushwater_croc_guard', source: 'enemy', rolls: 2, nothing: 0.2, entries: [E('beast_hide', 4, 1, 3), E('tempered_steel', 3), E('healing_tonic', 2), E('scrap_iron', 3, 2, 3), E('gold_idol', 0.3)] },
+  { id: 'enemy.chimp', source: 'enemy', rolls: 1, nothing: 0.5, entries: [E('beast_hide', 4), E('herb_bundle', 3), E('ration', 2)] },
+  { id: 'enemy.gorilla', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5, 1, 2), E('herb_bundle', 2), E('healing_tonic', 1), E('ration', 2)] },
+  { id: 'boss.gorilla_king', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
   { id: 'quest.fetch_rudder_pin', source: 'quest', rolls: 0, entries: [], guaranteed: [{ item: 'wreck_manifest', qty: 1 }, { item: 'healing_tonic', qty: 2 }] },
   { id: 'boss.wreck_captain', source: 'boss', rolls: 3, entries: [E('tempered_steel', 4, 2, 4), E('gold_idol', 2), E('forge_ember', 1), E('trade_crate', 3, 1, 2)],
     guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, { item: 'relic_tide_charm', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
+  { id: 'boss.blackwing_empress', source: 'boss', rolls: 2, nothing: 0.1, entries: [E('obsidian_shard', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('forge_ember', 1), E('gold_idol', 2), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'healing_tonic', qty: 3 }] },
+  { id: 'boss.killer_croc', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 4, 2, 4), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));

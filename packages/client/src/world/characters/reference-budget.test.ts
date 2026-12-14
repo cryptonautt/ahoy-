@@ -19,11 +19,12 @@ const REGION: Record<string, { low: number; medium: number; high: number }> = {
 
 // The video captain ('player-captain') is the hero model: a full coat with thickness, nine buttons a side, tricorn,
 // baldric, necklaces, boots and a detailed face. It gets its own moderately higher ceilings (measured 2026-12: total
-// ~6.2k / 18.3k / 34.5k); every other model keeps the shared ceilings above.
+// ~6.2k / 18.3k / 34.5k); every other model keeps the shared ceilings above. Its head, hat, bandana and hands are the baked scans
+// of captain-scan.ts (head 999 / 3399 / 8799, headwear 470 / 1080 / 2931, hands 378 / 1238 / 3658 triangles).
 const HERO_TOTAL = { low: 7000, medium: 19500, high: 36000 };
 const HERO_REGION: Record<string, { low: number; medium: number; high: number }> = {
   body: { low: 4900, medium: 12000, high: 21500 },
-  head: { low: 1050, medium: 3450, high: 6300 }, // soft layered goatee + graded stubble
+  head: { low: 1050, medium: 3450, high: 9000 }, // the face scan (captain-scan.ts: ~1.0k / 3.4k / 8.8k triangles) replaces the procedural head
   hands: { low: 380, medium: 2150, high: 4000 },
   hair: { low: 1200, medium: 5200, high: 8800 },
   headwear: { low: 750, medium: 1800, high: 3000 },

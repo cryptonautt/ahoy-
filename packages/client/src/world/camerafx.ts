@@ -12,6 +12,7 @@
 // Respects `prefers-reduced-motion: reduce` (live): no shake and no FOV kick.
 import * as THREE from 'three';
 import type { GameEvent } from '@ahoy/shared';
+import { worldShake } from './camera-shake';
 
 /** Peak angular displacement (radians) at trauma = 1. */
 const MAX_ANGLE = 0.03;
@@ -107,6 +108,8 @@ export class CameraFx {
       }
     }
     this.trauma = Math.max(0, this.trauma - DECAY * dt);
+    // World shakes (the Mound's eruption, camera-shake.ts): the strongest live source holds the trauma up while it lasts.
+    if (!this.reduced) this.trauma = Math.max(this.trauma, worldShake.level(dt));
     this.kickTarget = THREE.MathUtils.clamp(this.kickTarget, -2.5, 2.5) * Math.exp(-dt * 7);
     this.kick += (this.kickTarget - this.kick) * (1 - Math.exp(-dt * 28));
     if (Math.abs(this.kick) < 1e-3 && Math.abs(this.kickTarget) < 1e-3) this.kick = this.kickTarget = 0;

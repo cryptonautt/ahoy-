@@ -131,4 +131,23 @@ Source and licence terms are not recorded in the files; Mixamo animations are Ad
 
 - `mississippi_alligator_animated_downloadable.glb` (Sketchfab download in the repository root, git-excluded): the alligator mesh, skeleton and base colour are simplified by `scripts/build-crocodile.mjs` into `public/models/animals/crocodile.glb`. The walk, run, idle and gape clips are authored in the build script (the source clip only moves the jaw). Author and licence not recorded in the file: not confirmed.
 - `wolf_with_animations.glb` (same kind of download): shrunk by `scripts/build-wolf-young.mjs` into `public/models/animals/wolf-lesser.glb`, keeping its own idle, walk, run, creep and sit clips. Author and licence not confirmed.
-- `flintlock_pistol.glb`: see the Old Rifle line below once the prop is built.
+- `flintlock_pistol.glb`: not used. The Old Rifle and Old Rusty Sword props are built in code (`characters/props.ts`).
+
+## Player character (captain)
+
+- `jack_sparrow_ready_for_animation.glb` (Sketchfab download in the repository root, git-excluded): only the tricorn hat, the red bandana and the two hands are used. `scripts/bake-captain-scan.mjs` bakes their texture colours into vertices and writes `characters/captain-scan-data.ts`. Author and licence are not recorded in the file: not confirmed.
+- `face.glb` (same kind of download): the head and face of the player character, baked by the same script. Author and licence not confirmed.
+- `Recording 2026-12-14 034425.mp4` (screen recording of a 3D viewer, git-excluded): reference only. The black leather coat, grey shirt, breeches, belts and boots are rebuilt from the game's own garment code to match it (`captain-body.ts`).
+
+## Whisper Steps boss cave, ghosts and the Blackwing Empress
+
+- `mourniel__the_blackwing_empress.glb` (Sketchfab download in the repository root, git-excluded): 1.16 M triangles, no skeleton, no animation. `scripts/build-empress.mjs` decimates it to about 35.6 k triangles (a 11.5 k low-quality file), shrinks the colour texture to 1024 px, splits the wings, rigs it (59 bones) and authors the hover, flap and cast clips. Output `packages/client/public/models/boss/empress.glb` and `empress-low.glb`. Author and licence not recorded in the file: not confirmed.
+- `cgt_116_assignment_3_doric_pillars_environment.glb` (same kind of download, untextured): the doric pillars, baked by `scripts/build-altar-set.mjs` into compact vertex data (`altar-set-data.ts`) for the broken colonnade of The Hollow Altar and the summit approach. Author and licence not confirmed.
+
+## Hushwater: crocodiles, Killer Croc guards and Gorgath
+
+- `killer_croc_-_textured_and_rigged.glb` (Sketchfab "Killer Croc - textured and rigged", 51 MB, git-excluded; 13 skinned meshes, about 112 k triangles, 39 PNG textures, 617 joints, no animations): `scripts/build-killer-croc.mjs` collapses it to a 46-bone rig, bakes one 2048 px atlas (LOD0 28,258 and LOD1 8,012 triangles, 2.37 MB) and authors nine clips (idle, walk, run, three arm swings, roar, hurt, death). Output `packages/client/public/models/animals/killer-croc.glb`. Used for the waterfall-cave guards (scale 2.4 m) and for Gorgath (4.8 m). Author and licence not confirmed. A second copy `killer_croc.glb` sits in the repository root, git-excluded and unused.
+
+## Saltwick: the Mound King
+
+- `fantasy_creature_monster_gorilla_character.glb` (Sketchfab download, 84 MB, git-excluded; despite its name it is a six-armed, horned, ape-faced warrior with a python tail and no legs; 20 meshes, about 204 k triangles, 36 textures, no skeleton): `scripts/build-gorilla-boss.mjs` keeps 12 meshes, builds a 51-bone rig and 12 clips (buried, emerge, idle, slither walk and run, grab, slam, swipe, chest pound, leap, hurt, death) and bakes a 2048 px atlas (33,309 triangles, 2.81 MB; a 10 k low file). Output `packages/client/public/models/boss/gorilla-boss.glb`. Author and licence not confirmed.

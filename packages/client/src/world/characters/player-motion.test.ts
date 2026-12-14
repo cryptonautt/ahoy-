@@ -124,3 +124,23 @@ describe('the jump', () => {
     expect(c.isDrawn()).toBe(false);
   });
 });
+
+describe('enemy humanoids: captured fight clips, own idle', () => {
+  const enemy = () => createCharacter({ look: 7, role: 'npc_sailor', owner: 'npc', quality: 'high', mocapCombat: true });
+  const solved = (c: ReturnType<typeof enemy>, pose: 'slash' | 'shoot' | 'idle', u: number) => {
+    const cx = (c as unknown as { ctx: PoseCtx }).ctx; const P = new PoseState();
+    POSES[pose](P, { ...cx, T: u * POSE_LOOP[pose] }); return P;
+  };
+  it('slashes and shots use the captured clips; idle does not', () => {
+    const e = enemy(), plain = createCharacter({ look: 7, role: 'npc_sailor', owner: 'npc', quality: 'high' });
+    expect(solved(e, 'slash', 0.4).armR.target.distanceTo(solved(plain, 'slash', 0.4).armR.target)).toBeGreaterThan(0.02);
+    expect(solved(e, 'shoot', 0.3).armR.target.distanceTo(solved(plain, 'shoot', 0.3).armR.target)).toBeGreaterThan(0.01);
+    expect(solved(e, 'idle', 0.3).hipsPos.distanceTo(solved(plain, 'idle', 0.3).hipsPos)).toBeLessThan(1e-9);
+  });
+  it('consecutive enemy slashes alternate the outward and the inward cut', () => {
+    const e = enemy(); e.setWeapon('cutlass');
+    e.play('slash', 0.6); e.update(0.01, 0.01); const a = solved(e, 'slash', 0.4).propDir.clone();
+    e.stopPlay(); e.play('slash', 0.6); e.update(0.01, 0.02); const b = solved(e, 'slash', 0.4).propDir.clone();
+    expect(a.distanceTo(b)).toBeGreaterThan(0.3);
+  });
+});

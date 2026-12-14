@@ -19,11 +19,11 @@ describe('counts', () => {
     }
     expect(GROUPS.map(g => g.counts.high)).toEqual([4, 3]);
   });
-  it('only Saltwick and Lone Palm: every other island has none, and the layer is registered only there', () => {
+  it('only Saltwick and Lone Palm plan primates, but the client-only troop is no longer mounted anywhere (the server enemies are the real ones)', () => {
     for (const d of ISLANDS) {
       expect(plannedPrimates(d) > 0, d.id).toBe(PRIMATE_ISLANDS.includes(d.id));
       const ex = buildIslandExtras(d, 'low');
-      expect(ex.some(e => e.name === 'primates'), d.id).toBe(PRIMATE_ISLANDS.includes(d.id));
+      expect(ex.some(e => e.name === 'primates'), d.id).toBe(false);
       for (const e of ex) e.dispose();
     }
     expect(primateSlots(ISLANDS.find(i => !PRIMATE_ISLANDS.includes(i.id))!, 'high')).toHaveLength(0);

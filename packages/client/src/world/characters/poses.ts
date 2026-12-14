@@ -68,6 +68,8 @@ export interface PoseCtx {
   unarmedIdle?: boolean;
   /** Players: idle, swimming, treading, sword slashes and the pistol shot play the motion-captured clips (clip-data.ts). */
   mocap?: boolean;
+  /** Sword slashes and the pistol shot play the captured clips (set for every player, and for enemy humanoids, who keep their own idle and walk). */
+  mocapCombat?: boolean;
   /** Counts the sword swings played, so consecutive slashes alternate the outward and the inward cut. */
   combo?: number;
   /** Seconds this player has stood still in the idle pose: the calm stand turns into the fidget after IDLE_CALM_SEC. */
@@ -1006,7 +1008,7 @@ function parry(P: PoseState, c: PoseCtx): void {
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
   const u = frac(c.T / POSE_LOOP.slash);
-  if (c.mocap) {
+  if (c.mocapCombat ?? c.mocap) {
     // Motion-captured cut, alternating outward / inward; its blow is placed at the shared impact phase so the visible hit lands with the server's.
     applyClip(P, d, (c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', oneShotTime((c.combo ?? 0) % 2 ? 'slashIn' : 'slashOut', u, IMPACT_U.slash), { prop: true });
     weaponProp(P, c, 'cutlass');
@@ -1046,7 +1048,7 @@ function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
   P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3);
 }
 function aim(P: PoseState, c: PoseCtx): void {
-  if (c.mocap) {
+  if (c.mocapCombat ?? c.mocap) {
     // Held stance: the settled part of the shooting clip, breathing back and forth through a few frames of it (a smooth loop in POSE_LOOP.aim).
     stand(P, c.d);
     applyClip(P, c.d, 'shoot', 0.45 + 0.4 * (0.5 - 0.5 * Math.cos(TAU * frac(c.T / POSE_LOOP.aim))), { prop: true });
@@ -1056,7 +1058,7 @@ function aim(P: PoseState, c: PoseCtx): void {
   pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim)));
 }
 function shoot(P: PoseState, c: PoseCtx): void {
-  if (c.mocap) {
+  if (c.mocapCombat ?? c.mocap) {
     stand(P, c.d);
     const u = frac(c.T / POSE_LOOP.shoot);
     applyClip(P, c.d, 'shoot', oneShotTime('shoot', u, IMPACT_U.shoot), { prop: true });

@@ -86,6 +86,8 @@ export interface CoatStyle {
   button: string;
   /** Sleeve cuff and rolled-up sleeve. */
   cuff: 'turned' | 'plain' | 'none'; rolled: boolean;
+  /** How the coat's own cloth shades: wool by default, 'leather' for a leather coat. */
+  surface?: 'cloth' | 'leather';
 }
 export const COAT_FROCK: CoatStyle = {
   colour: PAL.coat, light: PAL.coatLight, dark: PAL.coatDark, length: .52, flare: .15, buttons: 9, collar: 'turned', lapel: true, vent: true, pockets: true,
@@ -199,12 +201,12 @@ export function coat(s: Sculpt, d: BuildDims, st: CoatStyle): void {
     return [Math.sin(a) * (c.rx + f), y, Math.cos(a) * (c.rz + f)];
   };
   // Yoke across the shoulders so the wool reads continuous from neck to sleeve heads.
-  blob(s.paint(st.colour, B.chest, 'cloth'), 0, 1.515, -.004, d.tw * 1.06, .062, d.td * 1.02);
+  blob(s.paint(st.colour, B.chest, st.surface ?? 'cloth'), 0, 1.515, -.004, d.tw * 1.06, .062, d.td * 1.02);
   // Trunk shell, open at the front. u runs round the back from the left front edge to the right one.
   const bandsT: [number, number, string][] = L.low ? [[0, 1, st.colour]] : [[0, .5, shade(st.colour, 1.015)], [.5, 1, st.colour]];
   for (const [v0, v1, col] of bandsT) {
     const nv = pick(s, 2, 3, 5);
-    s.paint(col, v0 < .5 ? B.chest : B.spine, 'cloth').add(clothSheet((u, v) => {
+    s.paint(col, v0 < .5 ? B.chest : B.spine, st.surface ?? 'cloth').add(clothSheet((u, v) => {
       const y = top - (top - (WAIST - .01)) * (v0 + (v1 - v0) * v), c = coatShape(d, st, y), a = c.open + u * (TAU - 2 * c.open);
       return surf(y, a);
     }, nu, nv, { thick, rims: { u0: true, u1: true, hem: false } }), 0, 0, 0);
@@ -219,7 +221,7 @@ export function coat(s: Sculpt, d: BuildDims, st: CoatStyle): void {
   // Collar.
   if (st.collar !== 'none') {
     const a0 = .55, rx0 = .106, rz0 = .092, H = st.collar === 'turned' ? .075 : .06, Ro = st.collar === 'turned' ? .05 : .014;
-    s.paint(st.light, B.chest, 'cloth').add(clothSheet((u, v) => {
+    s.paint(st.light, B.chest, st.surface ?? 'cloth').add(clothSheet((u, v) => {
       const a = a0 + u * (TAU - 2 * a0), psi = PI * v * (st.collar === 'turned' ? 1 : .55), back = ss(.5, PI, Math.min(a, TAU - a));
       const h = H * (.35 + .65 * back), y = 1.588 + h * Math.sin(psi) * 1 - (st.collar === 'turned' ? 0 : 0);
       const r = 1 + (Ro / .1) * (1 - Math.cos(psi)) / 2 * 1.0;
@@ -228,7 +230,7 @@ export function coat(s: Sculpt, d: BuildDims, st: CoatStyle): void {
   }
   // Lapels: the front edges folded back over the chest, wide at the collar and dying out at the chest.
   if (st.lapel) for (const side of [-1, 1] as const) {
-    s.paint(st.light, B.chest, 'cloth').add(clothSheet((u, v) => {
+    s.paint(st.light, B.chest, st.surface ?? 'cloth').add(clothSheet((u, v) => {
       const y = 1.568 - .30 * v, c = coatShape(d, st, y), w = .30 * Math.pow(1 - v * v, .7) + .02, a = side * (c.open - .02 + u * w);
       const lift = .01 + .016 * u * (1 - v * .6);
       return surf(y, a, lift, .5);
@@ -251,9 +253,9 @@ export function coat(s: Sculpt, d: BuildDims, st: CoatStyle): void {
     };
     const bands: [number, number, string][] = pick(s, [[0, 1, st.colour]], [[0, .6, st.colour], [.6, 1, shade(st.colour, .975)]], [[0, .45, shade(st.colour, 1.015)], [.45, .8, st.colour], [.8, 1, shade(st.colour, .965)]]) as [number, number, string][];
     for (const [v0, v1, col] of bands)
-      s.paint(col, bone, 'cloth').add(clothSheet(sheetS(v0, v1 === 1 ? .965 : v1), nu, pick(s, 2, 2, 3), { thick, rims: { u0: true, u1: true, hem: false, top: false } }), 0, 0, 0);
+      s.paint(col, bone, st.surface ?? 'cloth').add(clothSheet(sheetS(v0, v1 === 1 ? .965 : v1), nu, pick(s, 2, 2, 3), { thick, rims: { u0: true, u1: true, hem: false, top: false } }), 0, 0, 0);
     // Worn, lighter hem binding and a stitched ridge above it; back-vent facing.
-    s.paint(st.light, bone, 'cloth').add(clothSheet(sheetS(.965, 1, .002), nu, 1, { thick: thick ? thick + .002 : 0, rims: { hem: true, u0: true, u1: true } }), 0, 0, 0);
+    s.paint(st.light, bone, st.surface ?? 'cloth').add(clothSheet(sheetS(.965, 1, .002), nu, 1, { thick: thick ? thick + .002 : 0, rims: { hem: true, u0: true, u1: true } }), 0, 0, 0);
     ridge(s, span(pick(s, 6, 12, 18), u => sheetS(.9, .9, .006)(u, 0)), .0022, PAL.stitch, bone);
     // Front-edge stitching and binding.
     ridge(s, span(pick(s, 5, 8, 12), t => sheetS(0, 1, .004)(.012, t * .96)), .0024, PAL.stitch, bone);
@@ -261,7 +263,7 @@ export function coat(s: Sculpt, d: BuildDims, st: CoatStyle): void {
     // Pocket flap on the hip.
     if (st.pockets) {
       const a0 = side * 1.05, y0 = .84;
-      s.paint(st.colour, bone, 'cloth').add(clothSheet((u, v) => surf(y0 - (.06 + .018 * u * side * .5) * v, a0 + side * (u - .5) * .2, .011 + .004 * v, 1), pick(s, 2, 4, 5), 2, { thick: thick ? .005 : 0, out: (p) => [p[0], 0, p[2]], rims: { hem: true, u0: true, u1: true } }), 0, 0, 0);
+      s.paint(st.colour, bone, st.surface ?? 'cloth').add(clothSheet((u, v) => surf(y0 - (.06 + .018 * u * side * .5) * v, a0 + side * (u - .5) * .2, .011 + .004 * v, 1), pick(s, 2, 4, 5), 2, { thick: thick ? .005 : 0, out: (p) => [p[0], 0, p[2]], rims: { hem: true, u0: true, u1: true } }), 0, 0, 0);
       ridge(s, Array.from({ length: 6 }, (_, i) => { const u = i / 5; return surf(y0 - .052 + .002 * u, a0 + side * (u - .5) * .18, .02, 1); }), .002, PAL.stitch, bone);
       for (const u of [.25, .75]) { const p = surf(y0 - .045, a0 + side * (u - .5) * .2, .02, 1), a = a0 + side * (u - .5) * .2; button(s, bone, p[0], p[1], p[2], Math.sin(a), Math.cos(a), .0085, st.button, PAL.coatLight, 'cloth'); }
     }
@@ -294,7 +296,7 @@ export function shirt(s: Sculpt, d: BuildDims, o: { colour: string; skin: string
 
 // ───────── sleeves ─────────
 
-export function sleeves(s: Sculpt, d: BuildDims, st: Pick<CoatStyle, 'colour' | 'light' | 'dark' | 'cuff' | 'rolled' | 'button'> & { skin: string; /** Sleeve radius as a multiple of the arm (default 1.3). */ bulk?: number; /** Turned-cuff radius multiple (default 1.78). */ cuffR?: number }): void {
+export function sleeves(s: Sculpt, d: BuildDims, st: Pick<CoatStyle, 'colour' | 'light' | 'dark' | 'cuff' | 'rolled' | 'button' | 'surface'> & { skin: string; /** Sleeve radius as a multiple of the arm (default 1.3). */ bulk?: number; /** Turned-cuff radius multiple (default 1.78). */ cuffR?: number }): void {
   const L = lod(s), hi = L.hi, lseg = s.low ? 7 : s.seg, limb = pick(s, 5, 6, 7);
   const zone = (c: number, w: number, lam: number) => ({ c, w, step: lam / (hi ? 4 : 3) });
   for (const side of [-1, 1] as const) {
@@ -302,13 +304,13 @@ export function sleeves(s: Sculpt, d: BuildDims, st: Pick<CoatStyle, 'colour' | 
     const R = d.arm * (st.bulk ?? 1.3);
     const crook = (t: number) => .35 + .65 * (.5 + .5 * Math.cos(t));
     const upperFold: Fold = (t, y) => L.detail ? smooth(ELBOW - .02, ELBOW + .1, y) * (1 - smooth(ELBOW + .12, ELBOW + .2, y)) * crook(t) * Math.sin((y - ELBOW) / .05 * TAU + 1.7 * Math.sin(t) * side) * .011 + Math.sin(4 * t + side) * .004 * smooth(1.3, 1.45, y) * (1 - smooth(1.5, 1.56, y)) : 0;
-    blob(s.paint(st.colour, B.chest, 'cloth'), side * (d.sh - .05), 1.51, 0, R * 1.08, .08, R * .98);
-    s.paint(st.colour, ua, 'cloth').add(foldLathe(ellRings([{ x, cy: 1.38, rx: R, ry: .2, rz: R * .98 }], 1.57, 1.17, zoneYs(1.57, 1.17, limb, L.detail ? [zone(ELBOW + .06, .06, .05)] : [])), lseg, { fold: upperFold, capTop: 0, capBot: 0 }), 0, 0, 0);
+    blob(s.paint(st.colour, B.chest, st.surface ?? 'cloth'), side * (d.sh - .05), 1.51, 0, R * 1.08, .08, R * .98);
+    s.paint(st.colour, ua, st.surface ?? 'cloth').add(foldLathe(ellRings([{ x, cy: 1.38, rx: R, ry: .2, rz: R * .98 }], 1.57, 1.17, zoneYs(1.57, 1.17, limb, L.detail ? [zone(ELBOW + .06, .06, .05)] : [])), lseg, { fold: upperFold, capTop: 0, capBot: 0 }), 0, 0, 0);
     // Forearm: the wool is pushed up in tight folds (rolled sleeve) above the turned cuff; bare skin below it.
     const cuffTop = st.rolled ? ELBOW - .085 : WRIST + .12;
     if (st.cuff !== 'none' || st.rolled) {
       const bunch: Fold = (t, y) => L.detail ? Math.sin((y - ELBOW) / .036 * TAU + 2 * Math.sin(t + side)) * .006 * (.5 + .5 * Math.cos(t - side * .8)) * bump01(y, (ELBOW + cuffTop) / 2, (ELBOW - cuffTop) / 2 + .03) : 0;
-      s.paint(st.colour, fa, 'cloth').add(foldLathe([{ x, y: ELBOW + .07, r: R * .98 }, { x, y: ELBOW, r: R * 1.0 }, { x, y: (ELBOW + cuffTop) / 2, r: R * 1.04 }, { x, y: cuffTop + .01, r: R * 1.16 }], lseg, { fold: bunch, capTop: 0, thick: thick(s) }), 0, 0, 0);
+      s.paint(st.colour, fa, st.surface ?? 'cloth').add(foldLathe([{ x, y: ELBOW + .07, r: R * .98 }, { x, y: ELBOW, r: R * 1.0 }, { x, y: (ELBOW + cuffTop) / 2, r: R * 1.04 }, { x, y: cuffTop + .01, r: R * 1.16 }], lseg, { fold: bunch, capTop: 0, thick: thick(s) }), 0, 0, 0);
     }
     // Bare forearm: tendons and veins in the fold function (weathered, muscular).
     const sinew: Fold = (t, y) => L.hi ? (.0022 * Math.sin(7 * t + y * 38) * smooth(ELBOW - .05, ELBOW - .2, y) + .0016 * Math.sin(3 * t - 1)) * (1 - smooth(WRIST + .03, WRIST, y)) : 0;
@@ -317,7 +319,7 @@ export function sleeves(s: Sculpt, d: BuildDims, st: Pick<CoatStyle, 'colour' | 
     if (st.cuff === 'turned') {
       const yc = cuffTop - .01, Rc = d.arm * (st.cuffR ?? 1.78);
       const fl: Fold = (t) => Math.sin(5 * t + side * .7) * .004;
-      s.paint(st.light, fa, 'cloth').add(foldLathe([{ x, y: yc + .045, r: d.arm * 1.5 }, { x, y: yc + .028, r: Rc }, { x, y: yc - .02, r: Rc * 1.02 }, { x, y: yc - .06, r: d.arm * 1.58 }], lseg, { fold: fl, thick: .01, capTop: undefined }), 0, 0, 0);
+      s.paint(st.light, fa, st.surface ?? 'cloth').add(foldLathe([{ x, y: yc + .045, r: d.arm * 1.5 }, { x, y: yc + .028, r: Rc }, { x, y: yc - .02, r: Rc * 1.02 }, { x, y: yc - .06, r: d.arm * 1.58 }], lseg, { fold: fl, thick: .01, capTop: undefined }), 0, 0, 0);
       ridge(s, Array.from({ length: 13 }, (_, i) => { const t = i / 12 * TAU; return [x + Math.sin(t) * (Rc * 1.015), yc - .035, Math.cos(t) * (Rc * 1.015)] as V3; }), .0022, PAL.stitch, fa);
       for (const [dy, ang] of [[0, side * PI / 2 - side * .35], [-.026, side * PI / 2 - side * .35]] as const) {
         const a = ang, bx = x + Math.sin(a) * Rc * 1.03, bz = Math.cos(a) * Rc * 1.03;

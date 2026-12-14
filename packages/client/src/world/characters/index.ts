@@ -57,6 +57,8 @@ export interface CharacterOptions {
   unarmedIdle?: boolean;
   /** Players: idle, swim, tread, sword slash and pistol shot play the motion-captured clips. */
   mocap?: boolean;
+  /** Only the combat clips (sword slashes, pistol shot) are the captured ones; idle, walk and the rest stay as they are. Enemy humanoids. */
+  mocapCombat?: boolean;
 }
 
 export interface Character {

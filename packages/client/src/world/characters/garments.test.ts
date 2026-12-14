@@ -54,7 +54,9 @@ describe('the sea captain model', () => {
   it('uses the new secondary bones', () => {
     const s = sculptReferenceBody('player-captain', 'medium'), used = new Set<number>();
     for (const g of s.parts) { const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight'); for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > 0) used.add(si.getComponent(i, k)); g.dispose(); }
-    for (const b of [B.skL, B.skR, B.feather, B.tailL, B.tailR, B.beads, B.pouch]) expect(used.has(b), `bone ${b}`).toBe(true);
+    // The scanned tricorn (captain-scan.ts) has no feather and the recording's outfit no necklaces: those two secondary bones stay unused.
+    for (const b of [B.skL, B.skR, B.tailL, B.tailR, B.pouch]) expect(used.has(b), `bone ${b}`).toBe(true);
+    for (const b of [B.feather, B.beads]) expect(used.has(b), `bone ${b}`).toBe(false);
   });
 });
 

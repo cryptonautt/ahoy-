@@ -87,10 +87,10 @@ const ctxAt = (x: number, z: number, t: number, dt = 0.1, cam?: { x: number; z: 
 afterEach(() => { clearSolids(); setSolidClock(null); resetCrocAsset(); });
 
 describe('island registration', () => {
-  it('every island with a beach but Whisper Steps gets a crocodile extra; at most one', () => {
+  it('every island with a beach but Whisper Steps and Hushwater gets a crocodile extra; at most one', () => {
     for (const d of ISLANDS) {
       const ex = buildIslandExtras(d, 'low');
-      expect(ex.filter(e => e.name === 'crocodile').length, d.id).toBe(d.id === 'rumour_rock' ? 0 : 1);
+      expect(ex.filter(e => e.name === 'crocodile').length, d.id).toBe(d.id === 'rumour_rock' || d.id === 'sleepers_isle' ? 0 : 1);
       for (const e of ex) e.dispose();
     }
   });
@@ -177,5 +177,5 @@ describe('the crocodile in the scene', () => {
     rig.apply({ x: 1, y: 2, z: 3, yaw: 1, pitch: 0, roll: 0, speed: 3.2, gaping: false }, 0.1); expect(rig.clip).toBe('run');
     rig.dispose();
   });
-  it('there is a spot on every crocodile island that the view can use', () => { for (const d of ISLANDS) if (d.id !== 'rumour_rock') expect(crocSpots(d).length).toBeGreaterThan(0); });
+  it('there is a spot on every crocodile island that the view can use', () => { for (const d of ISLANDS) if (d.id !== 'rumour_rock' && d.id !== 'sleepers_isle') expect(crocSpots(d).length).toBeGreaterThan(0); });
 });

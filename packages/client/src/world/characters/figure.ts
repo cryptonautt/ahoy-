@@ -242,7 +242,7 @@ export class CharacterFigure implements Character {
     this.captain = ref === 'player-captain';
     this.cloth = this.captain ? new ClothMotion() : null;
     this.seedN = seed;
-    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle || usesGenericIdle(ref), mocap: !!opts.mocap };
+    this.ctx = { d: style.dims, T: 0, variant: style.variant, role: opts.role, ref: ref ? baseReferenceId(ref) : undefined, rate: this.rate, unarmedIdle: opts.unarmedIdle || usesGenericIdle(ref), mocap: !!opts.mocap, mocapCombat: !!(opts.mocap || opts.mocapCombat) };
     this.update(0, 0);
   }
 

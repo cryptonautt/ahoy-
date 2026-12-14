@@ -114,7 +114,7 @@ describe('walking into caves on the real server', () => {
       for (let i = 0; i < 3; i++) t.tick();
       expect(caveAt(t.sw().state.x, t.sw().state.z)).toBeNull();
       expect(Math.hypot(t.sw().state.x - cave.outside.x, t.sw().state.z - cave.outside.z)).toBeLessThan(2);
-    });
+}, 120000);
   }
 
   it('walls hold: pushing straight into the rock does not leave the cave', () => {

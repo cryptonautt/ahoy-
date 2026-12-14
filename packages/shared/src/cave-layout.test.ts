@@ -10,6 +10,7 @@ function lanePoints(c: CaveDef, step = 0.75): { x: number; z: number; edge: numb
   const out: { x: number; z: number; edge: number }[] = [];
   c.edges.forEach(([a, b], ei) => {
     const A = c.nodes[a]!, B = c.nodes[b]!, L = Math.hypot(B.x - A.x, B.z - A.z);
+    if (L < 1e-6) return;   // the sanctum's zero-length edge only rounds its arena into a circle
     for (let s = 0; s <= L; s += step) out.push({ x: A.x + (B.x - A.x) * (s / L), z: A.z + (B.z - A.z) * (s / L), edge: ei });
   });
   return out;
@@ -44,12 +45,13 @@ describe('spacious interiors with parts to follow', () => {
       const has = (k: string): boolean => c.zones.includes(k as never);
       expect(has('hall'), `${c.id} hall`).toBe(true);
       expect(has('squeeze'), `${c.id} squeeze`).toBe(true);
-      expect(has('grotto'), `${c.id} grotto`).toBe(true);
-      expect(has('pool') || has('falls'), `${c.id} pool`).toBe(true);
+      const lair = c.template === 'sanctum';   // The Hollow Altar is a dry, dead place: no pool, crystal grotto, loop or gallery
+      if (!lair) expect(has('grotto'), `${c.id} grotto`).toBe(true);
+      if (!lair) expect(has('pool') || has('falls'), `${c.id} pool`).toBe(true);
       const deg = c.nodes.map(() => 0); for (const [a, b] of c.edges) { deg[a]!++; deg[b]!++; }
       expect(c.nodes.filter((_, i) => deg[i] === 1 && !c.main.includes(i)).length, `${c.id} dead-end alcoves`).toBeGreaterThanOrEqual(1);
-      expect(c.edges.length, `${c.id} has a loop`).toBeGreaterThanOrEqual(c.nodes.length);
-      if (c.template !== 'crevice') expect(Math.max(...c.nodes.map(n => n.y ?? 0)), `${c.id} gallery`).toBeGreaterThanOrEqual(3.5);
+      if (!lair) expect(c.edges.length, `${c.id} has a loop`).toBeGreaterThanOrEqual(c.nodes.length);
+      if (c.template !== 'crevice' && !lair) expect(Math.max(...c.nodes.map(n => n.y ?? 0)), `${c.id} gallery`).toBeGreaterThanOrEqual(3.5);
     }
   });
   it('keep every route walkable: grades well under the slope limit along every passage', () => {

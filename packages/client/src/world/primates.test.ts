@@ -28,14 +28,14 @@ describe('loading', () => {
   });
   it('a failed load leaves the island without primates', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const v = buildPrimateView(saltwick, 'high', Promise.reject(new Error('x')).catch(() => null))!;
+    const v = buildPrimateView(saltwick, 'high', Promise.reject(new Error('x')).catch(() => null), true)!;
     await v.ready;
     expect(v.roamers).toHaveLength(0);
     v.update!(ctx(saltwick.x, saltwick.z)); v.dispose();
   });
   it('nothing loads until the camera comes within range of the island; Node (no fetch) then quietly yields no primates', async () => {
     resetPrimateAsset();
-    const v = buildPrimateView(saltwick, 'high')!;
+    const v = buildPrimateView(saltwick, 'high', undefined, true)!;
     expect(v.loading).toBe(false);
     v.update!(ctx(saltwick.x + saltwick.radius + LOAD_RANGE + 50, saltwick.z));
     expect(v.loading).toBe(false);
@@ -123,7 +123,7 @@ describe('the rig', () => {
 describe('the island layer', () => {
   it('spawns the right animals at each quality, hides them far away, animates the near ones, never touches anything outside its group', async () => {
     for (const [q, n] of [['high', 7], ['medium', 5], ['low', 3]] as const) {
-      const v = buildPrimateView(saltwick, q, Promise.resolve(asset()))!;
+      const v = buildPrimateView(saltwick, q, Promise.resolve(asset()), true)!;
       await v.ready;
       expect(v.roamers).toHaveLength(n);
       expect(v.group.name).toBe('primates');
@@ -142,13 +142,13 @@ describe('the island layer', () => {
     }
   });
   it('they never attack or block the player: the layer adds nothing but visuals (no colliders, nothing else in the extra)', async () => {
-    const v = buildPrimateView(saltwick, 'low', Promise.resolve(asset()))!;
+    const v = buildPrimateView(saltwick, 'low', Promise.resolve(asset()), true)!;
     await v.ready;
     expect(Object.keys(v).sort()).toEqual(['dispose', 'group', 'groups', 'load', 'loading', 'name', 'ready', 'roamers', 'update']);
     v.dispose(); resetPrimateAsset();
   });
   it('an animal near the player runs away, and its bones stay finite while it bounds', async () => {
-    const v = buildPrimateView(saltwick, 'high', Promise.resolve(asset()))!;
+    const v = buildPrimateView(saltwick, 'high', Promise.resolve(asset()), true)!;
     await v.ready;
     const r = v.roamers[0]!;
     let ran = false;

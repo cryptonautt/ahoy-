@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HAUNTED_ISLAND, ISLANDS, groundY, islandById } from '@ahoy/shared';
+import { HAUNTED_ISLAND, HUSHWATER_ID, ISLANDS, groundY, islandById } from '@ahoy/shared';
 import { blockedByStructure } from './tiger-plan';
 import { CROC_ATTACKS, CROC_STATES, CROC_TUNING as T, CrocBrain, chooseSpot, crocIslands, crocSpots, hasCrocBeach, isCrocIsland, isWatched, type CrocState } from './crocodile-plan';
 import { rng } from './tiger-plan';
@@ -21,13 +21,16 @@ const ashore = (def: typeof salt, player = { x: def.x, z: def.z }): CrocBrain =>
 };
 
 describe('which islands get a crocodile', () => {
-  it('every island with a usable beach except Whisper Steps (the haunted island)', () => {
+  it('every island with a usable beach except Whisper Steps (the haunted island) and Hushwater (real crocodile enemies live there)', () => {
+    expect(HUSHWATER_ID).toBe('sleepers_isle');
+    expect(isCrocIsland(islandById(HUSHWATER_ID)!)).toBe(false);
+    expect(crocSpots(islandById(HUSHWATER_ID)!)).toHaveLength(0);
     expect(HAUNTED_ISLAND).toBe('rumour_rock');
     expect(isCrocIsland(islandById(HAUNTED_ISLAND)!)).toBe(false);
     expect(crocSpots(islandById(HAUNTED_ISLAND)!)).toHaveLength(0);
     const ids = crocIslands(ISLANDS).map(i => i.id).sort();
-    expect(ids).toEqual(ISLANDS.map(i => i.id).filter(id => id !== HAUNTED_ISLAND).sort());
-    for (const d of ISLANDS) expect(hasCrocBeach(d), d.id).toBe(d.id !== HAUNTED_ISLAND);
+    expect(ids).toEqual(ISLANDS.map(i => i.id).filter(id => id !== HAUNTED_ISLAND && id !== HUSHWATER_ID).sort());
+    for (const d of ISLANDS) expect(hasCrocBeach(d), d.id).toBe(d.id !== HAUNTED_ISLAND && d.id !== HUSHWATER_ID);
   });
   it('a beach is real: dry sand inland, a waterline, deep water to hide in, no keep-out on the way, deterministic', () => {
     for (const d of crocIslands(ISLANDS)) {
