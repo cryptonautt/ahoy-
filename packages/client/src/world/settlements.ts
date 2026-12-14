@@ -17,6 +17,7 @@ import {
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
 import { NpcLoco } from './characters/npc-loco';
+import type { Locomotion } from './characters/locomotion';
 import { archetypeForVillager, type VillagerPost } from './characters/archetypes';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
@@ -386,12 +387,14 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 
 interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
 /** What the crowd needs of a body: the code-built Character, or a world model (world/folk.ts) behind the same calls. */
-type VillagerBody = Pick<Character, 'root' | 'setPose' | 'update' | 'dispose'> & { model?: boolean };
+type VillagerBody = Pick<Character, 'root' | 'setPose' | 'update' | 'dispose'> & { model?: boolean; setLookTarget?(relYaw: number | null, relPitch?: number, distance?: number): void; setLocomotion?(l: Locomotion | null): void };
 interface VillagerSlot {
   id: string; v: Villager; settlement: Settlement; index: number;
   char: VillagerBody | null; y: number; pose: Pose; scale: number;
   /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
+  /** Distance-driven walk with ground-planted feet (characters/npc-loco.ts). */
+  loco?: NpcLoco;
 }
 
 /** Where a villager's household spot is: the tavern's staff become tavern keepers, the hall's resident a priest (archetypes.ts). */
