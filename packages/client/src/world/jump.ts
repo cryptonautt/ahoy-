@@ -22,7 +22,7 @@ const typing = (): boolean => { if (typeof document === 'undefined') return fals
 export function installJump(o: JumpOpts): () => void {
   const active = o.active ?? (() => { const f = getOnFoot(); return !!f && f.state === 'on_foot' && f.overlay.inputAllowed(f.state); });
   const go = (): boolean => { if (!active()) return false; return o.local()?.jump?.() ?? false; };
-  const off = registerContextAction({ id: 'jump', label: 'Jump', icon: ICON, cls: 'ctx-jump', onPress: () => { go(); }, visible: () => { try { return active() && !!o.local()?.jump; } catch { return false; } } });
+  const off = registerContextAction({ id: 'jump', label: 'Jump', icon: ICON, cls: 'ctx-jump ctx-round', onPress: () => { go(); }, visible: () => { try { return active() && !!o.local()?.jump; } catch { return false; } } });
   const key = (e: KeyboardEvent) => { if (e.code !== JUMP_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing()) return; if (go()) e.preventDefault(); };
   if (typeof window !== 'undefined') window.addEventListener('keydown', key);
   return () => { off(); if (typeof window !== 'undefined') window.removeEventListener('keydown', key); };

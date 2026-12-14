@@ -328,7 +328,6 @@ export class SailingInput {
     const sw = this.swimmer();
     if (this.autoReturn && !this.swimming()) this.autoReturn = false;
     this.syncWalkMode();
-    if (this.sprintLock && !this.ashoreOnFoot()) this.cancelSprintLock();
     if (!sw) { if (this.streams() && !this.walking()) this.send(); }
     else if (sw.phase === 'swimming') this.sendSwim();
     // climbing / boarding: nothing continuous (boarding actions are UI-owned).
@@ -394,30 +393,8 @@ export class SailingInput {
   }
 
   /** Touch: stick vector (x = right, y = forward/up on screen), each -1..1. Steers aboard, swims overboard. */
-  private sprintLock = false;
   /** The thumb is out of the circle far enough to run (stick-drive.ts; has hysteresis, so it lives here). */
   stickIsRunning = false;
-  /** The Sprint Lock is on: the character keeps sprinting straight ahead until the stick is touched again or an action cancels it. */
-  get sprintLocked(): boolean { return this.sprintLock; }
-
-  /** Thumb let go over the Sprint Lock (touch.ts): keep sprinting forward (camera-relative) hands-free. Only on foot ashore. */
-  engageSprintLock(): void {
-    if (!this.ashoreOnFoot()) { this.setTouchStick(0, 0); return; }
-    this.sprintLock = true; this.stickIsRunning = true;
-    this.touchMove = { x: 0, y: 1 };
-    this.onFoot?.setStickRun?.(true); this.onFoot?.setStickFull?.(true);
-    this.sendSwimIfChanged();
-  }
-
-  /** Touching the stick again, attacking or aiming, or leaving the ground ends the lock. */
-  cancelSprintLock(): void {
-    if (!this.sprintLock) return;
-    this.sprintLock = false; this.stickIsRunning = false;
-    this.touchMove = { x: 0, y: 0 };
-    this.onFoot?.setStickRun?.(false); this.onFoot?.setStickFull?.(false);
-    if (this.swimmer()) { if (this.swimming()) this.sendSwimIfChanged(); }
-  }
-
   private ashoreOnFoot(): boolean { return !!this.swimmer() && this.onFoot?.state === 'on_foot'; }
 
   /**
@@ -428,14 +405,11 @@ export class SailingInput {
   setTouchStick(x: number, y: number): void {
     const m = Math.hypot(x, y);
     if (this.ashoreOnFoot()) {
-      if (this.sprintLock && m > 0) this.cancelSprintLock();     // touching the stick takes over again
-      if (!this.sprintLock) {
-        const d = stickDrive(m, this.stickIsRunning), k = m > 0 ? d.len / m : 0;
-        this.stickIsRunning = d.zone === 'run';
-        this.touchMove = { x: q2(x * k), y: q2(y * k) };
-        this.onFoot?.setStickRun?.(d.sprint); this.onFoot?.setStickFull?.(d.zone === 'run');
-        this.sendSwimIfChanged();
-      }
+      const d = stickDrive(m, this.stickIsRunning), k = m > 0 ? d.len / m : 0;
+      this.stickIsRunning = d.zone === 'run';
+      this.touchMove = { x: q2(x * k), y: q2(y * k) };
+      this.onFoot?.setStickRun?.(d.sprint); this.onFoot?.setStickFull?.(d.zone === 'run');
+      this.sendSwimIfChanged();
       return;
     }
     this.stickIsRunning = false;

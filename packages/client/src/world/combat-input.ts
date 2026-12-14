@@ -124,7 +124,7 @@ export class CombatController {
   attackDown(): void { this.attackHeld = true; this.tryAttack(); }
   attackUp(): void { this.attackHeld = false; }
   guardDown(): void {
-    const w = this.def(); if (!w || w.blockStaminaCost <= 0) return;
+    const w = this.def(); if (!w || w.blockStaminaCost <= 0 || this.drawLeft <= 0) return;   // a sheathed weapon cannot guard
     this.ready(); this.guardHeld = true; this.ports.setStance(stancePose(w, true));
     this.submit({ t: 'combat_guard', seq: this.nextSeq(), on: true, aim: this.ports.aim() ?? 0 });
   }
@@ -134,7 +134,7 @@ export class CombatController {
     this.submit({ t: 'combat_guard', seq: this.nextSeq(), on: false, aim: this.ports.aim() ?? 0 });
   }
   reload(): void {
-    const w = this.def(); if (!w || w.kind !== 'ranged' || this.reloadLeft > 0) return;
+    const w = this.def(); if (!w || w.kind !== 'ranged' || this.reloadLeft > 0 || this.drawLeft <= 0) return;
     this.ready(); this.reloadLeft = w.reloadSec; this.ports.playClip(reloadClip(w));
     this.submit({ t: 'combat_reload', seq: this.nextSeq() });
   }
@@ -185,7 +185,7 @@ export class CombatController {
   key(code: string, down: boolean): boolean {
     if (!this.ports.active()) return false;
     if (this.ports.mode?.() === 'deck' && down && !DECK_KEYS.has(code)) return false;
-    if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.attackDown() : this.attackUp(); return true; }
+    if ((KEYS.attack as readonly string[]).includes(code)) { down ? this.fightDown() : this.fightUp(); return true; }   // like the FIGHT button: the first press only draws
     if ((KEYS.guard as readonly string[]).includes(code)) { down ? this.guardDown() : this.guardUp(); return true; }
     if ((KEYS.equipment as readonly string[]).includes(code)) { if (down) this.ports.toggleEquipment?.(); return true; }
     if ((KEYS.draw as readonly string[]).includes(code)) { if (down) this.toggleDraw(); return true; }
@@ -199,7 +199,8 @@ export class CombatController {
   }
   pointer(button: number, down: boolean): boolean {
     if (!this.ports.active() || this.ports.mode?.() === 'deck') return false;   // the deck's mouse belongs to the camera and prompts
-    if (button === BUTTONS.attack) { down ? this.attackDown() : this.attackUp(); return true; }
+    // A stray click never draws the weapon: only the FIGHT button / Space / Y bring it out; the mouse attacks once it is out.
+    if (button === BUTTONS.attack) { if (!down) this.attackUp(); else if (this.drawLeft > 0 || this.def()?.id === FISTS_ID) this.attackDown(); return true; }
     if (button === BUTTONS.guard) { down ? this.guardDown() : this.guardUp(); return true; }
     return false;
   }

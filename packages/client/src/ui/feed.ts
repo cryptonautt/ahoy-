@@ -4,6 +4,7 @@ import type { Store } from '../state/store';
 import { fmtInt, h, html } from './dom';
 import { CARGO_LABEL, ICONS, SABOTAGE_LABEL, SKILL_INFO } from './content';
 import { awayCrewIds, classifyStationFull, npcCapMessage, stationFullMessage, stationOccupancy, type StationSlot } from './stations';
+import { NOTIFICATIONS } from './notifications';
 
 type Kind = 'info' | 'error' | 'good' | 'warn' | 'level';
 const LIFE_MS = 5000;
@@ -74,6 +75,7 @@ export class Feed {
   private lastText = new Map<string, number>();
 
   push(text: string, kind: Kind = 'info'): void {
+    if (!NOTIFICATIONS.enabled) return;   // pop-ups are switched off (ui/notifications.ts)
     const now = performance.now();
     if (now - (this.lastText.get(text) ?? -Infinity) < REPEAT_MS) return;
     this.lastText.set(text, now);

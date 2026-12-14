@@ -58,8 +58,6 @@ export class OnFootController implements OnFootApi {
   private btnHeld = false;
   private stickRun = false;
   private stickFull = false;
-  /** Called when you attack or aim (combat input): the Sprint Lock of the stick ends (input.ts wires it). */
-  onCombatAction: (() => void) | null = null;
   private offRun: (() => void) | null = null;
   private face = 0;
   private last: { x: number; z: number } | null = null;
@@ -259,13 +257,13 @@ export class OnFootController implements OnFootApi {
     const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
     const down = (e: KeyboardEvent) => {
       if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) { this.shiftHeld = true; this.applySprint(); }
-      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { this.onCombatAction?.(); e.preventDefault(); e.stopImmediatePropagation(); }
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.shiftHeld = false; this.applySprint(); }
       if (this.combat && this.state === 'on_foot') this.combat.key(e.code, false); // releases always pass (a held guard must not stick)
     };
-    const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) { this.onCombatAction?.(); e.preventDefault(); } };
+    const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) { e.preventDefault(); } };
     const pup = (e: MouseEvent) => { if (this.combat && this.state === 'on_foot') this.combat.pointer(e.button, false); };
     const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
     window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);

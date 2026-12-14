@@ -31,11 +31,13 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
     const { sent } = mk();
     const e = press('keydown', 'Space');
     expect(e.defaultPrevented).toBe(true);
+    expect(sent.some((i) => i.t === 'combat_attack')).toBe(false);   // the first press only draws
+    press('keyup', 'Space'); press('keydown', 'Space');
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'cutlass_t1' });
   });
   it('the same attack works on the ship deck, aimed along the body facing', () => {
     const { sent, st } = mk(); st.stance = 'deck';
-    press('keydown', 'Space');
+    press('keydown', 'Space'); press('keyup', 'Space'); press('keydown', 'Space');   // draw, then attack
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'cutlass_t1', aim: 1.1 });
   });
   it('at the helm, in the water or on a post the attack key is ignored and falls through to ship controls', () => {
@@ -55,7 +57,7 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   it('the button is a real hold control: press attacks, release stops the repeat, guard sends on/off', () => {
     const { sent } = mk();
     const atk = contextActions().find((a) => a.id === 'combat-attack')!;
-    expect(atk.cls).toBe('ctx-weapon');
+    expect(atk.cls).toBe('ctx-weapon ctx-round');
     atk.onPress(); atk.onRelease!();   // first press only draws the sheathed weapon
     expect(sent.filter((i) => i.t === 'combat_attack')).toHaveLength(0);
     expect(atk.label).toMatch(/^attack/i);

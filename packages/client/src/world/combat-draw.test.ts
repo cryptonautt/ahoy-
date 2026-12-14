@@ -25,12 +25,12 @@ describe('draw / sheathe tied to combat state', () => {
     r.c.step(1); r.c.attackDown(); expect(r.drawn).toEqual([true, false, true]);
   });
   it('holding attack / guard keeps it out; releasing starts the countdown', () => {
-    const r = rig(); r.c.switchTo('cutlass_t1');
+    const r = rig(); r.c.switchTo('cutlass_t1'); r.c.toggleDraw();
     r.c.guardDown(); for (let i = 0; i < 100; i++) r.c.step(0.1); expect(r.c.drawn).toBe(true);
     r.c.guardUp(); r.c.step(SHEATHE_AFTER_SEC + 0.1); expect(r.c.drawn).toBe(false);
   });
   it('leaving land or opening a modal sheathes, and a held guard is released', () => {
-    const r = rig(); r.c.switchTo('cutlass_t1'); r.c.guardDown();
+    const r = rig(); r.c.switchTo('cutlass_t1'); r.c.toggleDraw(); r.c.guardDown();
     r.setActive(false); r.c.step(0.016);
     expect(r.c.drawn).toBe(false); expect(r.drawn.at(-1)).toBe(false);
     expect(r.sent.filter((s) => s.t === 'combat_guard').map((s) => (s as { on: boolean }).on)).toEqual([true, false]);
@@ -48,7 +48,18 @@ describe('draw / sheathe tied to combat state', () => {
   });
   it('J and K no longer double as attack / guard (they belong to the Journal and Skills)', () => {
     const r = rig(); expect(r.c.key('KeyJ', true)).toBe(false); expect(r.c.key('KeyK', true)).toBe(false);
-    expect(r.c.key('Space', true)).toBe(true); expect(r.sent.some((s) => s.t === 'combat_attack')).toBe(true);
+    expect(r.c.key('Space', true)).toBe(true); expect(r.c.drawn).toBe(true);   // Space acts like the FIGHT button: the first press draws
+    r.c.key('Space', false); r.c.step(0.8); r.c.key('Space', true); expect(r.sent.some((s) => s.t === 'combat_attack')).toBe(true);
+  });
+});
+
+describe('a sheathed weapon stays sheathed until the fight button, Space or Y', () => {
+  it('a mouse click, a guard press or a reload press does not draw it; Space and the button do', () => {
+    const r = rig(); r.c.switchTo('cutlass_t1'); r.sent.length = 0;
+    expect(r.c.pointer(0, true)).toBe(true); r.c.pointer(0, false); expect(r.c.drawn).toBe(false); expect(r.sent).toEqual([]);
+    r.c.pointer(2, true); r.c.pointer(2, false); expect(r.c.drawn).toBe(false); expect(r.sent).toEqual([]);
+    r.c.fightDown(); r.c.fightUp(); expect(r.c.drawn).toBe(true);
+    r.c.pointer(0, true); expect(r.sent.some((s) => s.t === 'combat_attack')).toBe(true);   // once it is out, the mouse attacks
   });
 });
 

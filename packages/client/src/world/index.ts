@@ -143,7 +143,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
   const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
-  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot; onFoot.onCombatAction = () => input.cancelSprintLock();
+  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
   mountInteractPrompt(onFoot);
   const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter(), characterOf: (id) => entities.characterOf(id) }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };

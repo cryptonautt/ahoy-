@@ -23,7 +23,6 @@ import { CANNON, SPEED5_SAIL_LEVEL, type FireSide } from '@ahoy/shared';
 import type { Store } from '../state/store';
 import { touchLabel } from '../ui/prompt';
 import type { SailingInput } from './input';
-import { sprintLockArmed } from './stick-drive';
 import { getOnboardApi } from './onboard-api';
 import { autoFireState } from '../ui/autofire';
 import { contextActions, onContextActionsChange, visibleContextActions } from '../ui/context-actions';
@@ -67,13 +66,6 @@ const CSS = `
 .ahoy-touch .stick.sprint { border-color: rgba(255,196,90,.95); }
 .ahoy-touch .stick.sprint .knob { background: radial-gradient(circle at 35% 30%, #fff0c8, #ffb347 60%, #b5651d); animation: ahoy-knob-pulse .5s ease-in-out infinite alternate; }
 @keyframes ahoy-knob-pulse { from { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 4px rgba(255,190,80,.4); } to { box-shadow: 0 3px 8px rgba(0,0,0,.45), 0 0 18px rgba(255,190,80,.9); } }
-.ahoy-touch .stick-lock { position: absolute; left: 50%; top: -58px; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 2px;
-  padding: 5px 10px; border-radius: 12px; background: rgba(10,24,40,.55); border: 2px solid rgba(232,214,170,.55); color: #f3e6c6;
-  font: 700 10px/1 system-ui, sans-serif; letter-spacing: .08em; white-space: nowrap; pointer-events: none; }
-.ahoy-touch .stick-lock .arrow { font-size: 12px; }
-.ahoy-touch .stick-lock.show { display: flex; }
-.ahoy-touch .stick-lock.armed { border-color: #ffc45a; color: #ffd98a; background: rgba(60,38,8,.75); }
-.ahoy-touch .stick-lock.on { display: flex; border-color: #ffc45a; color: #1b1204; background: #ffc45a; }
 @media (prefers-reduced-motion: reduce) { .ahoy-touch .stick.sprint .knob { animation: none; } }
 .ahoy-touch .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6dc, #d9b86a 60%, #8a6a2a); border: 2px solid rgba(40,26,8,.6);
@@ -111,6 +103,8 @@ const CSS = `
 .ahoy-touch .ctxa .btn.ctx-jump { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(70,150,110,.97), rgba(20,70,52,.97)); border: 2px solid rgba(210,255,230,.5); }
 .ahoy-touch .ctxa .btn.ctx-jump.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(120,255,180,.7); }
 .ahoy-touch .ctxa .btn.ctx-weapon.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(255,120,90,.8); }
+.ahoy-touch .ctxa .btn.ctx-round { flex-direction: column; justify-content: center; align-items: center; gap: 2px; width: 66px; min-width: 66px; height: 66px; padding: 0 4px; border-radius: 50%; font-size: 9px; line-height: 1.05; text-align: center; letter-spacing: 0; }
+.ahoy-touch .ctxa .btn.ctx-round .ico { width: 22px; height: 22px; }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
 .ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }
 
@@ -187,8 +181,6 @@ export class TouchControls {
   private rks = new Map<FireSide, HTMLDivElement>();
   private sailLevel: HTMLDivElement;
   private stickPointer: number | null = null;
-  private stickLock: HTMLDivElement;
-  private lockArmed = false;
   private shown = false;
   private coarse: MediaQueryList | null;
   private lastSig = '';
@@ -256,10 +248,7 @@ export class TouchControls {
     this.knob.className = 'knob';
     this.stickLabel = document.createElement('div');
     this.stickLabel.className = 'stick-label';
-    this.stickLock = document.createElement('div');
-    this.stickLock.className = 'stick-lock';
-    this.stickLock.innerHTML = '<span class="arrow">▲</span>SPRINT LOCK';
-    this.stick.append(this.knob, this.stickLabel, this.stickLock);
+    this.stick.append(this.knob, this.stickLabel);
     this.stick.addEventListener('pointerdown', this.onStickDown);
     this.stick.addEventListener('pointermove', this.onStickMove);
     this.stick.addEventListener('pointerup', this.onStickUp);
@@ -467,7 +456,6 @@ export class TouchControls {
       this.root.classList.toggle('on', show);
       if (!show) this.releaseStick();
     }
-    this.stickLock.classList.toggle('on', this.input.sprintLocked);
     if (editing) { if (enabled) this.applyLayout(); this.applyHud(); return; }
     this.renderContextActions(show);
     if (enabled) this.applyLayout();
@@ -854,7 +842,6 @@ export class TouchControls {
         e.preventDefault();
         e.stopPropagation();
         b.classList.add('pressed');
-        if (a.id !== 'land:run') this.input.cancelSprintLock();    // attacking, aiming or any other action ends the Sprint Lock
         contextActions().find((x) => x.id === a.id)?.onPress();
       });
       for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => {
@@ -887,7 +874,6 @@ export class TouchControls {
     e.stopPropagation();
     if (this.stickPointer !== null) return;
     this.stickPointer = e.pointerId;
-    this.input.cancelSprintLock(); this.stickLock.classList.remove('on');
     try { this.stick.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     this.moveStick(e);
   };
@@ -918,9 +904,6 @@ export class TouchControls {
     this.input.setTouchStick(nx, ny);
     const ashore = this.input.onFoot?.state === 'on_foot';
     this.stick.classList.toggle('sprint', ashore && this.input.stickIsRunning);
-    this.lockArmed = ashore && sprintLockArmed(nx, ny);
-    this.stickLock.classList.toggle('show', ashore && this.input.stickIsRunning && ny > 0);
-    this.stickLock.classList.toggle('armed', this.lockArmed);
   }
 
   private releaseStick(): void {
@@ -931,10 +914,7 @@ export class TouchControls {
     }
     this.knob.style.transform = '';
     this.stick.classList.remove('sprint');
-    this.stickLock.classList.remove('show', 'armed');
-    // Let go over the Sprint Lock: keep sprinting forward hands-free; anywhere else the character stops.
-    if (this.lockArmed) { this.lockArmed = false; this.input.engageSprintLock(); this.stickLock.classList.add('on'); }
-    else { this.lockArmed = false; this.input.setTouchStick(0, 0); }
+    this.input.setTouchStick(0, 0);
   }
 }
 

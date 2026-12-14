@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LAND, MOTION, newWalker, stepRunner } from '@ahoy/shared';
-import { STICK, sprintLockArmed, stickDrive } from './stick-drive';
+import { STICK, stickDrive } from './stick-drive';
 import { SailingInput } from './input';
 import { runWeight } from './characters/gait-retarget';
 
@@ -39,20 +39,6 @@ describe('stickDrive: walk inside the circle, run when dragged out of it', () =>
     expect(runWeight(LAND.sprintSpeed)).toBe(1);                        // the run cycle at the run
   });
   it('NaN and negative drags are idle', () => { expect(stickDrive(NaN).zone).toBe('idle'); expect(stickDrive(-1).zone).toBe('idle'); });
-});
-
-describe('sprintLockArmed: further out than the run, in the forward cone', () => {
-  it('needs more than lockMagnitude straight ahead (±25°), which is beyond the run start', () => {
-    expect(STICK.lockMagnitude).toBeGreaterThan(STICK.runStart);
-    expect(sprintLockArmed(0, STICK.runStart)).toBe(false);
-    expect(sprintLockArmed(0, STICK.lockMagnitude)).toBe(false);
-    expect(sprintLockArmed(0, STICK.lockMagnitude + 0.1)).toBe(true);
-    const r = STICK.lockMagnitude + 0.3;
-    expect(sprintLockArmed(r * Math.sin(24 * Math.PI / 180), r * Math.cos(24 * Math.PI / 180))).toBe(true);
-    expect(sprintLockArmed(r * Math.sin(-24 * Math.PI / 180), r * Math.cos(24 * Math.PI / 180))).toBe(true);
-    expect(sprintLockArmed(r * Math.sin(27 * Math.PI / 180), r * Math.cos(27 * Math.PI / 180))).toBe(false);
-  });
-  it('never backwards or sideways', () => { expect(sprintLockArmed(0, -5)).toBe(false); expect(sprintLockArmed(5, 0)).toBe(false); });
 });
 
 describe('speed easing', () => {
@@ -99,29 +85,11 @@ describe('SailingInput: stick ashore, and the Sprint Lock', () => {
     input.setTouchStick(0, 0);
     expect(lastSwim()).toMatchObject({ dx: 0, dz: 0 });
   });
-  it('the lock keeps sprinting forward after the thumb lifts, until the stick is touched again', () => {
-    input.setTouchStick(0, 3.3);
-    input.engageSprintLock();
-    expect(input.sprintLocked).toBe(true);
-    expect(lastSwim()).toMatchObject({ dx: 0, dz: 1 });
-    expect(calls.slice(-2)).toEqual(['run:true', 'full:true']);
-    input.setTouchStick(0, 0.4);                      // touching the stick again takes over (walk zone)
-    expect(input.sprintLocked).toBe(false);
-    expect(Math.hypot(lastSwim().dx, lastSwim().dz)).toBeCloseTo(stickDrive(0.4).len, 1);
-  });
-  it('attacking or aiming (cancelSprintLock) ends the lock and stops', () => {
-    input.engageSprintLock();
-    input.cancelSprintLock();
-    expect(input.sprintLocked).toBe(false);
-    expect(lastSwim()).toMatchObject({ dx: 0, dz: 0 });
-    expect(calls.slice(-2)).toEqual(['run:false', 'full:false']);
-    input.cancelSprintLock();                          // idempotent
-  });
-  it('the lock never engages off foot (swimming in the sea keeps the plain proportional stick)', () => {
+  it('off foot (swimming in the sea) the stick stays the plain proportional stick: no run requests', () => {
     foot.state = 'swimming';
     input.setTouchStick(0, 0.3);
-    expect(calls).toEqual([]);                         // no run / sprint requests
-    input.engageSprintLock();
-    expect(input.sprintLocked).toBe(false);
+    expect(calls).toEqual([]);
+    input.setTouchStick(0, 3);
+    expect(calls).toEqual([]);
   });
 });

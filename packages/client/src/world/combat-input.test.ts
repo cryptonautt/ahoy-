@@ -39,12 +39,15 @@ describe('CombatController', () => {
   it('guard only for guard weapons; sends on/off with aim; releasing on leave-ground', () => {
     const r = rig(); r.c.guardDown(); expect(r.stance).toEqual([]); // dagger cannot guard
     r.c.switchTo('cutlass_t1'); r.sent.length = 0; r.c.guardDown();
+    expect(r.sent).toEqual([]); expect(r.stance).toEqual([]);   // sheathed: no guard until the weapon is out
+    r.c.toggleDraw(); r.c.guardDown();
     expect(r.sent[0]).toMatchObject({ t: 'combat_guard', on: true, aim: 1.25 }); expect(r.stance.at(-1)).toBe('guard');
     r.setActive(false); r.c.step(0.1); expect(r.sent.at(-1)).toMatchObject({ t: 'combat_guard', on: false }); expect(r.stance.at(-1)).toBeNull();
   });
   it('reload only for ranged, blocks attacks while reloading and plays the clip', () => {
     const r = rig(); r.c.reload(); expect(r.clips).toHaveLength(0);
-    r.c.switchTo('deagle_t1'); r.sent.length = 0; r.c.reload();
+    r.c.switchTo('deagle_t1'); r.sent.length = 0; r.c.reload(); expect(r.sent).toEqual([]);   // sheathed guns do not reload
+    r.c.toggleDraw(); r.c.reload();
     expect(r.sent).toEqual([expect.objectContaining({ t: 'combat_reload' })]); expect(r.clips.at(-1)?.pose).toBe('reload');
     const before = r.sent.length; r.c.attackDown(); expect(r.sent).toHaveLength(before);
     r.c.step(3.3); r.c.attackDown(); expect(r.sent.length).toBe(before + 1);
@@ -101,7 +104,8 @@ describe('CombatController: Old Rusty Sword and deck mode', () => {
   it('on the deck only Space / Z / I / Y act, so Q, E, R and the number keys stay with the ship', () => {
     const r = swordRig('deck'); r.sent.length = 0;
     for (const k of ['KeyQ', 'KeyE', 'KeyR', 'Digit1', 'Digit4']) expect(r.c.key(k, true)).toBe(false);
-    expect(r.c.key('Space', true)).toBe(true); expect(r.sent[0]).toMatchObject({ t: 'combat_attack', weapon: 'old_rusty_sword' });
+    expect(r.c.key('Space', true)).toBe(true); expect(r.sent).toEqual([]);   // the first press only draws
+    r.c.key('Space', false); r.c.step(0.8); r.c.key('Space', true); expect(r.sent[0]).toMatchObject({ t: 'combat_attack', weapon: 'old_rusty_sword' });
     expect(r.c.pointer(0, true)).toBe(false);   // the deck mouse belongs to the camera
   });
   it('ignores every input while weapons are not usable (helm, water, modal)', () => {
