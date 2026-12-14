@@ -1,6 +1,6 @@
 // Per-island scenery that belongs to one island's theme rather than to every island: the village palisade (Saltwick,
-// Palmrest), Hushwater's mountain trail and waterfall, the haunting of Whisper Steps, and the roaming tigers (every island but Whisper Steps), the chimpanzees and gorillas of Saltwick and Lone Palm, the wolves of Turtle Cove. Each builder returns null for the
-// islands it does not dress, so adding a theme is one file plus one line here. The group is a child of the island's own group
+// Palmrest), Hushwater's mountain trail and waterfall, and the haunting of Whisper Steps. Each builder returns null for the
+// islands it does not dress (island-folk.ts dresses them all: landmark trees, undergrowth, creature camps, fishing boats), so adding a theme is one file plus one line here. The group is a child of the island's own group
 // (local coordinates: origin = the island centre, like the forest and the settlement).
 import * as THREE from 'three';
 import type { IslandDef } from '@ahoy/shared';
@@ -8,13 +8,7 @@ import type { Quality } from '../state/store';
 import { buildVillageFence } from './village-fence';
 import { buildHushwaterView } from './hushwater-view';
 import { buildHauntedView } from './haunted-view';
-import { buildAltarSummitView } from './altar-summit';
-import { buildTigerView } from './tigers';
-import { buildDomesticExtra } from './domestic-animals';
-import { buildPrimateView } from './primates';
-import { buildCrocodileView } from './crocodiles';
-import { buildSaltwickPitView } from './saltwick-pit-view';
-import { buildGorrakView } from './gorrak-view';
+import { buildIslandFolk } from './island-folk';
 
 /** What every extra is told each frame. */
 export interface IslandExtraCtx {
@@ -42,7 +36,7 @@ export interface IslandExtra {
 
 export function buildIslandExtras(def: IslandDef, quality: Quality): IslandExtra[] {
   const out: IslandExtra[] = [];
-  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildAltarSummitView, buildTigerView, buildPrimateView, buildCrocodileView, buildSaltwickPitView, buildGorrakView, buildDomesticExtra]) {
+  for (const b of [buildVillageFence, buildHushwaterView, buildHauntedView, buildIslandFolk]) {
     const x = b(def, quality);
     if (x) out.push(x);
   }
