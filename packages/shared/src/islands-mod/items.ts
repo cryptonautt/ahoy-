@@ -153,6 +153,8 @@ export const LOOT_TABLES: readonly LootTable[] = [
     guaranteed: [{ item: 'healing_tonic', qty: 3 }] },
   { id: 'boss.killer_croc', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 4, 2, 4), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
     guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
+  { id: 'boss.moonfang', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('tempered_steel', 5, 2, 4), E('obsidian_shard', 4, 1, 3), E('beast_hide', 3, 1, 2), E('gold_idol', 3), E('healing_tonic', 2, 1, 2)],
+    guaranteed: [{ item: 'beast_hide', qty: 2 }, { item: 'healing_tonic', qty: 3 }] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));

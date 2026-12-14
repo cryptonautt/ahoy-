@@ -19,6 +19,7 @@ export * from './campaign.js';
 export * from './islands.js';
 export * from './settlements.js';
 export * from './hushwater.js';
+export * from './moonfang-lair.js';
 export * from './hushwater-lair.js';
 export * from './hushwater-spawns.js';
 export * from './summit.js';

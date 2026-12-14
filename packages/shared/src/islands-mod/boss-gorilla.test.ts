@@ -61,7 +61,7 @@ describe('the eruption (rising mode)', () => {
     expect(tels(ev).length).toBeGreaterThan(0);
   });
   it('other bosses never rise (backward compatible)', () => {
-    for (const b of BOSSES.filter(x => x !== K)) expect(createBoss(1, b).mode).toBe('idle');
+    for (const b of BOSSES.filter(x => x !== K && !x.rise)) expect(createBoss(1, b).mode).toBe('idle');
   });
 });
 

@@ -26,11 +26,11 @@ function setup() {
 }
 
 describe('IslandMod: primates and the pit', () => {
-  it('spawns the whole primate plan as server enemies, and the pit as a third boss target with a body radius', () => {
+  it('spawns the whole primate plan as server enemies, and the pit as a third boss target (Fenrath the Moonfang is the fourth) with a body radius', () => {
     const t = setup(); const plan = primateSpawnPlan();
     for (const p of plan) { const e = t.game.island.combat.enemy(p.id); expect(e, p.id).toBeTruthy(); expect(e!.def.id).toBe(p.archetype); const guard = p.group === 'mound-guard'; expect(e!.spawn.radius).toBe(guard ? 30 : 16); expect(e!.spawn.respawnSec).toBe(guard ? 150 : 90); }
     expect(plan.some(p => p.group === 'mound-guard')).toBe(true);
-    expect(t.game.island.combat.bossTargets).toHaveLength(3);
+    expect(t.game.island.combat.bossTargets).toHaveLength(4);
     expect(t.game.island.combat.bossTargets[2]!.radius?.()).toBe(5.2);
     expect(t.game.island.combat.bossTargets[2]!.pos()).toBeNull();   // asleep until someone walks in
   }, 30000);

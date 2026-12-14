@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  ALTAR_CAVE_ID, ECHO_HOLLOW_ID, allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, laneDist, noise2,
+  ALTAR_CAVE_ID, MOONFANG_CAVE_ID, ECHO_HOLLOW_ID, allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, laneDist, noise2,
   type CaveContainer, type CaveCreature, type CaveDef,
 } from '@ahoy/shared';
 import { getQuestWorld } from './quest-world';
@@ -28,6 +28,9 @@ import { readSky, sm as smooth01 } from './cave-fx';
 import type { Quality } from '../state/store';
 import { EmpressView } from './empress-view';
 import { GorgathView } from './gorgath-view';
+import { MoonfangView } from './moonfang-view';
+import { CaveWolves } from './cave-wolves';
+import { WOLF_ISLAND } from './wolf-plan';
 import { createCaveBat, createCaveCrab, type CaveRig } from './animal-cave';
 
 const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
@@ -47,7 +50,7 @@ interface Interior {
   creatures: { c: CaveCreature; root: THREE.Group; wings?: THREE.Object3D[]; flee: THREE.Vector2; legs?: THREE.Object3D[]; rig?: CaveRig }[];
   water: THREE.Mesh | null; lanterns: THREE.Vector3[]; glows: THREE.Sprite[];
   /** The boss-arena dressing (caves with a `cave.arena`; see cave-arena.ts). */
-  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView;
+  arena?: ArenaDressing | AltarDressing; empress?: EmpressView; gorgath?: GorgathView; moonfang?: MoonfangView; wolves?: CaveWolves;
   /** Burning torches on the walls (cave-torches.ts), the daylight opening of the exit (cave-exit.ts) and the extra detail (cave-detail.ts). */
   torches?: TorchSet; exit?: ExitOpening; detail?: CaveDetail; landmarks?: CaveLandmarks;
 }
@@ -458,6 +461,8 @@ export class CaveLayer {
     it.arena = a; it.group.add(a.group); it.lanterns.push(...a.lights);   // the braziers join the pooled lantern lights
     if (it.cave.id === ALTAR_CAVE_ID) { it.empress = new EmpressView(it.cave, this.quality(), this.subscribe); it.group.add(it.empress.group); }   // the boss of Whisper Steps
     if (it.cave.id === ECHO_HOLLOW_ID) { it.gorgath = new GorgathView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.gorgath.group); }   // Gorgath, the Killer Croc of Hushwater
+    if (it.cave.id === MOONFANG_CAVE_ID) { it.moonfang = new MoonfangView(it.cave, this.quality(), this.subscribe, (a) => this.onShake?.(a)); it.group.add(it.moonfang.group); }   // Fenrath the Moonfang of Turtle Cove
+    if (it.cave.islandId === WOLF_ISLAND) { it.wolves = new CaveWolves(it.cave, this.quality()); it.group.add(it.wolves.group); }   // the wolves that patrol the way in
   }
 
   private buildContainers(it: Interior): void {
@@ -518,7 +523,7 @@ export class CaveLayer {
 
   /** Free everything the layer built (interior dressing, entrance torches, lights, the fade overlay). */
   dispose(): void {
-    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.group.removeFromParent(); }
+    for (const it of this.interiors.values()) { it.torches?.dispose(); it.exit?.dispose(); it.detail?.dispose(); it.landmarks?.dispose(); it.arena?.dispose?.(); it.empress?.dispose(); it.gorgath?.dispose(); it.moonfang?.dispose(); it.wolves?.dispose(); it.group.removeFromParent(); }
     this.interiors.clear(); this.outerTorches?.dispose(); this.outerTorches = null;
     this.tex.dispose(); this.fade.remove();
     for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) l.removeFromParent();
@@ -589,10 +594,13 @@ export class CaveLayer {
   private light(f: CaveFrame, it: Interior): void {
     const sc = this.scene, c = it.cave;
     for (const o of sc.children) if ((o as THREE.Light).isLight && !this.inner.children.includes(o)) o.visible = false;   // the sun means nothing down here
-    if (sc.fog) { const fog = sc.fog as THREE.Fog; fog.color.set(0x14110f); fog.near = 6; fog.far = 58; }
-    if (sc.background instanceof THREE.Color) sc.background.set(0x0b0a09); else sc.background = new THREE.Color(0x0b0a09);
-    if (sc.fog && it.arena) it.arena.applyFog(sc.fog as THREE.Fog, f.own!);
-    sc.environmentIntensity = 0.12;
+    // Fenrath's den is lit well enough to read the way in and fight in (a cool, natural grey-blue, not daylight); every other cave stays dark.
+    const bright = it.cave.id === MOONFANG_CAVE_ID;
+    this.ambient.color.set(bright ? 0x9aa6c4 : 0x6a6c80); this.ambient.intensity = bright ? 2.3 : 0.9;
+    if (sc.fog) { const fog = sc.fog as THREE.Fog; fog.color.set(bright ? 0x262a38 : 0x14110f); fog.near = bright ? 16 : 6; fog.far = bright ? 150 : 58; }
+    if (sc.background instanceof THREE.Color) sc.background.set(bright ? 0x14161e : 0x0b0a09); else sc.background = new THREE.Color(bright ? 0x14161e : 0x0b0a09);
+    if (sc.fog && it.arena && !bright) it.arena.applyFog(sc.fog as THREE.Fog, f.own!);
+    sc.environmentIntensity = bright ? 0.55 : 0.12;
     this.ambient.visible = this.torch.visible = this.mouth.visible = true;
     const own = f.own!;
     this.torch.position.set(own.x, own.y + 1.9, own.z);
@@ -604,15 +612,15 @@ export class CaveLayer {
     // The nearest lanterns, braziers and torches light themselves (a few flicker-pooled real lights, by quality).
     const nLights = Math.max(2, Math.min(this.lantern.length, TORCH_CAPS[this.quality()].lights));
     const near = [...it.lanterns].sort((a, b) => Math.hypot(a.x - own.x, a.z - own.z) - Math.hypot(b.x - own.x, b.z - own.z));
-    this.lantern.forEach((l, i) => { const p = i < nLights ? near[i] : undefined; l.visible = !!p; if (p) { l.position.copy(p); l.intensity = 7 * (1 + Math.sin(f.t * 9 + i * 2.1) * 0.05 + Math.sin(f.t * 23 + i) * 0.03); } });
+    this.lantern.forEach((l, i) => { const p = i < nLights ? near[i] : undefined; l.visible = !!p; if (p) { l.position.copy(p); l.intensity = (bright ? 11 : 7) * (1 + Math.sin(f.t * 9 + i * 2.1) * 0.05 + Math.sin(f.t * 23 + i) * 0.03); } });
     // A darkness vignette: the further from any light (torch, lantern, the exit by day), the closer the fog draws in.
     if (sc.fog) {
       let dn = near[0] ? Math.hypot(near[0].x - own.x, near[0].z - own.z) : 99;
       if (xp) dn = Math.min(dn, Math.hypot(xp.x - own.x, xp.z - own.z) * (1.6 - 0.6 * sky.daylight));
       const k = 1 - smooth01(4, 20, dn), fog = sc.fog as THREE.Fog;
-      fog.near = 6 + 4 * k; fog.far = 56 + 28 * k;
+      if (!bright) { fog.near = 6 + 4 * k; fog.far = 56 + 28 * k; }
     }
-    this.torch.intensity = 11 * (1 + Math.sin(f.t * 7.3) * 0.03 + Math.sin(f.t * 3.1) * 0.03);
+    this.torch.intensity = (bright ? 20 : 11) * (1 + Math.sin(f.t * 7.3) * 0.03 + Math.sin(f.t * 3.1) * 0.03);
   }
 
   private animate(f: CaveFrame, it: Interior): void {
@@ -620,6 +628,8 @@ export class CaveLayer {
     it.arena?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
     it.empress?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
     it.gorgath?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.moonfang?.update(f.t, f.dt, f.own, f.camera, sky.daylight);
+    it.wolves?.update(f.dt, f.own);
     it.torches?.update(f.t, f.camera, 1);
     it.exit?.update(f.t, f.camera, sky, torchLit(false, sky.daylight));
     it.detail?.update(f.t, f.camera);

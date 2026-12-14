@@ -3,7 +3,7 @@
 // glowing orbs locked on the players' positions at telegraph time, dodged by walking off them before the strike lands.
 // Server-authoritative: clients only receive `isl_boss` messages.
 import {
-  ALTAR_CAVE_ID, BOSS_BLACKWING_EMPRESS, BOSS_GORILLA_KING, BOSS_KILLER_CROC, ECHO_HOLLOW_ID, SALTWICK_ISLAND_ID, altarArena, bossRewardBundle, caveAt, createBoss, damageBoss, echoArena, landAt, rollLoot, saltwickPit, stepBoss,
+  ALTAR_CAVE_ID, BOSS_BLACKWING_EMPRESS, BOSS_MOONFANG, BOSS_GORILLA_KING, BOSS_KILLER_CROC, MOONFANG_CAVE_ID, ECHO_HOLLOW_ID, SALTWICK_ISLAND_ID, altarArena, bossRewardBundle, caveAt, createBoss, damageBoss, moonfangArena, echoArena, landAt, rollLoot, saltwickPit, stepBoss,
   type BossDef, type BossEvent, type BossState,
 } from '@ahoy/shared';
 import type { Ashore, RuntimeHost } from './runtime.js';
@@ -23,13 +23,15 @@ export const caveLairSite = (caveId: string, arena: LairSite['arena']): LairSite
 export const realLairSite: LairSite = caveLairSite(ALTAR_CAVE_ID, () => altarArena());
 /** Hushwater: Gorgath's arena in the waterfall cave (echo_hollow). */
 export const hollowLairSite: LairSite = caveLairSite(ECHO_HOLLOW_ID, () => echoArena());
+/** Turtle Cove: Fenrath the Moonfang's arena in Moonfang's Den (moonfang_den). */
+export const moonfangLairSite: LairSite = caveLairSite(MOONFANG_CAVE_ID, () => moonfangArena());
 /** Saltwick: Gorrak's open-air pit. Players inside = island ground (never a cave interior) within the pit's arena radius of the mound. */
 export const pitLairSite = (pit: () => { x: number; z: number; r: number } = () => { const p = saltwickPit(); return { x: p.mound.x, z: p.mound.z, r: p.r }; }): LairSite => ({
   arena: pit, margin: 0,
   inCave: (x, z) => !caveAt(x, z) && landAt(x, z)?.id === SALTWICK_ISLAND_ID,
 });
 export const realPitSite: LairSite = pitLairSite();
-export { BOSS_KILLER_CROC, BOSS_GORILLA_KING };
+export { BOSS_KILLER_CROC, BOSS_GORILLA_KING, BOSS_MOONFANG };
 
 /** Per-lair rules. `stayDown`: once the boss's world flag is set he does not rise again after a reset (the Empress does; Gorgath stays down). */
 export interface LairOptions { stayDown?: boolean }

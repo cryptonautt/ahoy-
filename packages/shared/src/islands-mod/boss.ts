@@ -5,6 +5,7 @@
 import type { RewardBundle } from '../mod/contract.js';
 import { EMPRESS_ID, EMPRESS_NAME, WHISPER_ISLAND_ID } from '../whisper-lair.js';
 import { KILLER_CROC_ID, KILLER_CROC_NAME, HUSHWATER_ISLAND_ID } from '../hushwater-lair.js';
+import { MOONFANG_ISLAND_ID, MOONFANG_DOWN_FLAG, MOONFANG_ID, MOONFANG_NAME } from '../moonfang-lair.js';
 import { KILLER_CROC_DOWN_FLAG } from '../combat/enemies.js';
 import { GORILLA_KING_ID, GORILLA_KING_NAME, SALTWICK_ISLAND_ID } from '../saltwick-pit.js';
 import { LOOT_BY_ID } from './items.js';
@@ -399,5 +400,62 @@ export const BOSS_GORILLA_KING = {
   },
 } as const;
 
-export const BOSSES: readonly BossDef[] = [BOSS_WRECK_CAPTAIN, BOSS_BLACKWING_EMPRESS, BOSS_KILLER_CROC, BOSS_GORILLA_KING];
+// ═════════════════════════════ Fenrath the Moonfang (Turtle Cove, Moonfang's Den) ═════════════════════════════
+// CONTRACT FOR THE CLIENT. He waits in 'crescent_bay.moonfang_den' (moonfang-lair.ts: moonfangArena(), 34 m arena) and fights players inside it within the
+// arena radius + 3 m; he stays down once beaten (flag_moonfang_down). He is a 6.5 m werewolf warlord with claws as long as cutlasses (reach ~6 m), so his
+// strikes are bursts of `radius` metres round HIM (the claws' sweep) or floor marks (spectral claws and the pack's ghosts). Announced and driven by
+// `isl_boss` messages (boss: MOONFANG_ID, hp, maxHp, phase 1..3, x/z = his position = the arena centre, interior metres, event). event.attack is one of:
+//   'intro'           telegraph only, seconds 4, radius 0: the rise. He tears free of the shadows and howls; untargetable until it ends, then a 'phase'
+//                     event (phase 1, cue = rise.roar) arrives and the first attack follows.
+//   'claw_slash'      telegraph 1.1 s, burst radius 8, damage 14, knock 4 m: a huge right-then-left rake. Fast, the opening attack.
+//   'maul_smash'      telegraph 1.5 s, burst radius 7, damage 20: both fists up and smashed into the floor.
+//   'howl_barrage'    telegraph 1.3 s. event.marks = 4 (rMark 2.6, damage 12) locked on the nearest players: he howls, spectral claws strike the marks.
+//   'whirlwind'       phase 2+. telegraph 1.3 s, burst radius 10, damage 15, knock 6 m: a full 360 degree spin with the claws out.
+//   'pack_ring'       phase 2+. telegraph 1.4 s. event.marks = 8 on a ring (ringRadius 5 m, rMark 2.2, damage 11) round one player: the middle is safe.
+//   'rending_rake'    phase 2+. telegraph 1.5 s. event.marks = 5 crack marks (rMark 2.4, damage 13) in lines from him toward the nearest player(s): he
+//                     drags his claws across the floor and the gouges race out.
+//   'moon_leap'       phase 3. telegraph 1.6 s. event.marks = 2 (rMark 2.8, damage 14) + event.landing round the LAST mark (radius 6.5, damage 16),
+//                     knock 5 m, CHAINS into 'claw_slash' (a second telegraph with chained: true).
+//   'frenzy_claw'     phase 3, telegraph 0.9 s, burst radius 8, damage 15, CHAINS into 'frenzy_maul' (telegraph 0.9 s, radius 7.5, damage 17).
+// Phase changes arrive as event.t 'phase' (he howls and the cave shakes: staggered phaseStagger = 2.5 s), death as event.t 'defeated'.
+export const BOSS_MOONFANG = {
+  id: MOONFANG_ID,
+  name: MOONFANG_NAME,
+  island: MOONFANG_ISLAND_ID,
+  /** Preview-build health (the toughest of the four island bosses: he is the Turtle Cove finale). Raise for hard mode. */
+  hp: 850,
+  hpPerExtraPlayer: 0.6,
+  exposedMult: 1.5,
+  intro: 'The wolves outside were only his scouts. At the back of the cave something huge unfolds from the dark, and two pale eyes open.',
+  defeat: 'Fenrath sinks to his knees, and the howl dies in his throat. The pack outside goes quiet.',
+  attacks: {
+    claw_slash: { id: 'claw_slash', telegraph: 1.1, radius: 8, damage: 14, recover: 1.5, knockback: 4, cue: 'He draws his claws back: get out of their sweep.' },
+    maul_smash: { id: 'maul_smash', telegraph: 1.5, radius: 7, damage: 20, recover: 2.2, cue: 'Both fists go up over his head: get away from where they land.' },
+    howl_barrage: { id: 'howl_barrage', telegraph: 1.3, radius: 2.6, damage: 12, recover: 1.8, cue: 'He howls at the roof: spectral claws are falling on the marks.', marks: { kind: 'lock', count: 4 } },
+    whirlwind: { id: 'whirlwind', telegraph: 1.3, radius: 10, damage: 15, recover: 2.0, knockback: 6, cue: 'He crouches and starts to turn: a full spin, run.' },
+    pack_ring: { id: 'pack_ring', telegraph: 1.4, radius: 2.2, damage: 11, recover: 1.6, cue: 'The ghosts of the pack ring his target: stand in the middle.', marks: { kind: 'ring', count: 8, ringRadius: 5 } },
+    rending_rake: { id: 'rending_rake', telegraph: 1.5, radius: 2.4, damage: 13, recover: 1.8, cue: 'He rakes the floor: the gouges race toward you, step aside.', marks: { kind: 'crack', count: 5 } },
+    moon_leap: { id: 'moon_leap', telegraph: 1.6, radius: 2.8, damage: 14, recover: 2.2, knockback: 5, cue: 'He crouches to leap: get off the marks and away from where he lands.', marks: { kind: 'lock', count: 2 }, landing: { radius: 6.5, damage: 16 }, chain: 'claw_slash' },
+    frenzy_claw: { id: 'frenzy_claw', telegraph: 0.9, radius: 8, damage: 15, recover: 1.2, cue: 'Enraged: a rake, and another blow right behind it.', chain: 'frenzy_maul' },
+    frenzy_maul: { id: 'frenzy_maul', telegraph: 0.9, radius: 7.5, damage: 17, recover: 1.6, cue: 'The second blow comes straight down: get clear.' },
+  } as Record<string, BossAttack>,
+  phases: [
+    { id: 1, below: 1, attacks: ['claw_slash', 'maul_smash', 'howl_barrage'], cue: 'Phase 1: Fenrath fights with claws and fists and howls spectral claws down.' },
+    { id: 2, below: 0.65, attacks: ['claw_slash', 'whirlwind', 'pack_ring', 'rending_rake', 'maul_smash'], cue: 'Phase 2: the ghosts of his pack answer the howl, and he rakes the floor.' },
+    { id: 3, below: 0.3, attacks: ['moon_leap', 'frenzy_claw', 'rending_rake', 'whirlwind', 'howl_barrage'], cue: 'Phase 3: the Moonfang is in a frenzy: he leaps, and the blows come in pairs.' },
+  ] as BossPhase[],
+  phaseStagger: 2.5,
+  rise: { sec: 4, roar: 'Fenrath howls: the whole cave shakes.' },
+  bodyRadius: 3.2,
+  reward: {
+    rewardId: `boss:${MOONFANG_ID}`,
+    lootTable: 'boss.moonfang',
+    gold: 500,
+    playerFlags: [MOONFANG_DOWN_FLAG],
+    /** Island-wide: he stays down for good (LairOptions.stayDown). */
+    worldFlags: [MOONFANG_DOWN_FLAG],
+  },
+} as const;
+
+export const BOSSES: readonly BossDef[] = [BOSS_WRECK_CAPTAIN, BOSS_BLACKWING_EMPRESS, BOSS_KILLER_CROC, BOSS_GORILLA_KING, BOSS_MOONFANG];
 export const bossById = (id: string): BossDef | undefined => BOSSES.find(b => b.id === id);

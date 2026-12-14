@@ -110,7 +110,7 @@ export function buildWolfView(def: IslandDef, quality: Quality, asset?: Promise<
         publishSolid(r.key, brain.x, brain.z, rad);
         place(def, r, dt);
         r.pending += dt;
-        if (d <= lod.animate || ++r.frame % 4 === 0) { rig.apply({ x: brain.x - def.x, y: groundY(brain.x, brain.z), z: brain.z - def.z, yaw: brain.yaw, pitch: r.pitch, roll: r.roll, speed: brain.speed, howl: isHowling(brain), act: brain.state === 'rest' && brain.pose === 'sit' ? 'sit' : undefined }, r.pending); r.pending = 0; }
+        if (d <= lod.animate || ++r.frame % 4 === 0) { rig.apply({ x: brain.x - def.x, y: groundY(brain.x, brain.z), z: brain.z - def.z, yaw: brain.yaw, pitch: r.pitch, roll: r.roll, speed: brain.speed / r.slot.scale, howl: isHowling(brain), act: brain.state === 'rest' && brain.pose === 'sit' ? 'sit' : undefined }, r.pending); r.pending = 0; }
       }
     },
     dispose() {
@@ -124,7 +124,7 @@ export function buildWolfView(def: IslandDef, quality: Quality, asset?: Promise<
 
 /** The body's slope: pitch along its heading (nose up +), roll across, eased. The rig is given island-local x and z (the group is a child of the island's own group). */
 function place(_def: IslandDef, r: Roamer, dt: number): void {
-  const b = r.brain, sx = Math.sin(b.yaw), sz = Math.cos(b.yaw), half = 0.55, side = 0.25;
+  const b = r.brain, sx = Math.sin(b.yaw), sz = Math.cos(b.yaw), half = 0.55 * r.slot.scale, side = 0.25 * r.slot.scale;
   const yF = groundY(b.x + sx * half, b.z + sz * half), yB = groundY(b.x - sx * half, b.z - sz * half);
   const yL = groundY(b.x + sz * side, b.z - sx * side), yR = groundY(b.x - sz * side, b.z + sx * side);
   const k = dt === 0 ? 1 : Math.min(1, dt * 8);

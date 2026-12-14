@@ -96,7 +96,7 @@ export const TEMPLATES: Record<string, Template> = {
   // back the huge circular boss arena (node 11, r 34, see `CaveDef.arena`). A high gallery overlooks the pool hall.
   cavern: {
     nodes: [
-      N(0, 0, 8.8, 'mouth'), N(0, 15, 12, 'hall'), N(-4, 38, 17, 'falls'),                                         // 0-2 mouth, antechamber, pool hall
+      N(0, 0, 9.6, 'mouth'), N(0, 15, 12, 'hall'), N(-4, 38, 17, 'falls'),                                         // 0-2 mouth, antechamber, pool hall
       N(8, 64, 7, 'tunnel'), N(20, 86, 9.5, 'tunnel'), N(32, 108, 14, 'grotto'),                                    // 3-5 winding gallery with the crystal grotto
       N(24, 132, 6.8, 'junction'), N(10, 150, 3.1, 'squeeze'), N(2, 163, 3.1, 'squeeze'),                          // 6-8 junction and the squeeze
       N(4, 188, 9, 'camp'), N(2, 216, 7, 'collapse'),                                                               // 9-10 camp hall, collapsed timbers

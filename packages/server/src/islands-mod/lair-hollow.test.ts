@@ -36,7 +36,7 @@ describe('two lairs side by side', () => {
     expect(f.log.sent.every(([, m]) => m.t === 'isl_boss' && m.boss === G.id)).toBe(true);
     expect(f.log.sent[0]![1]).toMatchObject({ x: GA.x, z: GA.z, event: { t: 'telegraph', attack: 'intro' }, maxHp: 700 });
     f.state.ashore = [at('g', GA, 5), at('e', EA, 2)]; rt.step(0.1);
-    expect(rt.lair.state).not.toBeNull(); expect(rt.lairs).toHaveLength(3);
+    expect(rt.lair.state).not.toBeNull(); expect(rt.lairs).toHaveLength(4);
     expect(rt.lair.pos()).toEqual({ x: EA.x, z: EA.z }); expect(rt.hollow.pos()).toEqual({ x: GA.x, z: GA.z });
   });
   it('a player at one lair cannot hit the other boss, and the hollow boss is only for those inside the arena + 3 m', () => {

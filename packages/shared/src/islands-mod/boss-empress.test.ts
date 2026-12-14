@@ -14,7 +14,7 @@ const run = (secs: number, c: BossCtx, hp = 1, dt = 0.1) => {
 
 describe('blackwing empress data', () => {
   it('is registered and passes the fairness validator', () => {
-    expect(E.id).toBe(EMPRESS_ID); expect(bossById(EMPRESS_ID)).toBe(E); expect(bossById(C.id)).toBe(C); expect(BOSSES).toHaveLength(4);
+    expect(E.id).toBe(EMPRESS_ID); expect(bossById(EMPRESS_ID)).toBe(E); expect(bossById(C.id)).toBe(C); expect(BOSSES).toHaveLength(5);
     expect(validateBossData()).toEqual([]); expect(validateBossData([E])).toEqual([]);
     for (const a of Object.values(E.attacks)) { expect(a.telegraph).toBeGreaterThanOrEqual(0.9); expect(a.recover).toBeGreaterThanOrEqual(1.2); }
     expect(LOOT_BY_ID.get(E.reward.lootTable)?.source).toBe('boss');

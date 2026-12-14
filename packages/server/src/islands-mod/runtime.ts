@@ -2,11 +2,11 @@
 // Host-injected and pure of Game/LandStore imports (like QuestService): the lead wires `RuntimeHost` to the real systems.
 // Everything here is server-authoritative; clients only receive IslandsRuntimeS2C notifications.
 import {
-  BIOMES, BOSS_ARENA_ZONE, BOSS_GORILLA_KING, BOSS_KILLER_CROC, BOSS_WRECK_CAPTAIN as BOSS, DIVE, FETCH_QUEST, GATES, ITEM_BY_ID, bossRewardBundle, createBoss, damageBoss, gateOpens,
+  BIOMES, BOSS_ARENA_ZONE, BOSS_MOONFANG, BOSS_GORILLA_KING, BOSS_KILLER_CROC, BOSS_WRECK_CAPTAIN as BOSS, DIVE, FETCH_QUEST, GATES, ITEM_BY_ID, bossRewardBundle, createBoss, damageBoss, gateOpens,
   rollLoot, stepBoss, zoneSite, type BossEvent, type BossState, type Gate, type IslandsRuntimeS2C, type LandProgress, type QuestEvent, type RewardBundle,
 } from '@ahoy/shared';
 
-import { LairEncounter, hollowLairSite, realPitSite, type LairSite } from './lair.js';
+import { LairEncounter, moonfangLairSite, hollowLairSite, realPitSite, type LairSite } from './lair.js';
 
 export interface Ashore { id: string; x: number; z: number }
 export interface RuntimeHost {
@@ -46,12 +46,15 @@ export class IslandRuntime {
   readonly hollow: LairEncounter;
   /** Saltwick's Gorrak, the Mound King: runs in the open-air pit (not a cave) and stays down once beaten. */
   readonly pit: LairEncounter;
-  /** Every lair (Empress, Gorgath, Gorrak), for stepping and for combat's boss targets. */
-  get lairs(): readonly LairEncounter[] { return [this.lair, this.hollow, this.pit]; }
-  constructor(private readonly host: RuntimeHost, lairSite?: LairSite, hollowSite?: LairSite, pitSite?: LairSite) {
+  /** Turtle Cove's Fenrath the Moonfang: runs inside Moonfang's Den (moonfang_den) and stays down once beaten. */
+  readonly moonfang: LairEncounter;
+  /** Every lair (Empress, Gorgath, Gorrak, Fenrath the Moonfang), for stepping and for combat's boss targets. */
+  get lairs(): readonly LairEncounter[] { return [this.lair, this.hollow, this.pit, this.moonfang]; }
+  constructor(private readonly host: RuntimeHost, lairSite?: LairSite, hollowSite?: LairSite, pitSite?: LairSite, moonfangSite?: LairSite) {
     this.lair = new LairEncounter(host, undefined, lairSite);
     this.hollow = new LairEncounter(host, BOSS_KILLER_CROC, hollowSite ?? hollowLairSite, { stayDown: true });
     this.pit = new LairEncounter(host, BOSS_GORILLA_KING, pitSite ?? realPitSite, { stayDown: true });
+    this.moonfang = new LairEncounter(host, BOSS_MOONFANG, moonfangSite ?? moonfangLairSite, { stayDown: true });
   }
 
   private arena() { return zoneSite(BOSS_ARENA_ZONE)!; }

@@ -76,12 +76,16 @@ const SPECS: Record<string, CaveSpec[]> = {
   crescent_bay: [
     { key: 'turtle_grotto', name: 'Turtle Grotto', blurb: 'Where the reef turtles shelter in a storm. The floor is wet all year.', template: 'fork', rel: [0.3, 0.88], hidden: 0.35, creatures: [{ kind: 'crab', n: 5 }], treasure: ['common', null] },
     { key: 'pearl_cave', name: 'Pearl Divers\' Cave', blurb: 'The divers keep their best finds somewhere dry. Not all of them came back for them.', template: 'winding', rel: [0.3, 0.85], hidden: 0.65, creatures: [{ kind: 'bat', n: 3 }, { kind: 'snake', n: 1 }], treasure: [null, 'rich'] },
+    // The boss cave (moonfang-lair.ts): a great mouth and a deep cavern with the throne arena, where Fenrath the Moonfang waits. Last in the list so that the
+    // interiors of every older cave keep their slots.
+    { key: 'moonfang_den', name: 'Moonfang\'s Den', blurb: 'Claw marks as long as a man score the rock at the mouth, and the wolves of the cove will not go past it. Something far bigger than a wolf sleeps at the back.', template: 'cavern', rel: [0.3, 0.85], hidden: 0, creatures: [{ kind: 'bat', n: 6 }], treasure: ['common', 'rich'], fixed: true },
   ],
 };
 
 /** Stable slot of every cave (island order, then spec order): decides where its interior sits. */
 const SLOTS: string[] = [...ISLANDS.flatMap(i => (SPECS[i.id] ?? []).filter(s => !s.summit).map(s => `${i.id}.${s.key}`)), ...ISLANDS.flatMap(i => (SPECS[i.id] ?? []).filter(s => s.summit).map(s => `${i.id}.${s.key}`))];
-const SLOT_X0 = -1000, SLOT_DX = 220, SLOT_Z = -1128;
+// 11 interiors now (Fenrath the Moonfang's cave made the eleventh): 200 m apart still clears the widest one (73 m either side of its origin).
+const SLOT_X0 = -1000, SLOT_DX = 200, SLOT_Z = -1128;
 /** How far (m) an interior may reach from its slot's start line; the strip of sea reserved for interiors is this deep (the islands end at z = -450). */
 const INTERIOR_REACH = 300;
 
@@ -302,7 +306,7 @@ export function mouthHalfWidthAt(m: Mouth, y: number): number {
 }
 
 /** A cave's mouth: its style, size and the rocks of its face. Deterministic from the cave's seed, so every cave differs. */
-function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy = false, summit = false): Mouth {
+function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy = false, summit = false, dragon = false): Mouth {
   const h = (i: number, k = 31): number => hash(i, k, seed);
   const style = MOUTH_STYLES[(Math.max(0, slot) + Math.floor(h(1) * 3)) % MOUTH_STYLES.length]!;
   const d = (roomy ? ROOMY_DIMS : MOUTH_DIMS)[style];
@@ -343,7 +347,7 @@ function mouthFor(seed: number, hidden: number, slot: number, big = false, roomy
   for (let i = 0; i < 7; i++) add((h(110 + i) - 0.5) * 2 * (halfW - 0.4), 0.3 + h(118 + i) * 5.4, 0.18 + h(126 + i) * 0.34, 0.18 + h(134 + i) * 0.3, i % 3 === 0 ? 'rock' : 'pebble', -0.05, 110 + i);
   const ferns = Array.from({ length: 4 + Math.round(hidden * 5) }, (_, i) => ({ u: (i % 2 ? 1 : -1) * (halfW + 0.6 + h(140 + i) * 3.6), w: 0.4 + h(150 + i) * 4.4, s: 0.8 + h(160 + i) * 0.9 }));
   const vines = Array.from({ length: 3 + Math.round(h(170) * 5) }, (_, i) => (h(171 + i) - 0.5) * 1.7 * halfW);
-  const m: Mouth = big ? bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines }, summit ? SUMMIT_MOUTH : FALLS_MOUTH) : { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+  const m: Mouth = big ? bigMouth({ style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines }, summit ? SUMMIT_MOUTH : dragon ? MOONFANG_MOUTH : FALLS_MOUTH) : { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
   if (summit) return keepOpeningClear(summitMassif(m, seed));
   return roomy ? keepOpeningClear(m) : m;
 }
@@ -374,6 +378,8 @@ function keepOpeningClear(m: Mouth): Mouth {
 }
 
 /** The Hollow Altar's mouth: a monumental arch, wider (2 x 11 m) and taller (19 m) than Hushwater's waterfall cave (2 x 9 m, 14 m) and any other. */
+/** Moonfang's Den (Turtle Cove): a tall, narrower arch than the falls cave, so no two boss mouths match. */
+export const MOONFANG_MOUTH = { halfW: 9.6, height: 17, depth: 13, thick: 4, exp: 2.4 } as const;
 export const SUMMIT_MOUTH = { halfW: 11, height: 19, depth: 15, thick: 4.6, exp: 2.7 } as const;
 /**
  * The summit has no hillside to dig into: the mouth is crowned by a massif of huge crags (a rock mass behind and above the arch, two
@@ -645,11 +651,11 @@ function placeCaves(def: IslandDef, settlements: Settlement[], pois: Poi[]): Cav
   specs.forEach((spec, si) => {
     const slot = SLOTS.indexOf(`${def.id}.${spec.key}`);
     // The site is searched with the original (smaller) mouth so every cave keeps its place; the roomy mouth is built on that site.
-    const probe = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, false, !!spec.summit);
+    const probe = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, false, !!spec.summit, spec.key === 'moonfang_den');
     const site = findSite(def, spec, si, probe, settlements, pois, taken);
     if (!site) return;
     taken.push(site);
-    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, true, !!spec.summit);
+    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot, !!spec.fixed, true, !!spec.summit, spec.key === 'moonfang_den');
     caves.push(buildCave(def, spec, si, site, slot, mouth).cave);
   });
   return caves;
