@@ -13,7 +13,7 @@ const MAST_Z: Record<number, number[]> = { 1: [0.05], 2: [0.2, -0.16], 3: [0.29,
 /** ships.ts CLASS_RIG (only the parts that shape the deck). */
 export const DECK_RIG: Record<ShipClassId, { masts: number; castle: boolean }> = {
   light_skiff: { masts: 1, castle: false },
-  coastal_cutter: { masts: 2, castle: false },
+  coastal_cutter: { masts: 2, castle: true },
   storm_brig: { masts: 3, castle: true },
   iron_frigate: { masts: 3, castle: true },
   sovereign: { masts: 4, castle: true },
@@ -23,7 +23,7 @@ export const DECK_RIG: Record<ShipClassId, { masts: number; castle: boolean }> =
 export function halfWidth(t: number): number {
   if (t <= 0.42) return 0.8 + 0.2 * Math.sin((t / 0.42) * Math.PI * 0.5);
   const u = (t - 0.42) / 0.58;
-  return Math.pow(Math.max(0, 1 - u * u), 0.62);
+  return Math.pow(Math.max(0, 1 - u * u), 0.5);
 }
 
 /** ships.ts HULL_SHAPE.gunwaleAboveDeck: the walkable deck sits this far below the gunwale curve. */
@@ -42,13 +42,13 @@ export function hullInfo(shipClass: ShipClassId): HullInfo {
   const L = s.length, B = s.beam;
   const freeboard = hullFreeboard(L);
   const deckY = (t: number) => freeboard + 0.35 * freeboard * Math.pow(1 - t, 3) + 0.5 * freeboard * Math.pow(t, 3);
-  const mastR = 0.12 + L * 0.006;
+  const mastR = 0.15 + L * 0.007;
   const masts = MAST_Z[rig.masts].map((zf) => ({ z: zf * L, r: mastR }));
 
   const guns: HullInfo['guns'] = [];
   const bowGuns: HullInfo['bowGuns'] = [];
   if (s.gunsPerSide > 0 || s.bowGuns > 0) {
-    const gr = 0.13 + B * 0.015;
+    const gr = 0.19 + B * 0.018;
     const gl = 0.9 + B * 0.06;
     for (let i = 0; i < s.gunsPerSide; i++) {
       const t = s.gunsPerSide === 1 ? 0.45 : 0.22 + (i / (s.gunsPerSide - 1)) * 0.5;

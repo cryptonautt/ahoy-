@@ -5,7 +5,7 @@
 // handful of boxes sharing two materials; figures are one skinned draw call each (6 NPCs). The whole group is built
 // lazily when the camera first nears the cay and hidden when far, so open sea pays nothing.
 import * as THREE from 'three';
-import { FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
+import { NPC, NPC_TRADE, npcDay, type AtmosphereState, type NpcDoing, type NpcTrade, FLAG, ISLANDS, SALTBORN, SALTBORN_NPCS, VOYAGE_NPCS, VOYAGE_NPC_STYLE, groundY, voyageNpcPosition, npcLook, npcPosition, saltbornLayout, type Container } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { Character } from './characters';
 import { createCrewCharacter } from './characters/model-character';
@@ -28,12 +28,15 @@ function questNpcModel(n: (typeof SALTBORN_NPCS)[number]): WorldModelId {
   return TOWN_FOLK[Math.floor(hashStr(n.id, 3) * TOWN_FOLK.length)];
 }
 
+const QUEST_TRADE: Record<string, NpcTrade> = { [NPC.harborMaster]: 'harbor_master', [NPC.merchant]: 'merchant', [NPC.elder]: 'elder', [NPC.bladeHand]: 'blade_hand', [NPC.castaway]: 'castaway' };
+const questTrade = (n: (typeof SALTBORN_NPCS)[number]): NpcTrade => QUEST_TRADE[n.id] ?? 'elder';
+
 const mat = (c: number, rough = 0.9) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, flatShading: true });
 
 export class QuestPropsLayer {
   readonly group = new THREE.Group();
   private built = false;
-  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number }[] = [];
+  private npcs: { n: (typeof SALTBORN_NPCS)[number]; ch: Character; x: number; z: number; trade: NpcTrade; doing: NpcDoing | '' }[] = [];
   private containers!: THREE.InstancedMesh;
   private containerData: Container[] = [];
   private gather!: THREE.InstancedMesh;
@@ -54,7 +57,7 @@ export class QuestPropsLayer {
   get stageRepaired(): boolean { return this.stageFixed.visible; }
   get campVisible(): boolean { return this.camp.visible; }
 
-  update(dt: number, t: number, focus: { x: number; z: number }, quality: Quality): void {
+  update(dt: number, t: number, focus: { x: number; z: number }, quality: Quality, sky?: AtmosphereState | null): void {
     if (!this.getWorld()) return;
     const near = Math.hypot(focus.x - def.x, focus.z - def.z) < def.radius + SHOW_DIST;
     if (near && !this.built) this.build(quality);
@@ -62,7 +65,14 @@ export class QuestPropsLayer {
     if (!this.group.visible) return;
     this.syncWorld();
     for (const o of this.npcs) {
-      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) o.ch.update(dt, t);
+      if (Math.hypot(focus.x - o.x, focus.z - o.z) < NPC_DIST) {
+        if (sky) {
+          // Their day: the post stays put (interaction range is checked against it) but what they do there follows the clock.
+          const d = npcDay(o.n.id, o.trade, sky);
+          if (d.doing !== o.doing) { o.doing = d.doing; o.ch.setPose(d.doing); }
+        }
+        o.ch.update(dt, t);
+      }
     }
   }
 
@@ -86,7 +96,7 @@ export class QuestPropsLayer {
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(n.services.includes('merchant') ? 'trade' : n.services.includes('training') ? 'attack' : 'idle');
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, trade: questTrade(n), doing: '' });
       this.owned.push(ch);
     }
     // Voyage-loop NPCs (Tavern Guide, Old Marrow, Quartermaster Vess) reuse the existing cast reference models.
@@ -97,7 +107,7 @@ export class QuestPropsLayer {
       ch.root.rotation.y = Math.atan2(L.village.x - p.x, L.village.z - p.z);
       ch.setPose(style.pose);
       this.group.add(ch.root);
-      this.npcs.push({ n, ch, x: p.x, z: p.z });
+      this.npcs.push({ n, ch, x: p.x, z: p.z, trade: NPC_TRADE[style.model] ?? 'quartermaster', doing: '' });
       this.owned.push(ch);
     }
     const board = SALTBORN_NPCS.find(n => n.services.includes('board'));

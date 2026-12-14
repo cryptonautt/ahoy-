@@ -305,7 +305,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     }
 
     harbors.sync(store);
-    harbors.animate(t, dt, camera.position);
+    harbors.animate(t, dt, camera.position, currentSky());
 
     if (store.mode === 'sea') {
       lobbyShip.hide();
@@ -432,7 +432,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
         focus: { x: rig.focus.x, z: rig.focus.z }, self: own ? { x: own.x, z: own.z } : null, quality: quality.quality, atmo: currentSky(),
       });
     }
-    questProps.update(dt, t, rig.focus, quality.quality);
+    questProps.update(dt, t, rig.focus, quality.quality, currentSky());
     castaways.update(dt, t, rig.focus, quality.quality);
     gearProps.update(dt, rig.focus, quality.quality);
     combat.update(dt, t, width, height);

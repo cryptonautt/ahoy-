@@ -12,6 +12,7 @@ import { referenceFor, referenceSpec, useReferenceCast, type ReferenceId } from 
 import type { WorldModelId } from './model-library';
 import { DeckCrew, type CrewSpec } from './crew';
 import { HarborVisual } from './props';
+import { NPC_TRADE, npcDay, type AtmosphereState, type NpcDoing } from '@ahoy/shared';
 import { ShipVisual } from './ships';
 
 function defaultHarbors(): HarborPublic[] {
@@ -20,7 +21,7 @@ function defaultHarbors(): HarborPublic[] {
 
 export class HarborLayer {
   private visuals = new Map<FactionId, HarborVisual>();
-  private cast: { character: Character; harbor: HarborVisual }[] = [];
+  private cast: { character: Character; harbor: HarborVisual; id: string; pose: Pose; doing: NpcDoing | '' }[] = [];
   private sig = '';
 
   constructor(private scene: THREE.Scene) {}
@@ -57,7 +58,7 @@ export class HarborLayer {
           character.root.rotation.y = yaw;
           character.setPose(pose);
           v.characterSite.add(character.root);
-          this.cast.push({ character, harbor: v });
+          this.cast.push({ character, harbor: v, id: `${h.faction}:${id}`, pose, doing: '' });
         });
       }
     }
@@ -65,11 +66,17 @@ export class HarborLayer {
 
   get(f: FactionId): HarborVisual | undefined { return this.visuals.get(f); }
 
-  animate(t: number, dt = 0, focus?: THREE.Vector3): void {
+  animate(t: number, dt = 0, focus?: THREE.Vector3, sky?: AtmosphereState | null): void {
     for (const v of this.visuals.values()) v.animate(t);
     for (const c of this.cast) {
       const near = !focus || Math.hypot(c.harbor.mooring.x-focus.x, c.harbor.mooring.z-focus.z) < 220;
       c.character.root.visible = near;
+      if (near && sky) {
+        // A working day: the pose is what they are doing at this hour (the pier's trade, lunch, evening, night).
+        const trade = NPC_TRADE[c.id.slice(c.id.indexOf(':') + 1)] ?? 'quartermaster';
+        const day = npcDay(c.id, trade, sky);
+        if (day.doing !== c.doing) { c.doing = day.doing; c.character.setPose(day.doing === 'idle' ? 'idle' : (day.doing as Pose)); }
+      }
       if (near) c.character.update(dt,t);
     }
   }
