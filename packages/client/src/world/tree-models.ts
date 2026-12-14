@@ -53,7 +53,7 @@ interface Tier {
 const TIERS: Record<TreeTier, Tier> = {
   full: { sides: 8, cards: 1, depth: 3, minR: 0.0012, fruit: 1, fruitDetail: 1, leaflets: 26, fronds: 16, whorls: 22, limbs: 6, tubes: true },
   mid: { sides: 6, cards: 0.3, depth: 1, minR: 0.0028, fruit: 0.5, fruitDetail: 0, leaflets: 12, fronds: 10, whorls: 12, limbs: 5, tubes: true },
-  low: { sides: 4, cards: 0.05, depth: 0, minR: 0.006, fruit: 0, fruitDetail: 0, leaflets: 4, fronds: 6, whorls: 7, limbs: 3, tubes: false },
+  low: { sides: 4, cards: 0.09, depth: 0, minR: 0.006, fruit: 0, fruitDetail: 0, leaflets: 4, fronds: 6, whorls: 7, limbs: 3, tubes: false },
 };
 
 /** Accumulates one indexed mesh: position, normal, colour (and uv for leaf cards). */
