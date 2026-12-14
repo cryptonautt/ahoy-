@@ -123,6 +123,12 @@ Each tree is baked, scaled to one unit tall, cut to three detail tiers (meshopti
 Baked by `scripts/bake-clips.mjs` and `scripts/bake-gait.mjs` from Mixamo animation downloads kept in the repository root (git-excluded, never shipped; only the baked motion is stored):
 
 - Run cycle: `Fast Run.fbx`.
-- Idle, treading water, swimming, outward and inward sword slashes, pistol shot: `Standing Idle 03.fbx`, `Treading Water.fbx`, `Swimming.fbx`, `Stable Sword Outward Slash.fbx`, `Stable Sword Inward Slash.fbx`, `Shooting.fbx`.
+- Idle (calm `Standing Idle.fbx`, then the fidget `Standing Idle 03.fbx`), treading water, swimming, outward and inward sword slashes, pistol shot, putting a sword away and drawing a gun: `Treading Water.fbx`, `Swimming.fbx`, `Stable Sword Outward Slash.fbx`, `Stable Sword Inward Slash.fbx`, `Shooting.fbx`, `Sheathing Sword.fbx`, `Drawing Gun.fbx`.
 
 Source and licence terms are not recorded in the files; Mixamo animations are Adobe's, so check their terms of use before shipping.
+
+## Crocodile and lesser wolf
+
+- `mississippi_alligator_animated_downloadable.glb` (Sketchfab download in the repository root, git-excluded): the alligator mesh, skeleton and base colour are simplified by `scripts/build-crocodile.mjs` into `public/models/animals/crocodile.glb`. The walk, run, idle and gape clips are authored in the build script (the source clip only moves the jaw). Author and licence not recorded in the file: not confirmed.
+- `wolf_with_animations.glb` (same kind of download): shrunk by `scripts/build-wolf-young.mjs` into `public/models/animals/wolf-lesser.glb`, keeping its own idle, walk, run, creep and sit clips. Author and licence not confirmed.
+- `flintlock_pistol.glb`: see the Old Rifle line below once the prop is built.

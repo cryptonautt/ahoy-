@@ -71,11 +71,21 @@ describe('installCombatClient: one combat system for island, cave and deck', () 
   });
   it('a lone Old Rusty Sword is auto-equipped and the button attacks with it', () => {
     const { sent } = mk({ tiers: {}, found: ['old_rusty_sword'] });
-    expect(ids()).toEqual(['combat-attack', 'combat-equipment']);   // no guard, no reload, nothing to swap to
+    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-equipment']);   // a weak guard, no reload, nothing to swap to
     const btn = contextActions().find((a) => a.id === 'combat-attack')!;
     expect(btn.label).toMatch(/^draw sword/i); btn.onPress(); btn.onRelease!();   // sheathed: the first press draws
     btn.onPress();
     expect(sent.find((i) => i.t === 'combat_attack')).toMatchObject({ weapon: 'old_rusty_sword' });
+  });
+  it('a fresh player (Old Rusty Sword + Old Rifle): Attack, Guard, Gear, Swap; swapping gives Fire-side buttons Reload; Sheathe after drawing', () => {
+    mk({ tiers: {}, found: ['old_rusty_sword', 'old_rifle'] });
+    expect(ids()).toEqual(['combat-attack', 'combat-guard', 'combat-equipment', 'combat-swap']);
+    const btn = contextActions().find((a) => a.id === 'combat-attack')!;
+    expect(btn.label).toMatch(/^draw sword/i); btn.onPress(); btn.onRelease!();
+    expect(ids()).toContain('combat-sheathe');
+    contextActions().find((a) => a.id === 'combat-swap')!.onPress();
+    expect(ids()).toEqual(['combat-attack', 'combat-sheathe', 'combat-reload', 'combat-equipment', 'combat-swap']);   // rifle: no guard
+    expect(btn.label).toMatch(/^fire/i);   // still drawn after the swap
   });
   it('unarmed shows Fight (fists) and Gear on foot; Fight punches through the built-in fists', () => {
     const { sent } = mk({ tiers: {} });

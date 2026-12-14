@@ -140,13 +140,15 @@ describe('walking into caves on the real server', () => {
 });
 
 describe('treasure, the sword and the trainer', () => {
+  // Every new player now starts with the Old Rusty Sword (default gear); these tests are about *finding* it, so take it away first.
+  const noStarterSword = (t: ReturnType<typeof setup>) => { const p = t.game.land.progress(t.pid); delete p.items['old_rusty_sword']; if (p.equipped === 'old_rusty_sword') delete p.equipped; };
   const inside = (t: ReturnType<typeof setup>, cave: CaveDef) => {
     t.goAshore(cave.x + Math.sin(cave.yaw) * 9, cave.z + Math.cos(cave.yaw) * 9);
     t.walkTo(cave.enter.x, cave.enter.z, 0.05, 40, () => !!caveAt(t.sw().state.x, t.sw().state.z));
     for (let i = 0; i < 3; i++) t.tick();
   };
   it('finding the sword: search it deep in Tidewatch Hollow, it lands in the inventory once', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     inside(t, cave);
     // Too far from it at the mouth.
     t.send({ t: 'search_container', id: k.id });
@@ -170,13 +172,13 @@ describe('treasure, the sword and the trainer', () => {
     for (const l of k.loot) expect(t.game.land.progress(t.pid).items[l.item]).toBeGreaterThanOrEqual(l.qty);
   });
   it('cave treasure cannot be searched from the island above it', () => {
-    const t = setup(), cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
+    const t = setup(); noStarterSword(t); const cave = caveById(SWORD_CAVE_ID)!, k = cave.containers.find(c => c.id === SWORD_CONTAINER_ID)!;
     t.goAshore(cave.x, cave.z);
     t.send({ t: 'search_container', id: k.id });
     expect(t.game.land.progress(t.pid).items['old_rusty_sword'] ?? 0).toBe(0);
   });
   it('the trainer hints at the cave, and stops once you hold the sword', () => {
-    const t = setup(), kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
+    const t = setup(); noStarterSword(t); const kest = SALTBORN_NPCS.find(n => n.id === 'npc_blade_hand')!, p = npcPosition(kest);
     t.goAshore(p.x, p.z);
     t.send({ t: 'npc_talk', npc: kest.id });
     let view = t.last('dialogue').view;

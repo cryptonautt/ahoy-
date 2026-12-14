@@ -42,12 +42,17 @@ const args = process.argv.slice(2);
  * prop = how the right-hand weapon direction is read: 'blade' (thumb axis of the hand, back edge = palm normal) or 'gun' (the forearm).
  */
 export const SPECS = [
-  { id: 'idle', file: 'Standing Idle 03.fbx', t0: 0, t1: 11.4, fps: 10, loop: true },
+  { id: 'idle', file: 'Standing Idle 03.fbx', t0: 0, t1: 11.4, fps: 10, loop: true },          // the fidget: hands and shoulders keep moving
+  { id: 'idleCalm', file: 'Standing Idle.fbx', t0: 0, t1: 6, fps: 10, loop: true },           // the calm stand every idle starts with
   { id: 'tread', file: 'Treading Water.fbx', t0: 0, t1: 3.0, fps: 12, loop: true },
   { id: 'swim', file: 'Swimming.fbx', t0: 0, t1: 4.5333, fps: 20, loop: true, drift: true },
   { id: 'slashOut', file: 'Stable Sword Outward Slash.fbx', t0: 0.35, t1: 1.75, fps: 30, loop: false, impact: 0.9, prop: 'blade' },
   { id: 'slashIn', file: 'Stable Sword Inward Slash.fbx', t0: 0.7, t1: 1.9, fps: 30, loop: false, impact: 1.15, prop: 'blade' },
   { id: 'shoot', file: 'Shooting.fbx', t0: 0.2, t1: 1.17, fps: 30, loop: false, impact: 0.25, prop: 'gun' },
+  // Putting a weapon away. `gripNear`: the instant the right hand is nearest that hip joint is the moment the weapon is in (or out of) its
+  // sheath; stored as `impact`. Drawing plays the same clip backwards.
+  { id: 'sheatheSword', file: 'Sheathing Sword.fbx', t0: 0, t1: 1.67, fps: 30, loop: false, prop: 'blade', gripNear: 'LeftUpLeg' },
+  { id: 'holsterGun', file: 'Drawing Gun.fbx', t0: 0, t1: 2, fps: 30, loop: false, prop: 'gun', gripNear: 'RightUpLeg' },
 ];
 export const STRIDE = 51;
 
@@ -58,10 +63,15 @@ const rotOf = (a) => { const q = new THREE.Quaternion(); M4(a).decompose(new THR
 const delta = (W, R, i) => rotOf(W[i]).multiply(rotOf(R[i]).invert());     // world rotation of bone i relative to its T-pose
 const perp = (v, axis) => v.clone().addScaledVector(axis, -v.dot(axis));
 
-function bake(spec) {
-  const c = new FbxClip(path.join(ROOT, spec.file));
+function bake(spec0) {
+  const c = new FbxClip(path.join(ROOT, spec0.file));
+  const spec = { ...spec0 };
   const id = Object.fromEntries(['Hips', 'Spine1', 'Spine2', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase'].map((n) => [n, J(c, n)]));
   const R = c.rest;
+  if (spec.gripNear) {
+    let best = Infinity;
+    for (let t = spec.t0; t <= spec.t1 + 1e-9; t += 1 / 60) { const W = c.world(Math.min(t, c.duration - 1e-3)), d = posOf(W[id.RightHand]).distanceTo(posOf(W[id[spec.gripNear]])); if (d < best) { best = d; spec.impact = t; } }
+  }
   // Rest proportions (cm): leg unit = hips bone height - ankle height; arm unit = shoulder -> elbow -> wrist.
   const ankleY0 = (R[id.LeftFoot][13] + R[id.RightFoot][13]) / 2, hipJointY0 = (R[id.LeftUpLeg][13] + R[id.RightUpLeg][13]) / 2;
   const Lc = hipJointY0 - ankleY0;
@@ -137,8 +147,8 @@ function build() {
 //
 // Motion for the local player's idle, swimming, treading, sword slashes and pistol shot. Only the MOTION of the downloaded Mixamo
 // animations is stored (joint trajectories normalised by leg length): no mesh, texture or skeleton. Baked ${BAKE_DATE} by scripts/bake-clips.mjs.
-//   Source animations: 'Standing Idle 03', 'Treading Water', 'Swimming', 'Stable Sword Outward Slash', 'Stable Sword Inward Slash',
-//   'Shooting' (Mixamo, Adobe; licence terms are not recorded in the files, see /CREDITS.md).
+//   Source animations: 'Standing Idle', 'Standing Idle 03', 'Treading Water', 'Swimming', 'Stable Sword Outward Slash', 'Stable Sword Inward Slash',
+//   'Shooting', 'Sheathing Sword', 'Drawing Gun' (Mixamo, Adobe; licence terms are not recorded in the files, see /CREDITS.md).
 // Frame layout: see the header of scripts/bake-clips.mjs (STRIDE = ${STRIDE} numbers per frame).
 export interface ClipData {
   fps: number; frames: number; loop: boolean;

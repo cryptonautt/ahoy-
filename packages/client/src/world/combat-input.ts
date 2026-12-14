@@ -38,12 +38,12 @@ export interface CombatPorts {
 export const SHEATHE_AFTER_SEC = 4;
 /** On-foot combat keys. J / K stay with the Journal / Skills panels (they used to double-fire as attack / guard), and
  *  Space and Z are unused on land. I opens the equipment panel, Y draws / sheathes the weapon. */
-export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3', 'Digit4'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
+export const KEYS = { attack: ['Space'], guard: ['KeyZ'], reload: ['KeyR'], next: ['KeyE'], prev: ['KeyQ'], slots: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'], equipment: ['KeyI'], draw: ['KeyY'] } as const;
 /** Pointer buttons: 0 = left (attack), 2 = right (guard). */
 export const BUTTONS = { attack: 0, guard: 2 } as const;
 
-/** Number-key order: the forgeable families, then the Old Rusty Sword. */
-const SLOT_FAMILIES = [...WEAPON_FAMILIES, 'sword'] as const;
+/** Number-key order: the forgeable families, then the Old Rusty Sword and the Old Rifle. */
+const SLOT_FAMILIES = [...WEAPON_FAMILIES, 'sword', 'rifle'] as const;
 /** On the ship's deck Q/E/R and 1-5 belong to the ship (broadsides, stations), so only these keys fight. */
 const DECK_KEYS = new Set<string>(['Space', 'KeyZ', 'KeyI', 'KeyY']);
 

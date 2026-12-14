@@ -108,6 +108,8 @@ const CSS = `
   background: radial-gradient(circle at 40% 30%, rgba(150,120,40,.95), rgba(70,52,10,.95)); }
 /* Weapon-action button: steel/crimson so it reads as combat, same reserved slot as every action (no overlap), clear pressed state. */
 .ahoy-touch .ctxa .btn.ctx-weapon { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(190,60,50,.97), rgba(90,18,16,.97)); border: 2px solid rgba(255,220,200,.55); }
+.ahoy-touch .ctxa .btn.ctx-jump { font-weight: 700; background: radial-gradient(circle at 40% 30%, rgba(70,150,110,.97), rgba(20,70,52,.97)); border: 2px solid rgba(210,255,230,.5); }
+.ahoy-touch .ctxa .btn.ctx-jump.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(120,255,180,.7); }
 .ahoy-touch .ctxa .btn.ctx-weapon.pressed { transform: scale(.92); filter: brightness(1.35); box-shadow: 0 0 14px rgba(255,120,90,.8); }
 .ahoy-touch .ctxa .btn .ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; }
 .ahoy-touch .ctxa .btn .ico svg { width: 100%; height: 100%; }

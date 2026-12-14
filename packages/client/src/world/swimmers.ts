@@ -64,6 +64,10 @@ export class SwimmerFigure {
   /** Terrain-walking input for the character (distance-driven gait, ground-planted feet); null = in-place animation. */
   setLocomotion(l: Locomotion | null): void { this.char.setLocomotion?.(l); }
 
+  /** Start a hop (ashore); false when it cannot start. */
+  jump(): boolean { return this.char.jump?.() ?? false; }
+  jumpLift(): number { return this.char.jumpLift?.() ?? 0; }
+
   /** The underlying procedural character (combat plays one-shot clips on it). */
   character(): Character { return this.char; }
 
@@ -343,7 +347,7 @@ export class SwimmerLayer {
       const rate = special || e.special ? HEIGHT_RATE : 60;
       e.y = fade < 0.02 && !special ? target : e.y + (target - e.y) * (1 - Math.exp(-c.dt * rate));
       e.special = special;
-      root.position.set(x, e.y, z);
+      root.position.set(x, e.y + (s.ashore ? fig.jumpLift() : 0), z);   // a hop lifts the body clear of the ground (visual only)
       root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, e.facing);
       const swimming = s.phase === 'swimming';
       // Hysteresis: starts moving above 0.7 m/s, stops below 0.4, so a creeping speed doesn't flicker the pose.

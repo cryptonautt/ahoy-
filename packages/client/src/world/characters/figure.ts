@@ -8,7 +8,7 @@ import { acquireBody, releaseBody, resolveStyle } from './body';
 import { characterMaterial, ownCharacterMaterial, type CharMaterial } from './materials';
 import { setCharacterDetailQuality } from './surface-detail';
 import { B, BONE_COUNT, LEN, PARENT, createBones } from './rig';
-import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
+import { HOLD_U, LIMBS, POSES, POSE_LOOP, PoseState, drawFrame, drawKindOf, jumpArc, type PoseCtx } from './poses';
 import { CANE_TIP, PROP_GRIP, ROD_TIP, STAFF_TIP, propGeometry, type PropId } from './props';
 import { GRIP, handFrame } from './reference-hands';
 import { FAR_TICK, FigureLod } from './lod';
@@ -175,6 +175,8 @@ export class CharacterFigure implements Character {
   /** Something the NPC holds while standing or walking (cane, staff, mug, clasped hands); not a weapon, never in WEAPON_PROPS. */
   private held: HeldKind | null = null;
   private drawn = false;
+  /** Seconds the figure has stood still in the idle pose (the calm stand turns into the fidget after a while). */
+  private idleFor = 0;
   /** 0 = in the sheath, 1 = in the hand; eased toward the wanted state over DRAW_SEC. */
   private draw = 0;
   private started = false;
@@ -282,7 +284,21 @@ export class CharacterFigure implements Character {
     if (weapon) this.ctx.weapon = weapon;
     if (!weapon) this.draw = 0;
   }
-  setDrawn(drawn: boolean): void { this.drawn = drawn; }
+  setDrawn(drawn: boolean): void {
+    const was = this.drawn; this.drawn = drawn;
+    // A player standing still draws / puts away the weapon with the captured motion (the weapon travels between sheath and hand with it).
+    if (drawn === was || !this.carry || !this.ctx.mocap || this.far || this.shot || this.pose !== 'idle' || (this.loco && this.loco.speed > 0.35)) return;
+    const kind = drawKindOf(this.carry); if (!kind) return;
+    this.play(drawn ? 'draw' : 'sheathe', DRAW_ANIM_SEC[kind][drawn ? 'draw' : 'sheathe']);
+  }
+  /** The hop: crouch, push off, air time, landing. Standing or on the move, ashore only; false when it cannot start. */
+  jump(): boolean {
+    if (this.shot || this.far || (this.pose !== 'idle' && this.pose !== 'walk' && this.pose !== 'run')) return false;
+    this.play('jump', JUMP_SEC);
+    return true;
+  }
+  /** Metres the body is above the ground right now because of a jump (0 when not jumping): the caller adds it to the root height. */
+  jumpLift(): number { const s = this.shot; return s && s.pose === 'jump' ? JUMP_HEIGHT * jumpArc(s.t / s.dur) : 0; }
   /** NPC accessory held in the idle / walk poses (archetypes.ts heldFor). Combat clips and other poses ignore it. */
   setHeld(kind: HeldKind | null): void { this.held = kind; }
   isDrawn(): boolean { return this.carry !== null && this.draw > 0.5; }
@@ -319,6 +335,8 @@ export class CharacterFigure implements Character {
     c.rate = this.rate * cad;
     c.T = t * this.rate * cad + this.phase;
     const shot = this.shot;
+    this.idleFor = this.pose === 'idle' && !shot && (!this.loco || this.loco.speed < 0.35) ? this.idleFor + dt : 0;
+    c.idleFor = this.idleFor;
     if (shot) {
       shot.t += dt;
       const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
@@ -691,10 +709,14 @@ export class CharacterFigure implements Character {
    */
   private applyCarry(dt: number): void {
     const P = this.P, w = this.carry!;
-    const inCombatPose = this.shot !== null || COMBAT_POSES.has(this.pose);
-    const want = this.drawn || inCombatPose ? 1 : 0;
-    this.draw += Math.max(-1, Math.min(1, (want - this.draw) / Math.max(1e-3, DRAW_SEC) * dt)) ;
-    this.draw = Math.max(0, Math.min(1, this.draw));
+    const inCombatPose = (this.shot !== null && this.shot.pose !== 'jump') || COMBAT_POSES.has(this.pose);
+    const sp = this.shot?.pose, kind = sp === 'draw' || sp === 'sheathe' ? drawKindOf(w) : null;
+    if (kind && sp && this.shot) this.draw = drawFrame(kind, sp as 'draw' | 'sheathe', this.shot.t / this.shot.dur).inHand;   // the captured hand decides when the weapon leaves / enters the sheath
+    else {
+      const want = this.drawn || inCombatPose ? 1 : 0;
+      this.draw += Math.max(-1, Math.min(1, (want - this.draw) / Math.max(1e-3, DRAW_SEC) * dt)) ;
+      this.draw = Math.max(0, Math.min(1, this.draw));
+    }
     const poseHoldsCarry = inCombatPose && P.propR === w;
     if (!poseHoldsCarry) {
       if (P.propR && WEAPON_PROPS.has(P.propR)) P.propR = null;
@@ -886,10 +908,14 @@ export class CharacterFigure implements Character {
   }
 }
 
+/** Length (s) of the captured draw / put-away, per weapon kind. */
+const DRAW_ANIM_SEC = { sword: { draw: 0.8, sheathe: 1.2 }, gun: { draw: 0.8, sheathe: 0.9 } } as const;
+/** The hop: seconds, and metres gained at the top. */
+const JUMP_SEC = 0.78, JUMP_HEIGHT = 0.62;
 /** Seconds to draw / sheathe a carried weapon. */
 const DRAW_SEC = 0.22;
 /** Props that are weapons (the carried-weapon override replaces these; tools such as the hammer are left alone). */
-const WEAPON_PROPS: ReadonlySet<PropId> = new Set<PropId>(['cutlass', 'dagger', 'pistol']);
+const WEAPON_PROPS: ReadonlySet<PropId> = new Set<PropId>(['cutlass', 'dagger', 'pistol', 'rifle', 'rustySword']);
 /** Poses that are combat stances/clips: the carried weapon is in hand for them. */
 const COMBAT_POSES: ReadonlySet<Pose> = new Set<Pose>(['attack', 'guard', 'parry', 'slash', 'stab', 'lunge', 'aim', 'shoot', 'reload']);
 /**
@@ -900,6 +926,8 @@ const SHEATH: Readonly<Record<CombatProp, { side: 1 | -1; out: number; y: number
   cutlass: { side: 1, out: 0.075, y: 0.0, z: 0.02, dir: [0.06, -0.78, -0.62] },
   dagger: { side: -1, out: 0.07, y: -0.02, z: -0.06, dir: [0.0, -0.55, -0.83] },
   pistol: { side: -1, out: 0.07, y: -0.04, z: 0.04, dir: [0.0, -0.45, 0.89] },
+  rustySword: { side: 1, out: 0.075, y: 0.0, z: 0.02, dir: [0.06, -0.78, -0.62] },
+  rifle: { side: -1, out: 0.09, y: 0.1, z: -0.16, dir: [-0.02, -0.55, -0.83] },   // slung at the right hip, muzzle down (not yet seen in game)
 };
 
 function orient(out: THREE.Quaternion, dir: THREE.Vector3, up: THREE.Vector3): void {

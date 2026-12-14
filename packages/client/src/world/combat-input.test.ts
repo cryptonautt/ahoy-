@@ -110,6 +110,11 @@ describe('CombatController: Old Rusty Sword and deck mode', () => {
     r.c.step(0.1); r.c.attackDown(); r.c.step(0.1);   // a held attack is dropped the moment weapons stop being usable
     expect(r.sent.filter((i) => i.t === 'combat_attack').length).toBeLessThanOrEqual(1);
   });
+  it('slot 5 selects the Old Rifle, slot 4 the Old Rusty Sword', () => {
+    const sent: CombatIntent[] = [];
+    const c = new CombatController({ send: (i) => sent.push(i), aim: () => 0, active: () => true, tiers: () => ({}), found: () => ['old_rusty_sword', 'old_rifle'], playClip() {}, stopClip() {}, setStance() {}, setWeaponProp() {} });
+    c.sync(); expect(c.weapon).toBe('old_rusty_sword'); c.key('Digit5', true); expect(c.weapon).toBe('old_rifle'); c.key('Digit4', true); expect(c.weapon).toBe('old_rusty_sword');
+  });
   it('slot 4 selects the sword when other weapons are held', () => {
     const sent: CombatIntent[] = [];
     const c = new CombatController({ send: (i) => sent.push(i), aim: () => 0, active: () => true, tiers: () => ({ dagger: 1 }), found: () => ['old_rusty_sword'], playClip() {}, stopClip() {}, setStance() {}, setWeaponProp() {} });

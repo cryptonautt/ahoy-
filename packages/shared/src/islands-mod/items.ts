@@ -61,6 +61,7 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'deagle_t1', name: WEAPON_NAMES.deagle, desc: 'A salvaged hand-cannon. Slow, loud, and it needs pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   // Found weapon: single tier, no recipes or merchants. Kept through death and sinking like the tiered weapons.
   I({ id: 'old_rusty_sword', name: 'Old Rusty Sword', desc: 'Pitted and flaking, but the edge still bites. A slow, honest swing.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  I({ id: 'old_rifle', name: 'Old Rifle', desc: 'A long flintlock, older than the wreck it came from. Slow to load, but it carries far. Uses pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
   ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
   // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.

@@ -15,7 +15,7 @@ import { LEN, Y, type BuildDims } from './rig';
 import type { PropId } from './props';
 import { gaitPoseOut, runWeight, solveGait, type GaitDims } from './gait-retarget';
 import { RUN_ENTER, RUN_EXIT } from './locomotion';
-import { CLIPS } from './clip-data';
+import { CLIPS, type ClipId } from './clip-data';
 import { applyClip, oneShotTime } from './clip-pose';
 
 export interface ArmSpec { ik: boolean; target: THREE.Vector3; pole: THREE.Vector3; upper: THREE.Euler; elbow: number; hand: THREE.Euler }
@@ -70,6 +70,8 @@ export interface PoseCtx {
   mocap?: boolean;
   /** Counts the sword swings played, so consecutive slashes alternate the outward and the inward cut. */
   combo?: number;
+  /** Seconds this player has stood still in the idle pose: the calm stand turns into the fidget after IDLE_CALM_SEC. */
+  idleFor?: number;
 }
 
 // ───────── helpers ─────────
@@ -166,6 +168,8 @@ export const POSE_LOOP: Record<Pose, number> = {
   // Combat clips: 1 T unit = 1 s. A one-shot is driven with u = elapsed / duration, so these only set the loop used by
   // guard/aim holds; every clip starts and ends in the fight stance.
   guard: 3, parry: 1, slash: 1, stab: 1, lunge: 1, aim: 3, shoot: 1, reload: 1, stagger: 1, fall: 1,
+  // One-shots driven with u = elapsed / duration: drawing and putting away a weapon, and the hop.
+  draw: 1, sheathe: 1, jump: 1,
 };
 /** Frame (0..1) a held one-shot freezes at. */
 export const HOLD_U: Partial<Record<Pose, number>> = { fall: 0.55 };
@@ -173,10 +177,106 @@ export const HOLD_U: Partial<Record<Pose, number>> = { fall: 0.55 };
 /** Calm breathing (4 s cycle in the 12 s idle loop): quicker inhale, slower exhale. Range ≈ −1..1. */
 const breath = (w: number) => Math.sin(3 * w + 0.45 * Math.sin(3 * w));
 
+// ───────── the player's standing idle: calm first, then (after standing a while) the fidget ─────────
+
+/** Seconds a still player stands calmly (Standing Idle) before the fidget (Standing Idle 03: the hands and shoulders move) kicks in. */
+export const IDLE_CALM_SEC = 14;
+/** Cross-fade (s) between the calm stand and the fidget. */
+export const IDLE_FADE_SEC = 0.9;
+/** How the idle splits a stand of `t` seconds: which clip, where in it, and how much of the fidget is mixed in. */
+export function idlePlan(t: number): { calmT: number; fidgetT: number; fidget: number } {
+  const calm = CLIPS.idleCalm.duration, fid = CLIPS.idle.duration, cycle = IDLE_CALM_SEC + fid;
+  const x = ((t % cycle) + cycle) % cycle;
+  const calmT = t % calm;
+  if (x < IDLE_CALM_SEC - IDLE_FADE_SEC) return { calmT, fidgetT: 0, fidget: 0 };
+  if (x < IDLE_CALM_SEC) return { calmT, fidgetT: 0, fidget: ss((x - (IDLE_CALM_SEC - IDLE_FADE_SEC)) / IDLE_FADE_SEC) };
+  const f = x - IDLE_CALM_SEC;
+  if (f < fid - IDLE_FADE_SEC) return { calmT, fidgetT: f, fidget: 1 };
+  return { calmT, fidgetT: f, fidget: 1 - ss((f - (fid - IDLE_FADE_SEC)) / IDLE_FADE_SEC) };
+}
+const _fid = new PoseState();
+const mixV = (a: THREE.Vector3, b: THREE.Vector3, k: number) => a.lerp(b, k);
+const mixE = (a: THREE.Euler, b: THREE.Euler, k: number) => a.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
+/** `P` moved `k` of the way toward `Q`, for two poses that both come from clips (every limb is IK there). */
+function mixClipPoses(P: PoseState, Q: PoseState, k: number): void {
+  mixV(P.hipsPos, Q.hipsPos, k); mixE(P.hips, Q.hips, k); mixE(P.spine, Q.spine, k); mixE(P.chest, Q.chest, k); mixE(P.head, Q.head, k);
+  for (let i = 0; i < 2; i++) {
+    const a = P.arms[i]![0], b = Q.arms[i]![0], l = P.legs[i]![0], m = Q.legs[i]![0];
+    mixV(a.target, b.target, k); mixV(a.pole, b.pole, k);
+    mixV(l.target, m.target, k); mixV(l.pole, m.pole, k);
+    if (l.pitch !== null && m.pitch !== null) l.pitch += (m.pitch - l.pitch) * k;
+  }
+}
+function idleClip(P: PoseState, d: BuildDims, stoodFor: number): void {
+  const plan = idlePlan(stoodFor);
+  applyClip(P, d, 'idleCalm', plan.calmT);
+  if (plan.fidget > 0) { applyClip(_fid, d, 'idle', plan.fidgetT); mixClipPoses(P, _fid, plan.fidget); }
+}
+
+// ───────── drawing and putting away a weapon (captured: Sheathing Sword, Drawing Gun) ─────────
+
+/** Which captured motion a carried weapon uses: swords ride on the left hip, guns on the right; a dagger has none. */
+export type DrawKind = 'sword' | 'gun';
+export const drawKindOf = (weapon: string | undefined): DrawKind | null => (!weapon || weapon === 'dagger' ? null : weapon === 'pistol' || weapon === 'rifle' ? 'gun' : 'sword');
+/** Seconds of the Drawing Gun clip that are played (the draw and the raise to ready); the rest of it is the aim. */
+const GUN_WINDOW = 1.35;
+/** Clip, clip time (s) and share of the weapon that is in the hand (0 = sheath, 1 = hand) at one-shot phase u. */
+export function drawFrame(kind: DrawKind, pose: 'draw' | 'sheathe', u: number): { clip: ClipId; t: number; inHand: number } {
+  const x = Math.max(0, Math.min(1, u));
+  if (kind === 'sword') {
+    const c = CLIPS.sheatheSword;
+    return pose === 'sheathe'
+      ? { clip: 'sheatheSword', t: x * c.duration, inHand: 1 - ss((x - 0.62) / 0.2) }
+      : { clip: 'sheatheSword', t: (1 - x) * c.duration, inHand: ss((x - 0.22) / 0.24) };
+  }
+  return pose === 'sheathe'
+    ? { clip: 'holsterGun', t: (1 - x) * GUN_WINDOW, inHand: 1 - ss((x - 0.7) / 0.2) }
+    : { clip: 'holsterGun', t: x * GUN_WINDOW, inHand: ss((x - 0.15) / 0.2) };
+}
+function drawPose(P: PoseState, c: PoseCtx, pose: 'draw' | 'sheathe'): void {
+  const kind = drawKindOf(c.weapon);
+  if (!c.mocap || !kind) { idle(P, { ...c, T: 0 }); return; }
+  stand(P, c.d);
+  const f = drawFrame(kind, pose, frac(c.T / POSE_LOOP[pose]));
+  applyClip(P, c.d, f.clip, f.t, { prop: true });
+  weaponProp(P, c, 'cutlass');
+}
+const draw = (P: PoseState, c: PoseCtx) => drawPose(P, c, 'draw');
+const sheathe = (P: PoseState, c: PoseCtx) => drawPose(P, c, 'sheathe');
+
+// ───────── the jump ─────────
+
+/** Where the one-shot's air time sits (share of the clip): crouch and push-off before, landing after. */
+export const JUMP_AIR = { from: 0.24, to: 0.76 } as const;
+/** Height gained (0..1 of the apex) at one-shot phase u. */
+export const jumpArc = (u: number): number => { const s = (u - JUMP_AIR.from) / (JUMP_AIR.to - JUMP_AIR.from); return s <= 0 || s >= 1 ? 0 : 4 * s * (1 - s); };
+function jump(P: PoseState, c: PoseCtx): void {
+  const { d } = c; stand(P, d);
+  const u = frac(c.T / POSE_LOOP.jump);
+  const wind = ss(u / 0.2) * (1 - ss((u - 0.2) / 0.05));                  // sink into the legs before the push
+  const land = ss((u - 0.72) / 0.06) * (1 - ss((u - 0.8) / 0.2));         // take the landing in the knees
+  const crouch = Math.max(wind, 0.9 * land);
+  const air = ss((u - 0.2) / 0.06) * (1 - ss((u - 0.7) / 0.08));         // 1 while off the ground
+  const tuck = air * Math.sin(Math.PI * Math.max(0, Math.min(1, (u - JUMP_AIR.from) / (JUMP_AIR.to - JUMP_AIR.from))));
+  P.hipsPos.set(0, Y.hips - 0.01 - 0.2 * crouch, 0.04 * crouch);
+  P.spine.x = 0.28 * crouch - 0.08 * air; P.chest.x = 0.1 * crouch; P.head.x = -0.14 * crouch;
+  for (const [l, s] of P.legs) {
+    l.target.set(s * (d.hw + 0.015 + 0.02 * air), Y.ankle + 0.16 * tuck * (s > 0 ? 1 : 0.7), (s > 0 ? 0.1 : -0.1) * tuck);
+    l.pole.set(s * 0.15, 0, 1);
+  }
+  // Arms swing back for the push, fly up as the feet leave, spread for balance in the air, then come forward on landing.
+  const back = 0.9 * wind, up = -1.7 * ss((u - 0.18) / 0.1) * (1 - ss((u - 0.5) / 0.22)), fwd = -0.7 * land;
+  for (const [a, s] of P.arms) {
+    a.ik = false;
+    a.upper.set(0.04 + back + up + fwd, 0, s * (0.1 + 0.55 * air * (1 - 0.4 * wind)));
+    a.elbow = -0.18 - 0.5 * air - 0.4 * crouch; a.hand.set(0, 0, 0);
+  }
+}
+
 function idle(P: PoseState, c: PoseCtx): void {
   const { d, T } = c;
   stand(P, d);
-  if (c.mocap) { applyClip(P, d, 'idle', frac(T / POSE_LOOP.idle) * CLIPS.idle.duration); return; }
+  if (c.mocap) { idleClip(P, d, c.idleFor ?? 0); return; }
   const w = (TAU * T) / POSE_LOOP.idle, u = frac(T / POSE_LOOP.idle);
   const b = breath(w);
   // Weight shift: sits on one leg for a while, then the other (tanh plateaus, uneven by the 3rd harmonic).
@@ -1022,6 +1122,7 @@ export const POSES: Record<Pose, (P: PoseState, c: PoseCtx) => void> = {
   idle, helm, cannons, repair, bail, fishing, trade, wave, tread, swim, climb, board, work,
   run, attack, hurt, defeated, cheer, haul,
   guard: guardPose, parry, slash, stab, lunge, aim, shoot, reload, stagger, fall,
+  draw, sheathe, jump,
 };
 
 /** Poses whose root y = 0 is the water surface (not the deck). */

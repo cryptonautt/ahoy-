@@ -6,8 +6,8 @@ import { PALETTE } from '../palette';
 import { MeshBuilder, col } from './builder';
 import { surfaceColor } from './materials';
 
-export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier' | 'cane' | 'staff';
-export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier', 'cane', 'staff'];
+export type PropId = 'hammer' | 'bucket' | 'rod' | 'rammer' | 'ball' | 'ledger' | 'cutlass' | 'dagger' | 'harpoon' | 'tankard' | 'line' | 'rope' | 'pistol' | 'rapier' | 'cane' | 'staff' | 'rifle' | 'rustySword';
+export const PROP_IDS: readonly PropId[] = ['hammer', 'bucket', 'rod', 'rammer', 'ball', 'ledger', 'cutlass', 'dagger', 'harpoon', 'tankard', 'line', 'rope', 'pistol', 'rapier', 'cane', 'staff', 'rifle', 'rustySword'];
 
 /** Fishing rod length (grip → tip) and other prop dimensions the animator needs. */
 export const ROD_TIP = 2.2;
@@ -31,6 +31,7 @@ export const PROP_GRIP: Readonly<Partial<Record<PropId, PropGrip>>> = {
   tankard: { axis: AY, sign: 0, body: AZ },
   // Heavy sidearm: the handle runs along Y, the slide and barrel are the bulk beyond the curled fingers (+Z).
   pistol: { axis: AY, sign: 0, body: AZ },
+  rifle: { axis: AY, sign: 0, body: AZ }, rustySword: { axis: AZ, sign: 1 },
   bucket: { axis: AX, sign: 0, body: NEG_Y },
   ledger: { axis: AX, sign: 0, body: AZ },
 };
@@ -104,6 +105,10 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
       m.paint(steel).between(0, 0, 0.08, 0, 0.012, 0.48, 0.012, 0.055);
       m.paint(steel).between(0, 0.012, 0.48, 0, 0.06, 0.78, 0.01, 0.045);
       break;
+    case 'rustySword':
+      rustySword(m, lo); break;
+    case 'rifle':
+      oldRifle(m, lo); break;
     case 'dagger':
       m.paint(leather).between(0, 0, -0.06, 0, 0, 0.05, 0.03, 0.03);
       m.paint(brass).box(0.09, 0.025, 0.025, 0, 0, 0.06);
@@ -197,6 +202,56 @@ function captainCutlass(m: MeshBuilder, lo: boolean): void {
   // Clipped point.
   const tp = at(1);
   m.paint(steel).between(0, tp.y, tp.z, 0, tp.y + 0.012, tp.z + 0.03, 0.008, 0.012);
+}
+
+/** Old Rusty Sword: a straight, pitted, orange-brown blade with a notch and an eroded tip, a bent-wire guard and a worn cord grip. ~0.78 m. */
+function rustySword(m: MeshBuilder, lo: boolean): void {
+  const rust = col('#8a4a24'), rustDark = col('#5e3219'), rustLight = col('#a8643a'), wire = col('#4a3a2e'), grip = col('#3a2a1c'), cord = col('#6a5a40');
+  for (const c of [rust, rustDark, rustLight, wire]) surfaceColor(c, 'metal');
+  surfaceColor(grip, 'leather'); surfaceColor(cord, 'leather');
+  m.paint(grip).between(0, 0, -0.085, 0, 0, 0.06, 0.032, 0.032);
+  if (!lo) for (let i = 0; i < 4; i++) m.paint(cord).between(0, 0, -0.07 + i * 0.03, 0, 0, -0.058 + i * 0.03, 0.036, 0.036);
+  m.paint(wire).ball(0.024, 0, 0, 0, -0.095);
+  // Bent-wire guard: one arm drooping, one sticking up.
+  m.paint(wire).between(-0.07, -0.025, 0.07, 0, 0, 0.074, 0.012, 0.012);
+  m.paint(wire).between(0, 0, 0.074, 0.075, 0.02, 0.07, 0.012, 0.012);
+  // Blade: straight, tapering, dull rust with darker pitting and a lighter worn ridge.
+  m.paint(rust).between(0, 0, 0.08, 0, 0, 0.5, 0.012, 0.05);
+  m.paint(rust).between(0, 0, 0.5, 0, 0.004, 0.7, 0.01, 0.04);
+  m.paint(rustDark).between(0, 0, 0.7, 0, 0.01, 0.76, 0.008, 0.018);      // eroded tip
+  if (!lo) {
+    m.paint(rustDark).box(0.016, 0.03, 0.05, 0, 0.0, 0.3);              // pitting
+    m.paint(rustDark).box(0.016, 0.022, 0.04, 0, 0.0, 0.52);
+    m.paint(rustLight).between(0, 0.0, 0.1, 0, 0.0, 0.48, 0.014, 0.008); // worn central ridge
+    m.paint(rustDark).box(0.018, 0.012, 0.03, 0, 0.024, 0.42);          // nick in the edge
+  }
+}
+
+/** Old Rifle: a long flintlock musket. Grip at the origin (hand round the wrist of the stock, along Y), barrel along +Z (~1.1 m),
+ *  butt behind the hand along -Z. Walnut stock, dark barrel, brass bands and trigger guard, flint hammer and pan. */
+function oldRifle(m: MeshBuilder, lo: boolean): void {
+  const wood = col('#4a2c1a'), woodLight = col('#6a4328'), iron = col('#3c3f43'), steel = col('#9aa0a6'), brass = col('#a9863c');
+  for (const c of [iron, steel, brass]) surfaceColor(c, 'metal');
+  for (const c of [wood, woodLight]) surfaceColor(c, 'wood');
+  m.paint(wood).between(0, -0.05, -0.34, 0, 0.0, -0.1, 0.03, 0.09);
+  m.paint(wood).between(0, 0.0, -0.1, 0, 0.07, 0.02, 0.034, 0.05);
+  m.paint(brass).box(0.04, 0.1, 0.014, 0, -0.05, -0.345);
+  m.paint(woodLight).between(0, 0.075, 0.02, 0, 0.082, 0.7, 0.034, 0.03);
+  m.paint(iron).cyl(0.017, 0.015, 1.0, lo ? 6 : 8, 0, 0.115, 0.5, { rx: Math.PI / 2, flatFront: false });
+  m.paint(brass).cyl(0.019, 0.019, 0.016, lo ? 6 : 8, 0, 0.115, 1.0, { rx: Math.PI / 2, flatFront: false });
+  m.paint(steel).box(0.008, 0.04, 0.13, 0.024, 0.095, -0.01);
+  m.paint(iron).between(0.03, 0.115, -0.04, 0.03, 0.16, -0.055, 0.01, 0.012);
+  m.paint(iron).between(0.03, 0.16, -0.055, 0.03, 0.168, -0.01, 0.008, 0.014);
+  if (!lo) {
+    m.paint(iron).box(0.01, 0.05, 0.012, 0.03, 0.145, 0.03, -0.3, 0, 0);
+    m.paint(brass).box(0.016, 0.01, 0.03, 0.026, 0.12, 0.025);
+    for (const z of [0.3, 0.55, 0.8]) m.paint(brass).box(0.04, 0.05, 0.012, 0, 0.098, z);          // barrel bands
+    m.paint(iron).cyl(0.006, 0.006, 0.7, 6, 0, 0.06, 0.4, { rx: Math.PI / 2, flatFront: false });  // ramrod
+    m.paint(brass).between(0, 0.025, -0.07, 0, -0.01, -0.02, 0.008, 0.01);                          // trigger guard
+    m.paint(brass).between(0, -0.01, -0.02, 0, -0.01, 0.03, 0.008, 0.01);
+    m.paint(brass).between(0, -0.01, 0.03, 0, 0.03, 0.02, 0.008, 0.01);
+    m.paint(iron).between(0, 0.03, -0.045, 0, 0.0, -0.04, 0.006, 0.008);
+  }
 }
 
 /** Straight rapier: wire-bound grip, ring-and-quillon swept hilt, long thin diamond blade (~1.05 m). */

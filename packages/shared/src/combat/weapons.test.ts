@@ -3,9 +3,15 @@ import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
 import { FISTS, FISTS_ID, weaponDef as lookupDef, NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
 
 describe('weapon table', () => {
-  it('has 12 tiered weapons plus the Old Rusty Sword, all valid', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(13);
-    expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 0 });
+  it('has 12 tiered weapons plus the Old Rusty Sword and the Old Rifle, all valid', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(14);
+    expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 8, parryWindowSec: 0.1, riposteMult: 1.1 });
+    expect(WEAPONS.old_rifle).toMatchObject({ kind: 'ranged', family: 'rifle', damage: 55, attackInterval: 1.4, reach: 40, magazine: 1, reloadSec: 3.8, ammoItem: 'ammo_pistol' });
+    expect(WEAPONS.old_rifle.damage).toBeGreaterThan(WEAPONS.deagle_t1.damage);
+    expect(WEAPONS.old_rifle.reach).toBeGreaterThan(WEAPONS.deagle_t1.reach);
+    expect(WEAPONS.old_rifle.attackInterval).toBeGreaterThan(WEAPONS.deagle_t1.attackInterval);
+    expect(validateWeapon(WEAPONS.old_rifle)).toEqual([]);
+    expect(WEAPON_FAMILIES).toEqual(['dagger', 'cutlass', 'deagle']);   // found families are never forgeable
     expect(validateWeaponTable()).toEqual([]);
     for (const f of WEAPON_FAMILIES) for (const t of WEAPON_TIERS) expect(WEAPONS[weaponId(f, t)].tier).toBe(t);
   });
