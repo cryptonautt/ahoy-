@@ -7,11 +7,13 @@
 import { FIXED_QUALITY } from './quality';
 import * as THREE from 'three';
 import {
-  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, wrapAngle,
+  CANNON, FLOOD, SHIP_CLASSES, SNAPSHOT_RATE, STATION_SPOTS, atmosphereAt, hourOf, talkContext, wrapAngle,
   type ChestPublic, type ExtractionPublic, type MerchantPublic, type ProjectilePublic, type SabotagePublic, type ShipPublic,
   type SwimmerPublic, type WreckPublic,
 } from '@ahoy/shared';
 import type { Quality, Snapshot, Store } from '../state/store';
+/** Ships within this distance (m) of the view have talking crews. */
+const DECK_EARSHOT = 70;
 import { CrewBudget, DeckCrew, merchantCrewSpecs, shipCrewSpecs, type CrewBudgetEntry, type DrivePose } from './crew';
 import { DeckProps } from './deck-props';
 import type { EffectsLookup, Effects, ShipPose } from './effects';
@@ -27,9 +29,12 @@ import { SwimmerLayer, type ShipRef } from './swimmers';
 import { SharkAttackLayer, type HullObstacle, type MarineHunters } from './shark-attack';
 import { SeizeLayer } from './seize-layer';
 import { bracket } from '../state/snap-clock';
+import { HelmPredictor, modelTurnRate } from './helm-predict';
 
 const SNAP_DIST = 60; // m — larger jumps between snapshots are teleports (spawn / relocation), not motion
 const MAX_PROJECTILES = 256;
+/** How fast (1/s) a hull's turn heel follows the turn rate. */
+const HEEL_RATE = 3.5;
 /** Sabotage particle emitters only run for ships this close to the camera focus (m). */
 const SABOTAGE_FX_DIST = 520;
 
@@ -51,6 +56,8 @@ interface ShipEntity {
   dmgHost: HullDamageHost;
   /** v4 Phase C: this frame's raw turn heel and list (rad), split for the on-board camera. */
   turnHeel: number; list: number;
+  /** Eased turn heel (rad): a hull leans into a turn over a moment instead of stepping with each snapshot. */
+  heelSm: number;
   /** v4 Phase C (lane C3): ammo crate / cargo hatch / food store meshes + patch markers. Player ships only. */
   props: DeckProps | null;
 }
@@ -118,6 +125,12 @@ export class EntityManager implements EffectsLookup {
   alpha = 1;
   ownShipId: string | null = null;
   private myPlayerId: string | null = null;
+  /** The steer last sent to the server while you hold the helm (input.sentSteer), else null: own-ship heading
+   *  prediction (world/helm-predict.ts). */
+  ownSteer: number | null = null;
+  private helm = new HelmPredictor();
+  /** RTT + render delay (s): how long a sent steer takes to show in the interpolated stream. */
+  private helmLatency = 0.3;
   /** Locally-held sail level for the own ship while at the helm (instant W/S feedback), else null. */
   sailOverride: number | null = null;
   /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
@@ -223,6 +236,7 @@ export class EntityManager implements EffectsLookup {
     const a = prev ? this.alpha : 1;
     const pIdx = this.prevIdx.get(prev);
     this.ownShipId = latest.you?.shipId ?? null;
+    this.helmLatency = (store.rttMs + store.clock.delayMs) / 1000;
     this.myPlayerId = store.playerId;
     const myFaction = store.profile?.faction ?? null;
     const fx = this.fx();
@@ -294,13 +308,21 @@ export class EntityManager implements EffectsLookup {
         const crew = new DeckCrew(vis, SHIP_CLASSES[s.shipClass]?.crewCapacity ?? 3, STATION_SPOTS[s.shipClass]);
         // Deck props follow the class (a class change re-creates the entity: `key` includes the class).
         const props = s.isNpc ? null : new DeckProps(s.shipClass, vis.deck);
-        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis.damageHost), dmgHost: vis.damageHost, turnHeel: 0, list: 0, props };
+        e = { vis, key, sinkStart: null, pose: { ...pose, speed: s.speed }, data: s, fade: new FadeState(instant), crew, crewFor: null, dmg: new HullDamage(vis.damageHost), dmgHost: vis.damageHost, turnHeel: 0, list: 0, heelSm: 0, props };
         this.ships.set(s.id, e);
       }
       e.fade.dir = 1;
       e.data = s;
       e.pose = { ...pose, speed: p ? lerp(p.speed, s.speed, Math.min(1, a)) : s.speed };
-      const angVel = p ? wrapAngle(s.heading - p.heading) / intervalSec : 0;
+      let angVel = p ? wrapAngle(s.heading - p.heading) / intervalSec : 0;
+      if (s.id === this.ownShipId) {
+        // Own ship: the hull answers the wheel immediately (heading only; see helm-predict.ts). The server ignores the
+        // rudder while docked or sinking, so no lead then.
+        const steer = this.ownSteer !== null && !s.docked && !s.sinking ? this.ownSteer : 0;
+        const lead = this.helm.step(now / 1000, steer, modelTurnRate(s.shipClass, s.faction, s.sail), this.helmLatency, p ? angVel : null, dt);
+        e.pose.heading = wrapAngle(e.pose.heading + lead);
+        angVel += this.helm.leadRate;
+      }
       this.animateShip(e, now, t, dt, angVel, myFaction, fx);
     }
     for (const [id, e] of this.ships) {
@@ -324,7 +346,9 @@ export class EntityManager implements EffectsLookup {
     const eased = e.fade.eased;
     if (s.sinking && e.sinkStart === null) e.sinkStart = now;
     const sinkP = e.sinkStart === null ? 0 : Math.min(1, (now - e.sinkStart) / (FLOOD.sinkRemoveDelay * 1000 * 0.92));
-    const heel = Math.max(-0.12, Math.min(0.12, angVel * Math.abs(pose.speed) * 0.012));
+    const heelTarget = Math.max(-0.12, Math.min(0.12, angVel * Math.abs(pose.speed) * 0.012));
+    e.heelSm += (heelTarget - e.heelSm) * (1 - Math.exp(-dt * HEEL_RATE));
+    const heel = e.heelSm;
 
     // Fading in/out also sinks/raises the whole ship a few metres.
     vis.root.position.set(pose.x, -(1 - eased) * (2 + vis.length * 0.12), pose.z);
@@ -444,16 +468,21 @@ export class EntityManager implements EffectsLookup {
     }
     for (const [id, e] of this.merchants) entries.push({ id: `m:${id}`, dist: Math.hypot(e.pose.x - this.focus.x, e.pose.z - this.focus.z), own: false });
     const allot = this.crewBudget.allot(entries, quality);
+    // Deck talk: the hands of ships within earshot chat, about the hour and the weather they are in.
+    const ms = store.serverNow();
+    const sky = ms != null ? atmosphereAt(ms) : null;
+    const deckTalk = sky ? talkContext('deck', hourOf(sky), sky.rain, sky.storm) : null;
+    const heard = (x: number, z: number) => deckTalk && Math.hypot(x - this.focus.x, z - this.focus.z) < DECK_EARSHOT ? deckTalk : null;
     this.walkSeen.clear();
     for (const [id, e] of this.ships) {
       this.driveWalkers(id, e, t, ownAboard && you!.shipId === id);
       // A ship being seized: the boarding fight (SeizeLayer) replaces its generated deck crew.
       const shown = e.data.seize || this.seizes.active(id) ? 0 : allot.get(`s:${id}`) ?? 0;
-      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality });
+      e.crew.update({ t, dt, fade: e.fade.eased, shown, quality, talk: heard(e.pose.x, e.pose.z) });
     }
     for (const k of this.walkInterp.keys()) if (!this.walkSeen.has(k)) this.walkInterp.delete(k);
     for (const [id, e] of this.merchants) {
-      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`m:${id}`) ?? 0, quality });
+      e.crew.update({ t, dt, fade: e.fade.eased, shown: allot.get(`m:${id}`) ?? 0, quality, talk: heard(e.pose.x, e.pose.z) });
     }
   }
 
@@ -637,6 +666,7 @@ export class EntityManager implements EffectsLookup {
     this.seizes.clear();
     this.balls.count = 0;
     this.ownShipId = null;
+    this.helm.reset();
     this.labels.clear();
     this.fresh = true;
   }

@@ -67,7 +67,9 @@ export function createIslandViewer(): void {
     controls.target.copy(at(def.x + Math.cos(a + 0.5) * R * 0.5, def.z + Math.sin(a + 0.5) * R * 0.5, 4));
   } else if (view === 'village') {
     const dx = vx - def.x, dz = vz - def.z, l = Math.hypot(dx, dz) || 1;
-    camera.position.copy(at(vx + (dx / l) * 34 + (dz / l) * 14, vz + (dz / l) * 34 - (dx / l) * 14, 11));
+    // &dist=<m> stands closer (the default looks over the whole village; speech bubbles show within ~40 m).
+    const d = Number(params.get('dist') ?? 34), k = d / 34;
+    camera.position.copy(at(vx + (dx / l) * d + (dz / l) * 14 * k, vz + (dz / l) * d - (dx / l) * 14 * k, 2 + 9 * k));
     controls.target.copy(at(vx, vz, 2.5));
   } else if (view === 'crag') {
     // Close to the island's first crag (a small rocky mountain), looking at it across the grass from 3x its height.

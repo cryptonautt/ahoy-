@@ -17,12 +17,13 @@
 //   quick-travelling, at a patch point or the ammo crate) are placed every frame through `drive()`, which is NOT part
 //   of the change-detection signature (no setSpecs rebuild at 5 Hz).
 import * as THREE from 'three';
-import { SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHeight, type CharacterRole, type FactionId, type ShipPublic } from '@ahoy/shared';
+import { ConversationPlanner, SHIP_CLASSES, hashSeed, npcLook, spotsFor, walkHeight, type CharacterRole, type FactionId, type ShipPublic, type Speaker, type TalkContext } from '@ahoy/shared';
+import { SpeechBubbles } from './speech';
 import type { Quality } from '../state/store';
 import { NpcLoco } from './characters/npc-loco';
 import { createCharacter, type Character, type Pose } from './characters';
-import { useReferenceCast, type ReferenceId } from './characters/reference-cast';
-import { referenceForNpc } from './characters/archetypes';
+import { createCrewCharacter } from './characters/model-character';
+import { referenceFor, useReferenceCast, type ReferenceId } from './characters/reference-cast';
 import { bodyCached, warmReferenceBodies } from './characters/body';
 import { WALK_SPEED } from './characters/layout';
 import type { AnchorStation, DeckLayout, DeckSpot } from './deck';
@@ -418,7 +419,15 @@ export interface CrewFrame {
   /** Max figures visible on this ship this frame (0 = none). */
   shown: number;
   quality: Quality;
+  /**
+   * Set while the ship is close enough to be heard: the idle NPC hands talk among themselves (shared conversations.ts).
+   * Omitted = a silent deck. Human crew never speak for themselves.
+   */
+  talk?: TalkContext | null;
 }
+
+/** NPC figures talk; a player's own figure does not have words put in its mouth. */
+const canTalk = (s: CrewSpec): boolean => !!s.npc || s.role === 'npc_sailor' || s.role === 'merchant' || s.owner === 'npc' || s.owner === 'merchant';
 
 /** All figures on one ship. */
 export class DeckCrew {
@@ -578,7 +587,28 @@ export class DeckCrew {
       if (own !== f.lastOwn) { c.setOwn(own); f.lastOwn = own; }
       c.update(fr.dt, fr.t);
     }
+    this.converse(fr);
     this.frameNo++;
+  }
+
+  /** Deck talk between the NPC hands standing about (ship-local coordinates; bubbles ride with the ship). */
+  private talk: ConversationPlanner | null = null;
+  private speech: SpeechBubbles | null = null;
+  private converse(fr: CrewFrame): void {
+    if (!fr.talk || fr.fade < 0.9) { this.speech?.show([], () => null); return; }
+    const speakers: Speaker[] = [];
+    for (const f of this.order) {
+      if (!f.char || !f.holder.visible || f.leaving || f.alpha < 0.95 || !canTalk(f.spec)) continue;
+      speakers.push({ id: f.spec.id, x: f.x, z: f.z, kind: f.spec.role === 'captain' ? 'captain' : 'sailor', free: !f.walking && !f.driven && !!f.slot });
+    }
+    // Decks are small: anyone within a few steps is a neighbour. Nobody greets (the player is crew, not a visitor).
+    const talk = this.talk ??= new ConversationPlanner(`deck:${this.order[0]?.spec.id ?? ''}`, { reach: 7, breakAt: 10, max: 1, greetAt: 0, rest: [18, 40] });
+    talk.update(fr.dt, speakers, fr.talk, null);
+    if (!this.speech) { this.speech = new SpeechBubbles(); this.group.add(this.speech.group); }
+    this.speech.show(talk.lines(), id => {
+      const f = this.figs.get(id);
+      return f && f.char ? { x: f.x, y: f.y + f.char.height + 0.25, z: f.z } : null;
+    });
   }
 
   /** Create the figure's character if needed. False = deferred (uncached geometry, per-frame build budget spent). */
@@ -593,7 +623,7 @@ export class DeckCrew {
       buildsThisFrame++;
     }
     f.releaseChar();
-    f.char = createCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId, own });
+    f.char = createCrewCharacter({ look: f.spec.look, role: f.spec.role, owner: f.spec.owner, quality, referenceId, own });
     f.charKey = key;
     f.holder.add(f.char.root);
     return true;
@@ -635,7 +665,12 @@ export class DeckCrew {
       if (f.pose !== 'walk') { c.setPose('walk'); f.pose = 'walk'; }
     } else if (f.slot) {
       const sp = this.spot(f.slot);
-      f.yaw += wrapAngle(sp.yaw - f.yaw) * (1 - Math.exp(-fr.dt * 6));
+      // At the spot: facing the way the station does, or whoever they are talking to.
+      const to = this.talk?.facing(f.spec.id);
+      // Only an idle hand turns to talk: one at the wheel or a gun keeps facing their work and talks over a shoulder.
+      const turn = to && (f.slot.kind === 'idle' || f.slot.overflow) && Math.hypot(to.x - f.x, to.z - f.z) > 0.2;
+      const want = turn ? Math.atan2(to!.x - f.x, to!.z - f.z) : sp.yaw;
+      f.yaw += wrapAngle(want - f.yaw) * (1 - Math.exp(-fr.dt * 6));
       const pose: Pose = f.slot.overflow ? 'idle' : f.spec.pose ?? STATION_POSE[f.slot.kind];
       if (f.pose !== pose) { c.setPose(pose); f.pose = pose; }
     }
@@ -657,6 +692,7 @@ export class DeckCrew {
     for (const f of this.figs.values()) { f.releaseChar(); f.holder.removeFromParent(); }
     this.figs.clear();
     this.order = [];
+    this.speech?.dispose(); this.speech = null; this.talk = null;
     this.group.removeFromParent();
     this.sig = '';
   }

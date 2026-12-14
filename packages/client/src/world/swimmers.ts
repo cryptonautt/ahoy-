@@ -11,6 +11,7 @@ import { GroundFx, contactStrength, footSurface } from './ground-fx';
 import { GaitState, type Locomotion } from './characters/locomotion';
 import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character } from './characters';
+import { createCrewCharacter } from './characters/model-character';
 import { FadeState } from './fade';
 import type { Labels } from './labels';
 import { PALETTE } from './palette';
@@ -52,12 +53,8 @@ export class SwimmerFigure {
   /** Height above the root of the label anchor. */
   labelY = CHARACTER_HEIGHT + 0.55;
 
-  /**
-   * `ownModel`: the local player's own on-foot figure wears the 'player-captain' model (the weathered sea captain, the same
-   * one he has at the helm) instead of his faction's crew model; remote players keep their faction look.
-   */
-  constructor(faction: FactionId, readonly look: number, readonly quality: Quality, readonly ownModel = false) {
-    this.char = createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, mocap: true, ...(ownModel ? { referenceId: 'player-captain' as const, own: true } : {}) });
+  constructor(faction: FactionId, readonly look: number, readonly quality: Quality) {
+    this.char = createCrewCharacter({ look, role: 'crew', owner: faction, quality });
     this.root.add(this.char.root);
   }
 

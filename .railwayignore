@@ -4,3 +4,4 @@ scripts
 work
 .data
 packages/client/public/character-references
+incoming-models

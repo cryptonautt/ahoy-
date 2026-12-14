@@ -48,3 +48,4 @@ export * from './wraith-spawns.js';
 export * from './tiger-spawns.js';
 export * from './cave-features.js';
 export type { PartKind } from './cave-templates.js';
+export * from './conversations.js';
