@@ -179,7 +179,11 @@ function stepOnce(state: WalkerState, dt: number, input: WalkInput): { state: Wa
       v += accelLow * used; t -= used;
     }
     if (t > 0 && target > v) v = Math.min(target, v + accelHigh * t);
-  } else if (target < v) v = Math.max(target, v - brake * dt);
+  } else if (target < v) {
+    // Easing down to a slower pace (sprint -> run -> walk) is gradual; only coming to a stop brakes hard.
+    const ease = accelHigh;
+    v = Math.max(target, v - (target > 0 ? ease : brake) * dt);
+  }
   s.speed = v;
   const d = (v0 + v) / 2 * dt;
   return { state: s, dx: s.hx * d, dz: s.hz * d, sprinting };

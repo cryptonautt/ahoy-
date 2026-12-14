@@ -57,6 +57,9 @@ export class OnFootController implements OnFootApi {
   private shiftHeld = false;
   private btnHeld = false;
   private stickRun = false;
+  private stickFull = false;
+  /** Called when you attack or aim (combat input): the Sprint Lock of the stick ends (input.ts wires it). */
+  onCombatAction: (() => void) | null = null;
   private offRun: (() => void) | null = null;
   private face = 0;
   private last: { x: number; z: number } | null = null;
@@ -116,7 +119,7 @@ export class OnFootController implements OnFootApi {
       this.state = next;
       if (was === 'on_foot' && this.sprinting) this.setSprint(false);
       const wasLatched = this.latched;
-      this.latched = false; this.btnHeld = false; this.stickRun = false;
+      this.latched = false; this.btnHeld = false; this.stickRun = false; this.stickFull = false;
       if (wasLatched && this.offRun) this.registerRun();
     }
     // Out of breath: a latched run ends (the server ignores the key until you recover).
@@ -144,6 +147,11 @@ export class OnFootController implements OnFootApi {
     this.stickRun = on;
     this.applySprint();
   }
+
+  /** The stick is in its sprint zone (or locked): a FULL sprint, for the camera's field-of-view boost. */
+  setStickFull(on: boolean): void { this.stickFull = on; }
+  /** Sprinting flat out: the stick's sprint zone / lock, Shift, or the Run button (not the stick's gentler run zone). */
+  get fullSprint(): boolean { return this.sprinting && (this.stickFull || this.shiftHeld || this.btnHeld || this.latched); }
 
   /** Running = any of Shift, the Run button (held or latched) or the stick at its edge. Otherwise the character walks. */
   private applySprint(): void { this.setSprint(this.shiftHeld || this.btnHeld || this.latched || this.stickRun); }
@@ -241,7 +249,8 @@ export class OnFootController implements OnFootApi {
         this.runDownAt = 0;
         this.applySprint();
       },
-      visible: () => this.state === 'on_foot',
+      // Touch has no separate sprint button: the one stick walks, runs and sprints (stick-drive.ts). This button is for mouse and keyboard.
+      visible: () => this.state === 'on_foot' && document.documentElement.dataset.touchControls !== 'on',
     });
   }
 
@@ -250,17 +259,17 @@ export class OnFootController implements OnFootApi {
     const typing = () => { const el = document.activeElement; return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); };
     const down = (e: KeyboardEvent) => {
       if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) { this.shiftHeld = true; this.applySprint(); }
-      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && this.combatLive() && this.combat!.key(e.code, true)) { this.onCombatAction?.(); e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.shiftHeld = false; this.applySprint(); }
       if (this.combat && this.state === 'on_foot') this.combat.key(e.code, false); // releases always pass (a held guard must not stick)
     };
-    const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) e.preventDefault(); };
+    const pdown = (e: MouseEvent) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.combatLive() && this.combat!.pointer(e.button, true)) { this.onCombatAction?.(); e.preventDefault(); } };
     const pup = (e: MouseEvent) => { if (this.combat && this.state === 'on_foot') this.combat.pointer(e.button, false); };
     const ctx = (e: Event) => { if ((e.target as HTMLElement | null)?.tagName === 'CANVAS' && this.state === 'on_foot' && this.combat) e.preventDefault(); };
     window.addEventListener('mousedown', pdown); window.addEventListener('mouseup', pup); window.addEventListener('contextmenu', ctx);
-    const blur = () => { this.shiftHeld = false; this.btnHeld = false; this.stickRun = false; this.applySprint(); };
+    const blur = () => { this.shiftHeld = false; this.btnHeld = false; this.applySprint(); };
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     // The Run button (touch and desktop): hold to run while pressed; a quick tap keeps running until tapped again.
     this.registerRun();

@@ -199,6 +199,7 @@ describe('sprint', () => {
     sw.walker!.stamina = 2; sw.walker!.winded = false;
     t.steps(0.5); sw.state.hp = BOARDING.maxHp;
     expect(swimmerPublic(sw).winded).toBe(true);
+    t.steps(0.4); sw.state.hp = BOARDING.maxHp;      // slowing from a sprint is eased, not instant
     expect(sw.walker!.speed).toBeLessThanOrEqual(LAND.walkSpeed + 1e-6);
     t.steps(0.3);
     expect(sw.walker!.speed).toBeLessThanOrEqual(LAND.walkSpeed + 1e-6); // the held key is ignored

@@ -43,6 +43,9 @@ import { clearFor, introFor, markCutsceneSeen, seenCutscenes } from './cutscenes
 import { CutsceneOverlay } from '../ui/cutscene';
 
 const FOV = 55;
+/** Extra field of view (deg) while sprinting flat out on foot. */
+const SPRINT_FOV = 6;
+const prefersReducedMotion = (): boolean => { try { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 const NEAR = 0.5;
 const FAR = 6000;
 /** External ⇄ on-board camera blend (s). */
@@ -140,7 +143,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   const input = new SailingInput(store, net, () => rig.inputForwardXZ());
   input.onboard = ob;
   const onFoot = new OnFootController(store, net, interactRegistry, undefined, () => ob.view === 'onboard' && !store.snapshot?.you?.swimmer, () => rig.forwardXZ()); // sea-to-land: state, prompts, sprint (onfoot.ts)
-  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot;
+  onFoot.attach(); setOnFoot(onFoot); input.onFoot = onFoot; onFoot.onCombatAction = () => input.cancelSprintLock();
   mountInteractPrompt(onFoot);
   const combat = mountCombat({ scene, host, store, net, camera, quality: () => quality.quality, local: () => entities.ownCharacter(), characterOf: (id) => entities.characterOf(id) }); // land combat: client, on-foot handler, touch buttons, HUD (combat-wiring.ts)
   input.camera = { cycle: cycleCamera, label: () => CAMERA_STATES[cameraState()][swimmingNow() ? 'swimLabel' : 'label'] };
@@ -169,6 +172,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   let width = 1, height = 1;
   let scaleFov = -1;
+  let sprintFov = 0;
   const setFxScale = () => {
     scaleFov = camera.fov;
     fx.setScale((height * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)));
@@ -374,7 +378,9 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     // External FOV comes from the camera state (overview 80 deg, close 60 deg; damped), on deck ONBOARD_FOV (52 deg).
     // Swimming: the swim state's FOV (80 / 60 / 52 deg), also through rig.fov.
     const extFov = store.mode === 'sea' ? rig.fov : FOV;
-    const fov = extFov + (ONBOARD_FOV - extFov) * w;
+    // A flat-out sprint on foot widens the view a little (eased in and out; not with reduced motion).
+    sprintFov += ((onFoot.fullSprint && !prefersReducedMotion() ? SPRINT_FOV : 0) - sprintFov) * (1 - Math.exp(-dt * 5));
+    const fov = extFov + (ONBOARD_FOV - extFov) * w + sprintFov;
     const near = Math.exp(Math.log(NEAR) + (Math.log(ONBOARD_NEAR) - Math.log(NEAR)) * w);
     const far = FAR + (ONBOARD_FAR - FAR) * w;
     // Cutscene camera: takes over the pose and FOV after every rig and blend has run.
