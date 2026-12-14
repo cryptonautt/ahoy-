@@ -95,6 +95,14 @@ export class Minimap {
       trace(1); ctx.fillStyle = '#c9b985'; ctx.fill();
       ctx.strokeStyle = '#6f9a45'; ctx.lineWidth = 1; ctx.stroke();
     }
+    // Settlement names (Saltwick, Hushwater, Whisper Steps...): drawn at every map size, smaller on the small corner map, with a dark halo.
+    const label = (name: string, x: number, y: number): void => {
+      const fs = S >= 190 ? 9 : S >= 120 ? 8 : 7;
+      ctx.font = `600 ${fs}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+      const w = ctx.measureText(name).width / 2 + 2, lx = Math.max(w, Math.min(S - w, x)), ly = Math.min(S - 2, y + fs + 2);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(8, 20, 32, 0.85)'; ctx.strokeText(name, lx, ly);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText(name, lx, ly);
+    };
     // Settlements: a little house for each village (named when the map is big enough), a dot for each hamlet.
     this.marks = [];
     for (const isl of ISLANDS) {
@@ -104,29 +112,14 @@ export class Minimap {
         if (village) {
           ctx.fillStyle = '#f3e3b8'; ctx.fillRect(x - 2.2, y - 1, 4.4, 3.2);
           ctx.fillStyle = '#b4503a'; ctx.beginPath(); ctx.moveTo(x - 3, y - 1); ctx.lineTo(x, y - 3.8); ctx.lineTo(x + 3, y - 1); ctx.closePath(); ctx.fill();
-          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
+          label(st.name, x, y);
         } else if (st.kind === 'landing') {
           // A landing (an island without a village): a small campfire mark, named like a village so every island is labelled.
           ctx.fillStyle = '#e9a24a'; ctx.beginPath(); ctx.moveTo(x - 2.6, y + 2); ctx.lineTo(x, y - 3.2); ctx.lineTo(x + 2.6, y + 2); ctx.closePath(); ctx.fill();
-          if (S >= 190) { ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillText(st.name, x, y + 11); }
+          label(st.name, x, y);
         } else {
           ctx.fillStyle = '#e8c88a'; ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
         }
-      }
-    }
-
-    // Island names: always drawn (the small corner map too), above each island, with a dark halo so they read on sand and sea.
-    {
-      const fs = S >= 190 ? 10 : S >= 120 ? 8.5 : 7.5;
-      ctx.font = `700 ${fs}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.lineJoin = 'round'; ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(8, 20, 32, 0.9)'; ctx.fillStyle = '#fff4d6';
-      for (const isl of ISLANDS) {
-        let top = Infinity;
-        for (let i = 0; i < 16; i++) top = Math.min(top, pz(isl.z) + Math.sin((i / 16) * Math.PI * 2) * shoreRadius(isl, (i / 16) * Math.PI * 2) * k);
-        // Keep the label on the map: clamp inside the canvas.
-        const w = ctx.measureText(isl.name).width / 2 + 2;
-        const x = Math.max(w, Math.min(S - w, px(isl.x))), y = Math.max(fs + 1, top - 3);
-        ctx.strokeText(isl.name, x, y); ctx.fillText(isl.name, x, y);
       }
     }
 
