@@ -19,7 +19,7 @@ import { AXE_CAPTAIN_HEIGHT_M, AXE_CAPTAIN_URL, AXE_CLIPS, type AxeClipId } from
 import { characterMaterial, ownCharacterMaterial } from './materials';
 import { jumpArc } from './poses';
 import { propGeometry, type PropId } from './props';
-import type { Locomotion } from './locomotion';
+import { RUN_ENTER, RUN_EXIT, type Locomotion } from './locomotion';
 import type { Character, CombatProp, Pose } from './index';
 
 /** One swing cut out of a longer clip: wind-up from t0, the blow at hit, follow-through to t1 (seconds in the source clip). */
@@ -144,6 +144,7 @@ export class AxeCaptain implements Character {
   private shot: OneShot | null = null;
   private chain = 0; private lastSwing = -99; private clock = 0;
   private baseId: AxeClipId = 'idle';
+  private running = false;
   private layer = { upper: 0, full: 0 };
   private upperShot = 0;
   private axeInHand = false;
@@ -279,8 +280,10 @@ export class AxeCaptain implements Character {
     const so = standIn(this.shot?.pose === 'fall' || this.shot?.pose === 'defeated' ? this.shot.pose : this.pose, this.height);
     let base: AxeClipId = so.clip, ts = 1;
     const moving = !still;
+    // The player's gait switches walk <-> run on speed (the same thresholds as locomotion.ts, so legs and ground agree), whatever pose the game names: ashore it only ever says 'walk'.
+    if (loco && moving && !loco.walkOnly) this.running = this.running ? loco.speed >= RUN_EXIT : loco.speed > RUN_ENTER; else if (!moving) this.running = false;
     if (this.pose === 'guard') base = 'crouch';
-    else if (this.pose === 'run' || (loco && !loco.walkOnly && loco.speed > 2.0 && this.pose !== 'walk')) { base = 'run'; if (loco) ts = clamp(loco.speed / (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration), 0.6, 2.2); }
+    else if (this.pose === 'run' || (this.running && this.pose !== 'swim' && this.pose !== 'climb')) { base = 'run'; if (loco) ts = clamp(loco.speed / (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration), 0.6, 2.2); }
     else if (this.pose === 'walk' || moving) { base = so.clip === 'idle' && this.pose !== 'walk' && !moving ? 'idle' : 'walk'; if (loco && moving) ts = clamp(loco.speed / (AXE_CLIPS.walk.travel / AXE_CLIPS.walk.duration), 0.5, 2.4); }
     else if (this.pose === 'swim' || this.pose === 'climb') { base = 'walk'; ts = 1.1; }
     if (base !== this.baseId || (base === 'walk' || base === 'run')) this.setBase(base, ts);

@@ -117,8 +117,6 @@ export interface Appearance {
   accent: number;     // index into ACCENT_COLORS (sash/trim; faction color is applied separately)
   eyepatch: number;   // 0 | 1
   build: number;      // index into BUILDS ('lean' | 'average' | 'broad')
-  /** Which captain model you play (index into CAPTAIN_MODELS): 0 = the sea captain you dress above, 1 = the Axe Captain, a finished model with his own look. Absent = 0. */
-  captain?: number;
 }
 /** Who a figure is, for outfit/role styling. */
 export type CharacterRole = 'captain' | 'crew' | 'npc_sailor' | 'merchant' | 'smuggler';

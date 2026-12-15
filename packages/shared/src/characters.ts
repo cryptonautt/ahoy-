@@ -14,17 +14,14 @@ export const COAT_STYLES = ['longcoat', 'vest', 'shirt'] as const;
 /** Sash / trim accents (faction color is applied to the main garment separately). */
 export const ACCENT_COLORS = ['#d4a72c', '#8e2b2b', '#2f5d7c', '#3f6b3a', '#5b3a6e', '#e8e0cf'] as const;
 export const BUILDS = ['lean', 'average', 'broad'] as const;
-/** The playable captain models: the customisable sea captain, and the Axe Captain (a finished character who wields his battle axe; the other options do not apply to him). */
-export const CAPTAIN_MODELS = ['sea', 'axe'] as const;
 
 export type HatStyle = typeof HAT_STYLES[number];
 export type BeardStyle = typeof BEARD_STYLES[number];
 export type CoatStyle = typeof COAT_STYLES[number];
 export type Build = typeof BUILDS[number];
-export type CaptainModel = typeof CAPTAIN_MODELS[number];
 
 /** Number of options per Appearance field (used for packing & validation). */
-export const APPEARANCE_OPTIONS: Required<Record<keyof Appearance, number>> = {
+export const APPEARANCE_OPTIONS: Record<keyof Appearance, number> = {
   skin: SKIN_TONES.length,
   hair: HAIR_COLORS.length,
   hat: HAT_STYLES.length,
@@ -33,17 +30,15 @@ export const APPEARANCE_OPTIONS: Required<Record<keyof Appearance, number>> = {
   accent: ACCENT_COLORS.length,
   eyepatch: 2,
   build: BUILDS.length,
-  captain: CAPTAIN_MODELS.length,
 };
-// `captain` is last (the most significant digit) so every look saved before it existed decodes to the same sea captain.
-const FIELDS: (keyof Appearance)[] = ['skin', 'hair', 'hat', 'beard', 'coat', 'accent', 'eyepatch', 'build', 'captain'];
+const FIELDS: (keyof Appearance)[] = ['skin', 'hair', 'hat', 'beard', 'coat', 'accent', 'eyepatch', 'build'];
 
 // ───────── Packing (mixed-radix integer, < 2^31) ─────────
 export function encodeAppearance(a: Appearance): number {
   let n = 0;
   for (let i = FIELDS.length - 1; i >= 0; i--) {
     const f = FIELDS[i], base = APPEARANCE_OPTIONS[f];
-    n = n * base + clampIndex(a[f] ?? 0, base);
+    n = n * base + clampIndex(a[f], base);
   }
   return n;
 }
@@ -109,6 +104,3 @@ export function outfitPalette(owner: FactionId | 'npc' | 'merchant'): OutfitPale
 }
 
 function clampIndex(v: number, base: number) { return Math.max(0, Math.min(base - 1, Math.floor(Number.isFinite(v) ? v : 0))); }
-
-/** True when this look plays the Axe Captain model. */
-export const isAxeCaptainLook = (look: number): boolean => decodeAppearance(look).captain === 1;

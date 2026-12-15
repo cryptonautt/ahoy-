@@ -6,23 +6,17 @@ import { FACTION_IDS, type Appearance, type CharacterRole } from './types.js';
 
 describe('appearance packing contract', () => {
   it('exhaustively round-trips every representable combination', () => {
-    expect(MAX_LOOK).toBe(155519);   // 77760 sea-captain looks, then the same again for the Axe Captain
+    expect(MAX_LOOK).toBe(77759);
     for (let look = 0; look <= MAX_LOOK; look++) {
       const a = decodeAppearance(look);
       if (encodeAppearance(a) !== look) throw new Error(`Packing collision at ${look}`);
       for (const key of Object.keys(APPEARANCE_OPTIONS) as (keyof Appearance)[]) {
-        const v = a[key] ?? -1;
-        if (v < 0 || v >= APPEARANCE_OPTIONS[key]) throw new Error(`Invalid ${key} at ${look}`);
+        if (a[key] < 0 || a[key] >= APPEARANCE_OPTIONS[key]) throw new Error(`Invalid ${key} at ${look}`);
       }
     }
   });
-  it('a look saved before the captain switch existed still decodes to the sea captain, unchanged', () => {
-    for (const look of [0, 1, 4242, 77759]) { const a = decodeAppearance(look); expect(a.captain).toBe(0); expect(encodeAppearance({ ...a, captain: undefined })).toBe(look); }
-    expect(decodeAppearance(77760).captain).toBe(1);
-    expect(isValidLook(MAX_LOOK)).toBe(true);
-  });
   it('keeps the wire field order and option meanings stable', () => {
-    const zero = decodeAppearance(0), weights = [1, 6, 36, 180, 720, 2160, 12960, 25920, 77760];   // the Axe Captain switch is the last, most significant digit
+    const zero = decodeAppearance(0), weights = [1, 6, 36, 180, 720, 2160, 12960, 25920];
     (Object.keys(APPEARANCE_OPTIONS) as (keyof Appearance)[]).forEach((key, i) => expect(encodeAppearance({ ...zero, [key]: 1 })).toBe(weights[i]));
     expect(HAT_STYLES).toEqual(['tricorn', 'bicorne', 'bandana', 'cap', 'none']);
     expect(BEARD_STYLES).toEqual(['none', 'stubble', 'full', 'braided']);

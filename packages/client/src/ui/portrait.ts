@@ -43,9 +43,9 @@ const BUILD_SHAPES: BuildShape[] = [
 
 /**
  * SVG markup for one portrait. `detail` 'small' drops fine lines and thickens outlines for 24–40 px use.
- * `look === null` draws a neutral silhouette (unknown look).
+ * `look === null` draws a neutral silhouette (unknown look). `hero`: the player's own captain, always the Axe Captain.
  */
-export function portraitSvg(look: number | null, owner: PortraitOwner, detail: 'small' | 'large' = 'large'): string {
+export function portraitSvg(look: number | null, owner: PortraitOwner, detail: 'small' | 'large' = 'large', hero = false): string {
   const pal = outfitPalette(owner) ?? outfitPalette('npc');
   const small = detail === 'small';
   const sw = small ? 2.2 : 1.4; // outline width (before the 1.13 zoom)
@@ -62,7 +62,7 @@ export function portraitSvg(look: number | null, owner: PortraitOwner, detail: '
     `<g clip-path="url(#c)">`,
   );
 
-  if (look === null) {
+  if (look === null && !hero) {
     const sil = shade(pal.primary, -0.35);
     parts.push(
       `<path d="M14 104 C14 82 30 73 50 73 C70 73 86 82 86 104 Z" fill="${sil}" ${o}/>`,
@@ -73,7 +73,7 @@ export function portraitSvg(look: number | null, owner: PortraitOwner, detail: '
   } else {
     // Figure is drawn in a 100-unit space and zoomed in so the face fills the medallion.
     parts.push(`<g transform="translate(50 44) scale(1.13) translate(-50 -50)">`);
-    drawFigure(parts, decodeAppearance(look), pal, o, small);
+    if (hero) drawAxeCaptain(parts, o, small); else drawFigure(parts, decodeAppearance(look!), pal, o, small);
     parts.push(`</g></g>`);
   }
 
@@ -113,7 +113,6 @@ function drawAxeCaptain(p: string[], o: string, small: boolean): void {
 }
 
 function drawFigure(p: string[], a: Appearance, pal: { primary: string; secondary: string; trim: string }, o: string, small: boolean): void {
-  if (a.captain === 1) { drawAxeCaptain(p, o, small); return; }
   const b = BUILD_SHAPES[a.build] ?? BUILD_SHAPES[1];
   const skin = SKIN_TONES[a.skin] ?? SKIN_TONES[0];
   const skinDk = shade(skin, -0.2);
@@ -305,11 +304,11 @@ const cache = new Map<string, string>();
 const CACHE_MAX = 800;
 
 /** Data URL for a portrait; cached by look + owner + size. */
-export function portraitUrl(look: number | null, owner: PortraitOwner, size: number): string {
-  const key = `${look ?? 'x'}|${owner}|${size}`;
+export function portraitUrl(look: number | null, owner: PortraitOwner, size: number, hero = false): string {
+  const key = `${hero ? 'h' : ''}${look ?? 'x'}|${owner}|${size}`;
   let url = cache.get(key);
   if (url === undefined) {
-    url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(portraitSvg(look, owner, size <= 44 ? 'small' : 'large'))}`;
+    url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(portraitSvg(look, owner, size <= 44 ? 'small' : 'large', hero))}`;
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(key, url);
   }
@@ -317,7 +316,7 @@ export function portraitUrl(look: number | null, owner: PortraitOwner, size: num
 }
 
 /** A portrait <img>. Use setPortrait() to change it later (only touches `src` when the key changed). */
-export function portrait(look: number | null, owner: PortraitOwner, size: number, cls = ''): HTMLImageElement {
+export function portrait(look: number | null, owner: PortraitOwner, size: number, cls = '', hero = false): HTMLImageElement {
   const img = document.createElement('img');
   img.className = `portrait ${cls}`.trim();
   img.alt = '';
@@ -325,13 +324,13 @@ export function portrait(look: number | null, owner: PortraitOwner, size: number
   img.decoding = 'async';
   img.width = size;
   img.height = size;
-  setPortrait(img, look, owner, size);
+  setPortrait(img, look, owner, size, hero);
   return img;
 }
 
-export function setPortrait(img: HTMLImageElement, look: number | null, owner: PortraitOwner, size: number): void {
-  const key = `${look ?? 'x'}|${owner}|${size}`;
+export function setPortrait(img: HTMLImageElement, look: number | null, owner: PortraitOwner, size: number, hero = false): void {
+  const key = `${hero ? 'h' : ''}${look ?? 'x'}|${owner}|${size}`;
   if (img.dataset.pk === key) return;
   img.dataset.pk = key;
-  img.src = portraitUrl(look, owner, size);
+  img.src = portraitUrl(look, owner, size, hero);
 }

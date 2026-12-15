@@ -4,7 +4,6 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { decodeAppearance, encodeAppearance, isAxeCaptainLook, isValidLook } from '@ahoy/shared';
 import { MuzzleFx } from '../muzzle-fx';
 import { AXE_CHAIN, AXE_CUTS, AxeCaptain, prepareAxeCaptain } from './axe-captain';
 import { AXE_CLIPS, AXE_CAPTAIN_HEIGHT_M } from './axe-captain-data';
@@ -22,24 +21,32 @@ function loadNoTextures(): Promise<import('three/examples/jsm/loaders/GLTFLoader
   const all = Buffer.concat([head, jh, js, bh, bin]);
   return new Promise((res, rej) => new GLTFLoader().parse(all.buffer.slice(all.byteOffset, all.byteOffset + all.length), '', res, rej));
 }
-const AXE_LOOK = encodeAppearance({ ...decodeAppearance(5), captain: 1 });
-const make = (extra: object = {}) => createCharacter({ look: AXE_LOOK, role: 'captain', owner: 'tide_reavers', quality: 'low', own: true, ...extra } as never) as AxeCaptain;
+const LOOK = 5;
+const make = (extra: object = {}) => createCharacter({ look: LOOK, role: 'captain', owner: 'tide_reavers', quality: 'low', own: true, ...extra } as never) as AxeCaptain;
 function run(c: AxeCaptain, sec: number, t0 = 0): number { let t = t0; for (let i = 0; i < Math.round(sec * 60); i++) { t += 1 / 60; c.update(1 / 60, t); } return t; }
 const walkLoco = (speed: number) => ({ speed, phase: 0, stride: 1.4, yawRate: 0, groundAt: null, sink: 0 });
 const world = (o: THREE.Object3D) => { o.updateWorldMatrix(true, false); return new THREE.Vector3().setFromMatrixPosition(o.matrixWorld); };
 
 beforeAll(async () => { (globalThis as { self?: unknown }).self ??= globalThis; prepareAxeCaptain(await loadNoTextures()); }, 60_000);
 
-describe('choosing the Axe Captain', () => {
-  it('is a saved look: every look stays valid and a look saved before the switch is still the sea captain', () => {
-    expect(isAxeCaptainLook(AXE_LOOK)).toBe(true); expect(isValidLook(AXE_LOOK)).toBe(true);
-    expect(isAxeCaptainLook(5)).toBe(false); expect(decodeAppearance(AXE_LOOK).skin).toBe(decodeAppearance(5).skin);
+describe('the Axe Captain is the only player captain', () => {
+  it('builds for the local player, the lobby showcase and a human captain, whatever their look', () => {
+    for (const look of [0, 5, 4242, 77759]) {
+      const own = createCharacter({ look, role: 'crew', owner: 'tide_reavers', quality: 'low', own: true, unarmedIdle: true, mocap: true, referenceId: 'player-captain' } as never);
+      const cap = createCharacter({ look, role: 'captain', owner: 'ember_fleet', quality: 'low' } as never);
+      expect(own, `own ${look}`).toBeInstanceOf(AxeCaptain); expect(cap, `captain ${look}`).toBeInstanceOf(AxeCaptain);
+      own.dispose(); cap.dispose();
+    }
   });
-  it('a captain look builds the Axe Captain; a sea captain look and every NPC do not', () => {
-    const ax = make(); expect(ax).toBeInstanceOf(AxeCaptain); expect(ax.debug().loaded).toBe(true);
-    expect(createCharacter({ look: 5, role: 'captain', owner: 'tide_reavers', quality: 'low', own: true } as never)).not.toBeInstanceOf(AxeCaptain);
-    expect(createCharacter({ look: AXE_LOOK, role: 'npc_sailor', owner: 'npc', quality: 'low', npcId: 'x' } as never)).not.toBeInstanceOf(AxeCaptain);
-    ax.dispose();
+  it('never builds for an NPC: archetypes, NPC ids, NPC sailors, merchants, smugglers and NPC-owned captains keep their own models', () => {
+    const base = { look: 5, quality: 'low' };
+    expect(createCharacter({ ...base, role: 'npc_sailor', owner: 'npc', npcId: 'x' } as never)).not.toBeInstanceOf(AxeCaptain);
+    expect(createCharacter({ ...base, role: 'captain', owner: 'npc', archetype: 'captain', npcId: 'c' } as never)).not.toBeInstanceOf(AxeCaptain);
+    expect(createCharacter({ ...base, role: 'captain', owner: 'npc' } as never)).not.toBeInstanceOf(AxeCaptain);
+    for (const role of ['npc_sailor', 'smuggler', 'merchant', 'crew'] as const) expect(createCharacter({ ...base, role, owner: 'npc' } as never), role).not.toBeInstanceOf(AxeCaptain);
+  });
+  it('the code-built captain stands in underneath until the model is there', () => {
+    const c = make(); expect(c.debug().loaded).toBe(true); c.dispose();
   });
 });
 
@@ -59,6 +66,16 @@ describe('the model', () => {
     c.setPose('run'); c.setLocomotion(walkLoco(4.5)); t = run(c, 0.6, t); expect(c.debug().base).toBe('run');
     c.setLocomotion(null); c.setPose('guard'); t = run(c, 0.6, t); expect(c.debug().base).toBe('crouch');
     expect(world(c.bone('mixamorigHead')!).y).toBeLessThan(1.7);   // lower than standing
+    c.dispose();
+  });
+  it('runs when the player runs, even though the game only ever says walk ashore: the walk/run switch follows locomotion.ts', () => {
+    const c = make(); let t = run(c, 0.5);
+    c.setPose('walk'); c.setLocomotion(walkLoco(1.5)); t = run(c, 0.5, t); expect(c.debug().base).toBe('walk');
+    c.setLocomotion(walkLoco(4.6)); t = run(c, 0.5, t); expect(c.debug().base).toBe('run');
+    c.setLocomotion(walkLoco(2.7)); t = run(c, 0.5, t); expect(c.debug().base).toBe('run');    // hysteresis: stays running above 2.4
+    c.setLocomotion(walkLoco(2.0)); t = run(c, 0.5, t); expect(c.debug().base).toBe('walk');
+    c.setLocomotion({ ...walkLoco(4.6), walkOnly: true } as never); t = run(c, 0.5, t); expect(c.debug().base).toBe('walk');   // crew and NPC walkers never run
+    c.setLocomotion(null); c.setPose('idle'); t = run(c, 0.5, t); expect(c.debug().base).toBe('idle');
     c.dispose();
   });
   it('a run of presses walks the chain of swings, then starts over after a pause', () => {
