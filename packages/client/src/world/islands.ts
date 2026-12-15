@@ -575,6 +575,7 @@ export class IslandLayer {
       const close = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < v.def.radius * 3.2;
       const camDist = Math.hypot(v.def.x - cam.x, v.def.z - cam.z);
       v.litter.setVisible(camDist < v.def.radius * 1.3 + 120);
+      v.litter.update(cam.x, cam.z);
       // Islands seen from well off their shore draw the low-detail tree models (hysteresis so it never flickers).
       const off = camDist - v.def.radius * 1.15;
       // (three steps with hysteresis so an island on the boundary never flickers: full tiers < 320 m, low-detail models, then stand-ins past 650 m)

@@ -6,6 +6,7 @@
 // controller (onboard.ts) is registered for the UI via onboard-api.ts `getOnboardApi()`.
 import * as THREE from 'three';
 import { ShaderWarmup } from './shader-warmup';
+import { ShadowRange } from './shadow-range';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
 import { SHIP_CLASSES, groundY } from '@ahoy/shared';
@@ -293,6 +294,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   let last = start;
   let lastMode: Mode | null = null;
   const shadowConfigured = new WeakSet<THREE.Object3D>();
+  // Casters outside the sun-shadow box are switched off (world/shadow-range.ts). `?noshadowrange` turns it off.
+  const shadowRange = new ShadowRange(sky.sunLight);
+  shadowRange.enabled = !new URLSearchParams(location.search).has('noshadowrange');
+  (window as unknown as { __ahoyShadowRange?: unknown }).__ahoyShadowRange = shadowRange.stats;
   let nextShadowScan = 0;
 
   const walkerAt = new THREE.Vector3();
@@ -448,15 +453,19 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
     if (t >= nextShadowScan) {
+      shadowRange.begin();
       scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object) || object.userData.skipAutoShadow) return;
+        if (!(object instanceof THREE.Mesh)) return;
+        if (shadowConfigured.has(object) || object.userData.skipAutoShadow) { shadowRange.visit(object); return; }
         shadowConfigured.add(object);
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         if (materials.some(m => m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)) {
           object.castShadow = materials.every(m => !m.transparent);
           object.receiveShadow = true;
         }
+        shadowRange.visit(object);
       });
+      shadowRange.end();
       nextShadowScan = t + 0.5;
     }
     atmosphere.update(dt, t, camera);
