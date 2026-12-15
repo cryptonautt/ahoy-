@@ -10,10 +10,10 @@ export interface AxeClipInfo { duration: number; loop: boolean; travel: number; 
 export type AxeClipId = 'idle' | 'walk' | 'walkBack' | 'walkLeft' | 'run' | 'runBack' | 'turnLeft' | 'crouch' | 'standUp' | 'draw' | 'sheathe' | 'sheatheUnder' | 'combo1' | 'combo2' | 'combo3' | 'backhand' | 'downward' | 'spin' | 'kick' | 'leap' | 'react' | 'taunt' | 'rifleAim' | 'rifleFire' | 'blockReact';
 export const AXE_CLIPS: Record<AxeClipId, AxeClipInfo> = {
   idle: { duration: 11.267, loop: true, travel: 0 },
-  walk: { duration: 1.333, loop: true, travel: 1.614 },
+  walk: { duration: 1.033, loop: true, travel: 2.133 },
   walkBack: { duration: 1.367, loop: true, travel: 1.503 },
   walkLeft: { duration: 1.233, loop: true, travel: 1.383 },
-  run: { duration: 0.733, loop: true, travel: 2.156 },
+  run: { duration: 0.633, loop: true, travel: 4.334 },
   runBack: { duration: 0.8, loop: true, travel: 1.807 },
   turnLeft: { duration: 1.767, loop: false, travel: 0 },
   crouch: { duration: 1.667, loop: true, travel: 0 },

@@ -287,7 +287,7 @@ export class AxeCaptain implements Character {
     // The player's gait switches walk <-> run on speed (the same thresholds as locomotion.ts, so legs and ground agree), whatever pose the game names: ashore it only ever says 'walk'.
     if (loco && moving && !loco.walkOnly) this.running = this.running ? loco.speed >= RUN_EXIT : loco.speed > RUN_ENTER; else if (!moving) this.running = false;
     if (this.pose === 'guard') base = 'crouch';
-    else if (this.pose === 'run' || (this.running && this.pose !== 'swim' && this.pose !== 'climb')) { base = 'run'; if (loco) ts = clamp(loco.speed / (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration), 0.6, 2.2); }
+    else if (this.pose === 'run' || (this.running && this.pose !== 'swim' && this.pose !== 'climb')) { base = 'run'; if (loco) ts = clamp(loco.speed / (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration), 0.4, 2.2); }
     else if (this.pose === 'walk' || moving) { base = so.clip === 'idle' && this.pose !== 'walk' && !moving ? 'idle' : 'walk'; if (loco && moving) ts = clamp(loco.speed / (AXE_CLIPS.walk.travel / AXE_CLIPS.walk.duration), 0.5, 2.4); }
     else if (this.pose === 'swim' || this.pose === 'climb') { base = 'walk'; ts = 1.1; }
     if (base !== this.baseId || (base === 'walk' || base === 'run')) this.setBase(base, ts);

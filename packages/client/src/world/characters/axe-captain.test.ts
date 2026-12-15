@@ -94,6 +94,17 @@ describe('the model', () => {
     c.setLocomotion(null); c.setPose('idle'); t = run(c, 0.5, t); expect(c.debug().base).toBe('idle');
     c.dispose();
   });
+  it('walk and run are the Walking and Running clips, played at the speed the player moves so the feet do not skate', () => {
+    expect(AXE_CLIPS.walk.duration).toBeCloseTo(1.033, 2); expect(AXE_CLIPS.run.duration).toBeCloseTo(0.633, 2);
+    const c = make(); let t = run(c, 0.3);
+    const rate = (speed: number) => { c.setLocomotion(walkLoco(speed)); t = run(c, 0.4, t); return (c as unknown as { rig: { actions: Map<string, { getEffectiveTimeScale(): number }> } }).rig.actions.get(c.debug().base)!.getEffectiveTimeScale(); };
+    c.setPose('walk');
+    const walkAt = (v: number) => rate(v) * (AXE_CLIPS.walk.travel / AXE_CLIPS.walk.duration);   // ground speed of the clip as played
+    expect(walkAt(1.4)).toBeCloseTo(1.4, 1); expect(walkAt(2.1)).toBeCloseTo(2.1, 1);
+    const runAt = (v: number) => rate(v) * (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration);
+    for (const v of [3.2, 5, 7]) expect(runAt(v), `run at ${v}`).toBeCloseTo(v, 1);
+    c.dispose();
+  });
   it('a run of presses walks the chain of swings, then starts over after a pause', () => {
     const c = make(); c.setCarry('cutlass'); c.setDrawn(true); let t = run(c, 2);
     const seen: string[] = [];

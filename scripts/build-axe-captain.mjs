@@ -29,10 +29,10 @@ export const HEIGHT_M = 2.2;
 // id → source file; loop = a seamless cycle. `gun` clips are the small mesh-free exports (another rig scale: the hips are rescaled to this body).
 const CLIPS = [
   { id: 'idle', file: 'Standing Idle Looking Ver. 1.fbx', loop: true },
-  { id: 'walk', file: 'Standing Walk Forward.fbx', loop: true },
+  { id: 'walk', file: 'Walking.fbx', loop: true },
   { id: 'walkBack', file: 'Standing Walk Back.fbx', loop: true },
   { id: 'walkLeft', file: 'Standing Walk Left.fbx', loop: true },
-  { id: 'run', file: 'Standing Run Forward.fbx', loop: true },
+  { id: 'run', file: 'Running.fbx', loop: true },
   { id: 'runBack', file: 'Standing Run Back.fbx', loop: true },
   { id: 'turnLeft', file: 'Standing Turn Left 90.fbx', loop: false },
   { id: 'crouch', file: 'Crouch Idle.fbx', loop: true },
