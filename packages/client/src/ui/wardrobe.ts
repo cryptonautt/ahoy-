@@ -3,7 +3,7 @@
 // Built once; selection state is updated in place.
 import {
   ACCENT_COLORS, APPEARANCE_OPTIONS, BEARD_STYLES, BUILDS, COAT_STYLES, FACTIONS, HAIR_COLORS, HAT_STYLES, SKIN_TONES,
-  decodeAppearance, encodeAppearance,
+  decodeAppearance, encodeAppearance, CAPTAIN_MODELS,
   type Appearance, type BeardStyle, type Build, type CoatStyle, type HatStyle,
 } from '@ahoy/shared';
 import type { Connection } from '../net/connection';
@@ -20,7 +20,7 @@ const SAVE_COOLDOWN_MS = 2000;
 const PREVIEW_SIZE = 168;
 
 type ColorField = 'skin' | 'hair' | 'accent';
-type IconField = 'hat' | 'beard' | 'coat' | 'build';
+type IconField = 'hat' | 'beard' | 'coat' | 'build' | 'captain';
 
 const SKIN_LABELS = ['Fair', 'Light', 'Tan', 'Bronze', 'Brown', 'Deep'];
 const HAIR_LABELS = ['Black', 'Dark brown', 'Chestnut', 'Copper', 'Silver', 'Auburn'];
@@ -54,7 +54,12 @@ const BUILD_ICONS: Record<Build, { label: string; svg: string }> = {
   broad: { label: 'Broad', svg: ico('<circle cx="12" cy="7" r="3.8"/><path d="M2.6 21.5Q3 11.6 12 11.6Q21 11.6 21.4 21.5" fill="currentColor" fill-opacity=".18"/>') },
 };
 
+const CAPTAIN_ICONS: Record<typeof CAPTAIN_MODELS[number], { label: string; svg: string }> = {
+  sea: { label: 'Sea Captain', svg: ico('<path d="M7 9.2Q7 3.6 12 3.6Q17 3.6 17 9.2" fill="currentColor" fill-opacity=".3"/><path d="M2.2 8.6Q12 6.4 21.8 8.6Q17.6 15 12 19.6Q6.4 15 2.2 8.6Z" fill="currentColor" fill-opacity=".18"/><path d="M9 20.5h6"/>') },
+  axe: { label: 'Axe Captain', svg: ico('<path d="M6 21L15.5 6.5" stroke-width="2.2"/><path d="M13 5.2Q18.6 2.8 21 6.2Q19.4 11.4 15.6 11.2Q16.6 8.6 13 5.2Z" fill="currentColor" fill-opacity=".4"/>') },
+};
 const ICON_OPTIONS: Record<IconField, { label: string; svg: string }[]> = {
+  captain: CAPTAIN_MODELS.map((s) => CAPTAIN_ICONS[s]),
   hat: HAT_STYLES.map((s) => HAT_ICONS[s]),
   beard: BEARD_STYLES.map((s) => BEARD_ICONS[s]),
   coat: COAT_STYLES.map((s) => COAT_ICONS[s]),
@@ -66,9 +71,9 @@ const COLOR_OPTIONS: Record<ColorField, { colors: readonly string[]; labels: str
   accent: { colors: ACCENT_COLORS, labels: ACCENT_LABELS },
 };
 const FIELD_LABEL: Record<Exclude<keyof Appearance, 'eyepatch'>, string> = {
-  skin: 'Skin', hair: 'Hair', hat: 'Hat', beard: 'Beard', coat: 'Coat', accent: 'Trim', build: 'Build',
+  skin: 'Skin', hair: 'Hair', hat: 'Hat', beard: 'Beard', coat: 'Coat', accent: 'Trim', build: 'Build', captain: 'Captain',
 };
-const ROW_ORDER: Exclude<keyof Appearance, 'eyepatch'>[] = ['hat', 'coat', 'accent', 'skin', 'hair', 'beard', 'build'];
+const ROW_ORDER: Exclude<keyof Appearance, 'eyepatch'>[] = ['captain', 'hat', 'coat', 'accent', 'skin', 'hair', 'beard', 'build'];
 
 const WARDROBE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7.5a2 2 0 1 1 2-2c0 1.2-2 1.6-2 3.2"/><path d="M12 8.7L2.8 15.4c-.9.7-.4 2.1.7 2.1h17c1.1 0 1.6-1.4.7-2.1z"/></svg>';
 const DICE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1" fill="currentColor"/></svg>';
@@ -78,6 +83,7 @@ export const WARDROBE_BUTTON_ICON = WARDROBE_ICON;
 export function randomAppearance(rand: () => number = Math.random): Appearance {
   const a = {} as Appearance;
   for (const k of Object.keys(APPEARANCE_OPTIONS) as (keyof Appearance)[]) a[k] = Math.floor(rand() * APPEARANCE_OPTIONS[k]) % APPEARANCE_OPTIONS[k];
+  a.captain = 0;   // a roll dresses the sea captain; the Axe Captain is chosen, not rolled (Wardrobe.randomize keeps the current choice)
   // An eyepatch on every other captain gets old: keep it to roughly one in four.
   a.eyepatch = rand() < 0.25 ? 1 : 0;
   return a;
@@ -93,6 +99,9 @@ export class Wardrobe {
   private coolTimer = 0;
   private failed = false;
   private opts = {} as Record<Exclude<keyof Appearance, 'eyepatch'>, HTMLButtonElement[]>;
+  /** Every row of the wardrobe except the captain choice: hidden while the Axe Captain, who comes as he is, is picked. */
+  private dressRows: HTMLElement[] = [];
+  private axeNote = h('p', 'wd-note', null, 'The Axe Captain comes as he is: his look is his own and his battle axe is his only weapon.');
   private patchBtn: HTMLButtonElement;
   private patchState = h('span', 'wd-switch-state');
   private preview: HTMLImageElement;
@@ -129,11 +138,16 @@ export class Wardrobe {
       }
       list.append(...btns);
       this.opts[field] = btns;
-      rows.push(h('div', `wd-row wd-row-${field}`, null, h('span', 'wd-label', null, FIELD_LABEL[field]), list));
+      const row = h('div', `wd-row wd-row-${field}`, null, h('span', 'wd-label', null, FIELD_LABEL[field]), list);
+      if (field !== 'captain') this.dressRows.push(row);
+      rows.push(row);
     }
     this.patchBtn = button(h('span', 'wd-switch-inner', null, h('span', 'wd-switch-track', null, h('span', 'wd-switch-knob')), this.patchState),
       'wd-switch', () => this.pick('eyepatch', this.draft.eyepatch ? 0 : 1), { role: 'switch', 'aria-checked': 'false', 'aria-label': 'Eyepatch' });
-    rows.push(h('div', 'wd-row wd-row-eyepatch', null, h('span', 'wd-label', null, 'Eyepatch'), h('div', 'wd-opts', null, this.patchBtn)));
+    const patchRow = h('div', 'wd-row wd-row-eyepatch', null, h('span', 'wd-label', null, 'Eyepatch'), h('div', 'wd-opts', null, this.patchBtn));
+    this.dressRows.push(patchRow);
+    rows.push(patchRow);
+    rows.splice(1, 0, this.axeNote);   // right under the captain choice
 
     const randomBtn = button(h('span', 'wd-btn-inner', null, html(DICE_ICON), 'Randomize'), 'ui-btn is-sm wd-random', () => this.randomize(),
       { title: 'Roll a random look' });
@@ -209,8 +223,9 @@ export class Wardrobe {
 
   private randomize(): void {
     const cur = encodeAppearance(this.draft);
-    let next = randomAppearance();
-    for (let i = 0; i < 4 && encodeAppearance(next) === cur; i++) next = randomAppearance();
+    const roll = () => ({ ...randomAppearance(), captain: this.draft.captain ?? 0 });
+    let next = roll();
+    for (let i = 0; i < 4 && encodeAppearance(next) === cur; i++) next = roll();
     this.draft = next;
     this.changed();
   }
@@ -267,11 +282,14 @@ export class Wardrobe {
     const owner: PortraitOwner = p?.faction ?? 'npc';
     for (const field of ROW_ORDER) {
       this.opts[field].forEach((b, i) => {
-        const on = a[field] === i;
+        const on = (a[field] ?? 0) === i;
         toggleClass(b, 'active', on);
         if (b.getAttribute('aria-checked') !== String(on)) b.setAttribute('aria-checked', String(on));
       });
     }
+    const axe = a.captain === 1;
+    for (const row of this.dressRows) setHidden(row, axe);
+    setHidden(this.axeNote, !axe);
     const patch = a.eyepatch === 1;
     toggleClass(this.patchBtn, 'active', patch);
     if (this.patchBtn.getAttribute('aria-checked') !== String(patch)) this.patchBtn.setAttribute('aria-checked', String(patch));

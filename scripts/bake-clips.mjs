@@ -32,7 +32,7 @@ import { FbxClip } from './lib/fbx-clip.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..');
 const OUT = path.join(ROOT, 'packages/client/src/world/characters/clip-data.ts');
-const BAKE_DATE = '2026-12-15';
+const BAKE_DATE = '2026-12-16';
 const args = process.argv.slice(2);
 
 /**
@@ -65,6 +65,22 @@ export const SPECS = [
   { id: 'rifleFire', file: 'Firing Rifle.fbx', t0: 0, t1: 1.17, fps: 30, loop: false, impact: 0.1, prop: 'rifle' },
   // Melee guard: the body rocking back as a heavy blow lands on a raised guard (the blow lands near 0.15 s).
   { id: 'blockReact', file: 'Standing Block React Large.fbx', t0: 0, t1: 1.33, fps: 30, loop: false, impact: 0.15 },
+  // The axe fighter's swings (Standing Melee *.fbx, 30 fps; blows found from the speed of the axe head). Each combo file holds several cuts in a row: they are cut apart
+  // (wind-up, blow, follow-through) so that one press plays one cut and the next press plays the next, which makes the chain a combo. The blade follows the axe handle.
+  { id: 'axeC2a', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 0.4, t1: 1.45, fps: 30, loop: false, impact: 1.0, prop: 'blade' },
+  { id: 'axeC2b', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 1.3, t1: 2.15, fps: 30, loop: false, impact: 1.67, prop: 'blade' },
+  { id: 'axeC2c', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 2.0, t1: 3.2, fps: 30, loop: false, impact: 2.63, prop: 'blade' },
+  { id: 'axeC3a', file: 'Standing Melee Combo Attack Ver. 3.fbx', t0: 0.4, t1: 1.45, fps: 30, loop: false, impact: 1.03, prop: 'blade' },
+  { id: 'axeC3b', file: 'Standing Melee Combo Attack Ver. 3.fbx', t0: 1.3, t1: 2.5, fps: 30, loop: false, impact: 1.77, prop: 'blade' },
+  { id: 'axeC1a', file: 'Standing Melee Combo Attack Ver. 1.fbx', t0: 1.3, t1: 2.6, fps: 30, loop: false, impact: 1.93, prop: 'blade', drift: true },
+  { id: 'axeC1b', file: 'Standing Melee Combo Attack Ver. 1.fbx', t0: 2.5, t1: 3.9, fps: 30, loop: false, impact: 2.93, prop: 'blade', drift: true },
+  { id: 'axeBackhand', file: 'Standing Melee Attack Backhand.fbx', t0: 0.3, t1: 1.9, fps: 30, loop: false, impact: 1.1, prop: 'blade' },
+  { id: 'axeDown', file: 'Standing Melee Attack Downward.fbx', t0: 0.1, t1: 1.4, fps: 30, loop: false, impact: 0.85, prop: 'blade' },
+  { id: 'axeSpin', file: 'Standing Melee Attack 360 Low.fbx', t0: 0.3, t1: 1.8, fps: 30, loop: false, impact: 1.0, prop: 'blade' },
+  { id: 'axeKick', file: 'Standing Melee Attack Kick Ver. 2.fbx', t0: 0.1, t1: 1.15, fps: 30, loop: false, impact: 0.65, prop: 'blade' },
+  { id: 'axeLeap', file: 'Standing Melee Run Jump Attack.fbx', t0: 0.9, t1: 2.5, fps: 30, loop: false, impact: 1.73, prop: 'blade', drift: true },
+  { id: 'axeTaunt', file: 'Standing Taunt Chest Thump.fbx', t0: 0, t1: 2.83, fps: 30, loop: false, impact: 0.7 },
+  { id: 'axeReact', file: 'Standing React Large From Right.fbx', t0: 0, t1: 1.77, fps: 30, loop: false, impact: 0.2 },
 ];
 export const STRIDE = 51;
 

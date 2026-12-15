@@ -1016,8 +1016,14 @@ function parry(P: PoseState, c: PoseCtx): void {
   aimDir(P.propDir, P.propUp, 0.45 - 1.5 * k, 1.15 - 0.55 * k);
   P.spine.y += -0.35 * k; P.hips.y += -0.1 * k; P.head.y += 0.3 * k;
 }
-/** The motion-captured cuts of a sword chain, by combo index: outward, inward, the forward great slash, then the kneeling slam (it wraps after the fourth). */
-export const SLASH_COMBO: readonly ClipId[] = ['slashOut', 'slashIn', 'slashGreat', 'slashSlam'];
+/**
+ * The motion-captured cuts of a melee chain, by combo index. The sword's own four (outward, inward, the forward great slash, the kneeling slam) are mixed with the
+ * axe fighter's: the three-cut and two-cut combos, the long combo's cuts, the backhand, the downward chop and the low 360. A run of presses
+ * walks down the list (it wraps after the last), so a long fight never repeats the same swing back to back.
+ */
+export const SLASH_COMBO: readonly ClipId[] = [
+  'slashOut', 'slashIn', 'axeC2a', 'axeC2b', 'axeC2c', 'slashGreat', 'axeC3a', 'axeC3b', 'axeBackhand', 'axeC1a', 'axeC1b', 'axeDown', 'axeSpin', 'slashSlam',
+];
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
   const u = frac(c.T / POSE_LOOP.slash);
@@ -1048,7 +1054,16 @@ function strike(P: PoseState, c: PoseCtx, lunge: number): void {
   freeArm(P, 0.3 - 0.1 * k[5], 1.15, 0.28 - 0.1 * k[5]);
 }
 const stab = (P: PoseState, c: PoseCtx) => strike(P, c, 0.05);
-const lunge = (P: PoseState, c: PoseCtx) => strike(P, c, 0.3);
+/** The lunge is the captured leap attack (a few strides in, a jump and the blow as the feet land) where the captured clips play. */
+function lunge(P: PoseState, c: PoseCtx): void {
+  if (c.mocapCombat ?? c.mocap) {
+    stand(P, c.d);
+    applyClip(P, c.d, 'axeLeap', oneShotTime('axeLeap', frac(c.T / POSE_LOOP.lunge), IMPACT_U.lunge), { prop: true });
+    weaponProp(P, c, 'cutlass');
+    return;
+  }
+  strike(P, c, 0.3);
+}
 
 /** One-handed sidearm held out at eye height; the free arm back for balance. */
 function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {

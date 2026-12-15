@@ -4,9 +4,10 @@
 // Scale: world units are meters. A character's standing height is HUMAN_HEIGHT * READABILITY_SCALE (≈2.1 m rendered),
 // with feet at local y = 0 and facing +Z (same convention as ships: rotation.y = heading points +Z forward).
 import * as THREE from 'three';
-import type { CharacterRole, FactionId } from '@ahoy/shared';
+import { decodeAppearance, encodeAppearance, isAxeCaptainLook, type CharacterRole, type FactionId } from '@ahoy/shared';
 import type { Quality } from '../../state/store';
 import { CharacterFigure } from './figure';
+import { AxeCaptain } from './axe-captain';
 import type { Locomotion } from './locomotion';
 import { referenceFor, useReferenceCast, type ReferenceId } from './reference-cast';
 import { archetypeDef, archetypeOfReference, archetypeReference, heldFor, referenceForNpc, type ArchetypeId } from './archetypes';
@@ -113,6 +114,11 @@ export interface Character {
  * face ~0.3 m ahead (+Z). Station extras (helm wheel grip, etc.) are exported from './layout'.
  */
 export function createCharacter(opts: CharacterOptions): Character {
+  // The Axe Captain (a finished rigged model chosen in the wardrobe) plays any captain whose saved look says so; NPCs never do. The code-built captain stands in until it loads.
+  if (!opts.archetype && !opts.npcId && isAxeCaptainLook(opts.look)) {
+    const sea = encodeAppearance({ ...decodeAppearance(opts.look), captain: 0 });
+    return new AxeCaptain(createCharacter({ ...opts, look: sea, referenceId: opts.referenceId ?? (opts.own ? 'player-captain' : undefined) }), opts.quality);
+  }
   let ref: ReferenceId | 'custom' | undefined = opts.referenceId;
   if (!ref) {
     if (!useReferenceCast()) ref = 'custom';
