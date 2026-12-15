@@ -581,6 +581,8 @@ export interface PostFxDeps {
   quality: { onChange(fn: (preset: unknown, q: Quality) => void): void };
   /** Camera rig focus point (your ship at sea, the captain in the lobby). */
   focus: () => THREE.Vector3;
+  /** Runs right before the scene is drawn (inside the post pipeline, with the draw's own render target set): used by the shader warm-up. */
+  beforeScene?: () => void;
   /** Effect delay (ms) so camera jolts land with the visible muzzle flash / hit. */
   delayMs: () => number;
   /** Cutscene look for this frame, and whether combat camera shake should be suspended while one plays. */
@@ -619,7 +621,7 @@ export function installPostFx(d: PostFxDeps): PostFx {
     camFx.update(now, dt);
     if (!cut.active) camFx.apply(c, focus);
     try {
-      post.render(() => original(s, c), c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000, shard: cut.shard, ripple: cut.ripple });
+      post.render(() => { d.beforeScene?.(); original(s, c); }, c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000, shard: cut.shard, ripple: cut.ripple });
     } finally {
       camFx.restore(c);
       inside = false;

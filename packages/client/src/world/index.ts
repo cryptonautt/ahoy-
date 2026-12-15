@@ -5,6 +5,7 @@
 // over 0.45 s (smoothstep: lerped position / FOV / far, slerped rotation, log-lerped near plane). The on-board
 // controller (onboard.ts) is registered for the UI via onboard-api.ts `getOnboardApi()`.
 import * as THREE from 'three';
+import { ShaderWarmup } from './shader-warmup';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
 import { SHIP_CLASSES, groundY } from '@ahoy/shared';
@@ -221,8 +222,13 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // ── post-processing hook (game-aa) ──
   // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
+  // Shader warm-up (world/shader-warmup.ts): compiles the scene's materials a few at a time ahead of their first draw. `?nowarm` turns it off.
+  const warmup = new ShaderWarmup(renderer, scene, () => camera);
+  warmup.enabled = !new URLSearchParams(location.search).has('nowarm');
+  (window as unknown as { __ahoyWarm?: unknown }).__ahoyWarm = warmup.stats;
   void import('./post').then(({ installPostFx }) => installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
+    beforeScene: () => warmup.tick(),
     cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
   }));
   // ── cutscenes (docs/CUTSCENES.md) ──
