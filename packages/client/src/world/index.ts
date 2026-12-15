@@ -63,7 +63,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   const quality = new QualityManager(store);
   let preset: QualityPreset = quality.preset;
-  const pixelRatio = () => Math.min(preset.pixelRatio * quality.resolutionScale, window.devicePixelRatio || 1);
+  const pixelRatio = () => quality.pixelRatio(window.devicePixelRatio || 1);
 
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
   const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2, powerPreference: 'high-performance' });
@@ -201,6 +201,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
 
   quality.onResolutionChange(() => resize());
+  // Last resort on a weak GPU (resolution already at its floor): the sun-shadow map drops to half resolution per side, and comes back first on recovery.
+  quality.onShadowTier(tier => sky.setShadowQuality(tier > 0 ? Math.max(512, preset.shadowSize >> 1) : preset.shadowSize));
   quality.onChange((p) => {
     preset = p;
     renderer.shadowMap.enabled = p.shadowSize > 0;

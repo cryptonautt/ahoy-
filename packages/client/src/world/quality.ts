@@ -58,10 +58,34 @@ export function presetFor(q: Quality, device: DeviceClass): QualityPreset {
 /** The one visual profile. */
 export const FIXED_QUALITY: Quality = 'high';
 
+/**
+ * Ceiling on the render pixel ratio (performance phase 5). A 2x laptop screen at ratio 2 renders 4x the pixels of a 1x one; 1.5 renders 2.25x and
+ * looks nearly identical with SMAA. The High preset itself is unchanged (pixelRatio 2); this only caps what the device gets. Override with
+ * `?pr=2` (or localStorage `ahoy.maxPixelRatio`) to try the full ratio; values are kept within [1, 3].
+ */
+export const DEFAULT_MAX_PIXEL_RATIO = 1.5;
+export function configuredMaxPixelRatio(): number {
+  try {
+    const q = new URLSearchParams(location.search).get('pr') ?? localStorage.getItem('ahoy.maxPixelRatio');
+    const v = q == null ? NaN : Number(q);
+    if (Number.isFinite(v) && v > 0) return Math.max(1, Math.min(3, v));
+  } catch { /* no window / storage: the default */ }
+  return DEFAULT_MAX_PIXEL_RATIO;
+}
+/**
+ * The renderer pixel ratio: the preset's ratio, capped by the ceiling and by the screen's own ratio, then trimmed by the adaptive scale. The scale
+ * multiplies the capped ratio (it used to multiply the preset's, so on screens at ratio 1 to 1.5 trimming did nothing until it passed the gap).
+ */
+export function pixelRatioFor(presetRatio: number, deviceRatio: number, scale: number, maxRatio: number = DEFAULT_MAX_PIXEL_RATIO): number {
+  const base = Math.min(presetRatio, maxRatio, Math.max(1, deviceRatio));
+  return Math.max(0.5, base * scale);
+}
+
 const SCALE_DOWN_FPS = 42;
 const SCALE_UP_FPS = 56;
 const WINDOW_SEC = 4;
-const MIN_SCALE = 0.75;
+/** Floor of the adaptive resolution scale; `?minscale=0.6` lowers it for a weak GPU. */
+const MIN_SCALE = (() => { try { const v = Number(new URLSearchParams(location.search).get('minscale')); return Number.isFinite(v) && v >= 0.5 && v <= 1 ? v : 0.75; } catch { return 0.75; } })();
 const SCALE_STEP = 0.05;
 /** Ignore the first seconds after load and after each scale change (shader compiles, buffer reallocation). */
 const WARMUP_SEC = 3;
@@ -77,6 +101,9 @@ function autoScaleDisabled(): boolean {
 export class QualityManager {
   private scale = 1;
   private scaleListeners: (() => void)[] = [];
+  private tierListeners: ((tier: number) => void)[] = [];
+  private tier = 0;
+  readonly maxPixelRatio = configuredMaxPixelRatio();
   private listeners: ((p: QualityPreset, q: Quality) => void)[] = [];
   private warm = WARMUP_SEC;
   private window: number[] = [];
@@ -91,6 +118,12 @@ export class QualityManager {
   get preset(): QualityPreset { return this.presetValue; }
   /** Render-resolution multiplier in [MIN_SCALE, 1] applied on top of preset.pixelRatio. */
   get resolutionScale(): number { return this.scale; }
+  /** The renderer pixel ratio for this device right now (see pixelRatioFor). */
+  pixelRatio(deviceRatio: number): number { return pixelRatioFor(this.preset.pixelRatio, deviceRatio, this.scale, this.maxPixelRatio); }
+  /** 0 = the preset's shadow map; 1 = half the resolution per side, used only while the frame rate stays low at the lowest resolution scale. */
+  get shadowTier(): number { return this.tier; }
+  onShadowTier(fn: (tier: number) => void): void { this.tierListeners.push(fn); }
+  private setTier(t: number): void { if (t === this.tier) return; this.tier = t; for (const l of this.tierListeners) l(t); this.resetMeasure(); }
 
   onChange(fn: (p: QualityPreset, q: Quality) => void): void { this.listeners.push(fn); fn(this.preset, FIXED_QUALITY); }
   /** Fires only when the adaptive resolution scale changes (cheap: callers just resize the renderer). */
@@ -114,7 +147,10 @@ export class QualityManager {
     if (this.windowSum < WINDOW_SEC * 0.98) return;
     if (autoScaleDisabled()) { this.resetMeasure(); return; }
     const fps = this.window.length / this.windowSum;
+    // Down: resolution first (gradual), then the shadow map as a last resort. Up: the shadow map comes back first, then resolution.
     if (fps < SCALE_DOWN_FPS && this.scale > MIN_SCALE) this.setScale(Math.max(MIN_SCALE, this.scale - SCALE_STEP));
+    else if (fps < SCALE_DOWN_FPS && this.tier === 0 && this.preset.shadowSize >= 2048) this.setTier(1);
+    else if (fps > SCALE_UP_FPS && this.tier > 0) this.setTier(0);
     else if (fps > SCALE_UP_FPS && this.scale < 1) this.setScale(Math.min(1, this.scale + SCALE_STEP));
     else this.resetMeasure();
   }
