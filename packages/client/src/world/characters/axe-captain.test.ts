@@ -50,6 +50,22 @@ describe('the Axe Captain is the only player captain', () => {
   });
 });
 
+describe('the old captain never shows through the new one', () => {
+  const shown = (o: THREE.Object3D | null): boolean => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
+  it('stays hidden through fades, poses, swings and a gun, as the game drives them every frame', () => {
+    const c = make(); const old = (c as unknown as { inner: { root: THREE.Object3D } }).inner.root; let t = 0;
+    const meshes: THREE.Mesh[] = []; old.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    expect(meshes.length).toBeGreaterThan(0);
+    const check = (what: string) => expect(meshes.filter((m) => shown(m)).length, what).toBe(0);
+    for (let i = 0; i < 30; i++) { c.setFade(1); t += 1 / 60; c.update(1 / 60, t); } check('fully faded in');
+    c.setFade(0.5); t = run(c, 0.2, t); c.setFade(1); check('after a fade');
+    c.setOwn(true); c.setCarry('cutlass'); c.setDrawn(true); c.setFade(1); t = run(c, 1.5, t); check('drawn');
+    c.play('slash', 0.6); for (let i = 0; i < 20; i++) { c.setFade(1); t += 1 / 60; c.update(1 / 60, t); } check('swinging');
+    c.setCarry('rifle'); c.setWeapon('rifle'); c.setFade(1); t = run(c, 1, t); check('with a gun');
+    c.dispose();
+  });
+});
+
 describe('the model', () => {
   it('stands 2.2 m on the ground facing +Z, with the code-built captain hidden behind him', () => {
     const c = make(); run(c, 1);
