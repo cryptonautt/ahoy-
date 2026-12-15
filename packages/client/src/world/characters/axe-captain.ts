@@ -41,7 +41,7 @@ const FADE_BASE = 0.2, FADE_LAYER = 0.14;
 const JUMP_SEC = 0.78, JUMP_HEIGHT = 0.75;
 /** Bones the rifle stance takes over (the legs and hips keep the walk). */
 const UPPER = /(Spine|Neck|Head|Shoulder|Arm|Hand)/, LOWER = /(UpLeg|Leg|Foot|Toe|Hips)/;
-const BASE_IDS: readonly AxeClipId[] = ['idle', 'walk', 'run', 'walkBack', 'runBack', 'walkLeft', 'crouch'];
+const BASE_IDS: readonly AxeClipId[] = ['idle', 'walk', 'run', 'walkBack', 'runBack', 'walkLeft', 'crouch', 'swim', 'tread'];
 
 // ───────── model loading (once; every figure clones it) ─────────
 interface Prepared { gltf: GLTF; clips: Map<string, THREE.AnimationClip>; headDir: THREE.Vector3 }
@@ -74,11 +74,11 @@ export function loadAxeCaptain(): Promise<Prepared | null> {
   return loading;
 }
 
-/** Body offsets that stand in for the water and fallen poses (the model has no swimming clips): pitch (rad), height and forward shift (m). Same values as model-character.ts. */
+/** Body offsets for the water and fallen poses: pitch (rad), height and forward shift (m). Swimming and treading have clips of their own (the body is already pitched in them); the fallen poses tilt the standing idle. */
 function standIn(pose: Pose, h: number): { pitch: number; y: number; z: number; clip: AxeClipId } {
   switch (pose) {
-    case 'tread': return { pitch: 0.12, y: -h * 0.74, z: 0, clip: 'idle' };
-    case 'swim': return { pitch: 1.15, y: -0.62, z: -h * 0.45, clip: 'walk' };
+    case 'tread': return { pitch: 0, y: -1.65, z: 0, clip: 'tread' };
+    case 'swim': return { pitch: 0, y: -0.95, z: 0, clip: 'swim' };
     case 'climb': return { pitch: -0.15, y: -h * 0.3, z: 0, clip: 'walk' };
     case 'defeated': return { pitch: -Math.PI / 2, y: -0.12, z: h * 0.5, clip: 'idle' };
     case 'fall': return { pitch: -Math.PI / 2, y: 0.22, z: h * 0.5, clip: 'idle' };
@@ -289,7 +289,8 @@ export class AxeCaptain implements Character {
     if (this.pose === 'guard') base = 'crouch';
     else if (this.pose === 'run' || (this.running && this.pose !== 'swim' && this.pose !== 'climb')) { base = 'run'; if (loco) ts = clamp(loco.speed / (AXE_CLIPS.run.travel / AXE_CLIPS.run.duration), 0.4, 2.2); }
     else if (this.pose === 'walk' || moving) { base = so.clip === 'idle' && this.pose !== 'walk' && !moving ? 'idle' : 'walk'; if (loco && moving) ts = clamp(loco.speed / (AXE_CLIPS.walk.travel / AXE_CLIPS.walk.duration), 0.5, 2.4); }
-    else if (this.pose === 'swim' || this.pose === 'climb') { base = 'walk'; ts = 1.1; }
+    else if (this.pose === 'swim') { base = 'swim'; ts = 1.15; }
+    else if (this.pose === 'climb') { base = 'walk'; ts = 1.1; }
     if (base !== this.baseId || (base === 'walk' || base === 'run')) this.setBase(base, ts);
     // ── weights ──
     const rate = dt / FADE_BASE;

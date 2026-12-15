@@ -105,6 +105,17 @@ describe('the model', () => {
     for (const v of [3.2, 5, 7]) expect(runAt(v), `run at ${v}`).toBeCloseTo(v, 1);
     c.dispose();
   });
+  it('swims with the Swimming clip and treads water with the Treading Water clip, the body hung in the water, never above it', () => {
+    const c = make(); let t = run(c, 0.3);
+    c.setPose('swim'); t = run(c, 0.6, t); expect(c.debug().base).toBe('swim');
+    let hips = world(c.bone('mixamorigHips')!); expect(hips.y).toBeLessThan(0.2); expect(hips.y).toBeGreaterThan(-1.5);   // hips at the surface or just under it
+    const head = world(c.bone('mixamorigHead')!); expect(head.y).toBeLessThan(0.6);                                        // face down: head near the surface, not standing up
+    c.setPose('tread'); t = run(c, 0.6, t); expect(c.debug().base).toBe('tread');
+    hips = world(c.bone('mixamorigHips')!); expect(hips.y).toBeLessThan(-0.2);
+    expect(world(c.bone('mixamorigHead')!).y).toBeGreaterThan(0.1);                                                       // head and shoulders out of the water
+    c.setPose('idle'); t = run(c, 0.6, t); expect(c.debug().base).toBe('idle');
+    c.dispose();
+  });
   it('a run of presses walks the chain of swings, then starts over after a pause', () => {
     const c = make(); c.setCarry('cutlass'); c.setDrawn(true); let t = run(c, 2);
     const seen: string[] = [];
@@ -212,7 +223,7 @@ describe('the rest of the Character contract', () => {
     c.dispose();
   });
   it('knows every clip the data file lists', () => {
-    const c = make(); const names = Object.keys(AXE_CLIPS); expect(names.length).toBe(25);
+    const c = make(); const names = Object.keys(AXE_CLIPS); expect(names.length).toBe(27);
     for (const cut of Object.values(AXE_CUTS)) { expect(AXE_CLIPS[cut.clip]).toBeTruthy(); expect(cut.t1).toBeLessThanOrEqual(AXE_CLIPS[cut.clip].duration + 0.01); }
     c.dispose();
   });

@@ -53,6 +53,8 @@ const CLIPS = [
   { id: 'rifleAim', file: 'Rifle Aiming Idle.fbx', loop: true, gun: true },
   { id: 'rifleFire', file: 'Firing Rifle.fbx', loop: false, gun: true },
   { id: 'blockReact', file: 'Standing Block React Large.fbx', loop: false, gun: true },
+  { id: 'swim', file: 'Swimming.fbx', loop: true, gun: true },
+  { id: 'tread', file: 'Treading Water.fbx', loop: true, gun: true },
 ];
 
 // ───────── FBX in Node ─────────
