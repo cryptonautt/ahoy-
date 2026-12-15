@@ -17,6 +17,7 @@ import { hash, islandLayout, noise2, type IslandDef } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { WindUniforms } from './islandweather';
 import { GROUND_CHANNELS, gridHeight, gridSample, type TerrainGrid } from './islands';
+import { ANISOTROPY } from './quality';
 
 /** Cell size (m). */
 export const GRASS_CELL = 32;
@@ -131,7 +132,7 @@ export function grassTexture(): THREE.Texture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = ANISOTROPY;
   bladeTex = tex;
   return tex;
 }

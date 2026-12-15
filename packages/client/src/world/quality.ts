@@ -55,6 +55,9 @@ export function presetFor(q: Quality, device: DeviceClass): QualityPreset {
   return device === 'desktop' ? base : { ...base, pixelRatio: TOUCH_PIXEL_RATIO[device][q] };
 }
 
+/** Anisotropic filtering for the big surface textures (ground, ocean, grass, trees, fences): 8x on desktops, 4x on touch devices. three.js clamps it to what the GPU supports. */
+export const ANISOTROPY = deviceClass() === 'desktop' ? 8 : 4;
+
 /** The one visual profile. */
 export const FIXED_QUALITY: Quality = 'high';
 
@@ -78,7 +81,13 @@ export function configuredMaxPixelRatio(): number {
  */
 export function pixelRatioFor(presetRatio: number, deviceRatio: number, scale: number, maxRatio: number = DEFAULT_MAX_PIXEL_RATIO): number {
   const base = Math.min(presetRatio, maxRatio, Math.max(1, deviceRatio));
-  return Math.max(0.5, base * scale);
+  // A scale above 1 (the headroom boost) may carry the ratio up to the preset's own ratio and the screen's, never past either.
+  return Math.max(0.5, Math.min(base * scale, Math.min(presetRatio, Math.max(1, deviceRatio))));
+}
+/** The scale at which the ratio reaches the preset's (and the screen's) own ratio: 1 when the ceiling is not what limits it (1x screens, touch devices). */
+export function boostCeiling(presetRatio: number, deviceRatio: number, maxRatio: number = DEFAULT_MAX_PIXEL_RATIO): number {
+  const base = Math.min(presetRatio, maxRatio, Math.max(1, deviceRatio));
+  return Math.max(1, Math.min(presetRatio, Math.max(1, deviceRatio)) / base);
 }
 
 const SCALE_DOWN_FPS = 42;
@@ -89,6 +98,21 @@ const MIN_SCALE = (() => { try { const v = Number(new URLSearchParams(location.s
 const SCALE_STEP = 0.05;
 /** Ignore the first seconds after load and after each scale change (shader compiles, buffer reallocation). */
 const WARMUP_SEC = 3;
+
+/** Headroom boost (the scale above 1): needs the frame rate to hold at the display's rate over a whole window, then climbs one step at a time. */
+const BOOST_UP_FPS = 58;
+/** A boost step that drops the frame rate below this is undone, and the boost waits (doubling each time) before trying again. */
+const BOOST_DROP_FPS = 54;
+const BOOST_WAIT_SEC = 60;
+const BOOST_WAIT_MAX_SEC = 600;
+/** `?boost=0` (or `window.__ahoyNoBoost`) keeps the render resolution at the capped ratio. */
+function boostDisabled(): boolean {
+  try {
+    if ((window as unknown as { __ahoyNoBoost?: boolean }).__ahoyNoBoost) return true;
+    return new URLSearchParams(location.search).get('boost') === '0';
+  } catch { return false; }
+}
+function deviceRatioNow(): number { try { return window.devicePixelRatio || 1; } catch { return 1; } }
 
 /** Harness / debugging escape hatch: `?autoquality=0` or `window.__ahoyNoAutoQuality = true` keeps the scale at 1. */
 function autoScaleDisabled(): boolean {
@@ -107,6 +131,9 @@ export class QualityManager {
   private listeners: ((p: QualityPreset, q: Quality) => void)[] = [];
   private warm = WARMUP_SEC;
   private window: number[] = [];
+  private clock = 0;
+  private boostBlockedUntil = 0;
+  private boostWait = BOOST_WAIT_SEC;
   private windowSum = 0;
   private readonly device: DeviceClass = deviceClass();
   private readonly presetValue: QualityPreset = presetFor(FIXED_QUALITY, this.device);
@@ -116,7 +143,7 @@ export class QualityManager {
 
   get quality(): Quality { return FIXED_QUALITY; }
   get preset(): QualityPreset { return this.presetValue; }
-  /** Render-resolution multiplier in [MIN_SCALE, 1] applied on top of preset.pixelRatio. */
+  /** Render-resolution multiplier in [MIN_SCALE, boostCeiling] applied on top of the capped pixel ratio: below 1 trims, above 1 is the headroom boost. */
   get resolutionScale(): number { return this.scale; }
   /** The renderer pixel ratio for this device right now (see pixelRatioFor). */
   pixelRatio(deviceRatio: number): number { return pixelRatioFor(this.preset.pixelRatio, deviceRatio, this.scale, this.maxPixelRatio); }
@@ -129,6 +156,9 @@ export class QualityManager {
   /** Fires only when the adaptive resolution scale changes (cheap: callers just resize the renderer). */
   onResolutionChange(fn: () => void): void { this.scaleListeners.push(fn); }
 
+  /** Only on the default ceiling (an explicit `?pr=` is the player's own choice) and unless switched off. */
+  private boostAllowed(): boolean { return this.maxPixelRatio === DEFAULT_MAX_PIXEL_RATIO && !boostDisabled(); }
+
   private resetMeasure(): void { this.warm = WARMUP_SEC; this.window.length = 0; this.windowSum = 0; }
 
   private setScale(v: number): void {
@@ -140,6 +170,7 @@ export class QualityManager {
   /** Feed one raw (unclamped) frame delta in seconds. */
   sample(rawDt: number): void {
     if (document.hidden || rawDt <= 0 || rawDt > 0.25) return; // tab switches, stalls, breakpoints
+    this.clock += rawDt;
     if (this.warm > 0) { this.warm -= rawDt; return; }
     this.window.push(rawDt);
     this.windowSum += rawDt;
@@ -148,10 +179,17 @@ export class QualityManager {
     if (autoScaleDisabled()) { this.resetMeasure(); return; }
     const fps = this.window.length / this.windowSum;
     // Down: resolution first (gradual), then the shadow map as a last resort. Up: the shadow map comes back first, then resolution.
-    if (fps < SCALE_DOWN_FPS && this.scale > MIN_SCALE) this.setScale(Math.max(MIN_SCALE, this.scale - SCALE_STEP));
+    if (this.scale > 1 && fps < BOOST_DROP_FPS) {
+      // The last boost step cost frames: take it back and leave the boost alone for a while.
+      this.setScale(Math.max(1, this.scale - SCALE_STEP));
+      this.boostBlockedUntil = this.clock + this.boostWait; this.boostWait = Math.min(BOOST_WAIT_MAX_SEC, this.boostWait * 2);
+    } else if (fps < SCALE_DOWN_FPS && this.scale > MIN_SCALE) this.setScale(Math.max(MIN_SCALE, this.scale - SCALE_STEP));
     else if (fps < SCALE_DOWN_FPS && this.tier === 0 && this.preset.shadowSize >= 2048) this.setTier(1);
     else if (fps > SCALE_UP_FPS && this.tier > 0) this.setTier(0);
     else if (fps > SCALE_UP_FPS && this.scale < 1) this.setScale(Math.min(1, this.scale + SCALE_STEP));
-    else this.resetMeasure();
+    else if (fps > BOOST_UP_FPS && this.tier === 0 && this.scale >= 1 && this.clock >= this.boostBlockedUntil && this.boostAllowed()) {
+      const top = boostCeiling(this.preset.pixelRatio, deviceRatioNow(), this.maxPixelRatio);
+      if (this.scale < top - 0.006) this.setScale(Math.min(top, this.scale + SCALE_STEP)); else this.resetMeasure();
+    } else this.resetMeasure();
   }
 }
